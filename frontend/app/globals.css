@@ -1,0 +1,253 @@
+/* ============================================================================
+   ATMOSPHOR / AI BRAIN CHAT — GLOBAL THEME FOUNDATION
+   Reproduced verbatim from the design spec (src/index.css).
+   Dark is the default theme. Every component consumes these via var(--…).
+   ============================================================================ */
+
+/* ── Dark theme (default) — warm desaturated grays + coral accent ── */
+:root,
+[data-theme="dark"] {
+  /* Layout */
+  --sidebar-width: 240px;
+
+  /* Core dark tokens */
+  --chat-bg:        #1f1e1d;
+  --panel-bg:       #262624;
+  --panel-soft:     #2a2926;
+  --sidebar-bg:     #1a1917;
+  --border:         rgba(255,249,237,0.08);
+  --border-strong:  rgba(255,249,237,0.14);
+  --text:           #f4f3ee;
+  --muted:          #b3afa6;
+  --muted-2:        #888479;
+  --accent:         #cc785c;
+  --accent-soft:    rgba(204,120,92,0.12);
+  --success:        #87a965;
+  --success-soft:   rgba(135,169,101,0.12);
+  --warning:        #d4a04a;
+  --warning-soft:   rgba(212,160,74,0.12);
+  --danger:         #c45b5b;
+  --danger-soft:    rgba(196,91,91,0.12);
+
+  /* Legacy aliases */
+  --color-bg:              var(--chat-bg);
+  --color-bg-sidebar:      var(--sidebar-bg);
+  --color-bg-hover:        rgba(255,249,237,0.05);
+  --color-bg-active:       rgba(255,249,237,0.08);
+  --color-bg-input:        var(--panel-bg);
+  --color-bg-user-msg:     #312f2c;
+  --color-bg-code:         #1a1917;
+  --color-border:          var(--border);
+  --color-border-light:    rgba(255,249,237,0.05);
+  --color-text-primary:    var(--text);
+  --color-text-secondary:  var(--muted);
+  --color-text-tertiary:   var(--muted-2);
+  --color-text-user-msg:   var(--text);
+  --color-accent:          var(--accent);
+  --color-accent-soft:     var(--accent-soft);
+  --color-error:           var(--danger);
+  --color-success:         var(--success);
+
+  /* Typography — system humanist stacks (Claude uses Söhne; closest free equivalent) */
+  --font-sans: ui-sans-serif, -apple-system, 'system-ui', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-serif: ui-serif, 'Charter', 'Iowan Old Style', 'Apple Garamond', Georgia, serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Menlo', Consolas, monospace;
+}
+
+/* ── Light theme (warm cream) ── */
+[data-theme="light"] {
+  --chat-bg:        #faf9f5;
+  --panel-bg:       #ffffff;
+  --panel-soft:     #f4f1ea;
+  --sidebar-bg:     #f0eee6;
+  --border:         rgba(60,55,45,0.10);
+  --border-strong:  rgba(60,55,45,0.18);
+  --text:           #1a1917;
+  --muted:          #5a5650;
+  --muted-2:        #888479;
+  --accent:         #c15f3c;
+  --accent-soft:    rgba(193,95,60,0.10);
+  --success:        #5e8a3a;
+  --success-soft:   rgba(94,138,58,0.10);
+  --warning:        #b8843c;
+  --warning-soft:   rgba(184,132,60,0.10);
+  --danger:         #a04545;
+  --danger-soft:    rgba(160,69,69,0.10);
+
+  --color-bg:              var(--chat-bg);
+  --color-bg-sidebar:      var(--sidebar-bg);
+  --color-bg-hover:        rgba(60,55,45,0.05);
+  --color-bg-active:       rgba(60,55,45,0.08);
+  --color-bg-input:        var(--panel-bg);
+  --color-bg-user-msg:     #ebe7db;
+  --color-bg-code:         #f4f1ea;
+  --color-border:          var(--border);
+  --color-border-light:    rgba(60,55,45,0.05);
+  --color-text-primary:    var(--text);
+  --color-text-secondary:  var(--muted);
+  --color-text-tertiary:   var(--muted-2);
+  --color-text-user-msg:   var(--text);
+  --color-accent:          var(--accent);
+  --color-accent-soft:     var(--accent-soft);
+  --color-error:           var(--danger);
+  --color-success:         var(--success);
+}
+
+/* ── Theme-independent tokens (radii, shadows, motion) ── */
+:root {
+  --radius-sm:   6px;
+  --radius-md:   10px;
+  --radius-lg:   16px;
+  --radius-xl:   24px;
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 1px 3px rgba(0,0,0,0.18);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.25);
+  --shadow-lg: 0 8px 32px rgba(0,0,0,0.35);
+
+  --ease-premium:    cubic-bezier(0.22, 1, 0.36, 1);
+  --fast:            120ms;
+  --normal:          180ms;
+  --slow:            260ms;
+  --transition-fast: 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-base: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-slow: 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── Global reset ── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #root, #__next { height: 100%; overflow: hidden; }
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--chat-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button { font-family: var(--font-sans); cursor: pointer; border: none; background: none; outline: none; }
+textarea, input { font-family: var(--font-sans); outline: none; border: none; }
+
+/* ── Logo treatment per theme ── */
+[data-theme="dark"] .atmosphor-logo,
+[data-theme="dark"] .atmosphor-mark img {
+  filter: invert(1) brightness(1.05);
+}
+
+/* ── Scrollbar — thin, 4px ── */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted-2); }
+
+/* ── Reduced motion ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================================
+   GLOBAL KEYFRAMES (all 22) — copied verbatim
+   ============================================================================ */
+@keyframes appFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes fadeInDown {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes scaleIn {
+  from { opacity: 0; transform: scale(0.94); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.4; }
+}
+@keyframes pulseDot {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50%       { transform: scale(0.6); opacity: 0.3; }
+}
+@keyframes shimmer {
+  0%   { background-position: -600px center; }
+  100% { background-position: 600px center; }
+}
+@keyframes checkPop {
+  0%   { transform: scale(0) rotate(-15deg); opacity: 0; }
+  60%  { transform: scale(1.2) rotate(5deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+@keyframes slideInItem {
+  from { opacity: 0; transform: translateX(-8px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes pulseRing {
+  0%   { transform: scale(0.85); opacity: 0.6; }
+  50%  { transform: scale(1.15); opacity: 0.2; }
+  100% { transform: scale(0.85); opacity: 0.6; }
+}
+@keyframes thinkingProgress {
+  0%   { transform: scaleX(0); opacity: 1; }
+  60%  { transform: scaleX(0.85); opacity: 1; }
+  85%  { transform: scaleX(0.95); opacity: 0.6; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+@keyframes ripple {
+  0%   { transform: scale(1); opacity: 0.5; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+@keyframes cursorBlink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}
+@keyframes breathe {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50%       { transform: scale(1.04); opacity: 0.8; }
+}
+@keyframes meterFill { from { width: 0; } }
+@keyframes sendPulse {
+  0%   { transform: scale(1); }
+  50%  { transform: scale(0.88); }
+  100% { transform: scale(1); }
+}
+@keyframes actionReveal {
+  from { opacity: 0; transform: translateY(3px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes slideInRight {
+  from { opacity: 0; transform: translateX(8px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes welcomeTitle {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* fadeInLeft — referenced by Sidebar (recreated per spec intent) */
+@keyframes fadeInLeft {
+  from { opacity: 0; transform: translateX(-12px); }
+  to   { opacity: 1; transform: translateX(0); }
+}

@@ -1,0 +1,245 @@
+'use client';
+
+import { useState, useMemo } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import './Message.css';
+import Timeline from './Timeline';
+
+const CITATION_RE = /^\[(e?\d+)\]$/;
+
+function preprocessCitations(md) {
+  let out = (md || '').replace(/\](\s*)\[/g, '] [');
+  out = out.replace(/\[(e?\d+)\]/g, '`[$1]`');
+  return out;
+}
+
+function fmtThinkingTime(seconds) {
+  if (seconds < 1) return `${Math.round(seconds * 1000)}ms`;
+  if (seconds < 60) return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds % 60);
+  return s ? `${m}m ${s}s` : `${m}m`;
+}
+
+function isMeaningful(inv) {
+  return !!(inv && (inv.cotText || inv.route));
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function CitationChip({ id, citations, onOpenCitation }) {
+  const num = id.replace(/^e/, '');
+  const citation = citations?.[id];
+  const clickable = !!citation && !!onOpenCitation;
+  return (
+    <span
+      className={`md-citation${clickable ? ' md-citation--clickable' : ''}`}
+      onClick={clickable ? () => onOpenCitation(citation) : undefined}
+      onKeyDown={clickable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenCitation(citation); } } : undefined}
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      title={citation?.claim || `Citation ${num}`}
+      aria-label={`Citation ${num}`}
+    >
+      {num}
+    </span>
+  );
+}
+
+function CodeBlock({ language, value }) {
+  const [copied, setCopied] = useState(false);
+  const onCopy = () => {
+    navigator.clipboard?.writeText(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <div className="code-block">
+      <div className="code-block-header">
+        <span className="code-block-lang">{language || 'code'}</span>
+        <button className={`code-block-copy${copied ? ' copied' : ''}`} onClick={onCopy}>
+          {copied ? 'Copied!' : 'Copy'}
+        </button>
+      </div>
+      <SyntaxHighlighter
+        language={language || 'text'}
+        style={vscDarkPlus}
+        wrapLongLines
+        customStyle={{
+          margin: 0,
+          padding: '14px 16px',
+          background: '#0d1117',
+          fontSize: '12.5px',
+          lineHeight: '1.6',
+          fontFamily: 'var(--font-mono)',
+          borderRadius: '0 0 8px 8px',
+        }}
+      >
+        {value.replace(/\n$/, '')}
+      </SyntaxHighlighter>
+    </div>
+  );
+}
+
+function CopyBtn({ text }) {
+  const [copied, setCopied] = useState(false);
+  const onCopy = () => {
+    navigator.clipboard?.writeText(text || '');
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <button className={`copy-btn${copied ? ' copy-btn--copied' : ''}`} onClick={onCopy} title="Copy">
+      {copied ? (
+        <svg className="copy-check" width="13" height="13" viewBox="0 0 13 13" fill="none">
+          <path d="M2.5 6.5l2.8 2.8L10.5 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ) : (
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M3 10.5A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3" stroke="currentColor" strokeWidth="1.3" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+function InlineInvestigation({ investigation }) {
+  const [open, setOpen] = useState(false);
+  const label = investigation.thinkingSeconds > 0
+    ? `Thought for ${fmtThinkingTime(investigation.thinkingSeconds)}`
+    : 'Thought';
+  return (
+    <div className="inline-investigation">
+      <button
+        className={`investigation-toggle${open ? ' investigation-toggle--open' : ''}`}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
+          <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>{label}</span>
+      </button>
+      {open && (
+        <div className="investigation-expanded">
+          <Timeline
+            cotText={investigation.cotText || ''}
+            cotStreaming={false}
+            routeInfo={investigation.route ? { route: investigation.route, tools: investigation.tools || [], integrations: investigation.integrations || [], reason: investigation.reason } : null}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Message({ message, index = 0, isLast = false, isStreaming = false, onOpenCitation }) {
+  const isUser = message.role === 'user';
+  const delay = Math.min(index * 30, 120);
+
+  const components = useMemo(() => ({
+    pre: ({ children }) => <>{children}</>,
+    code: ({ className, children }) => {
+      const text = String(children ?? '');
+      const trimmed = text.trim();
+      const cite = trimmed.match(CITATION_RE);
+      if (cite) return <CitationChip id={cite[1]} citations={message.citations} onOpenCitation={onOpenCitation} />;
+      const match = /language-(\w+)/.exec(className || '');
+      const multiline = text.includes('\n');
+      if (match || multiline) return <CodeBlock language={match?.[1]} value={text} />;
+      return <code className="inline-code">{children}</code>;
+    },
+    p: ({ children }) => <p className="md-p">{children}</p>,
+    h1: ({ children }) => <h1 className="md-h1">{children}</h1>,
+    h2: ({ children }) => <h2 className="md-h2">{children}</h2>,
+    h3: ({ children }) => <h3 className="md-h3">{children}</h3>,
+    ul: ({ children }) => <ul className="md-ul">{children}</ul>,
+    ol: ({ children }) => <ol className="md-ol">{children}</ol>,
+    li: ({ children }) => <li className="md-li">{children}</li>,
+    blockquote: ({ children }) => <blockquote className="md-blockquote">{children}</blockquote>,
+    a: ({ children, href }) => <a className="md-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+    table: ({ children }) => <div className="md-table-wrap"><table className="md-table">{children}</table></div>,
+    strong: ({ children }) => <strong className="md-strong">{children}</strong>,
+    em: ({ children }) => <em className="md-em">{children}</em>,
+    hr: () => <hr className="md-hr" />,
+  }), [message.citations, onOpenCitation]);
+
+  const content = useMemo(() => preprocessCitations(message.content), [message.content]);
+  const showInvestigation = !isStreaming && isMeaningful(message.investigation);
+
+  return (
+    <div className={`message-wrapper message-wrapper--${isUser ? 'user' : 'ai'}`} style={{ animationDelay: `${delay}ms` }}>
+      <div className={`message-row${isUser ? ' message-row--user' : ''}`}>
+        <div className={`message-bubble message-bubble--${isUser ? 'user' : 'ai'}${message.isError ? ' message-bubble--error' : ''}`}>
+          {isUser ? (
+            <>
+              {message.attachments?.length > 0 && (
+                <div className="message-attachments">
+                  {message.attachments.map((a, i) => (
+                    <div key={i} className={`msg-att msg-att--${a.kind}`}>
+                      <span className="msg-att-icon">
+                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                          <path d="M9 3.5L4.5 8a1.5 1.5 0 1 0 2.1 2.1l4.4-4.4a3 3 0 0 0-4.2-4.2L2.2 5.8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                        </svg>
+                      </span>
+                      <div className="msg-att-meta">
+                        <span className="msg-att-name" title={a.name}>{a.name}</span>
+                        {a.size > 0 && <span className="msg-att-size">{fmtSize(a.size)}</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {message.content && message.content !== '(see attached files)' && (
+                <p className="message-user-text">{message.content}</p>
+              )}
+            </>
+          ) : (
+            <>
+              {showInvestigation && <InlineInvestigation investigation={message.investigation} />}
+              <div className={`message-content${isStreaming ? ' message-content--streaming' : ''}`}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
+                {isStreaming && <span className="streaming-cursor" />}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {!isUser && !isStreaming && (
+        <div className={`message-actions${isLast ? ' message-actions--visible' : ''}`}>
+          <CopyBtn text={message.content} />
+          {message.tokensPerSecond != null && (
+            <div className="message-token-stat">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.2" />
+                <path d="M6 3.5V6l1.8 1.1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+              </svg>
+              <span>{message.tokensPerSecond} t/s</span>
+            </div>
+          )}
+          <button className="message-action-btn" title="Good response">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M5 7l2.5-4.5c.8 0 1.5.7 1.5 1.5V6h3.2c.7 0 1.2.6 1 1.3l-1.1 4.2c-.1.6-.7 1-1.3 1H5z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+              <rect x="2" y="7" width="3" height="6.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
+            </svg>
+          </button>
+          <button className="message-action-btn" title="Bad response">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M11 9L8.5 13.5c-.8 0-1.5-.7-1.5-1.5V10H3.8c-.7 0-1.2-.6-1-1.3l1.1-4.2c.1-.6.7-1 1.3-1H11z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+              <rect x="11" y="2.5" width="3" height="6.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
+            </svg>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

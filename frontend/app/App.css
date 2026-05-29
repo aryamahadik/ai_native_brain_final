@@ -1,0 +1,165 @@
+/* ─── App Shell ─── */
+.app {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background: var(--chat-bg);
+  animation: appFadeIn 0.3s var(--ease-premium) both;
+}
+
+/* ─── Main Area ─── */
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100vh;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ─── Top Bar ─── */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  height: 48px;
+  border-bottom: 1px solid var(--border);
+  background: var(--chat-bg);
+  flex-shrink: 0;
+  animation: fadeInDown 0.25s var(--ease-premium) both;
+}
+.topbar-left  { display: flex; align-items: center; gap: 8px; }
+.topbar-right { display: flex; align-items: center; gap: 4px; }
+
+.topbar-toggle {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.topbar-toggle:hover { background: var(--color-bg-hover); color: var(--text); }
+
+.topbar-model-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.topbar-model-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: pulseDot 2.4s ease-in-out infinite;
+}
+
+.topbar-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.topbar-btn:hover { background: var(--color-bg-hover); color: var(--text); }
+
+/* ─── Chat Scroll Wrapper ─── */
+.chat-scroll-wrapper {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── Chat Container ─── */
+.chat-container {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── Messages Area ─── */
+.messages-area {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 0 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── Scroll-to-bottom button ─── */
+.scroll-bottom-anchor {
+  position: absolute;
+  bottom: 10px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 10;
+}
+.scroll-bottom-rail {
+  width: 100%;
+  max-width: 760px;
+  padding: 0 24px;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+}
+.scroll-bottom-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  animation: fadeUp 0.18s var(--ease-premium) both;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+}
+.scroll-bottom-btn:hover {
+  background: var(--panel-soft);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+/* ─── Sidebar collapsed state ─── */
+.app.sidebar-collapsed .sidebar { width: 0; overflow: hidden; }
+
+/* ─── Placeholder pages (integrations / review / graph) ─── */
+.placeholder-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted-2);
+  height: 100vh;
+}
+.placeholder-page h2 { font-size: 18px; font-weight: 600; color: var(--text); }
+.placeholder-page p { font-size: 13px; }

@@ -1,0 +1,5 @@
+fastapi
+uvicorn[standard]
+mistralai>=1.0,<2
+pypdf
+python-dotenv

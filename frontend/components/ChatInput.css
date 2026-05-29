@@ -1,0 +1,163 @@
+.composer-outer {
+  flex-shrink: 0;
+  background: var(--chat-bg);
+}
+.composer {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 6px 24px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.composer-box {
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  overflow: hidden;
+}
+.composer-box--focused {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px rgba(167,199,255,0.07);
+}
+.composer-box--disabled { opacity: 0.65; }
+.composer-box--error    { border-color: rgba(255,123,114,0.4); }
+
+.composer-textarea {
+  width: 100%;
+  padding: 11px 16px 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.55;
+  resize: none;
+  min-height: 52px;
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+}
+.composer-textarea::placeholder { color: var(--muted-2); }
+.composer-textarea:disabled { cursor: not-allowed; }
+
+.composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px 10px;
+}
+.composer-meta { display: flex; align-items: center; gap: 8px; }
+
+.composer-hint { font-size: 11px; color: var(--muted-2); }
+.composer-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--panel-soft);
+  margin: 0 1px;
+}
+.composer-count { font-size: 11px; color: var(--muted-2); font-feature-settings: 'tnum'; }
+.composer-count--over { color: var(--danger); }
+
+.composer-attach {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+}
+.composer-attach:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--text); }
+.composer-attach:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 0;
+}
+.att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px 5px 8px;
+  background: var(--panel-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 11.5px;
+  max-width: 240px;
+  animation: fadeUp 0.16s var(--ease-premium) both;
+}
+.att-chip-icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
+.att-chip-thumb { width: 22px; height: 22px; border-radius: 3px; object-fit: cover; flex-shrink: 0; }
+.att-chip-meta { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.att-chip-name { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.att-chip-size { font-size: 10px; color: var(--muted-2); font-feature-settings: 'tnum'; }
+.att-chip-remove {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  color: var(--muted-2);
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all var(--transition-fast);
+}
+.att-chip-remove:hover { background: var(--color-bg-hover); color: var(--danger); }
+
+.composer-error {
+  font-size: 11px;
+  color: var(--danger);
+  padding: 4px 12px 0;
+}
+
+.composer-send {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-2);
+  background: transparent;
+  border: 1px solid var(--border);
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+}
+.composer-send--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0b0d10;
+}
+.composer-send--active:hover  { background: #c0d8ff; }
+.composer-send--active:active { transform: scale(0.92); }
+.composer-send--loading { border-color: var(--border-strong); cursor: not-allowed; }
+
+.composer-spinner {
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+}
