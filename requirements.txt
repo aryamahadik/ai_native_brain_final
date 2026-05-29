@@ -3,3 +3,6 @@ uvicorn[standard]
 mistralai>=1.0,<2
 pypdf
 python-dotenv
+
+# write-path brain — §0 drift
+genson
