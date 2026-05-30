@@ -6,3 +6,7 @@ python-dotenv
 
 # write-path brain — §0 drift
 genson
+# write-path brain — §1.1 exact dedup
+xxhash
+# write-path brain — §1.2/§1.3 near-dup (MinHash-LSH)
+datasketch
