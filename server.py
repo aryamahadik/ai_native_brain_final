@@ -22,6 +22,7 @@ import json
 import time
 import uuid
 import base64
+import subprocess
 import httpx
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,6 +47,14 @@ client = Mistral(api_key=API_KEY)
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
 ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+
+# ── AI Brain pipeline runner (separate process: needs torch / EmbeddingGemma) ──
+PROJECT_ROOT = Path(__file__).parent
+# Must point at the python with the ML stack (torch + sentence-transformers).
+BRAIN_PYTHON = os.environ.get(
+    "BRAIN_PYTHON", "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3"
+)
+BRAIN_LOG = "/tmp/atmos_brain_run.log"
 
 CONTEXT_WINDOW = 128000
 ANSWER_MAX_TOKENS = 8000                # the model's answer ceiling; it adapts length to query complexity
@@ -423,17 +432,6 @@ def token_budget(thread_id: str | None = None):
 
 
 # ── AI Brain (write path: integration_raw → knowledge graph) ─────────────────
-BRAIN_STAGES = [
-    {"id": "dedup",    "label": "Dedup & content-hash (XXH3 + MinHash) — raw → unique signals"},
-    {"id": "embed",    "label": "Embed signals (gte-modernbert / EmbeddingGemma)"},
-    {"id": "route",    "label": "Route signals — Structured / Hybrid / Text"},
-    {"id": "extract",  "label": "Extract entities & relations (GLiNER2 + RE)"},
-    {"id": "resolve",  "label": "Entity resolution (multi-layer ER)"},
-    {"id": "kg_write", "label": "Write KG nodes, edges & facts (bitemporal)"},
-    {"id": "topics",   "label": "Semantic topic clustering"},
-]
-
-
 def _count(sql):
     try:
         r = arcade_query(sql)
@@ -459,16 +457,52 @@ def integrations_overview():
     }
 
 
+def _read_brain_status():
+    """Read the brain_status singleton doc (None if no run has happened)."""
+    try:
+        r = arcade_query("SELECT state FROM brain_status WHERE id = 'current'")
+        if r and r[0].get("state"):
+            return json.loads(r[0]["state"])
+    except Exception:
+        pass
+    return None
+
+
 @app.post("/api/brain/run")
 def brain_run():
+    """Launch the full write-path pipeline as a detached background process.
+
+    The pipeline (reset → §0 drift → 1.1 → 1.2 → 1.3 → 1.4 → §2) runs in system
+    python3 (it needs torch / EmbeddingGemma). Progress is written to ArcadeDB and
+    polled via GET /api/brain/status. Returns immediately."""
+    status = _read_brain_status()
+    if status and status.get("running"):
+        return {"ok": False, "status": "already_running",
+                "message": "A brain run is already in progress.", "state": status}
     raw = _count("SELECT count(*) as c FROM integration_raw")
-    return {
-        "ok": True,
-        "status": "scaffold",
-        "raw_count": raw,
-        "stages": BRAIN_STAGES,
-        "message": f"AI Brain pipeline scaffolded. {raw} raw records in integration_raw are ready to process through {len(BRAIN_STAGES)} stages. Stage execution is the next phase.",
-    }
+    if raw == 0:
+        return {"ok": False, "status": "no_data",
+                "message": "integration_raw is empty — nothing to process."}
+    try:
+        logf = open(BRAIN_LOG, "ab")
+        subprocess.Popen(
+            [BRAIN_PYTHON, "-u", "-m", "brain.run_all"],
+            cwd=str(PROJECT_ROOT), stdout=logf, stderr=logf, start_new_session=True,
+        )
+    except Exception as e:
+        return {"ok": False, "status": "spawn_failed",
+                "message": f"Could not start the pipeline ({e}). Check BRAIN_PYTHON={BRAIN_PYTHON}."}
+    return {"ok": True, "status": "started",
+            "message": f"AI Brain pipeline started on {raw} raw records.", "raw_count": raw}
+
+
+@app.get("/api/brain/status")
+def brain_status():
+    status = _read_brain_status()
+    if not status:
+        return {"running": False, "started": False, "stages": [], "counts": {},
+                "message": "No brain run yet — click Run AI Brain."}
+    return status
 
 
 @app.get("/health")

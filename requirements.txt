@@ -10,3 +10,6 @@ genson
 xxhash
 # write-path brain — §1.2/§1.3 near-dup (MinHash-LSH)
 datasketch
+# write-path brain — §1.4 semantic dedup + §2 embed (run in system python3, has torch)
+sentence-transformers
+hnswlib

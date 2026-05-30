@@ -42,6 +42,14 @@ export async function runBrain() {
   }
 }
 
+export async function getBrainStatus() {
+  try {
+    const r = await fetch(`${API_BASE}/api/brain/status`);
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
 export async function getTokenBudget(threadId) {
   try {
     const url = threadId

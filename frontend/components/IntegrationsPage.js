@@ -1,35 +1,76 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './IntegrationsPage.css';
-import { getIntegrations, runBrain } from '@/lib/chatApi';
+import { getIntegrations, runBrain, getBrainStatus } from '@/lib/chatApi';
 
 function fmt(n) {
   if (n == null) return '…';
   return n.toLocaleString();
 }
 
+// Compact, human summary of a finished stage's stats (numeric fields only).
+function summarize(s) {
+  if (s.status === 'running') return 'running…';
+  if (s.status === 'pending') return 'queued';
+  if (s.status === 'failed') return 'failed';
+  const st = s.stats || {};
+  const order = ['new_signals', 'exact_dups', 'survivors', 'near_dups', 'semantic_dups',
+    'embedded', 'embedded_fresh', 'reused', 'no_text_passthrough', 'errors'];
+  const parts = [];
+  for (const k of order) {
+    if (typeof st[k] === 'number') parts.push(`${st[k].toLocaleString()} ${k.replace(/_/g, ' ')}`);
+  }
+  return parts.slice(0, 2).join(' · ') || 'done';
+}
+
 export default function IntegrationsPage({ theme, onToggleTheme }) {
   const [data, setData] = useState(null);
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState(null);
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState(null);
+  const pollTimer = useRef(null);
+  const seenRunning = useRef(false);
 
-  useEffect(() => { getIntegrations().then(setData); }, []);
+  useEffect(() => {
+    getIntegrations().then(setData);
+    return () => { if (pollTimer.current) clearTimeout(pollTimer.current); };
+  }, []);
+
+  const pollLoop = async () => {
+    const s = await getBrainStatus();
+    if (s) {
+      setStatus(s);
+      if (s.running) seenRunning.current = true;
+      if (seenRunning.current && !s.running) {       // run finished
+        setRunning(false);
+        getIntegrations().then(setData);
+        return;
+      }
+    }
+    pollTimer.current = setTimeout(pollLoop, 1500);
+  };
 
   const onRun = async () => {
     setRunning(true);
-    setResult(null);
+    setStatus(null);
+    setError(null);
+    seenRunning.current = false;
     const r = await runBrain();
-    setResult(r);
-    setRunning(false);
-    getIntegrations().then(setData);
+    if (!r.ok && r.status !== 'already_running') {
+      setRunning(false);
+      setError(r.message || 'Could not start the pipeline.');
+      return;
+    }
+    pollLoop();
   };
 
+  const counts = status?.counts || {};
   const stats = [
     { label: 'Raw records', value: data?.total_raw, accent: true },
-    { label: 'Signals', value: data?.signals },
-    { label: 'KG nodes', value: data?.kg_nodes },
-    { label: 'KG edges', value: data?.kg_edges },
+    { label: 'Signals (clean)', value: counts.signal_clean ?? data?.signals },
+    { label: 'Duplicates', value: counts.duplicates },
+    { label: 'Dedup index', value: counts.dedup_index },
   ];
 
   return (
@@ -61,7 +102,7 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
             <div className="intg-hero-text">
               <div className="intg-hero-title">AI Brain — build the knowledge graph</div>
               <div className="intg-hero-desc">
-                Process <strong>{fmt(data?.total_raw)}</strong> raw records from <code>integration_raw</code> through the brain pipeline into the knowledge graph.
+                Process <strong>{fmt(data?.total_raw)}</strong> raw records from <code>integration_raw</code> through the dedup → embed pipeline into <code>signal_clean</code>. Takes a few minutes — watch each stage below.
               </div>
             </div>
             <button className={`intg-run-btn${running ? ' intg-run-btn--running' : ''}`} onClick={onRun} disabled={running}>
@@ -81,20 +122,35 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
             ))}
           </div>
 
-          {result && (
-            <div className={`intg-result${result.ok ? '' : ' intg-result--error'}`}>
-              <div className="intg-result-msg">{result.message}</div>
-              {result.stages?.length > 0 && (
-                <div className="intg-stages">
-                  {result.stages.map((s, i) => (
-                    <div key={s.id} className="intg-stage" style={{ animationDelay: `${i * 40}ms` }}>
-                      <span className="intg-stage-num">{i + 1}</span>
-                      <span className="intg-stage-label">{s.label}</span>
-                      <span className="intg-stage-status">ready</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+          {error && (
+            <div className="intg-result intg-result--error">
+              <div className="intg-result-msg">{error}</div>
+            </div>
+          )}
+
+          {status?.stages?.length > 0 && (
+            <div className="intg-result">
+              <div className="intg-result-msg">
+                {status.running ? 'Pipeline running…' : status.error ? 'Pipeline failed' : 'Pipeline complete'}
+                {counts.raw != null && (
+                  <> {' · '}raw <strong>{fmt(counts.raw)}</strong> → dedup index <strong>{fmt(counts.dedup_index)}</strong> → clean <strong>{fmt(counts.signal_clean)}</strong> ({fmt(counts.duplicates)} dups)</>
+                )}
+              </div>
+              <div className="intg-stages">
+                {status.stages.map((s, i) => (
+                  <div key={s.id} className={`intg-stage intg-stage--${s.status}`} style={{ animationDelay: `${i * 30}ms` }}>
+                    <span className="intg-stage-num">
+                      {s.status === 'running' ? <span className="intg-spinner intg-spinner--sm" />
+                        : s.status === 'done' ? '✓'
+                        : s.status === 'failed' ? '✕'
+                        : i + 1}
+                    </span>
+                    <span className="intg-stage-label">{s.label}</span>
+                    <span className="intg-stage-status">{summarize(s)}</span>
+                  </div>
+                ))}
+              </div>
+              {status.error && <div className="intg-result-msg" style={{ color: 'var(--danger)', marginTop: 8 }}>{status.error}</div>}
             </div>
           )}
 

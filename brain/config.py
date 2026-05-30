@@ -36,3 +36,22 @@ CRITICAL_FIELDS = ("raw_id", "integration", "stream", "content_hash", "payload")
 
 SAMPLE_CAP = 20000        # max rows pulled per (integration, stream) for inference
 SCHEMA_DIFF_MAX_DEPTH = 6  # guard against pathologically deep schema trees
+
+# ── Stage 1.4 semantic dedup + Stage 2 embed (ONE shared model instance) ──────
+# Spec target is EmbeddingGemma-308M (768-d). It is a gated HF model, so the
+# weights must be license-accepted + a token configured before first load.
+# Overridable via env so a cached 768-d model can be swapped in without code edits.
+EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "google/embeddinggemma-300m")
+EMBED_DIM = int(os.environ.get("BRAIN_EMBED_DIM", "768"))
+# "auto" picks the Apple GPU (mps) / cuda / cpu. MPS is ~2x faster than CPU on
+# this model and numerically identical (verified cos=1.0).
+EMBED_DEVICE = os.environ.get("BRAIN_EMBED_DEVICE", "auto")
+EMBED_BATCH = int(os.environ.get("BRAIN_EMBED_BATCH", "64"))
+# sentence-transformers prompt name. EmbeddingGemma's "Classification" prompt gave
+# the cleanest dedup separation on real data (same-meaning ~0.84 vs different ~0.47),
+# far better than no-prompt (~0.73/0.38) or "Clustering" (compresses everything up).
+EMBED_PROMPT = os.environ.get("BRAIN_EMBED_PROMPT", "Classification") or None
+
+SEMANTIC_THRESHOLD = 0.85   # cosine ≥ this -> semantic duplicate
+HNSW_M = 16
+HNSW_EF_CONSTRUCTION = 200

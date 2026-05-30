@@ -1,0 +1,185 @@
+"""Stage 1.4 · SEMANTIC DEDUP (EmbeddingGemma-308M, θ=0.85, HNSW)  (node n-minilm)
+
+The final dedup gate: collapse records that MEAN the same thing even when worded
+differently — what MinHash 1.2/1.3 can't catch. Each record's content text is
+embedded with the shared EmbeddingGemma model; near-neighbors are found with a
+per-scope HNSW index (cosine, M=16) and collapsed at cosine >= 0.85. Surviving
+records become rows in signal_clean.
+
+  in : pipeline_status='b3_done'
+  out: survivor    -> 'clean'      (+ a new signal_clean row)
+       semantic dup-> 'duplicate'  (dedup_stage='semantic', duplicate_of_raw_id)
+  writes: signal_dedup_index.semantic_embedding (text survivors) ; signal_clean rows
+
+Scoped per (integration, stream) — never collapses across integrations, so the
+same problem surfacing in several sources stays as separate signals for the
+read-path to correlate. Structured / no-text records are NOT embedded (embedding
+"apparel order" would merge distinct charges); they pass straight through to
+signal_clean. Deterministic (earliest by fetched_at survives; single-threaded,
+fixed-seed HNSW). Idempotent; --reset rebuilds Stage-1.4 output.
+"""
+import argparse
+import json
+import uuid
+from collections import defaultdict
+from datetime import datetime, timezone
+
+from . import arcade, config, embedder, minhash_stage, normalize
+
+DEDUP_STAGE = "semantic"
+STATUS_IN = "b3_done"
+STATUS_CLEAN = "clean"
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _has_text(text):
+    # same gate as the MinHash stages: >=3 tokens (>=1 word-3-shingle)
+    return len(minhash_stage.shingles(text)) >= 1
+
+
+def reset():
+    """Remove Stage-1.4 output: signal_clean rows, semantic marks, embeddings.
+    (1.4 is currently the only creator of signal_clean rows.)"""
+    arcade.command("DELETE FROM signal_clean")
+    arcade.command("UPDATE integration_raw SET pipeline_status = 'b3_done' WHERE pipeline_status = 'clean'")
+    arcade.command("UPDATE integration_raw SET pipeline_status = 'b3_done' WHERE dedup_stage = 'semantic'")
+    arcade.command("UPDATE integration_raw REMOVE dedup_stage, duplicate_of_raw_id WHERE dedup_stage = 'semantic'")
+    arcade.command("UPDATE signal_dedup_index REMOVE semantic_embedding")
+
+
+def _hnsw_dedup(items, threshold):
+    """Greedy per-scope semantic dedup. items: [{key, order, vec(np|None)}].
+    Returns {key: ('survivor'|'dup', dup_of_key_or_None)} — deterministic.
+
+    Survivors are added to the HNSW index in order; each later record collapses
+    onto its nearest survivor when cosine >= threshold, else becomes a survivor."""
+    import hnswlib
+
+    text_items = [it for it in items if it["vec"] is not None]
+    result = {}
+    index = None
+    label_to_key = {}
+    next_label = 0
+    if text_items:
+        index = hnswlib.Index(space="cosine", dim=config.EMBED_DIM)
+        index.init_index(max_elements=len(text_items), M=config.HNSW_M,
+                         ef_construction=config.HNSW_EF_CONSTRUCTION, random_seed=100)
+        index.set_num_threads(1)
+
+    for it in sorted(items, key=lambda x: (x["order"], x["key"])):
+        if it["vec"] is None:
+            result[it["key"]] = ("survivor", None)
+            continue
+        vec = it["vec"].reshape(1, -1)
+        if next_label == 0:
+            index.add_items(vec, [0]); label_to_key[0] = it["key"]; next_label = 1
+            result[it["key"]] = ("survivor", None)
+            continue
+        index.set_ef(max(64, next_label))
+        labels, dists = index.knn_query(vec, k=1)
+        sim = 1.0 - float(dists[0][0])
+        if sim >= threshold:
+            result[it["key"]] = ("dup", label_to_key[int(labels[0][0])])
+        else:
+            index.add_items(vec, [next_label]); label_to_key[next_label] = it["key"]; next_label += 1
+            result[it["key"]] = ("survivor", None)
+    return result
+
+
+def _insert_signal_clean(rec):
+    params = {
+        "sid": str(uuid.uuid4()), "rid": rec["raw_id"],
+        "i": rec.get("integration"), "s": rec.get("stream"),
+        "nt": rec["_text"], "sf": json.dumps(rec.get("payload"), ensure_ascii=False, default=str),
+        "t": now_iso(),
+    }
+    cols = ("signal_id=:sid, raw_id=:rid, integration=:i, stream=:s, "
+            "normalized_text=:nt, structured_fields=:sf, revision=1, "
+            "version_status='current', is_split=false, created_at=:t")
+    ext = rec.get("external_id")
+    if ext is not None:
+        params["e"] = ext
+        cols += ", external_id=:e"
+    arcade.command(f"INSERT INTO signal_clean SET {cols}", params)
+
+
+def run(dry_run=False, do_reset=False, limit=None):
+    if do_reset and not dry_run:
+        reset()
+
+    cap = int(limit or config.SAMPLE_CAP)
+    rows = arcade.query(
+        "SELECT raw_id, integration, stream, external_id, payload FROM integration_raw "
+        f"WHERE pipeline_status = '{STATUS_IN}' ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}"
+    )
+
+    for r in rows:
+        r["_text"] = normalize.normalized_text(r.get("payload"))
+        r["_has_text"] = _has_text(r["_text"])
+        r["_vec"] = None
+
+    text_rows = [r for r in rows if r["_has_text"]]
+    if text_rows:
+        vecs = embedder.embed([r["_text"] for r in text_rows])
+        for r, v in zip(text_rows, vecs):
+            r["_vec"] = v
+
+    scopes = defaultdict(list)
+    for idx, r in enumerate(rows):
+        scopes[(r.get("integration"), r.get("stream"))].append((idx, r))
+
+    stats = {
+        "dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
+        "scopes": len(scopes), "embedded": len(text_rows), "survivors": 0,
+        "semantic_dups": 0, "no_text_passthrough": 0,
+    }
+
+    for members in scopes.values():
+        items = [{"key": r["raw_id"], "order": order, "vec": r["_vec"]} for order, r in members]
+        verdicts = _hnsw_dedup(items, config.SEMANTIC_THRESHOLD)
+        by_id = {r["raw_id"]: r for _, r in members}
+
+        for key, (verdict, dup_of) in verdicts.items():
+            rec = by_id[key]
+            if verdict == "dup":
+                stats["semantic_dups"] += 1
+                if not dry_run:
+                    arcade.command(
+                        "UPDATE integration_raw SET pipeline_status = 'duplicate', "
+                        "dedup_stage = :ds, duplicate_of_raw_id = :dof WHERE raw_id = :r",
+                        {"ds": DEDUP_STAGE, "dof": dup_of, "r": key},
+                    )
+                continue
+            # survivor
+            stats["survivors"] += 1
+            if rec["_vec"] is None:
+                stats["no_text_passthrough"] += 1
+            if not dry_run:
+                if rec["_vec"] is not None:
+                    arcade.command(
+                        "UPDATE signal_dedup_index SET semantic_embedding = :emb, updated_at = :t "
+                        "WHERE first_seen_raw_id = :r",
+                        {"emb": json.dumps([round(float(x), 6) for x in rec["_vec"]]),
+                         "t": now_iso(), "r": key},
+                    )
+                _insert_signal_clean(rec)
+                arcade.command("UPDATE integration_raw SET pipeline_status = :s WHERE raw_id = :r",
+                               {"s": STATUS_CLEAN, "r": key})
+
+    return stats
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Stage 1.4 · semantic dedup (EmbeddingGemma, θ=0.85, HNSW)")
+    ap.add_argument("--dry-run", action="store_true", help="embed + classify without writing")
+    ap.add_argument("--reset", action="store_true", help="remove Stage-1.4 output first")
+    ap.add_argument("--limit", type=int, default=None, help="cap rows scanned")
+    args = ap.parse_args()
+    print(json.dumps(run(dry_run=args.dry_run, do_reset=args.reset, limit=args.limit), indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

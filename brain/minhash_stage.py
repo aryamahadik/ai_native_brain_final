@@ -15,12 +15,20 @@ avoids transitive over-merging.
 Records with too little text to form a shingle are passed through as survivors —
 structured records are deduped by content-hash at Stage 1.1, not here.
 """
+import json
+from collections import defaultdict
+from datetime import datetime, timezone
+
 from datasketch import MinHash, MinHashLSH
 
-from . import normalize
+from . import arcade, config, normalize
 
 NUM_PERM = 128
 SHINGLE_K = 3
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
 
 
 def shingles(text):
@@ -97,3 +105,91 @@ def assign_near_dups(items, threshold):
             survivors[key] = (it["order"], it["minhash"])
 
     return result
+
+
+# ── shared stage orchestration (used by Stage 1.2 tight + Stage 1.3 loose) ─────
+def _reset(status_in, status_out, dedup_stage, sig_column):
+    """Revert this stage's output back to status_in (payloads untouched)."""
+    arcade.command("UPDATE integration_raw SET pipeline_status = :si WHERE pipeline_status = :so",
+                   {"si": status_in, "so": status_out})
+    arcade.command("UPDATE integration_raw SET pipeline_status = :si WHERE dedup_stage = :ds",
+                   {"si": status_in, "ds": dedup_stage})
+    arcade.command("UPDATE integration_raw REMOVE dedup_stage, duplicate_of_raw_id WHERE dedup_stage = :ds",
+                   {"ds": dedup_stage})
+    # sig_column is an internal constant, never user input -> safe to inline
+    arcade.command(f"UPDATE signal_dedup_index REMOVE {sig_column}")
+
+
+def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
+              dry_run=False, do_reset=False, limit=None):
+    """Run one MinHash near-dup stage.
+
+    Reads integration_raw rows at `status_in` (to process) plus `status_out`
+    (already-committed survivors, pre-seeded for crash-safe resume). Dedup is
+    scoped per (integration, stream) — near-dups are NEVER collapsed across
+    integrations, so the same problem surfacing in multiple sources stays as
+    separate signals for the read-path to correlate.
+
+    Survivors advance to `status_out` and get their signature stored in
+    `sig_column`; near-dups become 'duplicate' (dedup_stage, duplicate_of_raw_id).
+    """
+    if do_reset and not dry_run:
+        _reset(status_in, status_out, dedup_stage, sig_column)
+
+    cap = int(limit or config.SAMPLE_CAP)
+    rows = arcade.query(
+        "SELECT raw_id, integration, stream, payload, pipeline_status FROM integration_raw "
+        "WHERE pipeline_status = :si OR pipeline_status = :so "
+        f"ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}",
+        {"si": status_in, "so": status_out},
+    )
+
+    scopes = defaultdict(list)
+    for idx, r in enumerate(rows):
+        scopes[(r.get("integration"), r.get("stream"))].append((idx, r))
+
+    stats = {
+        "dry_run": dry_run, "reset": bool(do_reset), "threshold": threshold,
+        "scanned": len(rows), "scopes": len(scopes), "survivors": 0,
+        "near_dups": 0, "no_text_passthrough": 0, "kept_existing": 0,
+    }
+
+    for members in scopes.values():
+        items = []
+        for order, r in members:
+            text = normalize.normalized_text(r.get("payload"))
+            pre = (r.get("pipeline_status") == status_out)
+            items.append(make_item(r["raw_id"], order, text, preexisting_survivor=pre))
+
+        verdicts = assign_near_dups(items, threshold)
+
+        for it in items:
+            verdict, dup_of = verdicts[it["key"]]
+            raw_id = it["key"]
+            if verdict == "keep":
+                stats["kept_existing"] += 1
+                continue
+            if verdict == "dup":
+                stats["near_dups"] += 1
+                if not dry_run:
+                    arcade.command(
+                        "UPDATE integration_raw SET pipeline_status = 'duplicate', "
+                        "dedup_stage = :ds, duplicate_of_raw_id = :dof WHERE raw_id = :r",
+                        {"ds": dedup_stage, "dof": dup_of, "r": raw_id},
+                    )
+                continue
+            # survivor
+            stats["survivors"] += 1
+            if not it["has_text"]:
+                stats["no_text_passthrough"] += 1
+            if not dry_run:
+                arcade.command("UPDATE integration_raw SET pipeline_status = :s WHERE raw_id = :r",
+                               {"s": status_out, "r": raw_id})
+                if it["minhash"] is not None:
+                    arcade.command(
+                        f"UPDATE signal_dedup_index SET {sig_column} = :sig, updated_at = :t "
+                        "WHERE first_seen_raw_id = :r",
+                        {"sig": json.dumps(sig_to_list(it["minhash"])), "t": now_iso(), "r": raw_id},
+                    )
+
+    return stats

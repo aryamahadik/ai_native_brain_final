@@ -132,6 +132,20 @@
   border: 1px solid var(--border);
   border-radius: 3px;
   padding: 1px 6px;
+  white-space: nowrap;
+}
+
+/* live pipeline stage states */
+.intg-stage--pending { opacity: 0.55; }
+.intg-stage--running { border-color: var(--accent-soft); }
+.intg-stage--running .intg-stage-num { background: var(--accent-soft); }
+.intg-stage--done .intg-stage-num { background: var(--success); color: #fff; }
+.intg-stage--done .intg-stage-status { color: var(--success); border-color: var(--success); }
+.intg-stage--failed .intg-stage-num { background: var(--danger-soft); color: var(--danger); }
+.intg-stage--failed .intg-stage-status { color: var(--danger); border-color: var(--danger-soft); }
+.intg-spinner--sm {
+  width: 11px; height: 11px; border-width: 1.5px;
+  border-color: rgba(204,120,92,0.35); border-top-color: var(--accent);
 }
 
 /* Integration grid */
