@@ -584,7 +584,7 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
     Strategy: pick the top-`limit` nodes by degree (so the most connected, most
     meaningful nodes show first), applying filters, then return only the edges
     whose BOTH endpoints are in that node set (so no dangling links)."""
-    limit = max(20, min(int(limit or 350), 1500))
+    limit = max(20, min(int(limit or 350), 5000))   # allow the full graph (~2.9k nodes)
     integ = _split_csv(integrations)
     ntypes = _split_csv(node_types)
     etypes = _split_csv(entity_types)
@@ -647,7 +647,8 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
         try:
             erows = arcade_kg(
                 "SELECT edge_type, predicate, outV().node_id as src, inV().node_id as dst "
-                f"FROM kg_edges WHERE outV().node_id IN [{idlist}] AND inV().node_id IN [{idlist}]{ed_where}",
+                f"FROM kg_edges WHERE outV().node_id IN [{idlist}] AND inV().node_id IN [{idlist}]{ed_where} "
+                "LIMIT 100000",  # explicit cap: avoids ArcadeDB's silent 1000-row truncation warning
                 params)
             for e in erows:
                 s, d = e.get("src"), e.get("dst")
@@ -668,7 +669,7 @@ def graph_node(node_id: str):
     try:
         rows = arcade_kg(
             "SELECT node_id, node_type, entity_type, label, integration, stream, route, "
-            "source_count, aliases, provenance, both().size() as degree "
+            "source_count, aliases, provenance, keywords, member_count, both().size() as degree "
             "FROM kg_nodes WHERE node_id=:n", {"n": node_id})
     except Exception as e:
         return {"error": str(e), **out}
@@ -727,6 +728,29 @@ def graph_node(node_id: str):
                                  "FROM entity_resolution_map WHERE node_id=:n LIMIT 50", {"n": node_id})
             out["source"] = {"resolved_from": mentions, "source_count": n.get("source_count"),
                              "aliases": n.get("aliases")}
+        elif node_type in ("topic", "umbrella"):
+            # topic/umbrella detail: keywords + a sample of member signals (inbound
+            # HAS_TOPIC) and, for an umbrella, its child topics (inbound SUBTOPIC_OF).
+            kw = n.get("keywords")
+            if isinstance(kw, str):
+                try:
+                    kw = json.loads(kw)
+                except Exception:
+                    pass
+            members = arcade_kg(
+                "SELECT outV().label as label, outV().integration as integration "
+                "FROM kg_edges WHERE edge_type='HAS_TOPIC' AND inV().node_id=:n LIMIT 30",
+                {"n": node_id})
+            members = [{"label": (m.get("label") or "")[:120], "integration": m.get("integration")}
+                       for m in members if m.get("label")]
+            subtopics = []
+            if node_type == "umbrella":
+                srows = arcade_kg(
+                    "SELECT outV().label as label FROM kg_edges "
+                    "WHERE edge_type='SUBTOPIC_OF' AND inV().node_id=:n LIMIT 50", {"n": node_id})
+                subtopics = [s.get("label") for s in srows if s.get("label")]
+            out["source"] = {"keywords": kw, "member_count": n.get("member_count"),
+                             "members": members, "subtopics": subtopics}
     except Exception as e:
         print("graph_node source failed:", e)
 

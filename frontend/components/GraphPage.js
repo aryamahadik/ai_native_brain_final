@@ -32,14 +32,28 @@ function nodeColor(n) {
   if (n.node_type === 'topic' || n.node_type === 'umbrella') return ENTITY_COLORS[n.node_type];
   return signalColor(n.integration);
 }
-const EDGE_COLOR = {
-  MENTIONS: 'rgba(180,175,165,0.22)',
-  SHARED_ENTITY: 'rgba(204,120,92,0.18)',
+// Per-theme canvas palette. The React DOM uses CSS vars, but the <canvas> can't —
+// so we resolve concrete colors here from the active theme.
+const THEME = {
+  dark: {
+    bg: '#1f1e1d', label: '#f4f3ee', dimNode: 'rgba(120,116,108,0.15)',
+    edgeMentions: 'rgba(180,175,165,0.22)', edgeShared: 'rgba(204,120,92,0.18)',
+    edgeRel: 'rgba(135,169,101,0.34)', edgeBase: 'rgba(180,175,165,0.20)',
+    edgeFocus: 'rgba(204,120,92,0.9)', edgeFade: 'rgba(120,116,108,0.05)',
+  },
+  light: {
+    bg: '#faf9f5', label: '#3a352f', dimNode: 'rgba(120,116,108,0.20)',
+    edgeMentions: 'rgba(120,114,104,0.32)', edgeShared: 'rgba(180,90,64,0.32)',
+    edgeRel: 'rgba(90,130,70,0.45)', edgeBase: 'rgba(120,114,104,0.30)',
+    edgeFocus: 'rgba(180,90,64,0.95)', edgeFade: 'rgba(150,145,135,0.12)',
+  },
 };
-function edgeColor(e) {
-  if (EDGE_COLOR[e.edge_type]) return EDGE_COLOR[e.edge_type];
-  if ((e.edge_type || '').startsWith('REL_')) return 'rgba(135,169,101,0.30)';
-  return 'rgba(180,175,165,0.18)';
+function edgeColor(e, t) {
+  const et = e.edge_type || '';
+  if (et === 'MENTIONS') return t.edgeMentions;
+  if (et === 'SHARED_ENTITY') return t.edgeShared;
+  if (et.startsWith('REL_')) return t.edgeRel;
+  return t.edgeBase;
 }
 
 function fmt(n) { return n == null ? '…' : n.toLocaleString(); }
@@ -48,9 +62,8 @@ export default function GraphPage() {
   const [meta, setMeta] = useState(null);
   const [data, setData] = useState({ nodes: [], links: [] });
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState(null);     // node detail
+  const [selected, setSelected] = useState(null);     // node detail + focus highlight
   const [detail, setDetail] = useState(null);
-  const [hoverId, setHoverId] = useState(null);
 
   // filters
   const [fInteg, setFInteg] = useState([]);
@@ -62,7 +75,25 @@ export default function GraphPage() {
 
   const fgRef = useRef(null);
   const wrapRef = useRef(null);
+  const fittedRef = useRef(false);   // auto-fit ONCE per data load — never steal the user's zoom after
   const [dims, setDims] = useState({ w: 800, h: 600 });
+
+  // ── theme (reactive to the app-wide data-theme on <html>) ──
+  const [themeName, setThemeName] = useState('dark');
+  useEffect(() => {
+    const read = () => setThemeName(document.documentElement.getAttribute('data-theme') || 'dark');
+    read();
+    const ob = new MutationObserver(read);
+    ob.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => ob.disconnect();
+  }, []);
+  const t = THEME[themeName] || THEME.dark;
+  const toggleTheme = () => {
+    const next = themeName === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('theme', next); } catch { /* ignore */ }
+    setThemeName(next);
+  };
 
   useEffect(() => { getGraphMeta().then(setMeta); }, []);
 
@@ -98,6 +129,7 @@ export default function GraphPage() {
       edgeTypes: fEdgeTypes, search, limit,
     });
     // react-force-graph mutates nodes; give it fresh objects
+    fittedRef.current = false;   // new data → allow exactly one auto-fit
     setData({
       nodes: (g.nodes || []).map((n) => ({ ...n })),
       links: (g.links || []).map((l) => ({ ...l })),
@@ -115,27 +147,30 @@ export default function GraphPage() {
     setDetail(d);
   }, []);
 
-  // Re-center after the data set or canvas size changes. onEngineStop fits once
-  // the simulation settles, but a filter change / container resize / the initial
-  // stale-width race can leave the graph off-screen — this guarantees a fit.
+  // Fit the view exactly ONCE after a fresh data load settles. We do NOT depend on
+  // dims here — the ResizeObserver updating dims mid-simulation used to re-fire this
+  // and snap the user's zoom back (the "resets when I zoom" bug). fittedRef guards it.
   useEffect(() => {
-    if (loading || !data.nodes.length || dims.w <= 0) return undefined;
-    const id = setTimeout(() => fgRef.current?.zoomToFit(400, 60), 350);
+    if (loading || !data.nodes.length) return undefined;
+    const id = setTimeout(() => {
+      if (!fittedRef.current) { fgRef.current?.zoomToFit(400, 60); fittedRef.current = true; }
+    }, 400);
     return () => clearTimeout(id);
-  }, [data.nodes.length, dims.w, dims.h, loading]);
+  }, [data.nodes.length, loading]);
 
-  // neighbor highlight set
+  // neighbor highlight set — driven by the CLICKED (selected) node, not hover.
+  const focusId = selected?.id || null;
   const neighbors = useMemo(() => {
-    if (!hoverId) return null;
-    const s = new Set([hoverId]);
+    if (!focusId) return null;
+    const s = new Set([focusId]);
     for (const l of data.links) {
       const a = typeof l.source === 'object' ? l.source.id : l.source;
       const b = typeof l.target === 'object' ? l.target.id : l.target;
-      if (a === hoverId) s.add(b);
-      if (b === hoverId) s.add(a);
+      if (a === focusId) s.add(b);
+      if (b === focusId) s.add(a);
     }
     return s;
-  }, [hoverId, data.links]);
+  }, [focusId, data.links]);
 
   const toggle = (arr, setArr, v) =>
     setArr(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
@@ -213,8 +248,17 @@ export default function GraphPage() {
         </div>
 
         <div className="gf-group">
-          <div className="gf-group-title">Max nodes · {limit}</div>
-          <input type="range" min="50" max="1000" step="50" value={limit} onChange={(e) => setLimit(Number(e.target.value))} className="gf-range" />
+          <div className="gf-group-title">Max nodes · {limit >= (meta?.totals?.nodes || 1e9) ? 'all' : limit.toLocaleString()}</div>
+          <input
+            type="range"
+            min="50"
+            max={meta?.totals?.nodes || 1000}
+            step="50"
+            value={Math.min(limit, meta?.totals?.nodes || 1000)}
+            onChange={(e) => setLimit(Number(e.target.value))}
+            className="gf-range"
+          />
+          <div className="gf-range-hint">Drag full-right to load the entire graph ({fmt(meta?.totals?.nodes)} nodes). Large views may render slower.</div>
         </div>
 
         {(fInteg.length || fNodeTypes.length || fEntityTypes.length || fEdgeTypes.length || search) ? (
@@ -227,6 +271,7 @@ export default function GraphPage() {
         <div className="graph-canvas-bar">
           <span className="gcb-count">{loading ? 'Loading…' : `${data.nodes.length} nodes · ${data.links.length} edges shown`}{data.truncated ? ' · top by connectivity' : ''}</span>
           <div className="gcb-actions">
+            <button onClick={toggleTheme} title="Toggle theme">{themeName === 'dark' ? '☀ Light' : '☾ Dark'}</button>
             <button onClick={() => fgRef.current?.zoomToFit(500, 60)}>Fit</button>
           </div>
         </div>
@@ -236,46 +281,52 @@ export default function GraphPage() {
             graphData={data}
             width={dims.w}
             height={dims.h}
-            backgroundColor="#1f1e1d"
+            backgroundColor={t.bg}
             nodeRelSize={4}
             nodeVal={(n) => 1 + Math.sqrt(n.degree || 1)}
             nodeLabel={(n) => `${n.label}  ·  ${n.node_type === 'entity' ? n.entity_type : n.integration || 'signal'}`}
             nodeColor={(n) => {
-              if (neighbors && !neighbors.has(n.id)) return 'rgba(120,116,108,0.15)';
+              if (neighbors && !neighbors.has(n.id)) return t.dimNode;
               return nodeColor(n);
             }}
             linkColor={(l) => {
               if (neighbors) {
                 const a = typeof l.source === 'object' ? l.source.id : l.source;
                 const b = typeof l.target === 'object' ? l.target.id : l.target;
-                if (!(neighbors.has(a) && neighbors.has(b))) return 'rgba(120,116,108,0.04)';
+                if (neighbors.has(a) && neighbors.has(b)) return t.edgeFocus;
+                return t.edgeFade;
               }
-              return edgeColor(l);
+              return edgeColor(l, t);
             }}
-            linkWidth={(l) => (l.edge_type && l.edge_type.startsWith('REL_') ? 1.2 : 0.6)}
+            linkWidth={(l) => {
+              if (neighbors) {
+                const a = typeof l.source === 'object' ? l.source.id : l.source;
+                const b = typeof l.target === 'object' ? l.target.id : l.target;
+                return (neighbors.has(a) && neighbors.has(b)) ? 2 : 0.5;
+              }
+              return (l.edge_type && l.edge_type.startsWith('REL_')) ? 1.6 : 1.1;
+            }}
             linkDirectionalParticles={0}
-            onNodeHover={(n) => setHoverId(n ? n.id : null)}
+            onNodeHover={(n) => { if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default'; }}
             onNodeClick={openNode}
             onBackgroundClick={() => { setSelected(null); setDetail(null); }}
             cooldownTicks={120}
-            onEngineStop={() => fgRef.current?.zoomToFit(400, 60)}
+            onEngineStop={() => { if (!fittedRef.current) { fgRef.current?.zoomToFit(400, 60); fittedRef.current = true; } }}
             nodeCanvasObjectMode={() => 'after'}
             nodeCanvasObject={(n, ctx, scale) => {
-              // Always label the meaningful hubs (well-connected entities — the
-              // cross-integration glue) so the graph reads at a glance; signals
-              // and minor nodes only label once zoomed in, to avoid clutter.
-              const isHub = n.node_type === 'entity' && (n.degree || 0) >= 8;
-              const isFocused = neighbors && neighbors.has(n.id);
-              if (scale < 2.2 && !isHub && !isFocused) return;
-              const dim = neighbors && !neighbors.has(n.id);
-              if (dim && !isHub) return;          // keep dimmed clutter out on hover
-              const size = Math.max(isHub ? 3.4 : 3, 11 / scale);
-              ctx.font = `${isHub ? 600 : 400} ${size}px ui-sans-serif, sans-serif`;
-              ctx.fillStyle = dim ? 'rgba(180,175,165,0.3)' : '#f4f3ee';
+              // Labels only when zoomed IN (scale ≥ 3) → clean when zoomed out to the
+              // full-graph view. When a node is selected (focus), label ONLY its
+              // highlighted neighborhood, readable at any zoom; hide all the rest.
+              const inFocus = neighbors && neighbors.has(n.id);
+              if (neighbors) { if (!inFocus) return; }
+              else if (scale < 3) return;
+              const size = Math.max(3.5, 11 / scale);
+              ctx.font = `${size}px ui-sans-serif, sans-serif`;
+              ctx.fillStyle = t.label;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'top';
               const r = 1 + Math.sqrt(n.degree || 1);
-              ctx.fillText((n.label || '').slice(0, 28), n.x, n.y + r + 2 / scale);
+              ctx.fillText((n.label || '').slice(0, 30), n.x, n.y + r + 2 / scale);
             }}
           />
         )}

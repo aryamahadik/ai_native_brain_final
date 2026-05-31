@@ -276,3 +276,17 @@ KG_WRITE_BATCH = 200             # statements per ArcadeDB sqlscript batch
 # (e.g. a generic that slipped through) and would create O(n²) useless edges.
 KG_SHARED_ENTITY_MAX_FANOUT = 40
 KG_SHARED_ENTITY_MAX_PER_ENTITY = 200   # cap edges materialized per entity
+
+# ── Stage 4 · topics + umbrella hierarchy ─────────────────────────────────────
+# Cluster TEXT-BEARING signals (route T/H — real narrative) into leaf topics; the
+# structured/event signals (route S, near-empty text) attach to a topic via their
+# shared ENTITY's topic, NOT by clustering empty text (which made meaningless
+# "users"/"events" mega-topics — verified on real data). HDBSCAN on the 768-d
+# embeddings (one shared space → cross-integration topics fall out for free).
+TOPIC_MIN_CLUSTER_SIZE = 8       # HDBSCAN min_cluster_size (8 gave 10 coherent topics; 12 over-merged)
+TOPIC_MIN_SAMPLES = 4
+TOPIC_UMBRELLA_COSINE = 0.55     # leaf-centroid cosine ≥ this → merge under one umbrella
+TOPIC_ENTITY_PROPAGATE = True    # structured signals inherit topic via their entities
+TOPIC_LABEL_KEYWORDS = 6         # c-TF-IDF keywords per topic (free label)
+TOPIC_LLM_NAME_UMBRELLAS = True  # Mistral-Small names umbrellas (few); leaves use keywords + on-demand
+TOPIC_MIN_TEXT_LEN = 10          # a signal needs ≥ this many chars of normalized_text to cluster
