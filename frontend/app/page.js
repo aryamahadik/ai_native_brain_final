@@ -10,6 +10,7 @@ import ChatInput from '@/components/ChatInput';
 import Timeline from '@/components/Timeline';
 import CitationDetailPanel from '@/components/CitationDetailPanel';
 import IntegrationsPage from '@/components/IntegrationsPage';
+import GraphPage from '@/components/GraphPage';
 import { runChat } from '@/lib/chatStream';
 import { listThreads, getThreadMessages, deleteThread, getTokenBudget } from '@/lib/chatApi';
 import { MOCK_TOKEN_BUDGET } from '@/lib/mockInvestigation';
@@ -213,12 +214,20 @@ export default function App() {
       </div>
     );
   }
-  if (activeSection === 'review' || activeSection === 'graph') {
+  if (activeSection === 'graph') {
+    return (
+      <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+        <MasterPanel activeSection={activeSection} onSectionChange={setActiveSection} reviewCount={3} />
+        <GraphPage />
+      </div>
+    );
+  }
+  if (activeSection === 'review') {
     return (
       <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
         <MasterPanel activeSection={activeSection} onSectionChange={setActiveSection} reviewCount={3} />
         <div className="placeholder-page">
-          <h2>{activeSection.charAt(0).toUpperCase() + activeSection.slice(1)}</h2>
+          <h2>Review</h2>
           <p>Coming soon — this section isn&apos;t built yet.</p>
         </div>
       </div>

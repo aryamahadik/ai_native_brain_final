@@ -1,0 +1,104 @@
+"""Stage 2.T · Lane T — text → grounded candidate triples (canvas node: n-gliner).
+
+The heart of the KG build: extract typed entities + sanctioned relations from each
+text signal, with provenance. (NLI verification is the next stage, 2.V — this stage
+only proposes; nothing reaches the KG unverified.)
+
+  READS : signal_clean WHERE route ∈ {T, H} (uses normalized_text)
+  WRITES: candidate_triples — one MENTIONS row per entity (so every entity becomes a
+          node even without a relation) + one row per relation triple; each carries
+          source_signal_id + integration/stream + evidence + lane.
+          Marks signal_clean.t_entities_extracted = true (idempotency).
+
+Edge cases handled: empty/garbage text, signals with no entities or no relations,
+duplicate entities/triples, over-long text (truncated by the extractor). Idempotent;
+`--reset` clears Lane-T output.
+"""
+import argparse
+import json
+import uuid
+from datetime import datetime, timezone
+
+from . import arcade, config, extractor
+
+STATUS_ENTITY = "entities_extracted"     # the MENTIONS (entity) rows
+STATUS_RELATION = "relation_extracted"   # the relation rows
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def reset():
+    arcade.command("DELETE FROM candidate_triples WHERE lane = 'T' OR lane = 'H-body'")
+    arcade.command("UPDATE signal_clean REMOVE t_entities_extracted WHERE route = 'T' OR route = 'H'")
+
+
+def _insert_triple(p):
+    arcade.command(
+        "INSERT INTO candidate_triples SET triple_id = :tid, source_signal_id = :sid, raw_id = :rid, "
+        "integration = :i, stream = :s, lane = :lane, subject_text = :subt, subject_type = :subty, "
+        "predicate = :pred, object_text = :objt, object_type = :objty, evidence_span = :ev, "
+        "status = :st, created_at = :t",
+        p,
+    )
+
+
+def _row(sid, rid, integ, strm, lane, subt, subty, pred, objt, objty, ev, status):
+    return {"tid": str(uuid.uuid4()), "sid": sid, "rid": rid, "i": integ, "s": strm, "lane": lane,
+            "subt": subt, "subty": subty, "pred": pred, "objt": objt, "objty": objty,
+            "ev": ev, "st": status, "t": now_iso()}
+
+
+def run(dry_run=False, do_reset=False, limit=None):
+    if do_reset and not dry_run:
+        reset()
+
+    cap = int(limit or config.SAMPLE_CAP)
+    rows = arcade.query(
+        "SELECT signal_id, raw_id, integration, stream, normalized_text, route FROM signal_clean "
+        "WHERE (route = 'T' OR route = 'H') AND t_entities_extracted IS NULL "
+        f"ORDER BY signal_id ASC LIMIT {cap}"
+    )
+
+    stats = {"dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
+             "processed": 0, "entities": 0, "relations": 0, "empty_signals": 0}
+
+    for r in rows:
+        sid = r["signal_id"]
+        lane = "H-body" if r.get("route") == "H" else "T"
+        ev = (r.get("normalized_text") or "")[:300]
+        res = extractor.extract(r.get("normalized_text"))
+        stats["processed"] += 1
+        n_ent = sum(len(v) for v in res["entities"].values())
+        n_rel = len(res["triples"])
+        stats["entities"] += n_ent
+        stats["relations"] += n_rel
+        if n_ent == 0 and n_rel == 0:
+            stats["empty_signals"] += 1
+
+        if not dry_run:
+            for etype, names in res["entities"].items():
+                for name in names:
+                    _insert_triple(_row(sid, r.get("raw_id"), r.get("integration"), r.get("stream"),
+                                        lane, sid, "signal", "mentions", name, etype, ev, STATUS_ENTITY))
+            for tr in res["triples"]:
+                _insert_triple(_row(sid, r.get("raw_id"), r.get("integration"), r.get("stream"),
+                                    lane, tr["head"], tr["head_type"], tr["predicate"],
+                                    tr["tail"], tr["tail_type"], ev, STATUS_RELATION))
+            arcade.command("UPDATE signal_clean SET t_entities_extracted = true WHERE signal_id = :sid", {"sid": sid})
+
+    return stats
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Stage 2.T · Lane T extraction (GLiNER2 NER + RE)")
+    ap.add_argument("--dry-run", action="store_true", help="extract + count without writing")
+    ap.add_argument("--reset", action="store_true", help="clear Lane-T output first")
+    ap.add_argument("--limit", type=int, default=None, help="cap signals processed")
+    args = ap.parse_args()
+    print(json.dumps(run(dry_run=args.dry_run, do_reset=args.reset, limit=args.limit), indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

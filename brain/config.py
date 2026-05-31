@@ -10,8 +10,12 @@ ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
 # ── ArcadeDB ─────────────────────────────────────────────────────────────────
+# The KG build runs against the clone `atmos_kg`, leaving the live `atmos` (chat,
+# §0–§1 source of truth) untouched. We use a BRAIN-SPECIFIC env var `BRAIN_DB`
+# here — NOT `ARCADEDB_DATABASE`, because `.env` sets that to `atmos` for server.py
+# (the chat server), and load_dotenv would otherwise override us back to `atmos`.
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
-ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
+ARCADE_DB = os.environ.get("BRAIN_DB", "atmos_kg")
 ARCADE_AUTH = (
     os.environ.get("ARCADEDB_USER", "root"),
     os.environ.get("ARCADEDB_PASSWORD", "playwithdata"),
@@ -55,3 +59,220 @@ EMBED_PROMPT = os.environ.get("BRAIN_EMBED_PROMPT", "Classification") or None
 SEMANTIC_THRESHOLD = 0.85   # cosine ≥ this -> semantic duplicate
 HNSW_M = 16
 HNSW_EF_CONSTRUCTION = 200
+
+# ── Stage 2.T · Lane T extraction (GLiNER2 NER + schema-guided RE) ─────────────
+GLINER_MODEL = os.environ.get("BRAIN_GLINER_MODEL", "fastino/gliner2-base-v1")
+GLINER_MAX_CHARS = 2000      # truncate very long text before extraction
+NER_THRESHOLD = 0.5
+RE_THRESHOLD = 0.5
+
+# GLiNER2 API (load-tested): extract_entities(text, ENTITY_TYPES) -> {"entities": {type:[names]}};
+# extract_relations(text, RELATION_TYPES) -> {"relation_extraction": {predicate: [[head, tail], ...]}}.
+# Both take plain lists; head/tail entity types are recovered from the NER pass.
+
+# typed entity vocab (what NER pulls out of text) — broad across all 18 integrations
+ENTITY_TYPES = (
+    "company", "person", "customer", "product", "feature", "service", "version",
+    "bug", "incident", "metric", "status", "datetime", "commit", "file",
+)
+# predicate vocab — ONLY these can become relation edges (the hallucination cap).
+RELATION_TYPES = (
+    "fixes", "affects", "caused_by", "reported_by", "part_of",
+    "has_status", "impacts", "relates_to",
+)
+
+# Structural sanity per predicate: allowed head/tail entity types. A triple whose
+# head/tail types don't fit is dropped BEFORE it ever reaches staging — a cheap,
+# deterministic guard against GLiNER2's noisier relation guesses (e.g. a "service"
+# can't be a reporter). These are candidate-level guards; Stage 2.V (NLI) is the
+# real grounding check. None = no type constraint on that side.
+RELATION_TYPE_CONSTRAINTS = {
+    "fixes":       {"head": {"commit", "version", "person", "work_item"}, "tail": {"bug", "incident", "feature"}},
+    "affects":     {"head": {"bug", "incident", "version", "commit"},     "tail": {"feature", "service", "product", "metric", "customer"}},
+    "caused_by":   {"head": {"bug", "incident", "metric"},                "tail": {"version", "commit", "bug", "feature"}},
+    "reported_by": {"head": {"bug", "incident", "work_item"},             "tail": {"person", "customer", "company"}},
+    "part_of":     {"head": {"feature", "service", "commit"},             "tail": {"service", "product", "feature"}},
+    "has_status":  {"head": {"bug", "incident", "feature", "work_item"},  "tail": {"status"}},
+    "impacts":     {"head": {"bug", "incident", "version", "commit"},     "tail": {"metric", "feature", "customer", "service"}},
+    "relates_to":  {"head": None, "tail": None},
+}
+
+# ── Stage 2.S · Lane S (deterministic structured-field → triples) ──────────────
+# Field-name-driven mapping, grounded in the real structured_fields shapes across
+# all 18 integrations (studied, not guessed). No model — pure rules, zero
+# hallucination. The signal node is the subject; recognized fields become typed
+# entities + facts. Matching is case-insensitive on the exact field name.
+
+# id-like fields that anchor a record (first match wins) — its value isn't an
+# entity, it's the external id used elsewhere; we keep it as a fact, not a node.
+S_ID_FIELDS = ("id", "sha", "key", "uuid", "iid", "number", "identifier",
+               "shortid", "short_id", "ticket_id", "company_id", "distinct_id",
+               "accountid", "eventid", "groupid")
+
+# field name (lowercased) → (entity_type, predicate). The field's VALUE becomes a
+# typed entity; the signal --predicate--> entity becomes a fact. Only scalar
+# (str/num) values are mapped; nested objects/lists handled separately below.
+S_FIELD_MAP = {
+    # status / state
+    "status": ("status", "has_status"), "state": ("status", "has_status"),
+    "overall_state": ("status", "has_status"), "ticket_state": ("status", "has_status"),
+    "level": ("status", "has_status"), "priority": ("status", "has_status"),
+    "prioritylabel": ("status", "has_status"),
+    # version / release
+    "version": ("version", "has_version"), "shortversion": ("version", "has_version"),
+    "ref": ("version", "has_version"),
+    # money
+    "amount": ("money", "has_amount"), "amount_captured": ("money", "has_amount"),
+    "amount_due": ("money", "has_amount"), "amount_paid": ("money", "has_amount"),
+    "total": ("money", "has_amount"), "balance": ("money", "has_amount"),
+    # customer (string-valued; object form handled in nested rules)
+    "customer": ("customer", "belongs_to"),
+    # people by email/name
+    "email": ("person", "reported_by"), "mail": ("person", "reported_by"),
+    "emailaddress": ("person", "reported_by"), "author_email": ("person", "reported_by"),
+    "author_name": ("person", "reported_by"), "committer_name": ("person", "reported_by"),
+    "creator": ("person", "reported_by"), "displayname": ("person", "reported_by"),
+    "real_name": ("person", "reported_by"), "publicname": ("person", "reported_by"),
+    # categorical / domain — meaningful business categories only.
+    # event_type/event are the CORE analytics signal ("Add to Cart", "pageview")
+    # → typed `event` so they resolve into shared cross-integration behavior nodes.
+    "category": ("status", "has_status"), "industry": ("status", "relates_to"),
+    "event_type": ("event", "has_event"), "event": ("event", "has_event"),
+    "platform": ("status", "relates_to"), "stage": ("status", "relates_to"),
+    "role": ("status", "relates_to"), "jobtitle": ("status", "relates_to"),
+    # DROPPED as junk-node noise (produce useless single-use nodes): currency
+    # (usd/eur), type (charge/event/paragraph — structural), mimetype
+    # (application/vnd...), membershiptype. These are not meaningful KG entities.
+}
+
+# nested object fields whose inner name/email identifies a person/customer entity.
+# {field: (inner_keys_to_try, entity_type, predicate)}
+S_NESTED_PERSON = {
+    "user": (("login", "name", "displayName", "real_name", "username"), "person", "reported_by"),
+    "author": (("name", "login", "displayName", "username"), "person", "reported_by"),
+    "assignee": (("name", "displayName", "login", "email"), "person", "assigned_to"),
+    "creator": (("name", "displayName", "login"), "person", "reported_by"),
+    "lastModifyingUser": (("displayName", "name"), "person", "reported_by"),
+    "actor": (("login", "name", "displayName"), "person", "reported_by"),
+    "owners": (("displayName", "emailAddress", "name"), "person", "owns"),
+}
+
+# list fields whose string items become labels/tags (each a small entity).
+S_TAG_FIELDS = ("tags", "labels")
+S_MAX_TAGS = 10               # cap tag explosion per signal
+S_MAX_STR_LEN = 200           # ignore absurdly long "scalar" values (not real ids/statuses)
+
+# ── Node vs property (for Stage 3 KG write) ───────────────────────────────────
+# Only these entity types become SHARED KG nodes — things that genuinely recur and
+# connect signals ACROSS sources (a customer, a version, a service appear in many
+# signals). Everything else (money, datetime, external_id, status) is a signal-local
+# FACT stored on the signal node, NOT a shared entity node — so a charge amount or a
+# timestamp never spawns a useless single-use node. This is the "meaningful nodes"
+# guarantee; Stage 3 reads it. (Tune as ER quality shows what actually co-refers.)
+ENTITY_NODE_TYPES = frozenset({
+    "company", "person", "customer", "product", "feature", "service",
+    "version", "bug", "incident", "commit", "event", "metric", "file",
+})
+PROPERTY_TYPES = frozenset({"status", "money", "datetime", "external_id"})
+
+# ── Stage 2.V · fact-check (NLI grounding) ────────────────────────────────────
+# DeBERTa-v3 MNLI (cached): clf(f"{premise}</s>{hypothesis}", top_k=None) ->
+# entailment / neutral / contradiction. We verify each TEXT-lane (T / H-body)
+# relation triple by checking the source sentence ENTAILS the verbalized triple.
+# Structured-lane (S / H-header) facts are already field-grounded (deterministic,
+# the field literally said it) → they auto-verify with a light pass, no NLI
+# (don't waste compute NLI-ing a stripe amount). mentions rows pass through.
+NLI_MODEL = os.environ.get("BRAIN_NLI_MODEL", "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli")
+NLI_MAX_CHARS = 400          # premise (source text) truncation for NLI
+# Calibrated on real load-test: good triples entail 0.93-0.99, hallucinated/unrelated
+# go to contradiction ~1.0. 0.55 keeps grounded triples, rejects ungrounded noise.
+NLI_ENTAIL_KEEP = 0.55       # entailment ≥ this -> verified
+NLI_REVIEW_LOW = 0.35        # between LOW and KEEP -> review_queue (borderline)
+                             # below LOW -> rejected
+# confidence assigned to deterministic structured-lane facts (high — field-sourced)
+S_FACT_CONFIDENCE = 0.95
+
+# ── Stage 2.ER · matchmaker (resolve mentions → canonical entity nodes) ────────
+# Grounded in the real-mention study across all 18: the cross-integration "glue"
+# is dominated by GENERIC terms (customer/production/total/packed) that must NOT
+# become shared nodes, plus a few PRECIOUS real entities (v2.2.1v, customer ids,
+# real people). So ER is CONSERVATIVE + type-aware: merge only on strong evidence,
+# else mint a new node or send to review. Wrong merges are worse than misses.
+
+# Generic terms that are never real entities — dropped (kept as raw mention text on
+# the signal, never resolved to a shared node). Lowercased exact match.
+ER_STOPWORDS = frozenset({
+    "customer", "customers", "multiple customers", "user", "users", "the customer",
+    "production", "total", "packed", "first wash", "recent batch", "dispatch",
+    "order", "orders", "delivery", "reseller", "creators", "individual creators",
+    "human representative", "community", "competitor", "competitor sites",
+    "small businesses", "volume business buyers", "long-time loyal customers",
+    "team", "teams", "everyone", "someone", "anyone", "people", "staff",
+    "issue", "issues", "bug", "error", "problem", "request", "ticket", "incident",
+    "data", "system", "service", "feature", "product", "update", "release", "deploy",
+    # additional unambiguous non-entities flagged by ER review (kept conservative:
+    # NOT adding real person names or genuine PM concepts like 'approval step').
+    "ai", "sku", "product line", "phone number", "owned platform", "thing", "things",
+    "stuff", "everything", "nothing", "various", "etc", "n/a", "none", "unknown",
+    "wrong shirts", "wrong item", "missing item", "missing items", "recent",
+})
+
+# Per-entity-type matching strategy. method ∈ {exact_id, exact_norm, alias, embed}.
+#  - exact_id   : value IS a stable id (cus_…, sha) → exact (case-insensitive) only
+#  - exact_norm : normalized exact string (lowercase, collapse punct/space) → merge
+#  - alias      : person/company/customer — name/email/domain alias rules + exact_norm
+#  - embed      : descriptive (feature/service/product/metric/incident) — exact_norm
+#                 first, then EmbeddingGemma cosine ≥ ER_EMBED_THRESHOLD (HIGH, strict)
+ER_TYPE_STRATEGY = {
+    "customer":  "alias",     # cus_ ids are exact; named customers via alias
+    "company":   "alias",
+    "person":    "alias",
+    "version":   "exact_norm",  # v2.2.1v == V2.2.1V; but pure-number "2104" handled by digit-guard
+    "commit":    "exact_id",
+    "bug":       "exact_norm",
+    "incident":  "embed",
+    "feature":   "embed",
+    "service":   "embed",
+    "product":   "embed",
+    "metric":    "embed",
+    "event":     "exact_norm",  # analytics events: "Add to Cart" == "add to cart"
+    "file":      "exact_norm",
+}
+
+ER_EMBED_THRESHOLD = 0.88     # cosine ≥ this to merge descriptive entities (strict;
+                              # study showed near-dups need a high bar to avoid
+                              # merging "approval step" with "escalation path")
+ER_REVIEW_LOW = 0.80          # embed in [LOW, THRESHOLD) → ambiguous → review_queue
+ER_MIN_NAME_LEN = 2           # ignore 1-char mentions
+ER_MAX_NAME_LEN = 80          # descriptive mentions longer than this aren't entities
+
+# pure-digit "version"/ids that GLiNER mis-typed (2104, 3173) — don't make version
+# nodes out of bare numbers; they are almost always mis-extractions.
+ER_DROP_PURE_DIGIT_TYPES = frozenset({"version"})
+
+# git branch / generic refs GLiNER mis-types as "version" (e.g. "main" = 120
+# mentions). These are NOT semantic versions → drop from the version type only
+# (surgical: a global stopword could kill a real entity named the same elsewhere).
+ER_VERSION_STOPWORDS = frozenset({
+    "main", "master", "develop", "head", "staging", "production", "prod",
+    "latest", "release", "trunk", "default", "current", "stable",
+})
+
+# ── Stage 3 · KG write ────────────────────────────────────────────────────────
+# Turns resolved candidate_triples into the traversable graph. Edge taxonomy:
+#   MENTIONS        signal → entity  (a signal names an entity)        [hard]
+#   REL_<predicate> entity → entity  (both sides ER-resolved)          [hard]
+#   HAS_FACT is NOT an edge — signal-subject relations (has_status/has_amount/...)
+#            become kg_node_facts on the signal node (a property, not a shared node)
+#   SHARED_ENTITY   signal ↔ signal  (both MENTION the same entity)    [emergent]
+#   REFERENCES      signal → signal  (text says "see AT-355")          [hard, later]
+#   SIMILAR_TO / TEMPORAL_NEAR                                          [weak, later]
+# This stage builds the HARD backbone (signal nodes + MENTIONS + entity-entity REL
+# + facts). SHARED_ENTITY is materialized from co-mentions (capped to avoid hubs).
+# REFERENCES / SIMILAR_TO / TEMPORAL_NEAR are deferred to a later §3b/§5 pass.
+KG_SIGNAL_LABEL_LEN = 120        # signal node label = normalized_text[:this]
+KG_WRITE_BATCH = 200             # statements per ArcadeDB sqlscript batch
+# SHARED_ENTITY: skip entities mentioned by more signals than this — they're hubs
+# (e.g. a generic that slipped through) and would create O(n²) useless edges.
+KG_SHARED_ENTITY_MAX_FANOUT = 40
+KG_SHARED_ENTITY_MAX_PER_ENTITY = 200   # cap edges materialized per entity

@@ -46,6 +46,8 @@ client = Mistral(api_key=API_KEY)
 # ── ArcadeDB ─────────────────────────────────────────────────────────────────
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
+# The knowledge graph (§2–§3 build) lives in a separate DB so the chat DB stays clean.
+ARCADE_KG_DB = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")
 ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
 
 # ── AI Brain pipeline runner (separate process: needs torch / EmbeddingGemma) ──
@@ -70,6 +72,16 @@ def arcade_query(sql, params=None):
     if params:
         body["params"] = params
     r = httpx.post(f"{ARCADE_URL}/api/v1/query/{ARCADE_DB}", json=body, auth=ARCADE_AUTH, timeout=20)
+    r.raise_for_status()
+    return r.json().get("result", [])
+
+
+def arcade_kg(sql, params=None):
+    """Query the knowledge-graph DB (atmos_kg) — separate from the chat DB."""
+    body = {"command": sql, "language": "sql"}
+    if params:
+        body["params"] = params
+    r = httpx.post(f"{ARCADE_URL}/api/v1/query/{ARCADE_KG_DB}", json=body, auth=ARCADE_AUTH, timeout=30)
     r.raise_for_status()
     return r.json().get("result", [])
 
@@ -508,6 +520,217 @@ def brain_status():
 @app.get("/health")
 def health():
     return {"ok": True, "small": SMALL_MODEL, "medium": MEDIUM_MODEL, "has_key": bool(API_KEY)}
+
+
+# ── KG Graph explorer (reads atmos_kg) ───────────────────────────────────────
+# All entity types we color/​filter by; signals are colored by integration.
+_KG_ENTITY_TYPES = [
+    "company", "person", "customer", "product", "feature", "service", "version",
+    "bug", "incident", "metric", "event", "file", "commit",
+]
+
+
+def _kg_count(sql, params=None):
+    try:
+        r = arcade_kg(sql, params)
+        return int(r[0].get("c", 0)) if r else 0
+    except Exception:
+        return 0
+
+
+@app.get("/api/graph/meta")
+def graph_meta():
+    """Filter options + counts for the graph UI."""
+    integrations, node_types, entity_types, edge_types = [], [], [], []
+    try:
+        for r in arcade_kg("SELECT integration, count(*) as c FROM kg_nodes WHERE node_type='signal' GROUP BY integration ORDER BY c DESC"):
+            if r.get("integration"):
+                integrations.append({"slug": r["integration"], "count": r["c"]})
+        for r in arcade_kg("SELECT node_type, count(*) as c FROM kg_nodes GROUP BY node_type"):
+            if r.get("node_type"):
+                node_types.append({"type": r["node_type"], "count": r["c"]})
+        for r in arcade_kg("SELECT entity_type, count(*) as c FROM kg_nodes WHERE node_type='entity' GROUP BY entity_type ORDER BY c DESC"):
+            if r.get("entity_type"):
+                entity_types.append({"type": r["entity_type"], "count": r["c"]})
+        for r in arcade_kg("SELECT edge_type, count(*) as c FROM kg_edges GROUP BY edge_type ORDER BY c DESC"):
+            if r.get("edge_type"):
+                edge_types.append({"type": r["edge_type"], "count": r["c"]})
+    except Exception as e:
+        print("graph_meta failed:", e)
+    return {
+        "integrations": integrations,
+        "node_types": node_types,
+        "entity_types": entity_types,
+        "edge_types": edge_types,
+        "totals": {
+            "nodes": _kg_count("SELECT count(*) as c FROM kg_nodes"),
+            "edges": _kg_count("SELECT count(*) as c FROM kg_edges"),
+            "facts": _kg_count("SELECT count(*) as c FROM kg_node_facts"),
+            "signals": _kg_count("SELECT count(*) as c FROM kg_nodes WHERE node_type='signal'"),
+            "entities": _kg_count("SELECT count(*) as c FROM kg_nodes WHERE node_type='entity'"),
+        },
+    }
+
+
+def _split_csv(v):
+    return [x.strip() for x in (v or "").split(",") if x.strip()]
+
+
+@app.get("/api/graph")
+def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
+          edge_types: str = "", search: str = "", limit: int = 350):
+    """Return a bounded {nodes, links} subgraph honoring the filters.
+
+    Strategy: pick the top-`limit` nodes by degree (so the most connected, most
+    meaningful nodes show first), applying filters, then return only the edges
+    whose BOTH endpoints are in that node set (so no dangling links)."""
+    limit = max(20, min(int(limit or 350), 1500))
+    integ = _split_csv(integrations)
+    ntypes = _split_csv(node_types)
+    etypes = _split_csv(entity_types)
+    edtypes = _split_csv(edge_types)
+    search = (search or "").strip().lower()
+
+    # ── node filter WHERE ──
+    where, params = [], {}
+    if ntypes:
+        where.append("(" + " OR ".join(f"node_type=:nt{i}" for i in range(len(ntypes))) + ")")
+        params.update({f"nt{i}": t for i, t in enumerate(ntypes)})
+    if integ:
+        # integration applies to signals; keep all entities (they're cross-integration)
+        clause = "(" + " OR ".join(f"integration=:ig{i}" for i in range(len(integ))) + ")"
+        where.append(f"(node_type='entity' OR {clause})")
+        params.update({f"ig{i}": s for i, s in enumerate(integ)})
+    if etypes:
+        clause = "(" + " OR ".join(f"entity_type=:et{i}" for i in range(len(etypes))) + ")"
+        where.append(f"(node_type='signal' OR {clause})")
+        params.update({f"et{i}": t for i, t in enumerate(etypes)})
+    if search:
+        where.append("label.toLowerCase() LIKE :q")
+        params["q"] = f"%{search}%"
+    wsql = (" WHERE " + " AND ".join(where)) if where else ""
+
+    try:
+        rows = arcade_kg(
+            "SELECT node_id, node_type, entity_type, label, integration, stream, "
+            "source_count, both().size() as degree FROM kg_nodes" + wsql +
+            f" ORDER BY degree DESC LIMIT {limit}", params)
+    except Exception as e:
+        print("graph nodes query failed:", e)
+        rows = []
+
+    nodes, idset = [], set()
+    for r in rows:
+        nid = r.get("node_id")
+        if not nid:
+            continue
+        idset.add(nid)
+        nodes.append({
+            "id": nid,
+            "label": (r.get("label") or "")[:80] or (r.get("entity_type") or r.get("node_type")),
+            "node_type": r.get("node_type"),
+            "entity_type": r.get("entity_type"),
+            "integration": r.get("integration"),
+            "stream": r.get("stream"),
+            "degree": r.get("degree") or 0,
+            "source_count": r.get("source_count"),
+        })
+
+    # ── edges among the selected nodes ──
+    links = []
+    if idset:
+        idlist = ",".join("'" + i.replace("'", "") + "'" for i in idset)
+        ed_where = ""
+        if edtypes:
+            ed_where = " AND (" + " OR ".join(f"edge_type=:ed{i}" for i in range(len(edtypes))) + ")"
+            params.update({f"ed{i}": t for i, t in enumerate(edtypes)})
+        try:
+            erows = arcade_kg(
+                "SELECT edge_type, predicate, outV().node_id as src, inV().node_id as dst "
+                f"FROM kg_edges WHERE outV().node_id IN [{idlist}] AND inV().node_id IN [{idlist}]{ed_where}",
+                params)
+            for e in erows:
+                s, d = e.get("src"), e.get("dst")
+                if s in idset and d in idset:
+                    links.append({"source": s, "target": d,
+                                  "edge_type": e.get("edge_type"), "predicate": e.get("predicate")})
+        except Exception as e:
+            print("graph edges query failed:", e)
+
+    return {"nodes": nodes, "links": links, "truncated": len(rows) >= limit}
+
+
+@app.get("/api/graph/node/{node_id}")
+def graph_node(node_id: str):
+    """Full detail for one node: properties, inbound/outbound neighbors, facts,
+    and the original source payload (for signals) or resolution info (for entities)."""
+    out = {"node": None, "outbound": [], "inbound": [], "facts": [], "source": None}
+    try:
+        rows = arcade_kg(
+            "SELECT node_id, node_type, entity_type, label, integration, stream, route, "
+            "source_count, aliases, provenance, both().size() as degree "
+            "FROM kg_nodes WHERE node_id=:n", {"n": node_id})
+    except Exception as e:
+        return {"error": str(e), **out}
+    if not rows:
+        return {"error": "node not found", **out}
+    n = rows[0]
+    out["node"] = n
+    node_type = n.get("node_type")
+
+    # neighbors (outbound = out(), inbound = in())
+    try:
+        ob = arcade_kg(
+            "SELECT edge_type, predicate, inV().node_id as id, inV().label as label, "
+            "inV().node_type as node_type, inV().entity_type as entity_type, inV().integration as integration "
+            "FROM kg_edges WHERE outV().node_id=:n LIMIT 200", {"n": node_id})
+        out["outbound"] = [e for e in ob if e.get("id")]
+        ib = arcade_kg(
+            "SELECT edge_type, predicate, outV().node_id as id, outV().label as label, "
+            "outV().node_type as node_type, outV().entity_type as entity_type, outV().integration as integration "
+            "FROM kg_edges WHERE inV().node_id=:n LIMIT 200", {"n": node_id})
+        out["inbound"] = [e for e in ib if e.get("id")]
+    except Exception as e:
+        print("graph_node neighbors failed:", e)
+
+    # facts on this node
+    try:
+        out["facts"] = arcade_kg(
+            "SELECT predicate, value, value_type, confidence, evidence_span, source_signal_id "
+            "FROM kg_node_facts WHERE node_id=:n LIMIT 100", {"n": node_id})
+    except Exception as e:
+        print("graph_node facts failed:", e)
+
+    # source detail
+    try:
+        if node_type == "signal":
+            sc = arcade_kg("SELECT raw_id, external_id, normalized_text, structured_fields, route "
+                           "FROM signal_clean WHERE signal_id=:s", {"s": node_id})
+            if sc:
+                src = {"raw_id": sc[0].get("raw_id"), "external_id": sc[0].get("external_id"),
+                       "normalized_text": sc[0].get("normalized_text"), "route": sc[0].get("route")}
+                raw = arcade_kg("SELECT integration, stream, payload FROM integration_raw WHERE raw_id=:r",
+                                {"r": sc[0].get("raw_id")})
+                if raw:
+                    payload = raw[0].get("payload")
+                    if isinstance(payload, str):
+                        try:
+                            payload = json.loads(payload)
+                        except Exception:
+                            pass
+                    src["integration"] = raw[0].get("integration")
+                    src["stream"] = raw[0].get("stream")
+                    src["payload"] = payload
+                out["source"] = src
+        elif node_type == "entity":
+            mentions = arcade_kg("SELECT mention_text, mention_type, method, confidence "
+                                 "FROM entity_resolution_map WHERE node_id=:n LIMIT 50", {"n": node_id})
+            out["source"] = {"resolved_from": mentions, "source_count": n.get("source_count"),
+                             "aliases": n.get("aliases")}
+    except Exception as e:
+        print("graph_node source failed:", e)
+
+    return out
 
 
 @app.post("/api/chat")
