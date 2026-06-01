@@ -172,14 +172,38 @@ export default function GraphPage() {
     setDetail(d);
   }, []);
 
-  // Fit the view exactly ONCE after a fresh data load settles. We do NOT depend on
-  // dims here — the ResizeObserver updating dims mid-simulation used to re-fire this
-  // and snap the user's zoom back (the "resets when I zoom" bug). fittedRef guards it.
+  // ANTI-OVERLAP + spread. The dense ball isn't just close spacing — nodes physically
+  // STACK on top of each other because d3 has no size/collision by default. Fix:
+  //  • forceCollide — gives every node a real radius (its visual size + padding) so two
+  //    nodes can't occupy the same spot → the overlap clears, the cluster "breathes".
+  //  • stronger charge + longer links → more open overall (zoom out to see it whole).
+  //  • distanceMax caps repulsion range so the satellite clusters keep their positions.
+  // The library re-creates forces on every graphData change, so re-apply + reheat here.
+  useEffect(() => {
+    const fg = fgRef.current;
+    if (!fg || !data.nodes.length) return;
+    const charge = fg.d3Force && fg.d3Force('charge');
+    if (charge) charge.strength(-95).distanceMax(560);
+    const link = fg.d3Force && fg.d3Force('link');
+    if (link) link.distance(42);
+    // collision radius ≈ the node's drawn radius (nodeRelSize 4 × nodeVal) + breathing room
+    import('d3-force-3d').then(({ forceCollide }) => {
+      if (!fgRef.current) return;
+      fgRef.current.d3Force('collide',
+        forceCollide((n) => 4 * (1 + Math.sqrt(n.degree || 1)) * 0.55 + 2.5).iterations(2));
+      fgRef.current.d3ReheatSimulation && fgRef.current.d3ReheatSimulation();
+    }).catch(() => { fg.d3ReheatSimulation && fg.d3ReheatSimulation(); });
+  }, [data]);
+
+  // Fit the view after a fresh data load. An interim fit at 500ms keeps the UI
+  // responsive; the AUTHORITATIVE fit happens at onEngineStop once the (now slower,
+  // more spread-out) simulation settles — and only that one locks `fittedRef`, so the
+  // ResizeObserver / mid-sim ticks can't snap the user's zoom back later.
   useEffect(() => {
     if (loading || !data.nodes.length) return undefined;
     const id = setTimeout(() => {
-      if (!fittedRef.current) { fgRef.current?.zoomToFit(400, 60); fittedRef.current = true; }
-    }, 400);
+      if (!fittedRef.current) fgRef.current?.zoomToFit(400, 70);   // interim, does NOT lock
+    }, 500);
     return () => clearTimeout(id);
   }, [data.nodes.length, loading]);
 
@@ -335,8 +359,8 @@ export default function GraphPage() {
             onNodeHover={(n) => { if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default'; }}
             onNodeClick={openNode}
             onBackgroundClick={() => { setSelected(null); setDetail(null); }}
-            cooldownTicks={120}
-            onEngineStop={() => { if (!fittedRef.current) { fgRef.current?.zoomToFit(400, 60); fittedRef.current = true; } }}
+            cooldownTicks={200}
+            onEngineStop={() => { fgRef.current?.zoomToFit(450, 70); fittedRef.current = true; }}
             nodeCanvasObjectMode={() => 'after'}
             nodeCanvasObject={(n, ctx, scale) => {
               // Labels only when zoomed IN (scale ≥ 3) → clean when zoomed out to the
