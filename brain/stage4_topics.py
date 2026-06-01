@@ -218,29 +218,196 @@ def _clean_name(s):
     return s.strip()
 
 
-def _llm_name(keywords, examples):
-    try:
-        import os
-        from mistralai import Mistral
-        key = os.environ.get("MISTRAL_API_KEY") or os.environ.get("MISTRAL_API_KEY_1")
-        if not key:
-            return None
-        client = Mistral(api_key=key)
-        prompt = ("Name this cluster of company signals as a SHORT topic title (3-6 words, "
-                  "Title Case, no quotes, no markdown). Keywords: " + ", ".join(keywords[:8]) +
-                  ". Examples:\n- " + "\n- ".join(e[:90] for e in examples[:3]))
-        r = client.chat.complete(model="mistral-small-2506",
-                                 messages=[{"role": "user", "content": prompt}], max_tokens=24, temperature=0.2)
-        name = (r.choices[0].message.content or "").strip().splitlines()[0]
-        return _clean_name(name)[:60] or None
-    except Exception:
-        return None
-
-
 def _label_from_keywords(keywords):
+    """Fallback label (c-TF-IDF keyword stitch) — used only when the LLM namer can't."""
     multi = [k for k in keywords if " " in k]
     base = (multi[:2] or keywords[:3])
     return " · ".join(base).title() if base else "topic"
+
+
+# ── EMBEDDING-BASED naming (KeyBERT-style — pure ML, no LLM, no API, no context limit) ──
+# A topic's name should be the phrase whose MEANING best matches the cluster, not the most
+# FREQUENT keyword (frequency mislabeled an incident "Checkout Success" because those words
+# appeared even though the text says the rate FELL). Method: extract candidate phrases from
+# the topic's real member text, embed them with EmbeddingGemma (already loaded), and pick the
+# phrase(s) closest to the topic CENTROID by cosine. A deterministic polarity guard ensures a
+# problem-dominated cluster is never named with a success/neutral phrase. Fully grounded
+# (labels are real phrases from the data → zero hallucination), one batched embed pass (fast
+# on MPS), no per-topic API round-trip.
+
+# words that signal a PROBLEM (so a failure/drop cluster gets a problem-flavored name, never
+# "...Success"). Lowercased substring match against candidate phrases + member text.
+_PROBLEM_WORDS = frozenset(
+    "fail failed failing failure error errors bug bugs broken break breaks breaking crash "
+    "crashed outage down drop dropped fell falling decline declined declining regression "
+    "delay delayed delays slow slower timeout exception defect defective cracking missing "
+    "lost reject rejected declined cannot unable wrong incorrect invalid stuck blocked "
+    "abandon abandoned complaint refund refunded chargeback degraded degradation 500 throttle "
+    "throttled stockout shortage backorder overdue past_due void canceled cancelled".split())
+# generic phrase tokens that make a weak topic name on their own → down-weighted as the FULL name
+_WEAK_NAME_TOKENS = frozenset(
+    "event events events. com thumb update request common factor but page view item record "
+    "thing data signal signals integration value status type total number id".split())
+_CAND_RE = re.compile(r"[a-z][a-z0-9][a-z0-9-]*")
+
+
+def _candidate_phrases(texts, max_terms=400):
+    """N-gram (1–3 word) candidate phrases for a topic, drawn from its real member text.
+    Frequency-filtered to keep distinctive phrases; stopwords stripped at the edges."""
+    cnt = Counter()
+    for t in texts[:600]:
+        toks = [w for w in _CAND_RE.findall((t or "").lower())]
+        toks = [w for w in toks if len(w) >= 3]
+        for nlen in (1, 2, 3):
+            for i in range(len(toks) - nlen + 1):
+                gram = toks[i:i + nlen]
+                if gram[0] in STOP or gram[-1] in STOP:
+                    continue
+                if all(g in STOP for g in gram):
+                    continue
+                cnt[" ".join(gram)] += 1
+    # keep multiword phrases preferentially (more descriptive), then frequent unigrams
+    ranked = sorted(cnt.items(), key=lambda kv: (-(kv[1] + (2 if " " in kv[0] else 0)), kv[0]))
+    return [p for p, _ in ranked[:max_terms]]
+
+
+def _titlecase(s):
+    small = {"a", "an", "and", "or", "the", "of", "to", "in", "for", "on", "at", "by", "vs"}
+    parts = s.split()
+    out = []
+    for i, w in enumerate(parts):
+        if w.replace("-", "").isupper() and len(w) <= 5:  # keep acronyms / versions (V2, SLO, DTF)
+            out.append(w.upper() if w.isalpha() else w)
+        elif i > 0 and w.lower() in small:
+            out.append(w.lower())
+        else:
+            out.append(w[:1].upper() + w[1:])
+    return " ".join(out)
+
+
+def _embed_name_topics(named):
+    """ML namer. `named` = [{tnid, centroid(np 768 unit), texts[list]}]. Returns {tnid: name}.
+
+    For each topic: rank candidate phrases by cosine(phrase_embedding, topic_centroid) — the
+    phrase whose MEANING best matches the cluster. Compose a 2-part name from the top phrases
+    (deduping overlapping words). Polarity guard: if the cluster is problem-dominated, require
+    a problem-flavored phrase in the name (append the strongest problem phrase if missing) so a
+    failure is never labeled a success. All-ML, batched, grounded. Never raises → falls back to
+    keyword labels for any topic it can't name."""
+    out = {}
+    try:
+        import numpy as np
+        from . import embedder
+    except Exception:
+        return out
+    # gather all candidate phrases across topics, embed ONCE (batched), then score per topic.
+    per_topic = []
+    vocab = {}
+    for it in named:
+        tnid = it["tnid"]; texts = it.get("texts") or []
+        cands = _candidate_phrases(texts)
+        if not cands:
+            continue
+        # problem-dominance: fraction of member texts containing a problem word
+        probc = sum(1 for t in texts if any(w in (t or "").lower() for w in _PROBLEM_WORDS))
+        problem = (len(texts) > 0 and probc / len(texts) >= 0.30)
+        per_topic.append({"tnid": tnid, "centroid": it["centroid"], "cands": cands, "problem": problem})
+        for p in cands:
+            vocab.setdefault(p, None)
+    if not vocab:
+        return out
+    phrases = list(vocab.keys())
+    try:
+        vecs = embedder.embed(phrases, batch_size=getattr(config, "EMBED_BATCH", 64))
+    except Exception:
+        return out
+    pv = {p: np.asarray(vecs[i], dtype="float32") for i, p in enumerate(phrases)}
+    for p in phrases:
+        n = np.linalg.norm(pv[p]) + 1e-9
+        pv[p] = pv[p] / n
+
+    def score(p, centroid):
+        return float(pv[p] @ centroid)
+
+    for pt in per_topic:
+        cen = pt["centroid"]
+        ranked = sorted(pt["cands"], key=lambda p: -score(p, cen))
+        if not ranked:
+            continue
+        # primary = best meaning-match phrase; secondary = next best that adds NEW words
+        primary = ranked[0]
+        pwords = set(primary.split())
+        secondary = None
+        for p in ranked[1:8]:
+            if not (set(p.split()) & pwords) and p not in primary:
+                secondary = p; break
+        # polarity guard — if problem-dominated but neither phrase conveys a problem, pull in
+        # the highest-ranked problem phrase so we never name a failure a success.
+        has_problem = any(any(w in ph.lower() for w in _PROBLEM_WORDS)
+                          for ph in (primary, secondary or ""))
+        if pt["problem"] and not has_problem:
+            for p in ranked:
+                if any(w in p.lower() for w in _PROBLEM_WORDS):
+                    secondary = p; break
+        name_parts = [primary] + ([secondary] if secondary else [])
+        name = " · ".join(_titlecase(p) for p in name_parts)
+        # avoid an all-weak name (e.g. "Events · Com") → keep, but the finalizer's keyword
+        # fallback covers the empty case; here we just ensure non-empty.
+        if name.strip():
+            out[pt["tnid"]] = name[:80]
+    return out
+
+
+def _struct_topic_label(sids, sig_fields, sig_integ):
+    """Exact name for a structured/event self-cluster topic from its members' real FIELDS —
+    the dominant event_type/event/status + the dominant integration. e.g. amplitude events
+    that are mostly 'Checkout Failed' → "Amplitude · Checkout Failed Events"; stripe charges
+    mostly status 'failed' → "Stripe · Failed Charges". Returns "" if no clear field signal
+    (the ML embedding namer then handles it)."""
+    kinds, integs, streams = Counter(), Counter(), Counter()
+    for sid in sids:
+        f = sig_fields.get(sid) or {}
+        k = (f.get("event") or f.get("event_type") or f.get("status")
+             or f.get("outcome") or f.get("action") or "")
+        if isinstance(k, str) and k.strip():
+            kinds[k.strip()] += 1
+        ig = sig_integ.get(sid)
+        if ig:
+            integs[ig] += 1
+        st = (f.get("__stream__") or "")
+        if st:
+            streams[st] += 1
+    if not integs:
+        return ""
+    integ = integs.most_common(1)[0][0]
+    noun = (streams.most_common(1)[0][0] if streams else "").rstrip("s").title() or "Records"
+    if kinds:
+        kind, kn = kinds.most_common(1)[0]
+        share = kn / max(1, sum(kinds.values()))
+        if share >= 0.55:                      # one dominant event/outcome → name it precisely
+            kt = _titlecase(kind.replace("_", " "))
+            return f"{integ.title()} · {kt} {noun}s"[:80]
+    return f"{integ.title()} {noun}s"[:80]      # mixed events → tool + record-type bucket
+
+
+def _finalize_name(raw, fallback_kw, used):
+    """Final label = the ML name if present, else the c-TF-IDF keyword label; then made
+    GLOBALLY UNIQUE (UI / read path address topics by name) by appending a distinguishing
+    keyword or a counter on collision."""
+    nm = _clean_name(raw or "") or _label_from_keywords(fallback_kw)
+    if nm.lower() in used:
+        placed = False
+        for extra in (fallback_kw or []):
+            cand = f"{nm} · {extra.title()}"
+            if cand.lower() not in used and extra.lower() not in nm.lower():
+                nm = cand; placed = True; break
+        if not placed:
+            i = 2
+            while f"{nm} ({i})".lower() in used:
+                i += 1
+            nm = f"{nm} ({i})"
+    used.add(nm.lower())
+    return nm[:80]
 
 
 # ── write helpers ─────────────────────────────────────────────────────────────
@@ -327,7 +494,34 @@ def run(dry_run=False, do_reset=False, limit=None):
                                       "umbrella": umap_assign.get(c)})
         return stats
 
-    # 1a) umbrella nodes (centroid = mean of member-leaf centroids)
+    # Naming is DEFERRED to the very end (content-aware ML namer): per topic node we collect
+    # its keyword fallback (topic_kw), its unit centroid (topic_centroid — what the namer
+    # matches phrases against), and its member texts (topic_texts — the phrase source). We
+    # name once EVERY member (incl. events/charges) is attached, so the namer sees the whole
+    # cluster and a checkout-INCIDENT is never mislabeled "success".
+    topic_kw = {}
+    topic_texts = defaultdict(list)
+    topic_centroid = {}
+    struct_label = {}   # tnid → exact field-derived label for structured/event topics
+
+    # structured-field + integration per signal — feeds the structured-topic field namer.
+    sig_fields, sig_integ = {}, {}
+    for r in arcade.query("SELECT signal_id, integration, stream, structured_fields FROM signal_clean"):
+        sid = r["signal_id"]
+        sig_integ[sid] = r.get("integration")
+        sf = r.get("structured_fields")
+        if isinstance(sf, str):
+            try:
+                sf = json.loads(sf)
+            except Exception:
+                sf = {}
+        if isinstance(sf, dict):
+            sf = dict(sf)
+            sf["__stream__"] = r.get("stream") or ""
+            sig_fields[sid] = sf
+
+    # 1a) umbrella nodes (centroid = mean of member-leaf centroids). Keyword label is a
+    # placeholder; the real name is assigned at the END from full member content.
     umb_node = {}
     umb_members = defaultdict(list)
     for c, u in umap_assign.items():
@@ -336,46 +530,44 @@ def run(dry_run=False, do_reset=False, limit=None):
         uc = np.mean([centroids[c] for c in leaves], axis=0); uc = uc / (np.linalg.norm(uc) + 1e-9)
         all_txt = [txt[i] for c in leaves for i in clusters[c]]
         kw = _keywords(all_txt, n=8)
-        name = (_llm_name(kw, all_txt[:3]) if config.TOPIC_LLM_NAME_UMBRELLAS else None) or _label_from_keywords(kw)
-        umb_node[u] = _new_topic("umbrella", name, kw, uc, sum(len(clusters[c]) for c in leaves))
+        nid = _new_topic("umbrella", _label_from_keywords(kw), kw, uc, sum(len(clusters[c]) for c in leaves))
+        umb_node[u] = nid
+        topic_kw[nid] = kw
+        topic_texts[nid] = list(all_txt)
+        topic_centroid[nid] = uc
 
-    # 1b) leaf topic nodes + cluster HAS_TOPIC + SUBTOPIC_OF. De-dup labels so the
-    # UI / read path can address a topic by name (several clusters share keywords).
+    # 1b) leaf topic nodes + cluster HAS_TOPIC + SUBTOPIC_OF. Keyword label is a
+    # placeholder; the real (content-aware) name is assigned at the END.
     topic_node = {}
     leaf_order = []
     sig_topic = {}
     topic_members = Counter()
-    used_labels = set()
 
-    def _uniq_label(kw):
-        base = _label_from_keywords(kw)
-        if base not in used_labels:
-            used_labels.add(base); return base
-        for extra in kw:
-            cand = f"{base} · {extra.title()}"
-            if cand not in used_labels and extra.title() not in base:
-                used_labels.add(cand); return cand
-        i = 2
-        while f"{base} ({i})" in used_labels:
-            i += 1
-        cand = f"{base} ({i})"; used_labels.add(cand); return cand
+    def member_text(sid):
+        """Best descriptive text for a member: the narrative normalized_text for a T/H
+        signal, the enriched embed_text (event/charge summary) for a structured one."""
+        t = (text.get(sid) or "").strip()
+        return t if len(t.split()) >= 3 else (etext.get(sid) or t)
 
     for c in leaf_ids:
         members = clusters[c]
         kw = _keywords([txt[i] for i in members])
-        tnid = _new_topic("topic", _uniq_label(kw), kw, centroids[c], len(members))
+        tnid = _new_topic("topic", _label_from_keywords(kw), kw, centroids[c], len(members))
         topic_node[c] = tnid
         leaf_order.append(tnid)
+        topic_kw[tnid] = kw
+        topic_centroid[tnid] = centroids[c]
         if c in umap_assign:
             _edge(tnid, umb_node[umap_assign[c]], "SUBTOPIC_OF")
         for i in members:
             _edge(ids[i], tnid, "HAS_TOPIC", method="cluster")
             sig_topic[ids[i]] = tnid
             topic_members[tnid] += 1
+            topic_texts[tnid].append(txt[i])
             stats["has_topic_cluster"] += 1
         stats["by_topic"].append({"size": len(members),
                                   "integrations": len(set(integ[i] for i in members)),
-                                  "label": _clean_name(_label_from_keywords(kw)), "keywords": kw[:5]})
+                                  "keywords": kw[:5]})
 
     Cmat = np.asarray([centroids[c] for c in leaf_ids], dtype="float32")  # (K, 768)
 
@@ -433,6 +625,7 @@ def run(dry_run=False, do_reset=False, limit=None):
             if dom:
                 _edge(sid, dom, "HAS_TOPIC", method="entity")
                 sig_topic[sid] = dom; topic_members[dom] += 1
+                topic_texts[dom].append(member_text(sid))
                 stats["has_topic_entity"] += 1; placed += 1
         return placed
 
@@ -466,6 +659,7 @@ def run(dry_run=False, do_reset=False, limit=None):
             if tnid and cos >= floor:
                 _edge(sid, tnid, "HAS_TOPIC", method="geometry", score=cos)
                 sig_topic[sid] = tnid; topic_members[tnid] += 1
+                topic_texts[tnid].append(member_text(sid))
                 stats["has_topic_geometry"] += 1
 
         # a2) SECOND entity pass — more signals are now topic'd, so entities gain evidence.
@@ -489,15 +683,41 @@ def run(dry_run=False, do_reset=False, limit=None):
                     sclusters[int(l)].append(i)
             for c in sorted(sclusters, key=lambda c: -len(sclusters[c])):
                 members = sclusters[c]
-                kw = _keywords([etext.get(struct_pool[i], "") for i in members])
+                mtexts = [etext.get(struct_pool[i], "") for i in members]
+                kw = _keywords(mtexts)
                 v = SX[members].mean(axis=0); v = v / (np.linalg.norm(v) + 1e-9)
-                tnid = _new_topic("topic", _uniq_label(kw), kw, v, len(members))
+                tnid = _new_topic("topic", _label_from_keywords(kw), kw, v, len(members))
+                topic_kw[tnid] = kw
+                topic_texts[tnid].extend(mtexts)
+                topic_centroid[tnid] = v
+                # structured/event topic → its most accurate name is the dominant
+                # event_type/status FIELD + integration ("Mixpanel · Checkout Failed Events",
+                # "Stripe · Failed Charges"). Captured here, applied in the naming pass.
+                struct_label[tnid] = _struct_topic_label([struct_pool[i] for i in members],
+                                                         sig_fields, sig_integ)
                 stats["struct_topics"] += 1
                 for i in members:
                     sid = struct_pool[i]
                     _edge(sid, tnid, "HAS_TOPIC", method="cluster")
                     sig_topic[sid] = tnid; topic_members[tnid] += 1
                     stats["has_topic_cluster"] += 1
+
+    # ── NAME every topic + umbrella, NOW that all members are attached (so the namer
+    #    sees the FULL cluster — a checkout-incident is never mislabeled "success"). ──
+    #    • structured/event topics → exact field-derived label (dominant event/status + tool)
+    #    • text/umbrella topics → embedding-based ML namer (phrase closest to centroid, with
+    #      a polarity guard so a problem cluster gets a problem name)
+    #    • anything unnamed → c-TF-IDF keyword fallback. Then made globally unique.
+    text_named = [{"tnid": tn, "centroid": topic_centroid[tn], "texts": topic_texts.get(tn, [])}
+                  for tn in topic_kw if tn not in struct_label and tn in topic_centroid]
+    ml_names = _embed_name_topics(text_named)            # one batched embed pass (fast)
+    used_names = set()
+    # name in a stable order (largest first) so collisions resolve deterministically
+    order = sorted(topic_kw.keys(), key=lambda tn: -topic_members.get(tn, 0))
+    for tn in order:
+        raw = struct_label.get(tn) or ml_names.get(tn)   # field label > ML name > keyword
+        final = _finalize_name(raw, topic_kw.get(tn, []), used_names)
+        arcade.command("UPDATE kg_nodes SET label=:l WHERE node_id=:n", {"l": final, "n": tn})
 
     # ENTITY_TOPIC edges (entity → its own dominant topic) — per-entity hub guard, from
     # the FINAL distributions so the label reflects all grounded evidence.

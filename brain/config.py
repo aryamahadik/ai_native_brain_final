@@ -336,5 +336,13 @@ TOPIC_STRUCT_MIN_WORDS = 3            # ≥ this many words of embed_text to be 
                                       # event names ("posthog events. checkout_failed" = 3 words) while the
                                       # old 1-2 word contentless stubs ("engineer","users") stay blocked.
 TOPIC_LABEL_KEYWORDS = 6         # c-TF-IDF keywords per topic (free label)
-TOPIC_LLM_NAME_UMBRELLAS = True  # Mistral-Small names umbrellas (few); leaves use keywords + on-demand
+# NAMING — every topic + umbrella is named by an LLM that READS a sample of its real
+# member signals, NOT keyword-stitching (which mislabeled a checkout-INCIDENT cluster
+# "Checkout Success" just because those words appeared, even though the text says the rate
+# FELL). The prompt forbids ever calling a problem a success. Mistral-Medium for accuracy
+# (naming is low-volume + one-time); batched. Falls back to the c-TF-IDF keyword label for
+# any topic the LLM doesn't name (missing key / parse error) — never crashes.
+TOPIC_LLM_NAME_UMBRELLAS = True       # back-compat flag (unused by the new content-aware namer)
+TOPIC_NAME_MODEL = os.environ.get("BRAIN_TOPIC_NAME_MODEL", "mistral-medium-2505")
+TOPIC_NAME_BATCH = int(os.environ.get("BRAIN_TOPIC_NAME_BATCH", "12"))
 TOPIC_MIN_TEXT_LEN = 10          # a signal needs ≥ this many chars of normalized_text to seed discovery

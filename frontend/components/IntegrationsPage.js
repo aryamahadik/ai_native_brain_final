@@ -9,19 +9,30 @@ function fmt(n) {
   return n.toLocaleString();
 }
 
-// Compact, human summary of a finished stage's stats (numeric fields only).
+// Compact, human summary of a finished stage's REAL stats (the live run-log line per
+// stage). Shows the 2 most salient numeric fields the stage emitted, whatever they are
+// (so every one of the 15 stages surfaces its own real output, not a generic word).
 function summarize(s) {
   if (s.status === 'running') return 'running…';
   if (s.status === 'pending') return 'queued';
   if (s.status === 'failed') return 'failed';
   const st = s.stats || {};
-  const order = ['new_signals', 'exact_dups', 'survivors', 'near_dups', 'semantic_dups',
-    'embedded', 'embedded_fresh', 'reused', 'no_text_passthrough', 'errors'];
+  // preferred fields first (the headline metric per stage), then any other numbers
+  const preferred = ['survivors', 'new_signals', 'exact_dups', 'near_dups', 'semantic_dups',
+    'embedded', 'embedded_fresh', 'reused', 'enriched', 'routed', 'S', 'H', 'T',
+    'relations', 'entities', 'verified', 'rejected', 'resolved', 'distinct_entity_nodes',
+    'nodes', 'edges', 'facts', 'leaf_topics', 'struct_topics', 'umbrellas',
+    'signals_with_topic', 'coverage_pct', 'has_topic_cluster', 'errors'];
+  const seen = new Set();
   const parts = [];
-  for (const k of order) {
-    if (typeof st[k] === 'number') parts.push(`${st[k].toLocaleString()} ${k.replace(/_/g, ' ')}`);
+  for (const k of preferred) {
+    if (typeof st[k] === 'number') { parts.push(`${st[k].toLocaleString()} ${k.replace(/_/g, ' ')}`); seen.add(k); }
   }
-  return parts.slice(0, 2).join(' · ') || 'done';
+  for (const [k, v] of Object.entries(st)) {
+    if (parts.length >= 3) break;
+    if (typeof v === 'number' && !seen.has(k)) parts.push(`${v.toLocaleString()} ${k.replace(/_/g, ' ')}`);
+  }
+  return parts.slice(0, 3).join(' · ') || 'done';
 }
 
 // ── data-flow walkthrough renderers ──────────────────────────────────────────
@@ -160,7 +171,7 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
             <div className="intg-hero-text">
               <div className="intg-hero-title">AI Brain — build the knowledge graph</div>
               <div className="intg-hero-desc">
-                Process <strong>{fmt(data?.total_raw)}</strong> raw records from <code>integration_raw</code> through the dedup → embed pipeline into <code>signal_clean</code>. Takes a few minutes — watch each stage below.
+                Run the WHOLE write path on <strong>{fmt(data?.total_raw)}</strong> raw records: dedup → embed → route → extract (S/H/T lanes) → verify → resolve → KG write → topics. 15 stages, end to end. Takes a few minutes — watch each stage's real numbers below, then trace one record through the brain.
               </div>
             </div>
             <button className={`intg-run-btn${running ? ' intg-run-btn--running' : ''}`} onClick={onRun} disabled={running}>

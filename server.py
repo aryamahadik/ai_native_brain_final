@@ -863,17 +863,28 @@ def brain_trace(signal_id: str = ""):
 
     sid = (signal_id or "").strip()
     if not sid:
-        trip = {r.get("source_signal_id") for r in kq("SELECT source_signal_id FROM candidate_triples LIMIT 8000") if r.get("source_signal_id")}
-        textsig = {r.get("signal_id") for r in kq("SELECT signal_id FROM signal_clean WHERE route IN ['T','H'] LIMIT 4000") if r.get("signal_id")}
-        topical = {r.get("sid") for r in kq("SELECT outV().node_id as sid FROM kg_edges WHERE edge_type='HAS_TOPIC' LIMIT 8000") if r.get("sid")}
-        pool = list(trip & textsig & topical) or list(trip & textsig) or list(trip) or list(textsig)
-        if not pool:
-            pool = [r.get("signal_id") for r in kq("SELECT signal_id FROM signal_clean LIMIT 1000") if r.get("signal_id")]
-        if not pool:
+        # Pick a RICH random example, rotating the route each roll so the walkthrough
+        # showcases all three lanes over time — an H record (shows the splitter + both
+        # lanes) most often, then a T (pure NER→RE) and an S (field→triple). We require
+        # the example to actually HAVE triples + a topic so every stage has real content.
+        trip = {r.get("source_signal_id") for r in kq("SELECT source_signal_id FROM candidate_triples LIMIT 20000") if r.get("source_signal_id")}
+        topical = {r.get("sid") for r in kq("SELECT outV().node_id as sid FROM kg_edges WHERE edge_type='HAS_TOPIC' LIMIT 20000") if r.get("sid")}
+        by_route = {}
+        for r in kq("SELECT signal_id, route FROM signal_clean LIMIT 5000"):
+            by_route.setdefault(r.get("route"), []).append(r.get("signal_id"))
+        # weight H heaviest (richest demo: split + both lanes), then T, then S
+        bag = []
+        for rt, weight in (("H", 5), ("T", 3), ("S", 2)):
+            rich = [s for s in by_route.get(rt, []) if s in trip and s in topical]
+            pool_rt = rich or [s for s in by_route.get(rt, []) if s in trip] or by_route.get(rt, [])
+            bag += pool_rt[:400] * weight     # weighting via replication (bounded)
+        if not bag:
+            bag = [r.get("signal_id") for r in kq("SELECT signal_id FROM signal_clean LIMIT 1000") if r.get("signal_id")]
+        if not bag:
             return {"error": "no signals available", "stages": []}
-        sid = _random.choice(pool)
+        sid = _random.choice(bag)
 
-    sc = kq("SELECT raw_id, external_id, normalized_text, structured_fields, route, integration, stream "
+    sc = kq("SELECT raw_id, external_id, normalized_text, embed_text, structured_fields, route, integration, stream "
             "FROM signal_clean WHERE signal_id=:s", {"s": sid})
     if not sc:
         return {"error": "signal not found", "signal_id": sid, "stages": []}
@@ -924,72 +935,122 @@ def brain_trace(signal_id: str = ""):
     rel_edges = [e for e in out_edges if (e.get("edge_type") or "").startswith("REL_")]
     shared = [e for e in out_edges if e.get("edge_type") == "SHARED_ENTITY"]
 
-    ROUTE_WHY = {
-        "S": "Structured — mostly DB-like fields → Lane S (deterministic field→triple mapping, model-free).",
-        "T": "Text — free narrative → Lane T (GLiNER2 NER + schema-guided relation extraction).",
-        "H": "Hybrid — structured header + a text body → BOTH lanes (header→S, body→T).",
-    }
-    ex_in = ((sc.get("normalized_text") or "")[:400] if route in ("T", "H")
-             else (json.dumps(sfields)[:400] if sfields else "structured_fields"))
+    # lane partition of the candidate_triples (the REAL extraction output for THIS signal).
+    # mentions = the NER entities a lane found; everything else = a schema-guided relation.
+    by_lane = {"S": [], "H-header": [], "H-body": [], "T": []}
+    for t in triples:
+        by_lane.setdefault(t.get("lane") or "?", []).append(t)
 
+    def _trip(t):
+        return {"s": t.get("subject_text"), "p": t.get("predicate"), "o": t.get("object_text"),
+                "type": t.get("object_type"), "evidence": t.get("evidence_span"), "status": t.get("status")}
+
+    def _mentions(rows):
+        return sorted({f"{t.get('object_text')} ({t.get('object_type')})"
+                       for t in rows if t.get("predicate") == "mentions" and t.get("object_text")})
+
+    def _relations(rows):
+        return [_trip(t) for t in rows if t.get("predicate") != "mentions"][:12]
+
+    nt = (sc.get("normalized_text") or "")
+    sf_str = json.dumps(sfields)[:600] if sfields else ""
+    ROUTE_WHY = {
+        "S": "Structured record (mostly DB-like fields, little prose) → Lane S only.",
+        "T": "Free-text narrative (message / comment / body) → Lane T only.",
+        "H": "Hybrid (a structured header AND a real text body) → SPLIT across both lanes.",
+    }
+
+    # ── stages 1–4: ingest → dedup → embed → route (same for every record) ──
     stages = [
         {"key": "raw", "title": "1 · Raw ingest",
-         "input": " · ".join([x for x in [integration, stream, sc.get("external_id")] if x]),
+         "input": " · ".join([x for x in [integration, stream, sc.get("external_id")] if x]) or integration,
          "output": {"payload": payload},
-         "note": f"The original API payload synced from {integration}. Stored in integration_raw — never mutated."},
-        {"key": "dedup", "title": "2 · Dedup cascade",
-         "input": "this raw record, compared against all others",
-         "output": ("SURVIVOR — " + (f"{dup_count} duplicate record(s) collapsed into it" if dup_count else "unique (no duplicates)")),
-         "note": "XXH3 exact → MinHash tight/loose → EmbeddingGemma semantic. Duplicates stay preserved & traceable in integration_raw."},
-        {"key": "embed", "title": "3 · Normalize + embed",
-         "input": (sc.get("normalized_text") or "")[:600],
-         "output": "768-d EmbeddingGemma vector (one shared space → cross-integration comparison)",
-         "note": "normalized_text is the cleaned, deduped text; its 768-d embedding powers similarity, ER blocking, and topic geometry."},
-        {"key": "route", "title": "4 · Routing gateway",
-         "input": "shape of normalized_text + structured_fields",
+         "note": f"The original API payload synced from {integration}/{stream}. Stored in integration_raw — never mutated."},
+        {"key": "dedup", "title": "2 · Dedup cascade (§1.1–1.4)",
+         "input": f"raw record {raw_id[:8] if raw_id else ''}… vs all {_kg_count('SELECT count(*) as c FROM integration_raw')} raw records",
+         "output": ("SURVIVOR — " + (f"{dup_count} duplicate(s) collapsed into it" if dup_count else "unique, no duplicates")),
+         "note": "XXH3 exact → MinHash tight (0.90) → MinHash loose (0.70) → EmbeddingGemma semantic (0.85). Duplicates stay traceable in integration_raw; only the survivor goes forward."},
+        {"key": "embed", "title": "3 · Normalize + embed (§2)",
+         "input": {"normalized_text": nt[:400] or "(sparse — structured record)",
+                   "embed_text": (sc.get("embed_text") or "")[:400] if (sc.get("embed_text") and sc.get("embed_text") != nt) else None},
+         "output": "768-d EmbeddingGemma vector (one shared space across all 18 integrations)",
+         "note": "normalized_text is the cleaned text. A structured record with little prose is enriched into a readable embed_text from its fields, so it still gets a meaningful vector. The 768-d embedding powers dedup, ER blocking and topic geometry."},
+        {"key": "route", "title": "4 · Routing gateway (§1)",
+         "input": {"text_words": len(nt.split()), "has_structured_fields": bool(sfields)},
          "output": f"route = {route}",
          "note": ROUTE_WHY.get(route, "")},
-        {"key": "extract", "title": f"5 · Extract (Lane {route or '?'})",
-         "input": ex_in,
-         "output": {"count": len(triples),
-                    "triples": [{"s": t.get("subject_text"), "p": t.get("predicate"), "o": t.get("object_text"),
-                                 "lane": t.get("lane"), "evidence": t.get("evidence_span")} for t in triples[:12]]},
-         "note": f"{len(triples)} candidate (subject, predicate, object) triple(s). Predicate is restricted to the fixed vocabulary — the model can only emit sanctioned relations (the hallucination cap)."},
-        {"key": "verify", "title": "6 · Fact-check (NLI)",
-         "input": f"{len(triples)} candidate triple(s) vs the source text",
-         "output": {"verified": len(verified), "rejected": len(rejected),
-                    "samples": [{"triple": f"{t.get('subject_text')} —{t.get('predicate')}→ {t.get('object_text')}",
-                                 "nli": t.get("nli_label"), "score": t.get("nli_score"), "status": t.get("status")}
-                                for t in triples[:8]]},
-         "note": "DeBERTa-NLI checks each triple is entailed by the source sentence; unsupported → rejected (never enters the KG). Structured-lane triples are field-grounded (auto-verified)."},
-        {"key": "resolve", "title": "7 · Entity resolution",
-         "input": f"{len(verified)} verified triple(s)",
-         "output": {"count": len(ent_edges),
-                    "entities": sorted({e.get("tgt") for e in ent_edges if e.get("tgt")})[:20]},
-         "note": "Each entity mention is matched to a canonical node (exact key / embedding cosine / alias) so facts from different tools land on the SAME entity — the cross-integration glue."},
-        {"key": "kgwrite", "title": "8 · KG write",
-         "input": "resolved triples + the signal",
-         "output": {"signal_node": node0.get("label"),
-                    "MENTIONS": len(ent_edges),
-                    "REL_edges": [f"{(e.get('predicate') or e.get('edge_type'))} → {e.get('tgt')}" for e in rel_edges][:10],
-                    "SHARED_ENTITY": len(shared),
-                    "facts": [{"p": f.get("predicate"), "v": f.get("value")} for f in facts[:10]]},
-         "note": "Writes the signal node + grounded edges (MENTIONS, REL_<predicate>, SHARED_ENTITY) + verified facts, each carrying provenance."},
     ]
+
+    # ── stage 5: extraction — shown PER LANE so you see how S maps fields, how H splits,
+    #    and how T does NER → schema-guided relations, all on THIS record's real data ──
+    if route == "S":
+        stages.append({"key": "extract_s", "title": "5 · Lane S — structured fields → triples",
+            "input": {"structured_fields": sf_str},
+            "output": {"entities (NER-free, from fields)": _mentions(by_lane["S"]),
+                       "relations (field → predicate)": _relations(by_lane["S"])},
+            "note": "Deterministic, MODEL-FREE: each known field maps to a typed entity + a fixed-vocabulary relation (status→has_status, amount→has_amount, customer→belongs_to…). The field NAME is the evidence. Zero hallucination — nothing is invented, it's a literal field read."})
+    elif route == "T":
+        stages.append({"key": "extract_t", "title": "5 · Lane T — GLiNER2 NER → schema-guided relations",
+            "input": {"normalized_text": nt[:400]},
+            "output": {"① entities (GLiNER2 NER)": _mentions(by_lane["T"]),
+                       "② relations (schema-guided RE)": _relations(by_lane["T"])},
+            "note": "Step ①: GLiNER2 extracts typed entities (you DEFINE the types → less open-ended hallucination than a raw LLM). Step ②: relations are extracted only from the FIXED predicate vocabulary — the model can emit sanctioned relations only (the hallucination cap)."})
+    else:  # H — show the SPLIT explicitly
+        stages.append({"key": "split", "title": "5 · Splitter (Hybrid) — header ↔ body",
+            "input": {"structured_fields (header)": sf_str, "normalized_text (body)": nt[:300]},
+            "output": "header → Lane S · body → Lane T · SAME signal id (the two halves rejoin at KG write)",
+            "note": "A Jira issue / Zendesk ticket / PR is BOTH: structured header fields AND a written body. The splitter sends each half to the right lane so neither is lost."})
+        stages.append({"key": "extract_h_header", "title": "5a · H-header → Lane S",
+            "input": {"structured_fields": sf_str},
+            "output": {"entities (from fields)": _mentions(by_lane["H-header"]),
+                       "relations (field → predicate)": _relations(by_lane["H-header"])},
+            "note": "The header's typed fields (status, priority, assignee, key…) map deterministically to entities + relations — model-free, field name = evidence."})
+        stages.append({"key": "extract_h_body", "title": "5b · H-body → Lane T",
+            "input": {"normalized_text (body)": nt[:400]},
+            "output": {"① entities (GLiNER2 NER)": _mentions(by_lane["H-body"]),
+                       "② relations (schema-guided RE)": _relations(by_lane["H-body"])},
+            "note": "The body's prose goes through the same NER → schema-guided RE as Lane T. The hard reasoning lives here."})
+
+    # ── stage 6: verify (NLI) — real per-triple labels/scores ──
+    stages.append({"key": "verify", "title": "6 · Fact-check — NLI grounding gate (§2.V)",
+        "input": f"{len(triples)} candidate triple(s) checked against the source text",
+        "output": {"verified": len(verified), "rejected": len(rejected),
+                   "samples": [{"triple": f"{t.get('subject_text')} —{t.get('predicate')}→ {t.get('object_text')}",
+                                "nli": t.get("nli_label"), "score": t.get("nli_score"), "status": t.get("status")}
+                               for t in triples[:8]]},
+        "note": "DeBERTa-NLI checks each TEXT-lane triple is entailed by the source sentence; unsupported → rejected (never enters the KG). Structured-lane triples are field-grounded → auto-verified."})
+
+    # ── stage 7: ER ──
+    stages.append({"key": "resolve", "title": "7 · Entity resolution — matchmaker (§2.ER)",
+        "input": f"{len(verified)} verified triple(s) → resolve each entity mention to a canonical node",
+        "output": {"resolved_entities": sorted({e.get("tgt") for e in ent_edges if e.get("tgt")})[:20]},
+        "note": "Each mention is matched to ONE canonical entity (exact key / EmbeddingGemma cosine / alias rules). This is the cross-integration glue: stripe \"Acme Corp\" + zendesk \"acme.com\" collapse to the SAME node, so signals from different tools connect."})
+
+    # ── stage 8: KG write ──
+    stages.append({"key": "kgwrite", "title": "8 · KG write — nodes + grounded edges + facts (§3)",
+        "input": "resolved triples + the signal itself",
+        "output": {"signal_node": node0.get("label"),
+                   "MENTIONS edges": len(ent_edges),
+                   "REL edges": [f"{(e.get('predicate') or e.get('edge_type'))} → {e.get('tgt')}" for e in rel_edges][:10],
+                   "SHARED_ENTITY edges": len(shared),
+                   "facts (with receipts)": [{"p": f.get("predicate"), "v": f.get("value")} for f in facts[:10]]},
+        "note": "Writes the signal node + grounded edges (MENTIONS, REL_<predicate>, SHARED_ENTITY) + verified facts, each carrying provenance (source signal + evidence span). SHARED_ENTITY emerges automatically when two signals resolve to the same entity."})
+
+    # ── stage 9: topic ──
     if topic0.get("topic"):
         how = {"cluster": "clustered with similar text (HDBSCAN on embeddings)",
-               "entity": "inherited via a SHARED ENTITY it mentions (grounded)",
-               "geometry": f"nearest topic by cosine{f' = {topic0.get('score')}' if topic0.get('score') is not None else ''}"
+               "entity": "inherited via a SHARED ENTITY it mentions (grounded, no geometry guess)",
+               "geometry": f"nearest topic centroid by cosine{f' = {topic0.get('score')}' if topic0.get('score') is not None else ''}"
                }.get(topic0.get("method"), topic0.get("method") or "")
-        stages.append({"key": "topic", "title": "9 · Topic assignment",
-                       "input": "the populated topic layer",
-                       "output": (topic0.get("topic") + (f"   ⤷ umbrella: {umb}" if umb else "")),
-                       "note": f"Method: {how}. Topics scope the graph so the read path can enter here instead of reading every signal."})
+        stages.append({"key": "topic", "title": "9 · Topic assignment (§4)",
+                       "input": "this signal's embedding + entities vs the discovered topic layer",
+                       "output": (topic0.get("topic") or "") + (f"   ⤷ umbrella: {umb}" if umb else ""),
+                       "note": f"Joined via: {how}. Topics scope the graph so the read path enters here instead of reading every node. Name comes from a pure-ML namer (phrase closest to the cluster centroid)."})
     else:
-        stages.append({"key": "topic", "title": "9 · Topic assignment",
-                       "input": "the populated topic layer",
-                       "output": "— not assigned (no on-topic entity, and below the cosine floor — left honest)",
-                       "note": "Not every signal joins a topic; only above the grounding floor. No forced membership = no hallucinated topic."})
+        stages.append({"key": "topic", "title": "9 · Topic assignment (§4)",
+                       "input": "this signal's embedding + entities vs the discovered topic layer",
+                       "output": "— not assigned (no on-topic shared entity, and below the cosine floor)",
+                       "note": "Not every record joins a topic — only above the grounding floor. Pure telemetry stays honestly untopiced (no forced = no hallucinated membership)."})
 
     return {"signal_id": sid, "integration": integration, "stream": stream, "route": route,
             "label": node0.get("label") or (sc.get("normalized_text") or "")[:80], "stages": stages}
