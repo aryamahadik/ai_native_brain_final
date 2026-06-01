@@ -470,14 +470,16 @@ def integrations_overview():
 
 
 def _read_brain_status():
-    """Read the brain_status singleton doc (None if no run has happened)."""
+    """Read the brain_status singleton doc from atmos_kg (None if no run has happened).
+
+    The brain pipeline writes brain_status into atmos_kg (brain/config.py resolves
+    BRAIN_DB=atmos_kg), so this MUST read via arcade_kg or the progress poll sees nothing.
+    """
     try:
-        r = arcade_query("SELECT state FROM brain_status WHERE id = 'current'")
-        if r and r[0].get("state"):
-            return json.loads(r[0]["state"])
+        r = arcade_kg("SELECT state FROM brain_status WHERE id = 'current'")
+        return json.loads(r[0]["state"]) if r and r[0].get("state") else None
     except Exception:
-        pass
-    return None
+        return None
 
 
 @app.post("/api/brain/run")
@@ -491,15 +493,36 @@ def brain_run():
     if status and status.get("running"):
         return {"ok": False, "status": "already_running",
                 "message": "A brain run is already in progress.", "state": status}
-    raw = _count("SELECT count(*) as c FROM integration_raw")
+    # Count the data the pipeline actually processes — it lives in atmos_kg, NOT the live atmos db.
+    try:
+        raw = int(arcade_kg("SELECT count(*) as c FROM integration_raw")[0]["c"])
+    except Exception:
+        raw = 0
     if raw == 0:
         return {"ok": False, "status": "no_data",
                 "message": "integration_raw is empty — nothing to process."}
+    # DOUBLE-CLICK GUARD: optimistically mark running BEFORE spawning so a 2nd fast click sees it.
+    try:
+        for ddl in ("CREATE DOCUMENT TYPE brain_status IF NOT EXISTS",
+                    "CREATE PROPERTY brain_status.id IF NOT EXISTS STRING",
+                    "CREATE INDEX IF NOT EXISTS ON brain_status (id) UNIQUE"):
+            try:
+                arcade_kg(ddl)
+            except Exception:
+                pass
+        arcade_kg(
+            "UPDATE brain_status SET id='current', state=:s, updated_at=:t UPSERT WHERE id='current'",
+            {"s": json.dumps({"running": True, "current": "starting", "stages": [], "counts": {}}),
+             "t": now_iso()},
+        )
+    except Exception:
+        pass
     try:
         logf = open(BRAIN_LOG, "ab")
         subprocess.Popen(
             [BRAIN_PYTHON, "-u", "-m", "brain.run_all"],
             cwd=str(PROJECT_ROOT), stdout=logf, stderr=logf, start_new_session=True,
+            env={**os.environ, "BRAIN_DB": ARCADE_KG_DB},
         )
     except Exception as e:
         return {"ok": False, "status": "spawn_failed",
@@ -576,14 +599,29 @@ def _split_csv(v):
     return [x.strip() for x in (v or "").split(",") if x.strip()]
 
 
+def _node_label(r):
+    """Display label for a graph node: strip leaked markdown (the `**...**` from LLM
+    topic names) and word-boundary-truncate long labels so letters aren't chopped
+    mid-word (the 'letters not complete' bug). Full text is shown in the detail panel."""
+    s = (r.get("label") or "").strip().replace("**", "").replace("`", "")
+    if len(s) > 120:
+        cut = s[:120]
+        sp = cut.rfind(" ")
+        s = (cut[:sp] if sp > 60 else cut).rstrip() + "…"
+    return s or (r.get("entity_type") or r.get("node_type"))
+
+
 @app.get("/api/graph")
 def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
           edge_types: str = "", search: str = "", limit: int = 350):
     """Return a bounded {nodes, links} subgraph honoring the filters.
 
-    Strategy: pick the top-`limit` nodes by degree (so the most connected, most
-    meaningful nodes show first), applying filters, then return only the edges
-    whose BOTH endpoints are in that node set (so no dangling links)."""
+    Default: top-`limit` nodes by degree (most connected first), then the edges whose
+    BOTH endpoints are in that set. When an INTEGRATION filter is active we instead
+    NEIGHBOR-EXPAND: seed on that integration's signals, then pull in the entities &
+    topics they connect to — so you see that integration's whole slice of the KG
+    (topics included), not orphan signals. Topic/umbrella nodes carry no integration
+    of their own, so the old flat filter silently dropped them; this fixes that."""
     limit = max(20, min(int(limit or 350), 5000))   # allow the full graph (~2.9k nodes)
     integ = _split_csv(integrations)
     ntypes = _split_csv(node_types)
@@ -591,65 +629,116 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
     edtypes = _split_csv(edge_types)
     search = (search or "").strip().lower()
 
-    # ── node filter WHERE ──
-    where, params = [], {}
-    if ntypes:
-        where.append("(" + " OR ".join(f"node_type=:nt{i}" for i in range(len(ntypes))) + ")")
-        params.update({f"nt{i}": t for i, t in enumerate(ntypes)})
-    if integ:
-        # integration applies to signals; keep all entities (they're cross-integration)
-        clause = "(" + " OR ".join(f"integration=:ig{i}" for i in range(len(integ))) + ")"
-        where.append(f"(node_type='entity' OR {clause})")
-        params.update({f"ig{i}": s for i, s in enumerate(integ)})
-    if etypes:
-        clause = "(" + " OR ".join(f"entity_type=:et{i}" for i in range(len(etypes))) + ")"
-        where.append(f"(node_type='signal' OR {clause})")
-        params.update({f"et{i}": t for i, t in enumerate(etypes)})
-    if search:
-        where.append("label.toLowerCase() LIKE :q")
-        params["q"] = f"%{search}%"
-    wsql = (" WHERE " + " AND ".join(where)) if where else ""
+    NODE_COLS = ("SELECT node_id, node_type, entity_type, label, integration, stream, "
+                 "source_count, both().size() as degree FROM kg_nodes")
 
-    try:
-        rows = arcade_kg(
-            "SELECT node_id, node_type, entity_type, label, integration, stream, "
-            "source_count, both().size() as degree FROM kg_nodes" + wsql +
-            f" ORDER BY degree DESC LIMIT {limit}", params)
-    except Exception as e:
-        print("graph nodes query failed:", e)
-        rows = []
+    def passes(nt, et):
+        if ntypes and nt not in ntypes:
+            return False
+        if etypes and nt == "entity" and et not in etypes:
+            return False
+        return True
 
-    nodes, idset = [], set()
-    for r in rows:
+    nodes_by_id = {}
+
+    def add_row(r):
         nid = r.get("node_id")
-        if not nid:
-            continue
-        idset.add(nid)
-        nodes.append({
+        if not nid or nid in nodes_by_id:
+            return
+        nodes_by_id[nid] = {
             "id": nid,
-            "label": (r.get("label") or "")[:80] or (r.get("entity_type") or r.get("node_type")),
+            "label": _node_label(r),
             "node_type": r.get("node_type"),
             "entity_type": r.get("entity_type"),
             "integration": r.get("integration"),
             "stream": r.get("stream"),
             "degree": r.get("degree") or 0,
             "source_count": r.get("source_count"),
-        })
+        }
 
+    truncated = False
+    try:
+        if integ:
+            # 1) seed: this integration's signals (top by degree)
+            params = {f"ig{i}": s for i, s in enumerate(integ)}
+            sw = ["node_type='signal'",
+                  "(" + " OR ".join(f"integration=:ig{i}" for i in range(len(integ))) + ")"]
+            if search:
+                sw.append("label.toLowerCase() LIKE :q"); params["q"] = f"%{search}%"
+            seed_rows = arcade_kg(NODE_COLS + " WHERE " + " AND ".join(sw) +
+                                  f" ORDER BY degree DESC LIMIT {limit}", params)
+            seed_ids = [r.get("node_id") for r in seed_rows if r.get("node_id")]
+            # 2) expand: 1-hop neighbors of the seeds (entities, topics, other signals)
+            nbr_ids = set()
+            if seed_ids:
+                qids = seed_ids[:1500]   # bound the IN-clause size
+                idlist = ",".join("'" + i.replace("'", "") + "'" for i in qids)
+                erows = arcade_kg(
+                    "SELECT outV().node_id as a, inV().node_id as b FROM kg_edges "
+                    f"WHERE outV().node_id IN [{idlist}] OR inV().node_id IN [{idlist}] LIMIT 100000")
+                seedset = set(qids)
+                for e in erows:
+                    a, b = e.get("a"), e.get("b")
+                    if a in seedset and b:
+                        nbr_ids.add(b)
+                    if b in seedset and a:
+                        nbr_ids.add(a)
+                nbr_ids -= set(seed_ids)
+            # 3) seeds first (anchors), then neighbors — both filtered by node/entity type
+            for r in seed_rows:
+                if passes(r.get("node_type"), r.get("entity_type")):
+                    add_row(r)
+            if nbr_ids:
+                nlist = ",".join("'" + i.replace("'", "") + "'" for i in list(nbr_ids)[:5000])
+                nrows = arcade_kg(NODE_COLS + f" WHERE node_id IN [{nlist}] ORDER BY degree DESC LIMIT {limit}")
+                for r in nrows:
+                    if len(nodes_by_id) >= limit:
+                        truncated = True; break
+                    # A neighbor SIGNAL must belong to one of the SELECTED integrations —
+                    # otherwise shared entities would drag in every other tool's signals
+                    # (the "I picked jira but see all 18" bug). Entities / topics / umbrellas
+                    # carry no integration and ARE the cross-integration glue + scope, so they
+                    # are always kept (they're what connects the selected tools).
+                    if r.get("node_type") == "signal" and r.get("integration") not in integ:
+                        continue
+                    if passes(r.get("node_type"), r.get("entity_type")):
+                        add_row(r)
+        else:
+            where, params = [], {}
+            if ntypes:
+                where.append("(" + " OR ".join(f"node_type=:nt{i}" for i in range(len(ntypes))) + ")")
+                params.update({f"nt{i}": t for i, t in enumerate(ntypes)})
+            if etypes:
+                # entity_type filter applies only to entities; never hides signals/topics
+                clause = "(" + " OR ".join(f"entity_type=:et{i}" for i in range(len(etypes))) + ")"
+                where.append(f"(node_type<>'entity' OR {clause})")
+                params.update({f"et{i}": t for i, t in enumerate(etypes)})
+            if search:
+                where.append("label.toLowerCase() LIKE :q")
+                params["q"] = f"%{search}%"
+            wsql = (" WHERE " + " AND ".join(where)) if where else ""
+            rows = arcade_kg(NODE_COLS + wsql + f" ORDER BY degree DESC LIMIT {limit}", params)
+            truncated = len(rows) >= limit
+            for r in rows:
+                add_row(r)
+    except Exception as e:
+        print("graph nodes query failed:", e)
+
+    idset = set(nodes_by_id.keys())
     # ── edges among the selected nodes ──
     links = []
     if idset:
         idlist = ",".join("'" + i.replace("'", "") + "'" for i in idset)
-        ed_where = ""
+        eparams, ed_where = {}, ""
         if edtypes:
             ed_where = " AND (" + " OR ".join(f"edge_type=:ed{i}" for i in range(len(edtypes))) + ")"
-            params.update({f"ed{i}": t for i, t in enumerate(edtypes)})
+            eparams.update({f"ed{i}": t for i, t in enumerate(edtypes)})
         try:
             erows = arcade_kg(
                 "SELECT edge_type, predicate, outV().node_id as src, inV().node_id as dst "
                 f"FROM kg_edges WHERE outV().node_id IN [{idlist}] AND inV().node_id IN [{idlist}]{ed_where} "
                 "LIMIT 100000",  # explicit cap: avoids ArcadeDB's silent 1000-row truncation warning
-                params)
+                eparams)
             for e in erows:
                 s, d = e.get("src"), e.get("dst")
                 if s in idset and d in idset:
@@ -658,7 +747,7 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
         except Exception as e:
             print("graph edges query failed:", e)
 
-    return {"nodes": nodes, "links": links, "truncated": len(rows) >= limit}
+    return {"nodes": list(nodes_by_id.values()), "links": links, "truncated": truncated}
 
 
 @app.get("/api/graph/node/{node_id}")
@@ -755,6 +844,155 @@ def graph_node(node_id: str):
         print("graph_node source failed:", e)
 
     return out
+
+
+@app.get("/api/brain/trace")
+def brain_trace(signal_id: str = ""):
+    """Reconstruct ONE signal's full journey through the write path from the persisted
+    tables — powers the frontend 'watch the data flow' walkthrough. With no signal_id,
+    pick a RANDOM rich signal (text + triples + a topic) so the walk is interesting.
+    Returns {signal_id, integration, route, label, stages:[{key,title,input,output,note}]}.
+    Read-only; reconstructs from DB, never re-runs the pipeline."""
+    import random as _random
+
+    def kq(sql, p=None):
+        try:
+            return arcade_kg(sql, p)
+        except Exception:
+            return []
+
+    sid = (signal_id or "").strip()
+    if not sid:
+        trip = {r.get("source_signal_id") for r in kq("SELECT source_signal_id FROM candidate_triples LIMIT 8000") if r.get("source_signal_id")}
+        textsig = {r.get("signal_id") for r in kq("SELECT signal_id FROM signal_clean WHERE route IN ['T','H'] LIMIT 4000") if r.get("signal_id")}
+        topical = {r.get("sid") for r in kq("SELECT outV().node_id as sid FROM kg_edges WHERE edge_type='HAS_TOPIC' LIMIT 8000") if r.get("sid")}
+        pool = list(trip & textsig & topical) or list(trip & textsig) or list(trip) or list(textsig)
+        if not pool:
+            pool = [r.get("signal_id") for r in kq("SELECT signal_id FROM signal_clean LIMIT 1000") if r.get("signal_id")]
+        if not pool:
+            return {"error": "no signals available", "stages": []}
+        sid = _random.choice(pool)
+
+    sc = kq("SELECT raw_id, external_id, normalized_text, structured_fields, route, integration, stream "
+            "FROM signal_clean WHERE signal_id=:s", {"s": sid})
+    if not sc:
+        return {"error": "signal not found", "signal_id": sid, "stages": []}
+    sc = sc[0]
+    raw_id = sc.get("raw_id")
+    raw = kq("SELECT integration, stream, external_id, payload FROM integration_raw WHERE raw_id=:r", {"r": raw_id})
+    raw0 = raw[0] if raw else {}
+    integration = sc.get("integration") or raw0.get("integration")
+    stream = sc.get("stream") or raw0.get("stream")
+    payload = raw0.get("payload")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except Exception:
+            pass
+    dup_count = _kg_count("SELECT count(*) as c FROM integration_raw WHERE duplicate_of_raw_id=:r", {"r": raw_id})
+
+    node = kq("SELECT node_id, label, route FROM kg_nodes WHERE node_id=:s AND node_type='signal'", {"s": sid})
+    node0 = node[0] if node else {}
+    route = sc.get("route") or node0.get("route")
+
+    sfields = sc.get("structured_fields")
+    if isinstance(sfields, str):
+        try:
+            sfields = json.loads(sfields)
+        except Exception:
+            pass
+
+    triples = kq("SELECT lane, subject_text, subject_type, predicate, object_text, object_type, evidence_span, "
+                 "nli_label, nli_score, confidence, status, subject_node_id, object_node_id "
+                 "FROM candidate_triples WHERE source_signal_id=:s LIMIT 80", {"s": sid})
+    out_edges = kq("SELECT edge_type, predicate, inV().label as tgt, inV().node_type as tt, inV().entity_type as et "
+                   "FROM kg_edges WHERE outV().node_id=:s LIMIT 120", {"s": sid})
+    facts = kq("SELECT predicate, value, confidence, check_passed, evidence_span "
+               "FROM kg_node_facts WHERE source_signal_id=:s LIMIT 60", {"s": sid})
+    topic = kq("SELECT inV().label as topic, inV().node_id as tid, method, score "
+               "FROM kg_edges WHERE edge_type='HAS_TOPIC' AND outV().node_id=:s LIMIT 1", {"s": sid})
+    topic0 = topic[0] if topic else {}
+    umb = None
+    if topic0.get("tid"):
+        u = kq("SELECT inV().label as umb FROM kg_edges WHERE edge_type='SUBTOPIC_OF' AND outV().node_id=:t LIMIT 1",
+               {"t": topic0["tid"]})
+        umb = u[0].get("umb") if u else None
+
+    verified = [t for t in triples if t.get("status") in ("verified", "resolved", "written")]
+    rejected = [t for t in triples if t.get("status") == "rejected"]
+    ent_edges = [e for e in out_edges if e.get("edge_type") == "MENTIONS"]
+    rel_edges = [e for e in out_edges if (e.get("edge_type") or "").startswith("REL_")]
+    shared = [e for e in out_edges if e.get("edge_type") == "SHARED_ENTITY"]
+
+    ROUTE_WHY = {
+        "S": "Structured — mostly DB-like fields → Lane S (deterministic field→triple mapping, model-free).",
+        "T": "Text — free narrative → Lane T (GLiNER2 NER + schema-guided relation extraction).",
+        "H": "Hybrid — structured header + a text body → BOTH lanes (header→S, body→T).",
+    }
+    ex_in = ((sc.get("normalized_text") or "")[:400] if route in ("T", "H")
+             else (json.dumps(sfields)[:400] if sfields else "structured_fields"))
+
+    stages = [
+        {"key": "raw", "title": "1 · Raw ingest",
+         "input": " · ".join([x for x in [integration, stream, sc.get("external_id")] if x]),
+         "output": {"payload": payload},
+         "note": f"The original API payload synced from {integration}. Stored in integration_raw — never mutated."},
+        {"key": "dedup", "title": "2 · Dedup cascade",
+         "input": "this raw record, compared against all others",
+         "output": ("SURVIVOR — " + (f"{dup_count} duplicate record(s) collapsed into it" if dup_count else "unique (no duplicates)")),
+         "note": "XXH3 exact → MinHash tight/loose → EmbeddingGemma semantic. Duplicates stay preserved & traceable in integration_raw."},
+        {"key": "embed", "title": "3 · Normalize + embed",
+         "input": (sc.get("normalized_text") or "")[:600],
+         "output": "768-d EmbeddingGemma vector (one shared space → cross-integration comparison)",
+         "note": "normalized_text is the cleaned, deduped text; its 768-d embedding powers similarity, ER blocking, and topic geometry."},
+        {"key": "route", "title": "4 · Routing gateway",
+         "input": "shape of normalized_text + structured_fields",
+         "output": f"route = {route}",
+         "note": ROUTE_WHY.get(route, "")},
+        {"key": "extract", "title": f"5 · Extract (Lane {route or '?'})",
+         "input": ex_in,
+         "output": {"count": len(triples),
+                    "triples": [{"s": t.get("subject_text"), "p": t.get("predicate"), "o": t.get("object_text"),
+                                 "lane": t.get("lane"), "evidence": t.get("evidence_span")} for t in triples[:12]]},
+         "note": f"{len(triples)} candidate (subject, predicate, object) triple(s). Predicate is restricted to the fixed vocabulary — the model can only emit sanctioned relations (the hallucination cap)."},
+        {"key": "verify", "title": "6 · Fact-check (NLI)",
+         "input": f"{len(triples)} candidate triple(s) vs the source text",
+         "output": {"verified": len(verified), "rejected": len(rejected),
+                    "samples": [{"triple": f"{t.get('subject_text')} —{t.get('predicate')}→ {t.get('object_text')}",
+                                 "nli": t.get("nli_label"), "score": t.get("nli_score"), "status": t.get("status")}
+                                for t in triples[:8]]},
+         "note": "DeBERTa-NLI checks each triple is entailed by the source sentence; unsupported → rejected (never enters the KG). Structured-lane triples are field-grounded (auto-verified)."},
+        {"key": "resolve", "title": "7 · Entity resolution",
+         "input": f"{len(verified)} verified triple(s)",
+         "output": {"count": len(ent_edges),
+                    "entities": sorted({e.get("tgt") for e in ent_edges if e.get("tgt")})[:20]},
+         "note": "Each entity mention is matched to a canonical node (exact key / embedding cosine / alias) so facts from different tools land on the SAME entity — the cross-integration glue."},
+        {"key": "kgwrite", "title": "8 · KG write",
+         "input": "resolved triples + the signal",
+         "output": {"signal_node": node0.get("label"),
+                    "MENTIONS": len(ent_edges),
+                    "REL_edges": [f"{(e.get('predicate') or e.get('edge_type'))} → {e.get('tgt')}" for e in rel_edges][:10],
+                    "SHARED_ENTITY": len(shared),
+                    "facts": [{"p": f.get("predicate"), "v": f.get("value")} for f in facts[:10]]},
+         "note": "Writes the signal node + grounded edges (MENTIONS, REL_<predicate>, SHARED_ENTITY) + verified facts, each carrying provenance."},
+    ]
+    if topic0.get("topic"):
+        how = {"cluster": "clustered with similar text (HDBSCAN on embeddings)",
+               "entity": "inherited via a SHARED ENTITY it mentions (grounded)",
+               "geometry": f"nearest topic by cosine{f' = {topic0.get('score')}' if topic0.get('score') is not None else ''}"
+               }.get(topic0.get("method"), topic0.get("method") or "")
+        stages.append({"key": "topic", "title": "9 · Topic assignment",
+                       "input": "the populated topic layer",
+                       "output": (topic0.get("topic") + (f"   ⤷ umbrella: {umb}" if umb else "")),
+                       "note": f"Method: {how}. Topics scope the graph so the read path can enter here instead of reading every signal."})
+    else:
+        stages.append({"key": "topic", "title": "9 · Topic assignment",
+                       "input": "the populated topic layer",
+                       "output": "— not assigned (no on-topic entity, and below the cosine floor — left honest)",
+                       "note": "Not every signal joins a topic; only above the grounding floor. No forced membership = no hallucinated topic."})
+
+    return {"signal_id": sid, "integration": integration, "stream": stream, "route": route,
+            "label": node0.get("label") or (sc.get("normalized_text") or "")[:80], "stages": stages}
 
 
 @app.post("/api/chat")

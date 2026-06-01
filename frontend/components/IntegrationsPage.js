@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import './IntegrationsPage.css';
-import { getIntegrations, runBrain, getBrainStatus } from '@/lib/chatApi';
+import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/chatApi';
 
 function fmt(n) {
   if (n == null) return '…';
@@ -24,6 +24,53 @@ function summarize(s) {
   return parts.slice(0, 2).join(' · ') || 'done';
 }
 
+// ── data-flow walkthrough renderers ──────────────────────────────────────────
+// Compact human string for one item inside a stage's output (triple / fact / etc.)
+function itemStr(x) {
+  if (x == null) return '';
+  if (typeof x !== 'object') return String(x);
+  if (x.s && x.p) return `${x.s}  —${x.p}→  ${x.o ?? ''}`;
+  if (x.triple) return `${x.triple}${x.status ? `  ·  ${x.status}` : ''}${x.nli ? `  ·  ${x.nli}${x.score != null ? ' ' + x.score : ''}` : ''}`;
+  if (x.p !== undefined && x.v !== undefined) return `${x.p}: ${x.v}`;
+  return JSON.stringify(x);
+}
+
+// Renders a stage's input/output value: string → text, array → chips,
+// shallow object → labeled sub-fields, deep object (raw payload) → JSON.
+function Field({ label, value }) {
+  let body;
+  if (value == null || value === '') {
+    body = <span className="wt-muted">—</span>;
+  } else if (Array.isArray(value)) {
+    body = value.length
+      ? <div className="wt-chips">{value.map((x, i) => <span className="wt-chip" key={i}>{itemStr(x)}</span>)}</div>
+      : <span className="wt-muted">none</span>;
+  } else if (typeof value === 'object') {
+    const entries = Object.entries(value);
+    const deep = entries.some(([, v]) => v && typeof v === 'object' && !Array.isArray(v));
+    body = deep
+      ? <pre className="wt-json">{JSON.stringify(value, null, 2)}</pre>
+      : <div className="wt-sub">{entries.map(([k, v]) => <Field key={k} label={k} value={v} />)}</div>;
+  } else {
+    body = <div className="wt-val">{String(value)}</div>;
+  }
+  return <div className="wt-field"><span className="wt-flabel">{label}</span><div className="wt-fbody">{body}</div></div>;
+}
+
+function StageCard({ stage, last }) {
+  return (
+    <div className="wt-stage">
+      <div className="wt-card">
+        <div className="wt-card-title">{stage.title}</div>
+        <Field label="in" value={stage.input} />
+        <Field label="out" value={stage.output} />
+        {stage.note && <div className="wt-note">{stage.note}</div>}
+      </div>
+      {!last && <div className="wt-feed">feeds the next stage ↓</div>}
+    </div>
+  );
+}
+
 export default function IntegrationsPage({ theme, onToggleTheme }) {
   const [data, setData] = useState(null);
   const [running, setRunning] = useState(false);
@@ -31,9 +78,19 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
   const [error, setError] = useState(null);
   const pollTimer = useRef(null);
   const seenRunning = useRef(false);
+  const [trace, setTrace] = useState(null);
+  const [traceLoading, setTraceLoading] = useState(false);
+
+  const rollTrace = async () => {
+    setTraceLoading(true);
+    const t = await getBrainTrace();
+    if (t && !t.error) setTrace(t);
+    setTraceLoading(false);
+  };
 
   useEffect(() => {
     getIntegrations().then(setData);
+    getBrainTrace().then((t) => { if (t && !t.error) setTrace(t); });
     return () => { if (pollTimer.current) clearTimeout(pollTimer.current); };
   }, []);
 
@@ -45,6 +102,7 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
       if (seenRunning.current && !s.running) {       // run finished
         setRunning(false);
         getIntegrations().then(setData);
+        getBrainTrace().then((t) => { if (t && !t.error) setTrace(t); });  // fresh random example each run
         return;
       }
     }
@@ -151,6 +209,30 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
                 ))}
               </div>
               {status.error && <div className="intg-result-msg" style={{ color: 'var(--danger)', marginTop: 8 }}>{status.error}</div>}
+            </div>
+          )}
+
+          {trace?.stages?.length > 0 && (
+            <div className="wt">
+              <div className="wt-head">
+                <div>
+                  <div className="wt-title">Watch one record flow through the brain</div>
+                  <div className="wt-sub">A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
+                </div>
+                <button className="wt-reroll" onClick={rollTrace} disabled={traceLoading}>
+                  {traceLoading ? 'Picking…' : '🎲 Another example'}
+                </button>
+              </div>
+              <div className="wt-id">
+                <span className="wt-id-int">{trace.integration}</span>
+                <span className="wt-id-route">route {trace.route}</span>
+                <span className="wt-id-label">{trace.label}</span>
+              </div>
+              <div className="wt-stages">
+                {trace.stages.map((s, i) => (
+                  <StageCard key={s.key} stage={s} last={i === trace.stages.length - 1} />
+                ))}
+              </div>
             </div>
           )}
 

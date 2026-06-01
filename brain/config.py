@@ -55,6 +55,19 @@ EMBED_BATCH = int(os.environ.get("BRAIN_EMBED_BATCH", "64"))
 # the cleanest dedup separation on real data (same-meaning ~0.84 vs different ~0.47),
 # far better than no-prompt (~0.73/0.38) or "Clustering" (compresses everything up).
 EMBED_PROMPT = os.environ.get("BRAIN_EMBED_PROMPT", "Classification") or None
+EMBED_MAX_CHARS = int(os.environ.get("BRAIN_EMBED_MAX_CHARS", "2000"))  # truncate before encode
+
+# STRUCTURED-SIGNAL ENRICHMENT (so structured records can reach topics, grounded).
+# A structured signal (Stripe charge, Amplitude event, GDrive file…) has near-empty
+# normalized_text, so embedding that text yields a meaningless vector and the record
+# can never land in a topic by geometry. If normalized_text has FEWER than this many
+# words we instead embed a readable sentence TEMPLATED from its structured_fields
+# (via the tested Lane-S field knowledge — real field values, nothing invented),
+# stored as signal_clean.embed_text. 5 cleanly separates narrative (route T/H, ≫5
+# words) from structured (≤2 words). A genuinely on-topic structured record (a failed
+# charge during the promo incident, a checkout-funnel event) then sits near the right
+# centroid; pure noise stays far and correctly untopiced.
+ENRICH_TEXT_MIN_WORDS = int(os.environ.get("BRAIN_ENRICH_MIN_WORDS", "5"))
 
 SEMANTIC_THRESHOLD = 0.85   # cosine ≥ this -> semantic duplicate
 HNSW_M = 16
@@ -278,15 +291,50 @@ KG_SHARED_ENTITY_MAX_FANOUT = 40
 KG_SHARED_ENTITY_MAX_PER_ENTITY = 200   # cap edges materialized per entity
 
 # ── Stage 4 · topics + umbrella hierarchy ─────────────────────────────────────
-# Cluster TEXT-BEARING signals (route T/H — real narrative) into leaf topics; the
-# structured/event signals (route S, near-empty text) attach to a topic via their
-# shared ENTITY's topic, NOT by clustering empty text (which made meaningless
-# "users"/"events" mega-topics — verified on real data). HDBSCAN on the 768-d
-# embeddings (one shared space → cross-integration topics fall out for free).
-TOPIC_MIN_CLUSTER_SIZE = 8       # HDBSCAN min_cluster_size (8 gave 10 coherent topics; 12 over-merged)
-TOPIC_MIN_SAMPLES = 4
-TOPIC_UMBRELLA_COSINE = 0.55     # leaf-centroid cosine ≥ this → merge under one umbrella
-TOPIC_ENTITY_PROPAGATE = True    # structured signals inherit topic via their entities
+# TWO-PHASE (spec §6/§10): (1) DISCOVER topics from the TEXT-BEARING signals
+# (route T/H — real narrative) via HDBSCAN on the 768-d embeddings (one shared
+# space → cross-integration topics fall out for free); then (2) POPULATE every
+# OTHER signal (structured route S, plus text-cluster noise) into those topics,
+# GROUNDED — via a shared ENTITY's topic (hard) or a measured nearest-centroid
+# cosine ≥ floor (geometry). Nothing attaches below the floor → no hallucinated
+# membership. Every HAS_TOPIC edge stores its method + score (a receipt).
+TOPIC_MIN_CLUSTER_SIZE = 5       # HDBSCAN min_cluster_size — granular leaf topics → more grounded
+                                 # geometry targets (every attachment still ≥ the cosine floor below).
+TOPIC_MIN_SAMPLES = 2            # smaller → fewer points dumped to noise (we rescue noise anyway)
+TOPIC_UMBRELLA_COSINE = 0.55     # leaf-centroid cosine ≥ this → merge under one umbrella (spec band)
+TOPIC_ENTITY_PROPAGATE = True    # structured signals inherit a topic via their mentioned entities
+# Population floors — measured on the real 2,182 signals (parameter sweep, 2026-05-31).
+# Both stay above the spec's "<0.45 = unrelated" line; every geometry edge stores its cosine
+# as a receipt. The CONTENT GATE below matters more than the floor: the embedding of a 1-2
+# word structured stub ("events", "apparel order") is meaningless, so cosine to it is noise —
+# we refuse to attach by geometry unless the signal has real, multi-word text. This kills the
+# "topic full of unrelated stubs" failure while keeping coverage honest + grounded.
+TOPIC_NOISE_RESCUE_COSINE = 0.56 # a text signal HDBSCAN dropped to noise rejoins nearest leaf if cos ≥ this
+TOPIC_POPULATE_COSINE = 0.55     # any other signal joins nearest leaf by geometry if cos ≥ this
+TOPIC_POPULATE_MIN_WORDS = 3     # geometry needs ≥ this many words of REAL normalized_text
+TOPIC_POPULATE_MIN_TEXT_LEN = 12 # …AND ≥ this many chars of normalized_text. Geometry attaches a
+                                 # signal to its nearest topic by EMBEDDING distance; a contentless
+                                 # structured stub ("engineer","users","events") embeds near the
+                                 # dense data centroid and clears the cosine floor trivially, so
+                                 # geometry on it is noise. We gate on the NATURAL-LANGUAGE
+                                 # normalized_text (NOT the enriched embed_text) — structured signals
+                                 # still reach a topic via the stronger ENTITY receipt (unaffected).
+# Structured-signal topics (events / charges / files — route S). Two grounded routes:
+#  ① GEOMETRY vs the TEXT-discovered topics on the signal's ENRICHED embed_text — a
+#     structured signal joins a real problem-topic only if it's genuinely close.
+#     MEASURED on real data: "Checkout Error" events mean-cosine 0.56 to the checkout
+#     topic vs routine "Add to Cart"/"Search" at 0.486–0.49 — so 0.60 admits the
+#     meaningful ones and leaves routine telemetry out (the user's "page-views stay out").
+#  ② SELF-CLUSTER the leftover route-S signals (HDBSCAN on embed_text embeddings) into
+#     their OWN behavioral/transaction topics. HDBSCAN's min-cluster-size IS the noise
+#     filter: only ≥N genuinely-similar records form a topic; one-off noise stays out.
+TOPIC_STRUCT_GEOMETRY_COSINE = 0.60   # route-S → existing TEXT topic if embed-cosine ≥ this. MEASURED:
+                                      # checkout_failed/Checkout Failed events score 0.63–0.65 to the
+                                      # checkout topic (join), routine View Product/pageview 0.40–0.48 (out).
+TOPIC_STRUCT_MIN_CLUSTER_SIZE = 12    # route-S self-clustering: dense/repetitive → larger to avoid fragmentation
+TOPIC_STRUCT_MIN_WORDS = 3            # ≥ this many words of embed_text to be eligible. 3 admits the real
+                                      # event names ("posthog events. checkout_failed" = 3 words) while the
+                                      # old 1-2 word contentless stubs ("engineer","users") stay blocked.
 TOPIC_LABEL_KEYWORDS = 6         # c-TF-IDF keywords per topic (free label)
 TOPIC_LLM_NAME_UMBRELLAS = True  # Mistral-Small names umbrellas (few); leaves use keywords + on-demand
-TOPIC_MIN_TEXT_LEN = 10          # a signal needs ≥ this many chars of normalized_text to cluster
+TOPIC_MIN_TEXT_LEN = 10          # a signal needs ≥ this many chars of normalized_text to seed discovery

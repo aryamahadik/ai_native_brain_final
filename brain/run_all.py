@@ -1,22 +1,26 @@
 """Full write-path pipeline runner — the frontend "Run AI Brain" button triggers this.
 
-Runs §0–§1 end to end over the current integration_raw:
-  reset → §0 drift → 1.1 exact → 1.2 tight → 1.3 loose → 1.4 semantic → §2 embed
+Runs the WHOLE write path end to end over the current integration_raw, raw → KG → topics:
+  reset → §0 drift → 1.1 exact → 1.2 tight → 1.3 loose → 1.4 semantic → §2 embed →
+  routing → §2.S lane-S → §2.T lane-T → §2.V verify → §2.ER resolve → embed nodes →
+  §3 KG write → §4 topics + umbrellas
 
-Each invocation is a FRESH run: derived tables are wiped first (integration_raw
-payloads + connections are preserved), then every signal flows raw → signal_clean.
-Per-stage progress + live counts are written to the `brain_status` singleton doc
-in ArcadeDB so server.py / the frontend can poll it.
+Each invocation is a FRESH rebuild: every stage clears its own derived output first
+(via its tested reset), so re-running never duplicates. integration_raw payloads +
+connections are NEVER touched. Per-stage progress + live counts are written to the
+`brain_status` singleton doc in ArcadeDB so server.py / the frontend can poll it.
 
-Must run in SYSTEM python3 (has torch + sentence-transformers). server.py launches
-it as a detached subprocess; or run directly:  python3 -m brain.run_all
+Must run in SYSTEM python3 (has torch + GLiNER2 + NLI + EmbeddingGemma). server.py
+launches it as a detached subprocess; or run directly:  python3 -m brain.run_all
 """
 import json
 import traceback
 from datetime import datetime, timezone
 
 from . import (arcade, stage0_drift, stage1_exact, stage1_minhash_tight,
-               stage1_minhash_loose, stage1_semantic, stage2_embed, stage_route)
+               stage1_minhash_loose, stage1_semantic, stage2_embed, stage_route,
+               stage2_s, stage2_t, stage2_v, stage2_er, embed_nodes, stage3_kg,
+               stage4_topics)
 
 
 def now_iso():
@@ -39,6 +43,10 @@ def _reset():
 
 # (id, label, callable). Callables use safe defaults — the global reset already
 # cleared everything, and stages cascade by pipeline_status, so no per-stage reset.
+# Each §2–§4 stage clears its OWN output first via do_reset=True (its tested reset),
+# so a re-run is always a clean rebuild. embed_nodes backfills (do_reset=False — ER
+# just minted fresh entity nodes with no embedding). stage4 self-resets the topic
+# layer. The §0–§1 stages cascade by pipeline_status after the global _reset.
 PIPELINE = [
     ("reset", "Reset derived tables (keep integration_raw + connections)", _reset),
     ("0_drift", "§0 · Schema-drift + data-quality watchdog", stage0_drift.run),
@@ -48,6 +56,13 @@ PIPELINE = [
     ("1.4_semantic", "§1.4 · Semantic dedup — EmbeddingGemma (θ=0.85, HNSW)", stage1_semantic.run),
     ("2_embed", "§2 · Embed signals — EmbeddingGemma 768-d", stage2_embed.run),
     ("routing", "§1 · Signal Routing Gateway — route S/H/T (4-layer)", stage_route.run),
+    ("2.S_lane_s", "§2.S · Lane S — structured fields → triples", lambda: stage2_s.run(do_reset=True)),
+    ("2.T_lane_t", "§2.T · Lane T — GLiNER2 NER + schema-guided relations", lambda: stage2_t.run(do_reset=True)),
+    ("2.V_verify", "§2.V · Fact-check — NLI grounding gate", lambda: stage2_v.run(do_reset=True)),
+    ("2.ER_resolve", "§2.ER · Entity resolution — matchmaker", lambda: stage2_er.run(do_reset=True)),
+    ("2.ERb_embed_nodes", "§2.ERb · Embed entity nodes — EmbeddingGemma 768-d", lambda: embed_nodes.run(do_reset=False)),
+    ("3_kg_write", "§3 · KG write — signal nodes + grounded edges + facts", lambda: stage3_kg.run(do_reset=True)),
+    ("4_topics", "§4 · Topics + umbrella hierarchy (discover → populate)", lambda: stage4_topics.run()),
 ]
 
 
@@ -62,6 +77,11 @@ def _counts():
         "dedup_index": c("SELECT count(*) as c FROM signal_dedup_index"),
         "signal_clean": c("SELECT count(*) as c FROM signal_clean"),
         "duplicates": c("SELECT count(*) as c FROM integration_raw WHERE pipeline_status = 'duplicate'"),
+        "triples": c("SELECT count(*) as c FROM candidate_triples"),
+        "entities": c("SELECT count(*) as c FROM kg_nodes WHERE node_type = 'entity'"),
+        "kg_nodes": c("SELECT count(*) as c FROM kg_nodes"),
+        "kg_edges": c("SELECT count(*) as c FROM kg_edges"),
+        "topics": c("SELECT count(*) as c FROM kg_nodes WHERE node_type = 'topic' OR node_type = 'umbrella'"),
     }
 
 

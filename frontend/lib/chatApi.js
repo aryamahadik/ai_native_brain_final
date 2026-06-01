@@ -50,6 +50,18 @@ export async function getBrainStatus() {
   } catch { return null; }
 }
 
+// One signal's full journey through the pipeline (random rich example if no id).
+export async function getBrainTrace(signalId) {
+  try {
+    const url = signalId
+      ? `${API_BASE}/api/brain/trace?signal_id=${encodeURIComponent(signalId)}`
+      : `${API_BASE}/api/brain/trace`;
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
 export async function getTokenBudget(threadId) {
   try {
     const url = threadId

@@ -9,15 +9,30 @@ import { getGraph, getGraphMeta, getGraphNode } from '@/lib/graphApi';
 const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
 
 // ── palette ────────────────────────────────────────────────────────────────
-// entity types → distinct premium hues; signals colored by integration.
+// THREE visually-separated CLASSES so it's clear "what is what":
+//   • topics/umbrellas = signature GOLD (the navigation layer — they pop)
+//   • entities = a hand-tuned, well-separated categorical set (grouped by meaning:
+//     warm = people/orgs, cool = product, red = problems, purple/cyan = tech)
+//   • signals = colored by integration from a DISTINCT golden-angle hue wheel
+//     (deterministic per slug → no two integrations are confusable, unlike the old
+//     hash which collided). Legend shows both sets.
 const ENTITY_COLORS = {
-  person: '#cc785c', customer: '#d4a04a', company: '#c98a5e',
-  product: '#7fa9c9', feature: '#87a965', service: '#6bb5a0',
-  version: '#b08cc9', bug: '#c45b5b', incident: '#d4756b',
-  metric: '#5fa3b5', event: '#9a8cd4', file: '#9a958a', commit: '#7c9a6b',
-  topic: '#e0a04a', umbrella: '#e8b15a',
+  person: '#e8884e', customer: '#e3c24a', company: '#a86a38',   // warm: people / orgs
+  product: '#4f9be0', feature: '#5cc15a', service: '#17b3a0',   // cool: product surface
+  version: '#a86bd6', bug: '#e8503a', incident: '#b8332a',      // purple + reds: problems
+  metric: '#37c2d6', event: '#7b6cf2', file: '#9aa0a6', commit: '#8aa84b',
+  topic: '#f2b134', umbrella: '#f7cd6b',                        // signature gold
 };
-const INTEGRATION_COLOR = '#8a8680'; // signals: muted base, tinted per-integration via hash
+// 18 integration slugs → evenly distributed distinct hues (golden-angle spacing so
+// adjacent ones never look alike), in a consistent S/L band so signals read as one class.
+const INTEGRATIONS = [
+  'jira', 'linear', 'github', 'gitlab', 'zendesk', 'intercom', 'slack', 'teams', 'notion',
+  'confluence', 'figma', 'gdrive', 'stripe', 'amplitude', 'mixpanel', 'posthog', 'datadog', 'sentry',
+];
+const INTEGRATION_COLORS = Object.fromEntries(
+  INTEGRATIONS.map((slug, i) => [slug, `hsl(${Math.round((i * 137.508) % 360)}, 50%, 60%)`]),
+);
+const INTEGRATION_COLOR = '#8a8680';
 function hashHue(s) {
   let h = 0;
   for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
@@ -25,10 +40,10 @@ function hashHue(s) {
 }
 function signalColor(integration) {
   if (!integration) return INTEGRATION_COLOR;
-  return `hsl(${hashHue(integration)}, 42%, 62%)`;
+  return INTEGRATION_COLORS[integration] || `hsl(${hashHue(integration)}, 50%, 60%)`;
 }
 function nodeColor(n) {
-  if (n.node_type === 'entity') return ENTITY_COLORS[n.entity_type] || '#9a958a';
+  if (n.node_type === 'entity') return ENTITY_COLORS[n.entity_type] || '#9aa0a6';
   if (n.node_type === 'topic' || n.node_type === 'umbrella') return ENTITY_COLORS[n.node_type];
   return signalColor(n.integration);
 }
@@ -57,6 +72,16 @@ function edgeColor(e, t) {
 }
 
 function fmt(n) { return n == null ? '…' : n.toLocaleString(); }
+// strip leaked markdown (**bold**, `code`) from any label — LLM topic names carried it.
+function cleanLabel(s) { return (s || '').replace(/\*\*/g, '').replace(/`/g, ''); }
+// canvas label: clean + word-boundary truncate with an ellipsis (never chop mid-word).
+function shortLabel(s, n = 30) {
+  s = cleanLabel(s);
+  if (s.length <= n) return s;
+  const cut = s.slice(0, n);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > 12 ? cut.slice(0, sp) : cut).trimEnd() + '…';
+}
 
 export default function GraphPage() {
   const [meta, setMeta] = useState(null);
@@ -284,7 +309,7 @@ export default function GraphPage() {
             backgroundColor={t.bg}
             nodeRelSize={4}
             nodeVal={(n) => 1 + Math.sqrt(n.degree || 1)}
-            nodeLabel={(n) => `${n.label}  ·  ${n.node_type === 'entity' ? n.entity_type : n.integration || 'signal'}`}
+            nodeLabel={(n) => `${cleanLabel(n.label)}  ·  ${n.node_type === 'entity' ? n.entity_type : n.integration || 'signal'}`}
             nodeColor={(n) => {
               if (neighbors && !neighbors.has(n.id)) return t.dimNode;
               return nodeColor(n);
@@ -326,18 +351,28 @@ export default function GraphPage() {
               ctx.textAlign = 'center';
               ctx.textBaseline = 'top';
               const r = 1 + Math.sqrt(n.degree || 1);
-              ctx.fillText((n.label || '').slice(0, 30), n.x, n.y + r + 2 / scale);
+              ctx.fillText(shortLabel(n.label, 30), n.x, n.y + r + 2 / scale);
             }}
           />
         )}
-        {/* legend */}
+        {/* legend — three classes: topics, entity types, integrations (signals) */}
         <div className="graph-legend">
-          <div className="gl-title">Entities</div>
+          <div className="gl-title">Topics</div>
+          <div className="gl-items">
+            <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.umbrella }} />umbrella</span>
+            <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.topic }} />topic</span>
+          </div>
+          <div className="gl-title" style={{ marginTop: 8 }}>Entities</div>
           <div className="gl-items">
             {Object.entries(ENTITY_COLORS).filter(([k]) => !['topic', 'umbrella'].includes(k)).map(([k, c]) => (
               <span key={k} className="gl-item"><span className="gl-dot" style={{ background: c }} />{k}</span>
             ))}
-            <span className="gl-item"><span className="gl-dot" style={{ background: '#8a8680' }} />signal</span>
+          </div>
+          <div className="gl-title" style={{ marginTop: 8 }}>Signals · by integration</div>
+          <div className="gl-items gl-items--scroll">
+            {INTEGRATIONS.map((slug) => (
+              <span key={slug} className="gl-item"><span className="gl-dot" style={{ background: INTEGRATION_COLORS[slug] }} />{slug}</span>
+            ))}
           </div>
         </div>
       </div>
@@ -432,7 +467,7 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
           <div className="nd-type" style={{ color: nodeColor(node) }}>
             {isEntity ? node.entity_type : (node.integration || 'signal')} · {node.node_type}
           </div>
-          <div className="nd-title">{node.label}</div>
+          <div className="nd-title">{cleanLabel(node.label)}</div>
         </div>
         <button className="nd-close" onClick={onClose}>✕</button>
       </div>
@@ -447,6 +482,13 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
 
       {detail && (
         <div className="nd-body">
+          {/* full clean signal text — so you can actually READ the record */}
+          {!isEntity && src?.normalized_text && (
+            <div className="nd-section">
+              <div className="nd-section-title">Signal text</div>
+              <div className="nd-text">{src.normalized_text}</div>
+            </div>
+          )}
           {/* source — per integration */}
           {summary && summary.length > 0 && (
             <div className="nd-section">
