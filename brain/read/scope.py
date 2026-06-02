@@ -1,0 +1,216 @@
+"""R2/R3 — Scope + Anchor (+ R3.5 preliminary hypotheses).
+
+The cheap, bounded ENTRY into the graph (P5: topics scope so traversal is bounded).
+
+  R2 SCOPE   embed the query → cosine vs every topic/umbrella centroid → the top few
+             topics we'll enter (above a floor; below it = out of scope). Their member
+             signals form the bounded universe.
+  R3 ANCHOR  per sub-question, find the seed nodes PPR will spread from: the query's
+             key ENTITIES (cross-tool glue, global) + the most relevant SIGNALS inside
+             scope. All by EmbeddingGemma cosine — pure ML, reproducible.
+  R3.5 PRELIM HYPOTHESES  a cheap Mistral-Small pass turns the entered topics + anchor
+             entities into 2-4 candidate explanations. These are the stance targets the
+             Node-Jury (R5) confirms/refutes; R8 later refines them with bounded evidence.
+
+The topic count is DYNAMIC — it reads however many topics exist now (74) or later (80).
+Nothing about the corpus is hardcoded.
+"""
+import numpy as np
+
+import re
+
+from .. import config, embedder
+from . import llm
+
+# the 18 integrations (+ a few aliases) — used to detect when the user names a tool, so
+# we can seed the investigation from THAT tool's records rather than a meaning-only topic
+# that happens to live on a different integration.
+_INTEGRATIONS = ("jira", "linear", "github", "gitlab", "zendesk", "intercom", "slack",
+                 "teams", "notion", "confluence", "figma", "gdrive", "stripe", "amplitude",
+                 "mixpanel", "posthog", "datadog", "sentry")
+_INT_ALIASES = {"google drive": "gdrive", "g drive": "gdrive", "microsoft teams": "teams",
+                "ms teams": "teams", "google docs": "gdrive"}
+
+
+def _named_integration(query):
+    """Return the integration slug the query explicitly names, else None."""
+    q = (query or "").lower()
+    for alias, slug in _INT_ALIASES.items():
+        if alias in q:
+            return slug
+    for s in _INTEGRATIONS:
+        if re.search(rf"\b{re.escape(s)}\b", q):
+            return s
+    return None
+
+
+def _embed(text):
+    return embedder.embed([text])[0]
+
+
+def _members(kg, topic_id):
+    return [nid for nid, _e in kg.neighbors(topic_id, ["HAS_TOPIC"]) if kg.is_signal(nid)]
+
+
+def _anchors_for(kg, qvec, restrict_sigs, k):
+    """Seed nodes for one (sub-)question: top entities (global — the cross-tool glue) +
+    top signals (restricted to the in-scope / named-integration set when given)."""
+    ents = kg.topk_entities(qvec, k=k)
+    sigs = kg.topk_signals(qvec, k=k, restrict=restrict_sigs or None)
+    if not sigs and restrict_sigs:               # restriction too tight → fall back to global
+        sigs = kg.topk_signals(qvec, k=k)
+    return ents, sigs
+
+
+def _seed_dict(ents, sigs):
+    """PPR personalization vector: seed → weight (clamped cosine). Entities are the
+    cross-tool glue, so give them a slight edge over individual signals."""
+    seeds = {}
+    for nid, c in ents:
+        seeds[nid] = max(seeds.get(nid, 0.0), max(0.0, c) * 1.1)
+    for nid, c in sigs:
+        seeds[nid] = max(seeds.get(nid, 0.0), max(0.0, c))
+    return seeds
+
+
+def scope(kg, query, sub_questions=None):
+    """Build the bounded entry frame. Returns a dict (see module docstring)."""
+    floor = config.SCOPE_MIN_TOPIC_COSINE
+    named = _named_integration(query)            # did the user explicitly name a tool?
+
+    # batch-embed the query + all sub-questions in ONE encode call (cheaper than N calls)
+    qs = list(sub_questions or []) or [query]
+    texts = [query] + [q for q in qs if q != query]
+    vecs = embedder.embed(texts)
+    qvec = vecs[0]
+    vec_of = {texts[i]: vecs[i] for i in range(len(texts))}
+
+    # R2 — enter the top topics/umbrellas above the floor
+    ranked = kg.topk_topics(qvec, k=max(config.SCOPE_TOP_TOPICS * 3, 8))
+    topics = []
+    for tid, c in ranked:
+        if c < floor:
+            break
+        n = kg.get(tid)
+        topics.append({"id": tid, "label": kg.label(tid), "cosine": round(c, 3),
+                       "node_type": n.get("node_type")})
+        if len(topics) >= config.SCOPE_TOP_TOPICS:
+            break
+    if not topics and ranked:                    # always enter at least the best topic
+        tid, c = ranked[0]
+        topics = [{"id": tid, "label": kg.label(tid), "cosine": round(c, 3),
+                   "node_type": kg.get(tid).get("node_type")}]
+
+    # bounded universe = member signals of entered topics (+ their subtopics' members)
+    scope_signals = set()
+    for t in topics:
+        scope_signals.update(_members(kg, t["id"]))
+        if t["node_type"] == "umbrella":         # umbrella → pull its subtopics' members too
+            for sub_id, _e in kg.neighbors(t["id"], ["SUBTOPIC_OF"]):
+                if kg.node_type(sub_id) == "topic":
+                    scope_signals.update(_members(kg, sub_id))
+
+    # if the user named a tool, fold that tool's records into scope (so the frontier can
+    # explore it) and seed anchors from it — not from a meaning-only topic on another tool.
+    named_sigs = kg.signals_for_integration(named) if named else set()
+    if named_sigs:
+        scope_signals = scope_signals | named_sigs
+    restrict_sigs = named_sigs or scope_signals
+
+    # R3 — anchors per sub-question (each drives its own PPR wave)
+    per_subq = []
+    for q in qs:
+        sv = vec_of.get(q, qvec)
+        ents, sigs = _anchors_for(kg, sv, restrict_sigs, config.SCOPE_TOP_ANCHORS)
+        per_subq.append({"q": q, "emb": sv, "seeds": _seed_dict(ents, sigs),
+                         "entities": ents, "signals": sigs})
+
+    # overall anchors (the query itself) — used for display + as a global fallback wave
+    o_ents, o_sigs = _anchors_for(kg, qvec, restrict_sigs, config.SCOPE_TOP_ANCHORS)
+    anchors = {
+        "entities": [{"id": e, "label": kg.label(e), "cosine": round(c, 3)} for e, c in o_ents],
+        "signals": [{"id": s, "label": kg.label(s), "cosine": round(c, 3)} for s, c in o_sigs],
+    }
+
+    return {
+        "query_emb": qvec,
+        "topics": topics,
+        "scope_signal_ids": scope_signals,
+        "named_integration": named,
+        "anchors": anchors,
+        "seeds": _seed_dict(o_ents, o_sigs),
+        "per_subq": per_subq,
+    }
+
+
+# ── R3.5 preliminary hypotheses (stance targets for the jury) ────────────────────
+_HYP_SYSTEM = (
+    "You are a product analyst forming candidate explanations BEFORE examining the evidence "
+    "in detail. Given the question plus the topics and entities the system found relevant, "
+    "propose 2 to 4 candidate root-cause HYPOTHESES. STRICT REQUIREMENTS:\n"
+    "1. Each hypothesis names exactly ONE distinct, specific cause — NEVER combine two "
+    "unrelated causes with 'or' (e.g. do not write 'payment processor or discount code').\n"
+    "2. Make them mutually exclusive and individually testable — each could be independently "
+    "CONFIRMED or REFUTED by a single piece of evidence.\n"
+    "3. You MAY (and should) reference the specific versions, services, or entities provided "
+    "— they are CANDIDATES to test, not confirmed facts — to make each hypothesis concrete. "
+    "Do NOT invent names/versions/numbers that are not provided.\n"
+    "4. Include the single most likely INTERNAL cause AND at least one genuine ALTERNATIVE "
+    "(an external/third-party cause, or a pre-existing/unrelated issue).\n"
+    "Reply with ONLY JSON: {\"hypotheses\": [{\"id\": \"H1\", \"text\": \"...\"}, ...]}.\n\n"
+    "Example —\n"
+    "Question: why are checkouts dropping?\n"
+    "Topics: Checkout Conversion Dropped; Promo Validation Checkout\n"
+    "Entities: v2.2.1v, promo-code, checkout-service, Stripe\n"
+    "{\"hypotheses\": ["
+    "{\"id\": \"H1\", \"text\": \"The v2.2.1v release's promo-code validation change is throwing errors and blocking checkout.\"}, "
+    "{\"id\": \"H2\", \"text\": \"A Stripe payment-processor outage is declining otherwise-valid charges.\"}, "
+    "{\"id\": \"H3\", \"text\": \"A pre-existing fulfilment or shipping failure is suppressing checkout completion.\"}]}"
+)
+
+
+def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels):
+    """Cheap candidate explanations for the jury to score against. Never raises."""
+    tl = ", ".join(topic_labels[:6]) or "(none)"
+    al = ", ".join(anchor_labels[:12]) or "(none)"
+    sq = "; ".join(sub_questions[:5])
+    user = (f"Question: {query}\nSub-questions: {sq}\nRelevant topics: {tl}\n"
+            f"Relevant entities: {al}\nJSON:")
+    out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_HYP_SYSTEM,
+                            json_mode=True, max_tokens=320, default=None)
+    hyps = []
+    if isinstance(out, dict):
+        for i, h in enumerate(out.get("hypotheses") or []):
+            text = str(h.get("text") if isinstance(h, dict) else h).strip()
+            if len(text) >= 8:
+                hyps.append({"id": f"H{i + 1}", "text": text})
+    if not hyps:   # deterministic fallback frame
+        q = query.rstrip("?")
+        hyps = [
+            {"id": "H1", "text": f"A recent internal change (deploy/config/release) caused {q}."},
+            {"id": "H2", "text": f"An external or third-party factor (provider/integration) caused {q}."},
+            {"id": "H3", "text": f"A pre-existing or unrelated issue is being mistaken for {q}."},
+        ]
+    return hyps[:4]
+
+
+if __name__ == "__main__":
+    import json
+    from . import graph
+    kg = graph.load()
+    sc = scope(kg, "why are checkouts dropping?",
+               ["What recent deploy touched checkout?", "What is the error signature?",
+                "Who is impacted?", "When did it start?"])
+    print("ENTERED TOPICS:")
+    for t in sc["topics"]:
+        print(f"  {t['cosine']}  [{t['node_type']}] {t['label']}")
+    print("scope signals:", len(sc["scope_signal_ids"]))
+    print("\nOVERALL ANCHOR ENTITIES:", [a["label"] for a in sc["anchors"]["entities"]])
+    print("ANCHOR SIGNALS (top 3):", [a["label"][:50] for a in sc["anchors"]["signals"][:3]])
+    print("\nPER-SUBQ seed counts:", [(p["q"][:30], len(p["seeds"])) for p in sc["per_subq"]])
+    labels = [a["label"] for a in sc["anchors"]["entities"]]
+    hyps = prelim_hypotheses("why are checkouts dropping?",
+                             ["What recent deploy touched checkout?"],
+                             [t["label"] for t in sc["topics"]], labels)
+    print("\nPRELIM HYPOTHESES:")
+    print(json.dumps(hyps, indent=2))

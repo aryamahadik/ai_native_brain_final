@@ -1,0 +1,368 @@
+"""The Investigator orchestrator — wires R0→R11 and STREAMS every stage live.
+
+Run a query end to end over atmos_kg (PURE READ — nothing is written to the graph) and
+emit one newline-delimited JSON event per stage (the server wraps these as SSE so the
+frontend renders a live, expandable timeline with grounded chain-of-thought interludes).
+
+  python3 -m brain.read.investigate_all "why are checkouts dropping?"          # NDJSON stream
+  python3 -m brain.read.investigate_all --pretty "why are checkouts dropping?" # human view
+
+Routes per query (P7): chat → direct reply · lookup → light semantic retrieval ·
+investigation → the full Recall→Jury→Reason path. The final event carries the whole case
+file (root cause + clickable evidence chain + ruled-out + confidence + missing data).
+"""
+import argparse
+import json
+import sys
+import time
+
+from .. import config
+from . import (router, decompose, scope as scope_mod, ppr, score, jury,
+               reduce as reduce_mod, bound as bound_mod, investigate as inv,
+               debate as debate_mod, synthesize as synth, graph as graph_mod, llm)
+
+FRONTIER_MIN_SURVIVORS = 8   # only spend a 2nd PPR wave if the first recall came up thin
+
+
+class Emitter:
+    """Streams NDJSON stage events to stdout and accumulates them for the return value."""
+
+    def __init__(self, stream=True):
+        self.events = []
+        self.stream = stream
+        self.t0 = time.time()
+
+    def stage(self, stage, title, icon, status="done", cot="", detail=None, **extra):
+        ev = {"type": "stage", "stage": stage, "title": title, "icon": icon,
+              "status": status, "cot": cot, "detail": detail or {},
+              "t": round(time.time() - self.t0, 2), **extra}
+        self._send(ev)
+        return ev
+
+    def progress(self, stage, done, total):
+        self._send({"type": "progress", "stage": stage, "done": done, "total": total,
+                    "t": round(time.time() - self.t0, 2)})
+
+    def note(self, text):
+        self._send({"type": "note", "text": text, "t": round(time.time() - self.t0, 2)})
+
+    def final(self, result):
+        self._send({"type": "final", "result": result,
+                    "t": round(time.time() - self.t0, 2)})
+
+    def _send(self, ev):
+        self.events.append(ev)
+        if self.stream:
+            sys.stdout.write(json.dumps(ev, default=str) + "\n")
+            sys.stdout.flush()
+
+
+def _brief(kg, nid):
+    return kg.node_brief(nid)
+
+
+def run(query, context="", stream=True, emit=None):
+    """Investigate `query`. Returns the final case-file dict (also streamed via `emit`)."""
+    em = emit or Emitter(stream=stream)
+    query = (query or "").strip()
+    if not query:
+        em.final({"answer": "Ask me a question about your data.", "route": "chat"})
+        return {"answer": "Ask me a question about your data.", "route": "chat"}
+
+    # ── R0 route ──
+    r = router.route(query, context)
+    em.stage("route", "Routing the question", "compass", cot=(
+        f"This looks like a **{r['route']}** request — {r['reason']}."),
+        detail={"route": r["route"], "reason": r["reason"], "via": r["via"]})
+
+    if r["route"] == "chat":
+        # Constrained: greet/help normally, but NEVER fabricate an answer to an off-domain
+        # or nonsense question — the chat route is where out-of-scope queries land (T5), and
+        # a free LLM reply would happily invent a plausible story (the last hallucination path).
+        chat_sys = (
+            "You are Atmosphor, an AI investigator that answers ONLY from the user's connected "
+            "data across 18 SaaS tools (Jira, Linear, GitHub, GitLab, Zendesk, Intercom, Slack, "
+            "Teams, Notion, Confluence, Figma, Google Drive, Stripe, Amplitude, Mixpanel, PostHog, "
+            "Datadog, Sentry). If the user greets you or asks what you can do, reply briefly and "
+            "helpfully. If they ask about ANYTHING you don't have connected data for — general "
+            "knowledge, invented terms, or out-of-scope domains (payroll, weather, world facts) — "
+            "DO NOT invent an answer; say you can only investigate their connected tools and invite "
+            "a question about that data. Never speculate about things not in the data.")
+        ans = llm.complete_safe(query, model=config.SYNTH_MODEL, system=chat_sys, max_tokens=220,
+                                default="I can only investigate your connected tools — ask me why something is happening across them.")
+        res = {"route": "chat", "query": query, "answer": ans}
+        em.final(res)
+        return res
+
+    # load the KG once (used by lookup + investigation)
+    em.stage("load", "Loading the knowledge graph", "database", status="running",
+             cot="Reading the graph into memory (signals, entities, topics, edges).")
+    kg = graph_mod.load()
+    em.stage("load", "Knowledge graph ready", "database", status="done",
+             cot=f"{kg.stats['nodes']:,} nodes · {kg.stats['edges']:,} edges in memory.",
+             detail=kg.stats)
+
+    if r["route"] == "lookup":
+        return _lookup(kg, query, em)
+
+    # ════════════ INVESTIGATION (the full RJR path) ════════════
+    # R1 decompose
+    subs = decompose.decompose(query, context)
+    em.stage("decompose", "Breaking down the question", "split", cot=(
+        f"A good analyst attacks this from several angles — I split it into "
+        f"{len(subs)} sub-questions."),
+        detail={"sub_questions": subs})
+
+    # R2/R3 scope + anchors
+    sc = scope_mod.scope(kg, query, subs)
+    topic_labels = [t["label"] for t in sc["topics"]]
+    anchor_labels = [a["label"] for a in sc["anchors"]["entities"]]
+    em.stage("scope", "Picking the relevant topics", "target", cot=(
+        f"Entered {len(sc['topics'])} topic(s) — best match “{topic_labels[0] if topic_labels else '—'}”. "
+        f"{len(sc['scope_signal_ids'])} records are in scope."),
+        detail={"topics": sc["topics"],
+                "anchors": {"entities": sc["anchors"]["entities"][:8],
+                            "signals": sc["anchors"]["signals"][:5]},
+                "scope_size": len(sc["scope_signal_ids"])})
+
+    # R3.5 preliminary hypotheses (stance targets for the jury)
+    hyps = scope_mod.prelim_hypotheses(query, subs, topic_labels, anchor_labels)
+    em.stage("hypotheses_prelim", "Forming candidate explanations", "lightbulb", cot=(
+        f"Before looking closely, I have {len(hyps)} competing theories to test."),
+        detail={"hypotheses": hyps})
+
+    # R4 recall (PPR)
+    pool, per = ppr.ppr_recall(kg, sc)
+    node_ids = [nid for nid, _ in pool]
+    em.stage("recall", "Recalling connected evidence", "network", cot=(
+        f"Personalized PageRank surfaced {len(node_ids)} candidate records connected to the "
+        f"anchors — by structure, not yet by meaning."),
+        detail={"candidates": len(node_ids), "per_subquestion": per})
+
+    # R5 score (deterministic ML) + jury (LLM swarm) + reduce (code funnel)
+    ml = score.score_nodes(query, sc["query_emb"], node_ids, kg)
+    # PRE-FILTER (provably loss-free): the reduce gate requires ml_score ≥ floor, so a
+    # candidate below the floor can NEVER survive — don't spend jury calls on it.
+    jury_ids = ([nid for nid in node_ids if ml.get(nid, 0.0) >= config.JURY_SCORE_FLOOR]
+                if config.JURY_PREFILTER else list(node_ids))
+    em.stage("score", "Scoring relevance (deterministic)", "ruler", cot=(
+        f"A reproducible ML scorer ({score.scorer_kind()}) rated all {len(node_ids)} candidates; "
+        f"{len(jury_ids)} clear the relevance floor and go to the jury — the rest can't pass the "
+        f"gate, so we don't waste LLM calls on them."),
+        detail={"scorer": score.scorer_kind(), "scored": len(ml), "to_jury": len(jury_ids)})
+
+    em.stage("jury", "Convening the node jury", "gavel", status="running", cot=(
+        f"{len(jury_ids)} cheap jurors read one record each (×{config.JURY_VOTES} votes, "
+        f"temp 0) — categorical stance + a quoted span. Drift-free, grounded."))
+    jr = jury.judge(kg, jury_ids, query, hyps,
+                    on_progress=lambda d, tot: em.progress("jury", d, tot))
+    red = reduce_mod.reduce(jr, ml, kg, hyps)
+    st = red["stats"]
+    em.stage("jury", "Jury verdict in", "gavel", status="done", cot=(
+        f"From {st['judged']} judged: {st['passed_ml']} cleared the ML bar, "
+        f"{st['passed_consensus']} won juror consensus → {st['survivors']} distinct grounded "
+        f"survivors after dedup. The swarm's job is to DELETE, and it did."),
+        detail={"stats": st, "hyp_tally": red["hyp_tally"],
+                "survivors": [{"label": kg.label(s["id"]), "ml": s["ml_score"],
+                               "consensus": s["consensus"], "span": s["evidence_span"],
+                               "verdict": s.get("verdict", {})} for s in red["survivors"][:20]]})
+
+    # R6 frontier — only if recall came up thin. Expansion STAYS WITHIN the entered topics
+    # (frontier fidelity) so a thin-telemetry query can't drift into an unrelated narrative
+    # and then report it as grounded.
+    wave = 1
+    allowed = sc["scope_signal_ids"] if config.FRONTIER_STAY_IN_SCOPE else None
+    seen = set(node_ids)
+    while len(red["survivors"]) < FRONTIER_MIN_SURVIVORS and wave < config.FRONTIER_WAVES:
+        seeds = ppr.frontier(kg, red["survivors"], red["suggest_next"], exclude=seen,
+                             allowed_signals=allowed)
+        if not seeds:
+            break
+        new_ranked = ppr.run_ppr(kg, seeds, 80)
+        new_ids = [n for n, _ in new_ranked if n not in seen
+                   and (kg.is_entity(n) or allowed is None or n in allowed)]
+        new_ml = score.score_nodes(query, sc["query_emb"], new_ids, kg)
+        ml.update(new_ml)
+        if config.JURY_PREFILTER:                # same loss-free prefilter as the main pool
+            new_ids = [n for n in new_ids if new_ml.get(n, 0.0) >= config.JURY_SCORE_FLOOR]
+        new_ids = new_ids[:80]
+        if not new_ids:
+            break
+        em.stage("frontier", f"Expanding the frontier (wave {wave + 1})", "compass-expand",
+                 cot=f"Survivors were thin — following the jurors' in-scope hints to {len(new_ids)} new records.",
+                 detail={"new_candidates": len(new_ids)})
+        jr2 = jury.judge(kg, new_ids, query, hyps,
+                         on_progress=lambda d, tot: em.progress("jury", d, tot))
+        red = reduce_mod.reduce(jr + jr2, ml, kg, hyps)
+        seen |= set(new_ids)
+        node_ids = node_ids + new_ids
+        wave += 1
+
+    # ── Honest NO-DATA exit ── If the jury found NO grounded survivors, there is nothing
+    # to reason over — say so rather than fabricate a story from an off-topic match (closes
+    # the gibberish / off-domain / thin-telemetry fabrication paths).
+    if len(red["survivors"]) <= config.NO_EVIDENCE_MAX_SURVIVORS:
+        topic_label = sc["topics"][0]["label"] if sc["topics"] else "your data"
+        msg = (f"I couldn't find grounded evidence for this in your connected tools. The "
+               f"closest area was **{topic_label}**, but no records there actually speak to "
+               f"your question — so I won't guess. Try naming a specific tool, metric, or "
+               f"time frame, or rephrasing the question.")
+        em.stage("no_evidence", "No grounded evidence", "magnifying-glass", cot=(
+            "The jury found nothing grounded enough to stand on — the honest answer is "
+            "“I don't have evidence for this,” not a fabricated story."),
+            detail={"topics": sc["topics"]})
+        result = {"route": "investigation", "query": query, "sub_questions": subs,
+                  "topics": sc["topics"], "answer": msg, "root_cause": None,
+                  "confidence": "none", "evidence_chain": [], "ruled_out": [],
+                  "missing_data": "No records in scope contained explanatory evidence.",
+                  "counter_evidence": [], "hypotheses": [], "timeline": [],
+                  "subgraph": {"nodes": [], "edges": []}, "no_evidence": True,
+                  "grounding": {"checked": 0, "entailed": 0, "pass_rate": None},
+                  "stats": {"candidates": len(node_ids), "survivors": 0,
+                            "judged": red["stats"]["judged"], "scorer": score.scorer_kind()}}
+        em.final(result)
+        return result
+
+    # R7 bound (PCST)
+    bd = bound_mod.bound(kg, red["survivors"])
+    em.stage("bound", "Bounding the evidence subgraph", "share-nodes", cot=(
+        f"Stitched the survivors into a connected {bd['stats']['nodes']}-node subgraph "
+        f"({bd['stats']['steiner_added']} bridging nodes) — a chain I can walk."),
+        detail={"stats": bd["stats"]})
+
+    # R8 hypothesize (abductive, Mistral-Medium, reasons from the timeline)
+    r8 = inv.investigate(kg, query, subs, red, bd)
+    em.stage("hypothesize", "Reasoning over the evidence", "brain", cot=r8["reasoning"], detail={
+        "primary": r8["primary"],
+        "hypotheses": [{"id": h["id"], "statement": h["statement"],
+                        "assessment": h.get("assessment"), "for": h.get("evidence_for", []),
+                        "against": h.get("evidence_against", []), "rationale": h.get("rationale", "")}
+                       for h in r8["hypotheses"]],
+        "timeline": r8["evidence_pack"]["timeline"]})
+
+    primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
+                   r8["hypotheses"][0] if r8["hypotheses"] else {"statement": ""})
+
+    # R9 debate (PM ⚔ Engineer)
+    dbt = debate_mod.debate(query, primary.get("statement", ""), r8["evidence_pack"])
+    em.stage("debate", "Pressure-testing the verdict", "scale-balanced", cot=(
+        "Weighing impact (PM) against causation-vs-correlation and what data is missing "
+        "(Engineer) before I commit."),
+        detail={"pm_view": dbt["pm_view"], "eng_view": dbt["eng_view"],
+                "counter_evidence": dbt["counter_evidence"], "missing_data": dbt["missing_data"],
+                "confidence": dbt["confidence"]})
+
+    # R10/R11 synthesize + NLI gate
+    case = synth.synthesize(kg, query, r8, dbt)
+    g = case["grounding"]
+    em.stage("synthesize", "Writing the cited answer", "file-pen", cot=(
+        f"Composed the answer and NLI-checked every claim against its source — "
+        f"{g['entailed']}/{g['checked']} entailed"
+        f"{' (' + str(int(g['pass_rate']*100)) + '% grounded)' if g['pass_rate'] is not None else ''}."),
+        detail={"grounding": g, "confidence": case["confidence"]})
+
+    # ── Scope-fidelity check ── if the user named a tool but the grounded evidence came
+    # from OTHER tools (meaning-match drifted), or evidence is thin, be honest about it.
+    surv_integrations = {}
+    for s in red["survivors"]:
+        ix = (kg.get(s["id"]) or {}).get("integration")
+        if ix:
+            surv_integrations[ix] = surv_integrations.get(ix, 0) + 1
+    named = sc.get("named_integration")
+    named_count = surv_integrations.get(named, 0) if named else 0
+    total_surv = sum(surv_integrations.values()) or 1
+    top_ints = [k for k, _ in sorted(surv_integrations.items(), key=lambda x: -x[1])[:3]]
+    extra_caveat = None
+    if named and (named_count / total_surv) < 0.34:   # named tool is a MINORITY of the evidence
+        extra_caveat = (f"You asked about {named}, but most grounded evidence is from "
+                        f"{', '.join(top_ints) or 'other tools'} — treat the {named} angle as tangential.")
+        if case["confidence"] == "high":
+            case["confidence"] = "medium"
+    elif red["stats"]["survivors"] <= config.LOW_EVIDENCE_SURVIVORS:
+        extra_caveat = (f"Only {red['stats']['survivors']} grounded record(s) supported this — "
+                        f"limited evidence, lower certainty.")
+    if extra_caveat:
+        case["caveat"] = ((case.get("caveat") + " ") if case.get("caveat") else "") + extra_caveat
+
+    # assemble the case file
+    sub_nodes = [_brief(kg, nid) for nid in bd["nodes"]]
+    result = {
+        "route": "investigation", "query": query,
+        "sub_questions": subs,
+        "topics": sc["topics"],
+        "answer": case["narrative"],
+        "root_cause": case["root_cause"],
+        "confidence": case["confidence"],
+        "evidence_chain": case["evidence_chain"],
+        "ruled_out": case["ruled_out"],
+        "missing_data": case["missing_data"],
+        "counter_evidence": case["counter_evidence"],
+        "caveat": case.get("caveat"),
+        "hypotheses": r8["hypotheses"],
+        "timeline": r8["evidence_pack"]["timeline"],
+        "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
+        "grounding": case["grounding"],
+        "stats": {"candidates": len(node_ids), "survivors": red["stats"]["survivors"],
+                  "judged": red["stats"]["judged"], "scorer": score.scorer_kind()},
+    }
+    em.final(result)
+    return result
+
+
+def _lookup(kg, query, em):
+    """Light retrieval path — semantic match + a short cited summary (no hypotheses)."""
+    from .. import embedder
+    qv = embedder.embed([query])[0]
+    sigs = kg.topk_signals(qv, k=12)
+    hits = [{"id": nid, "label": kg.label(nid), "score": round(c, 3),
+             "integration": (kg.get(nid) or {}).get("integration")} for nid, c in sigs]
+    em.stage("retrieve", "Retrieving matching records", "magnifying-glass", cot=(
+        f"Direct lookup — found {len(hits)} records most similar to your query."),
+        detail={"hits": hits})
+    facts = "\n".join(f"- [{h['integration']}] {h['label']}" for h in hits)
+    ans = llm.complete_safe(
+        f"Answer the user's request using ONLY these records. Be concise; cite integrations.\n\n"
+        f"Request: {query}\n\nRecords:\n{facts}\n\nAnswer:",
+        model=config.SYNTH_MODEL, max_tokens=400, default="Here are the matching records.")
+    res = {"route": "lookup", "query": query, "answer": ans,
+           "subgraph": {"nodes": [kg.node_brief(h["id"]) for h in hits], "edges": []},
+           "hits": hits}
+    em.final(res)
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("query", nargs="*")
+    ap.add_argument("--pretty", action="store_true", help="human-readable, not NDJSON")
+    args = ap.parse_args()
+    q = " ".join(args.query) or "why are checkouts dropping?"
+    if args.pretty:
+        em = Emitter(stream=False)
+        res = run(q, stream=False, emit=em)
+        for ev in em.events:
+            if ev["type"] == "stage":
+                print(f"\n[{ev['t']:5.1f}s] ▸ {ev['title']}  ({ev['status']})")
+                if ev.get("cot"):
+                    print(f"        💭 {ev['cot']}")
+        print("\n" + "═" * 70)
+        print("ROOT CAUSE:", res.get("root_cause"))
+        print("CONFIDENCE:", res.get("confidence"))
+        print("\nANSWER:\n", res.get("answer"))
+        if res.get("evidence_chain"):
+            print("\nEVIDENCE CHAIN:")
+            for c in res["evidence_chain"]:
+                mark = "✓" if c.get("entailed") else ("✗" if c.get("entailed") is False else "·")
+                print(f"  {mark} {c['claim']}  [{c.get('cite')}]")
+        if res.get("ruled_out"):
+            print("\nRULED OUT:")
+            for ro in res["ruled_out"]:
+                print(f"  ✗ {ro.get('hypothesis','')} — {ro.get('why','')}")
+        print("\nMISSING DATA:", res.get("missing_data"))
+        print("GROUNDING:", res.get("grounding"))
+    else:
+        run(q, stream=True)
+
+
+if __name__ == "__main__":
+    main()

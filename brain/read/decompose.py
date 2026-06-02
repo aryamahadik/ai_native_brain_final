@@ -1,0 +1,80 @@
+"""R1 — Decompose. Break the investigation question into 3-5 diagnostic sub-questions.
+
+This is THE single biggest accuracy lever (StepChain: decomposition alone +15.56 EM,
+bigger than graph retrieval itself). A human analyst never attacks "why are checkouts
+dropping?" head-on — they ask: what changed? what's the error signature? who/what is
+impacted? when did it start? Each sub-question gets its OWN scope + PPR recall, so the
+graph is searched from several angles in parallel.
+
+Mistral-Small, temperature=0 + fixed seed → the SAME query always decomposes the same
+way. The sub-questions are GROUNDED in the actual query (not a hardcoded template); a
+deterministic template only backs them up if the LLM is unavailable.
+"""
+from .. import config
+from . import llm
+
+_SYSTEM = (
+    "You are a senior product analyst breaking a root-cause question into the smaller "
+    "questions you'd actually investigate across a company's 18 SaaS tools (code, tickets, "
+    "payments, analytics, monitoring, docs, chat). Produce 3 to 5 SHORT, SPECIFIC, "
+    "non-overlapping sub-questions that together would uncover the root cause. Ground each "
+    "in the user's actual question — do NOT invent facts, names, or numbers. Cover these "
+    "angles where relevant: (1) what changed / triggering event (a deploy, config, release), "
+    "(2) the symptom or error signature, (3) impact — who/what/how much is affected, "
+    "(4) timeline — when did it start and what preceded it. Reply with ONLY JSON: "
+    "{\"sub_questions\": [\"...\", \"...\"]}.\n\n"
+    "Example —\n"
+    "Q: why are checkouts dropping?\n"
+    "{\"sub_questions\": ["
+    "\"What recent deploy, release, or config change touched checkout?\", "
+    "\"What error or failure signature appears during checkout?\", "
+    "\"Which customers, orders, or payments are affected and how many?\", "
+    "\"When did the drop begin and what events immediately preceded it?\"]}"
+)
+
+
+def _clean_list(items):
+    out, seen = [], set()
+    for x in items or []:
+        s = str(x).strip().strip("-•* ").strip()
+        if len(s) < 6:
+            continue
+        key = s.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s if s.endswith("?") else s + "?")
+    return out
+
+
+def _fallback(query):
+    q = (query or "the issue").strip().rstrip("?")
+    return [
+        f"What recent change, deploy, or release relates to {q}?",
+        f"What error or failure signature is associated with {q}?",
+        f"Who or what is impacted by {q}, and how much?",
+        f"What is the timeline of events leading up to {q}?",
+    ]
+
+
+def decompose(query, context=""):
+    """Return a list of 3-5 grounded sub-question strings. Never raises."""
+    ctx = f"Recent conversation:\n{context}\n\n" if context else ""
+    user = f"{ctx}Q: {query}\nJSON:"
+    out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
+                            json_mode=True, max_tokens=400, default=None)
+    subs = []
+    if isinstance(out, dict):
+        subs = _clean_list(out.get("sub_questions") or out.get("subquestions") or [])
+    if len(subs) < 2:
+        subs = _clean_list(_fallback(query))
+    return subs[:5]
+
+
+if __name__ == "__main__":
+    import json
+    for q in ["why are checkouts dropping?",
+              "what caused the promo code validation failures?",
+              "why are customers churning to ninja transfers?"]:
+        print(f"\nQ: {q}")
+        print(json.dumps(decompose(q), indent=2))

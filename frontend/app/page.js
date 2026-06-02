@@ -8,10 +8,12 @@ import WelcomeScreen from '@/components/WelcomeScreen';
 import Message from '@/components/Message';
 import ChatInput from '@/components/ChatInput';
 import Timeline from '@/components/Timeline';
+import Investigation from '@/components/Investigation';
 import CitationDetailPanel from '@/components/CitationDetailPanel';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import GraphPage from '@/components/GraphPage';
 import { runChat } from '@/lib/chatStream';
+import { runInvestigation } from '@/lib/investigateStream';
 import { listThreads, getThreadMessages, deleteThread, getTokenBudget } from '@/lib/chatApi';
 import { MOCK_TOKEN_BUDGET } from '@/lib/mockInvestigation';
 
@@ -70,6 +72,7 @@ export default function App() {
   const [isPaused, setIsPaused] = useState(false);
   const [tokenBudget, setTokenBudget] = useState(MOCK_TOKEN_BUDGET);
   const [openCitation, setOpenCitation] = useState(null);
+  const [liveInv, setLiveInv] = useState(null);   // live read-path investigation
 
   const loadBudget = useCallback(async (threadId) => {
     const b = await getTokenBudget(threadId || null);
@@ -86,7 +89,7 @@ export default function App() {
   const messagesAreaRef = useRef(null);
   const messagesEndRef = useRef(null);
 
-  const hasContent = messages.length > 0 || isThinking || isStreaming || isPaused;
+  const hasContent = messages.length > 0 || isThinking || isStreaming || isPaused || !!liveInv;
 
   const scrollToBottom = useCallback((force = false) => {
     const area = messagesAreaRef.current;
@@ -106,6 +109,7 @@ export default function App() {
 
   const clearChat = () => {
     setMessages([]);
+    setLiveInv(null);
     setCotText('');
     setRouteInfo(null);
     setStreamContent('');
@@ -141,70 +145,54 @@ export default function App() {
     refreshThreads();
   }, [currentConvId, refreshThreads]);
 
-  const sendMessage = useCallback((text, attachments = []) => {
-    if ((!text && attachments.length === 0) || isThinking || isStreaming) return;
-    const attMeta = attachments.map((a) => ({ name: a.name, kind: a.kind, size: a.size }));
-    const userMsg = { id: `u-${Date.now()}`, role: 'user', content: text, attachments: attMeta };
-    const history = [...messages, userMsg].map((m) => ({ role: m.role, content: m.content }));
+  // Route the chat box through the read-path Investigator. Its R0 router decides
+  // chat / lookup / investigation, so casual messages get a quick reply and "why"
+  // questions get the full live timeline + cited case file. PURE READ — nothing is
+  // persisted to the DB from this path.
+  const sendMessage = useCallback((text) => {
+    if (!text || isThinking || isStreaming || liveInv) return;
+    const userMsg = { id: `u-${Date.now()}`, role: 'user', content: text };
     setMessages((m) => [...m, userMsg]);
-    setCotText('');
-    setRouteInfo(null);
-    setStreamContent('');
-    setIsPaused(false);
     setIsThinking(true);
+    const stages = [];
+    setLiveInv({ stages: [], running: true, query: text });
 
-    let cot = '';
-    let answer = '';
-    let route = null;
-
-    const finish = (assistant) => {
-      setIsStreaming(false);
-      setIsThinking(false);
-      setMessages((m) => [...m, assistant]);
-      setStreamContent('');
-      setCotText('');
-      setRouteInfo(null);
+    const flush = () => setLiveInv({ stages: [...stages], running: true, query: text });
+    const upsert = (evt) => {
+      const i = stages.findIndex((s) => s.stage === evt.stage);
+      if (i >= 0) stages[i] = evt; else stages.push(evt);
     };
+    const stop = () => { setLiveInv(null); setIsThinking(false); };
 
-    runChat({
-      messages: history,
-      effort,
-      threadId: currentConvId,
-      attachments,
+    runInvestigation({
+      query: text,
       onEvent: (evt) => {
-        switch (evt.type) {
-          case 'thread': setCurrentConvId(evt.thread_id); refreshThreads(); break;
-          case 'thinking_start': setIsThinking(true); break;
-          case 'cot_delta': cot += evt.text; setCotText(cot); break;
-          case 'route_picked': route = evt; setRouteInfo(evt); break;
-          case 'content_start': setIsThinking(false); setIsStreaming(true); break;
-          case 'content': answer += evt.delta; setStreamContent(answer); break;
-          case 'done':
-            finish({
-              id: `a-${Date.now()}`,
-              role: 'assistant',
-              content: answer || '_(no answer returned)_',
-              investigation: {
-                cotText: cot,
-                route: route?.route,
-                tools: route?.tools || [],
-                integrations: route?.integrations || [],
-                reason: route?.reason,
-                thinkingSeconds: evt.thinkingSeconds,
-              },
-            });
-            refreshThreads();
-            if (evt.token_budget) setTokenBudget(evt.token_budget);
-            break;
-          case 'error':
-            finish({ id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${evt.message}`, isError: true });
-            break;
-          default: break;
+        if (evt.type === 'stage') { upsert(evt); flush(); }
+        else if (evt.type === 'progress') {
+          const i = stages.findIndex((s) => s.stage === evt.stage);
+          if (i >= 0) { stages[i] = { ...stages[i], progress: { done: evt.done, total: evt.total } }; flush(); }
+        }
+        else if (evt.type === 'final') {
+          const result = evt.result || {};
+          const isChat = result.route === 'chat';
+          const assistant = isChat
+            ? { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '' }
+            : { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '',
+                investigation: { kind: 'rjr', stages: [...stages], result } };
+          setMessages((m) => [...m, assistant]);
+          stop();
+        }
+        else if (evt.type === 'error') {
+          setMessages((m) => [...m, { id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${evt.message}`, isError: true }]);
+          stop();
         }
       },
-      onError: (msg) => finish({ id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${msg}`, isError: true }),
+      onError: (msg) => {
+        setMessages((m) => [...m, { id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${msg}`, isError: true }]);
+        stop();
+      },
     });
-  }, [messages, currentConvId, isThinking, isStreaming, effort, refreshThreads]);
+  }, [isThinking, isStreaming, liveInv]);
 
   if (activeSection === 'integrations') {
     return (
@@ -282,16 +270,26 @@ export default function App() {
             ) : (
               <div className="messages-area" ref={messagesAreaRef} onScroll={handleScroll}>
                 {messages.map((msg, i) => (
-                  <Message
-                    key={`${currentConvId}-${i}`}
-                    message={msg}
-                    index={i}
-                    isLast={i === messages.length - 1 && !isThinking && !isStreaming}
-                    onOpenCitation={setOpenCitation}
-                  />
+                  msg.role === 'assistant' && msg.investigation?.kind === 'rjr' ? (
+                    <Investigation
+                      key={`${currentConvId}-${i}`}
+                      stages={msg.investigation.stages}
+                      result={msg.investigation.result}
+                    />
+                  ) : (
+                    <Message
+                      key={`${currentConvId}-${i}`}
+                      message={msg}
+                      index={i}
+                      isLast={i === messages.length - 1 && !isThinking && !isStreaming && !liveInv}
+                      onOpenCitation={setOpenCitation}
+                    />
+                  )
                 ))}
 
-                {(isThinking || isPaused) && !isStreaming && (
+                {liveInv && <Investigation stages={liveInv.stages} live />}
+
+                {(isThinking || isPaused) && !isStreaming && !liveInv && (
                   <Timeline cotText={cotText} cotStreaming={isThinking} routeInfo={routeInfo} isPaused={isPaused} connectPrompts={[]} />
                 )}
 
@@ -320,7 +318,7 @@ export default function App() {
           )}
         </div>
 
-        <ChatInput onSend={sendMessage} disabled={isThinking || isStreaming} model={model} tokenBudget={tokenBudget} effort={effort} onEffortChange={setEffort} />
+        <ChatInput onSend={sendMessage} disabled={isThinking || isStreaming || !!liveInv} model={model} tokenBudget={tokenBudget} effort={effort} onEffortChange={setEffort} />
       </main>
     </div>
   );

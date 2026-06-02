@@ -346,3 +346,125 @@ TOPIC_LLM_NAME_UMBRELLAS = True       # back-compat flag (unused by the new cont
 TOPIC_NAME_MODEL = os.environ.get("BRAIN_TOPIC_NAME_MODEL", "mistral-medium-2505")
 TOPIC_NAME_BATCH = int(os.environ.get("BRAIN_TOPIC_NAME_BATCH", "12"))
 TOPIC_MIN_TEXT_LEN = 10          # a signal needs ≥ this many chars of normalized_text to seed discovery
+
+# ══════════════════════════════════════════════════════════════════════════════
+# READ PATH · the Investigator (§6–§10) — query → grounded root-cause answer.
+# PURE READ over atmos_kg: nothing here mutates the graph. Causality is DERIVED at
+# query time (P2), never stored. Every value is env-overridable with a measured/
+# justified default — nothing hardcoded into logic.
+# ══════════════════════════════════════════════════════════════════════════════
+
+# ── Mistral — 3 INDEPENDENT keys = 3 independent rate-limit buckets ────────────
+# The Node-Jury (R5) round-robins across these so the 3B swarm hits ~3× the
+# per-key RPS. KEY_4 is reserved for the large lane (not used by the read path).
+MISTRAL_KEYS = [k for k in (
+    os.environ.get("MISTRAL_API_KEY_1"),
+    os.environ.get("MISTRAL_API_KEY_2"),
+    os.environ.get("MISTRAL_API_KEY_3"),
+) if k]
+if not MISTRAL_KEYS:                       # fall back to the single shared key
+    _single = os.environ.get("MISTRAL_API_KEY")
+    MISTRAL_KEYS = [_single] if _single else []
+MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL",
+                                 "https://api.mistral.ai/v1/chat/completions")
+
+# ── Models per stage (the cost principle: cheap breadth, strong depth) ─────────
+READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", "mistral-small-2506")  # R0 route + R1 decompose
+JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   "ministral-3b-2512")   # R5 node swarm (breadth)
+SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  "mistral-medium-2505") # R8/R9/R10 (depth)
+
+# ── LLM determinism (the consistency lock the user demanded) ───────────────────
+# temperature=0 + a FIXED random_seed on EVERY call → same input → same output.
+# Outputs that must be stable are also CATEGORICAL/JSON-constrained, never free
+# floats, and the jury takes a 3-vote majority — three layers against LLM jitter.
+LLM_TEMPERATURE = float(os.environ.get("READ_LLM_TEMPERATURE", "0.0"))
+LLM_SEED        = int(os.environ.get("READ_LLM_SEED", "0"))
+LLM_MAX_RETRIES = int(os.environ.get("READ_LLM_MAX_RETRIES", "4"))   # 429/5xx/parse retries
+LLM_TIMEOUT     = float(os.environ.get("READ_LLM_TIMEOUT", "60.0"))
+LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
+
+# ── R5 Node-Jury ───────────────────────────────────────────────────────────────
+JURY_PER_KEY_RPS  = float(os.environ.get("JURY_PER_KEY_RPS", "12"))   # under the 12.5 ceiling
+JURY_VOTES        = int(os.environ.get("JURY_VOTES", "3"))            # self-consistency
+JURY_CONCURRENCY  = int(os.environ.get("JURY_CONCURRENCY", "30"))     # max in-flight calls
+# Deterministic ML relevance scorer — THIS produces the number the gate runs on
+# (reproducible: same node → same score, no LLM float-wobble).
+#  • "cosine" (DEFAULT) — EmbeddingGemma cosine(query, node). MEASURED separation on
+#    our data: relevant checkout nodes 0.55-0.68 vs unrelated 0.28; pure-numpy over
+#    precomputed vectors → fully reproducible within a run; already loaded, zero infra.
+#  • "cross-encoder" (opt-in) — bge-reranker-v2-m3. Needs FlagEmbedding for usable
+#    scores; via the sentence-transformers CrossEncoder head it collapsed to ~0
+#    separation here, so score.py falls back to cosine when FlagEmbedding is absent.
+JURY_SCORER       = os.environ.get("JURY_SCORER", "cosine")
+JURY_SCORER_MODEL = os.environ.get("JURY_SCORER_MODEL", "BAAI/bge-reranker-v2-m3")  # cached
+# ML-score gate, calibrated TO THE SCORER. For cosine, 0.45 sits on the spec's
+# "<0.45 = unrelated" line — it admits genuinely related nodes and drops clearly
+# off-topic ones; the LLM-juror consensus is the second, precision filter (BOTH must
+# pass). Raise toward 0.6+ only if you switch to a true [0,1] cross-encoder.
+JURY_SCORE_FLOOR  = float(os.environ.get("JURY_SCORE_FLOOR", "0.45"))
+JURY_CONSENSUS    = float(os.environ.get("JURY_CONSENSUS", str(2.0 / 3.0)))  # ≥ frac jurors agree
+JURY_NODE_TEXT_MAX = int(os.environ.get("JURY_NODE_TEXT_MAX", "1200"))  # node text shown to a juror
+
+# ── R4/R6 Personalized PageRank (recall) ───────────────────────────────────────
+PPR_ALPHA      = float(os.environ.get("PPR_ALPHA", "0.85"))   # restart/damping
+PPR_TOP_N      = int(os.environ.get("PPR_TOP_N", "200"))      # candidate pool per sub-question
+PPR_HUB_PENALTY = float(os.environ.get("PPR_HUB_PENALTY", "1.0"))  # edge weight /= (1+ln(deg))^this
+FRONTIER_WAVES = int(os.environ.get("FRONTIER_WAVES", "3"))   # max R4→R6 expansion loops
+FRONTIER_TOP_K = int(os.environ.get("FRONTIER_TOP_K", "6"))   # consensus next-hop hints re-seeded
+
+# ── R2/R3 scope + anchors ──────────────────────────────────────────────────────
+SCOPE_TOP_TOPICS  = int(os.environ.get("SCOPE_TOP_TOPICS", "3"))   # topics entered (dynamic count)
+SCOPE_TOP_ANCHORS = int(os.environ.get("SCOPE_TOP_ANCHORS", "8"))  # seed entity/signal nodes
+SCOPE_MIN_TOPIC_COSINE = float(os.environ.get("SCOPE_MIN_TOPIC_COSINE", "0.35"))  # below → out of scope
+
+# ── R7 bound (PCST) ──────────────────────────────────────────────────────────
+SUBGRAPH_MAX_NODES = int(os.environ.get("SUBGRAPH_MAX_NODES", "50"))  # PCST target size
+
+# ── Edge-trust ladder — weights traversal (PPR + path-finding). Hard edges assert,
+# weak edges rank. SIMILAR_TO/TEMPORAL_NEAR/REFERENCES are not yet materialized in
+# the KG (deferred §3b) — listed here so the read path is correct the moment they
+# land. HAS_TOPIC/ENTITY_TOPIC/SUBTOPIC_OF are navigational (low weight). ─────────
+EDGE_TRUST = {
+    "REFERENCES": 1.0, "SHARED_ENTITY": 0.9, "REL_": 0.8, "MENTIONS": 0.7,
+    "SIMILAR_TO": 0.5, "TEMPORAL_NEAR": 0.4,
+    "HAS_TOPIC": 0.3, "ENTITY_TOPIC": 0.3, "SUBTOPIC_OF": 0.2,
+}
+EDGE_TRUST_DEFAULT = float(os.environ.get("EDGE_TRUST_DEFAULT", "0.5"))
+
+# ── R5-reduce dedup — collapse near-identical survivors (overlapping evidence) ───
+# Survivors whose node embeddings are ≥ this cosine are the same finding said twice
+# (e.g. four copies of the same promo-error signal); keep the highest-scored rep and
+# record the duplicates, so the final reasoner sees one fact, not four.
+READ_DEDUP_COSINE = float(os.environ.get("READ_DEDUP_COSINE", "0.95"))
+
+# ── R11 answer NLI gate — reuse the write-path DeBERTa verifier ─────────────────
+# Each answer sentence must be entailed by its cited evidence or it's dropped.
+ANSWER_NLI_ENTAIL_MIN = float(os.environ.get("ANSWER_NLI_ENTAIL_MIN", "0.5"))
+
+# ── R5 jury pre-filter (perf, provably loss-free) ───────────────────────────────
+# The reduce gate REQUIRES ml_score ≥ JURY_SCORE_FLOOR, so a candidate below the floor
+# can NEVER survive — judging it wastes LLM calls. We score the whole pool (free,
+# deterministic) and send only floor-clearers to the jury → identical survivor set,
+# ~30-50% fewer Ministral calls.
+JURY_PREFILTER = os.environ.get("READ_JURY_PREFILTER", "1") not in ("0", "false", "")
+
+# ── No-data / low-evidence honesty (the "I don't know" exit) ────────────────────
+# If the jury yields ZERO grounded survivors the honest answer is "I have no grounded
+# evidence for this in your connected tools" — never fabricate from an off-topic match
+# (closes the gibberish / off-domain / thin-telemetry fabrication paths). A handful of
+# weak survivors → answer, but flag limited evidence.
+NO_EVIDENCE_MAX_SURVIVORS = int(os.environ.get("READ_NO_EVIDENCE_SURVIVORS", "0"))  # ≤ this → no-data exit
+LOW_EVIDENCE_SURVIVORS = int(os.environ.get("READ_LOW_EVIDENCE_SURVIVORS", "4"))    # ≤ this → "limited evidence" caveat
+
+# ── R6 frontier fidelity ────────────────────────────────────────────────────────
+# Frontier expansion must STAY WITHIN the entered topics (spec §8: "stop when you leave
+# the relevant topic communities"). It may add in-scope signals + bridging entities,
+# never off-topic signals — so a thin-telemetry query can't drift into an unrelated
+# narrative and then report it as grounded.
+FRONTIER_STAY_IN_SCOPE = os.environ.get("READ_FRONTIER_IN_SCOPE", "1") not in ("0", "false", "")
+
+# ── R11 grounding-gate calibration (consistency: stop the confidence flip) ──────
+# Downgrade confidence only when grounding is GENUINELY poor — a MARGIN below the
+# typical ~0.8 — so one claim's entailment wobble can't flip high↔medium run-to-run.
+# The root-cause sentence itself is also NLI-checked and must be grounded for "high".
+ANSWER_GROUNDING_DOWNGRADE = float(os.environ.get("READ_GROUNDING_DOWNGRADE", "0.5"))

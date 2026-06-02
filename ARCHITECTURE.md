@@ -6,7 +6,7 @@
 > or guessing with an LLM.
 >
 > **Two halves:** a **WRITE PATH** (built & running) that turns raw data into a grounded
-> knowledge graph + topic layer, and a **READ PATH** (designed) that reasons over it to
+> knowledge graph + topic layer, and a **READ PATH** (built, verified, hardened) that reasons over it to
 > produce cited, root-cause answers.
 
 ---
@@ -88,7 +88,7 @@ commit, the *symptom* is a Sentry error, the *impact* is failed Stripe charges, 
    └───────────────────────────────────────────────────────────────────┘
                                   │
                                   ▼
-   ╔══════════════════ READ PATH (DESIGNED) ══════════════════════════╗
+   ╔══════════════════ READ PATH (BUILT & VERIFIED) ══════════════════╗
    ║  "why are checkouts dropping?"                                     ║
    ║   R0 route → R1 decompose → R2 scope → R3 anchor →                 ║
    ║   R4 PageRank (recall) → R5 ★Node-Jury★ → R6 frontier → R7 bound → ║
@@ -254,8 +254,18 @@ into header/body, how S maps fields, how T does NER→RE). Reconstructed read-on
 
 ## 6. READ PATH — The Investigator
 
-**Status: DESIGNED (this document is the spec).** This is where the brain becomes *intelligent*
-— not a search box, but an analyst.
+**Status: BUILT, VERIFIED & HARDENED (2026-06-02).** Implemented in `brain/read/` (16 modules),
+exposed at `POST /api/investigate` (SSE), and wired into the AI-chat section (live timeline +
+cited case file). Verified end-to-end on the real KG and reviewed by 6 parallel agents
+(optimization · bugs · performance · correctness · edge-cases across 18 integrations ·
+LLM-consistency) — correctness PASS on all anti-hallucination locks; determinism confirmed.
+Real notes: the deterministic scorer is EmbeddingGemma cosine (the cached cross-encoder gave ~0
+separation), the jury floor is calibrated to 0.45, and event timestamps are derived at query
+time from `structured_fields`. Hardened so there is **no path to a confident-wrong answer**:
+a no-data exit, frontier fidelity (can't drift off the entered topics), integration-name
+anchoring, an NLI-checked root cause (causal claims cap at "medium", never "high"), and an
+off-domain/nonsense chat refusal. This is where the brain becomes *intelligent* — not a search
+box, but an analyst.
 
 ### The core algorithm: **Recall → Jury → Reason (RJR)**
 

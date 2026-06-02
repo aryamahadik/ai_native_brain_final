@@ -1164,6 +1164,69 @@ def chat(req: ChatReq):
     )
 
 
+INVESTIGATE_LOG = "/tmp/atmos_investigate.log"
+
+
+class InvestigateReq(BaseModel):
+    query: str
+    context: str = ""
+
+
+@app.post("/api/investigate")
+def investigate(req: InvestigateReq):
+    """Stream a live investigation over the knowledge graph (PURE READ — writes nothing
+    to the DB). Spawns the read-path orchestrator in system python3 (it needs torch +
+    EmbeddingGemma + DeBERTa + Mistral) and relays its NDJSON stage events as SSE, so the
+    frontend renders the live timeline + chain-of-thought + final cited case file.
+
+    Routes per query (R0): chat → direct reply · lookup → light retrieval · investigation
+    → the full Recall→Jury→Reason path."""
+    query = (req.query or "").strip()
+
+    def gen():
+        if not query:
+            yield sse({"type": "final", "result": {"route": "chat",
+                       "answer": "Ask me why something is happening across your tools."}})
+            return
+        try:
+            logf = open(INVESTIGATE_LOG, "ab")
+            proc = subprocess.Popen(
+                [BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", query],
+                cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=logf,
+                text=True, bufsize=1, env={**os.environ, "BRAIN_DB": ARCADE_KG_DB},
+            )
+        except Exception as e:
+            yield sse({"type": "error",
+                       "message": f"Could not start the investigator ({e}). Check BRAIN_PYTHON={BRAIN_PYTHON}."})
+            return
+        yield sse({"type": "started", "query": query})
+        try:
+            for line in proc.stdout:                       # NDJSON, one event per line
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue                               # skip any non-JSON log noise
+                if isinstance(ev, dict) and ev.get("type"):
+                    yield sse(ev)
+        finally:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            if proc.returncode not in (0, None):
+                yield sse({"type": "error",
+                           "message": f"Investigator exited with code {proc.returncode}. See {INVESTIGATE_LOG}."})
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=True)

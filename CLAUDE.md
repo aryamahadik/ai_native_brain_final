@@ -20,6 +20,47 @@ Premium interactive KG viewer in the frontend **Graph** section (`components/Gra
 
 The frontend **Run AI Brain** button (`IntegrationsPage` → `POST /api/brain/run` → detached `python3 -m brain.run_all`) now runs the **complete write path through topics**, 15 stages: reset → §0 drift → 1.1–1.4 dedup → §2 embed → routing → **§2.S → §2.T → §2.V → §2.ER → embed_nodes → §3 KG-write → §4 topics**. Each §2–§4 stage clears its own output first (idempotent re-run). **Safety hardening:** the subprocess is spawned with `env={**os.environ, "BRAIN_DB": "atmos_kg"}` so it ALWAYS targets `atmos_kg` (never live `atmos`); an optimistic `running` marker is UPSERT'd to `brain_status` (in atmos_kg) before spawn to block double-clicks; the status poll reads `brain_status` from atmos_kg. Live progress + KG counts (triples/entities/nodes/edges/topics) polled via `/api/brain/status`.
 
+## 0d. READ PATH — the Investigator (BUILT + hardened 2026-06-02)
+
+The reasoning half is **built, tested, and wired into the AI chat section**. Ask a "why"
+question in chat → it reasons over `atmos_kg` (PURE READ — never writes a byte) and streams a
+live plan-card timeline + a cited root-cause case file. Package **`brain/read/`** (16 modules);
+endpoint **`POST /api/investigate`** (SSE; spawns `python3 -m brain.read.investigate_all` in
+system python3 with `BRAIN_DB=atmos_kg`); frontend **`components/Investigation.js`** +
+`lib/investigateStream.js` (the chat box in `app/page.js` routes through it).
+
+**RJR algorithm (R0→R11):** R0 router (lookup/investigation/chat) · R1 decompose → 3-5
+sub-questions · R2/R3 scope (cosine→top topics) + anchors + R3.5 prelim hypotheses · R4
+Personalized PageRank recall (networkx, edge-trust weighted, hub-penalty) · **R5 Node-Jury** =
+deterministic EmbeddingGemma-cosine SCORE (the reproducible gate) + Ministral-3B ×3 votes
+@temp0 categorical STANCE + verbatim evidence_span (grounding lock: no span → neutral) + code
+reduce (`ml≥floor AND ≥2/3 consensus AND span`) · R6 consensus frontier (in-scope only) · R7
+PCST bound · R8 hypothesize (Mistral-Medium, reasons from the query-time TIMELINE) · R9
+PM⚔Engineer debate · R10 cited synthesis · R11 DeBERTa-NLI gate.
+
+**Models:** ministral-3b-2512 (jury swarm; 3 keys ≈ 37 RPS) · mistral-small-2506
+(router/decompose/prelim) · mistral-medium-2505 (R8/R9/R10). **temp=0 + fixed random_seed on
+EVERY call** (verified byte-identical across votes & keys). All knobs at the end of
+`brain/config.py` (`READ_*`/`JURY_*`) — nothing hardcoded.
+
+**Decisions (measured, not guessed):** cached bge-reranker collapsed to ~0 separation via the
+sentence-transformers head → **EmbeddingGemma cosine** is the deterministic scorer (relevant
+0.55-0.68 vs unrelated 0.28); jury floor **0.45** (the spec's "unrelated" line); event
+timestamps derived at query time from `structured_fields` (95.6% across all 18 integrations —
+the KG stores no event clock, matching P2 "derive, never store").
+
+**Anti-hallucination hardening (6-agent review):** every path to a confident-wrong answer is
+closed — (1) **no-data exit** (0 grounded survivors → honest "I have no evidence"); (2)
+**frontier fidelity** (expansion can't leave the entered topics — killed a datadog→support
+drift); (3) **integration-name awareness** (a named tool anchors the investigation there — a
+github query no longer lands on Gitlab); (4) **NLI-checks the root-cause sentence** and caps a
+causal hypothesis at "medium" (never verbatim-entailed → never "high") → **confidence is stable
+run-to-run** (the old high↔medium flip is gone); (5) **off-domain/nonsense → chat refusal** (no
+fabrication). Jury **pre-filtered** by the free ml-score (200→~144, provably loss-free).
+Correctness agent: PASS on all 9 anti-hallucination locks; determinism confirmed (route /
+confidence / primary hypothesis / survivor set stable; only prose wording carries minor Mistral
+variance). **Causality is DERIVED at query time, never stored.** A full investigation ≈ 45-60s.
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):
