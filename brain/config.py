@@ -468,3 +468,53 @@ FRONTIER_STAY_IN_SCOPE = os.environ.get("READ_FRONTIER_IN_SCOPE", "1") not in ("
 # typical ~0.8 — so one claim's entailment wobble can't flip high↔medium run-to-run.
 # The root-cause sentence itself is also NLI-checked and must be grounded for "high".
 ANSWER_GROUNDING_DOWNGRADE = float(os.environ.get("READ_GROUNDING_DOWNGRADE", "0.5"))
+
+# ── R5.5 EVENT SCAN — telemetry quantification (the "how many users / success vs ──
+# failure" evidence). Structured behavioral/payment telemetry (Amplitude/Mixpanel/
+# PostHog events, Stripe charges/events, Sentry/Datadog events) is deliberately kept
+# OUT of topic membership (CLAUDE.md §4 — a templated stub embeds as noise), so PPR
+# recall + the topic-scoped jury never see it. But it is the ground truth for IMPACT:
+# WHO did the event, HOW MANY, and SUCCESS vs FAILURE. This stage scans it directly,
+# by MEANING (cosine to the query) — pure read, real field values, nothing invented —
+# and derives counts + distinct actors + an outcome/version breakdown the reasoner can
+# cite. It does NOT enter topics or the KG; it is query-time evidence (P2).
+READ_EVENT_SCAN = os.environ.get("READ_EVENT_SCAN", "1") not in ("0", "false", "")
+# streams (by name) that carry quantifiable per-actor telemetry. Matched on the stream
+# name so a new analytics tool with an `events`/`charges` stream is picked up for free.
+READ_EVENT_STREAMS = tuple(s for s in os.environ.get(
+    "READ_EVENT_STREAMS",
+    "events,charges,event_segmentation,logs,transactions").split(",") if s.strip())
+READ_EVENT_RELEVANCE_COSINE = float(os.environ.get("READ_EVENT_RELEVANCE_COSINE", "0.40"))
+READ_EVENT_MAX_SCAN = int(os.environ.get("READ_EVENT_MAX_SCAN", "800"))   # cap events aggregated
+READ_EVENT_MIN_RELEVANT = int(os.environ.get("READ_EVENT_MIN_RELEVANT", "5"))  # < this → skip (not enough telemetry)
+READ_EVENT_TOP_ACTORS = int(os.environ.get("READ_EVENT_TOP_ACTORS", "12"))  # affected user IDs surfaced
+
+# ── R8.5 AGENT — the read-only DB explorer ("search the DB like Claude does") ────
+# A bounded ReAct tool-loop (Mistral-Medium) that gets read-only tools — schema(),
+# search(), get_node(), neighbors(), find_path(), aggregate_events() — to chase down
+# any extra GROUNDED evidence the deterministic pipeline missed and to verify the
+# story against the raw graph. PURE READ. Every finding it returns carries a real
+# node id / event-scan receipt; the answer's NLI gate still applies, so the agent can
+# enrich but never fabricate. Bounded by AGENT_MAX_STEPS so cost/latency stay capped.
+READ_AGENT = os.environ.get("READ_AGENT", "1") not in ("0", "false", "")
+AGENT_MODEL = os.environ.get("READ_AGENT_MODEL", "mistral-medium-2505")
+AGENT_MAX_STEPS = int(os.environ.get("READ_AGENT_MAX_STEPS", "6"))   # tool calls before it must conclude
+AGENT_SEARCH_K = int(os.environ.get("READ_AGENT_SEARCH_K", "8"))     # results per search() call
+AGENT_MAX_FINDINGS = int(os.environ.get("READ_AGENT_MAX_FINDINGS", "8"))
+
+# ── R0.5 opening CHAIN OF THOUGHT (Claude-style initial thinking) ──────────────
+# A short Mistral-Medium monologue PLANNING the investigation (what's asked, candidate
+# causes, which tools to check, the plan) — shown first, before the stage timeline.
+# Planning only: forbidden from stating findings/numbers (it hasn't looked yet).
+READ_THINK = os.environ.get("READ_THINK", "1") not in ("0", "false", "")
+THINK_MODEL = os.environ.get("READ_THINK_MODEL", "mistral-medium-2505")
+THINK_MAX_TOKENS = int(os.environ.get("READ_THINK_MAX_TOKENS", "420"))
+
+# ── Inter-stage DIGEST — the per-stage cross-check ledger (anti-hallucination) ──
+# After each major stage, one tiny temp-0 Mistral-Small call distills that stage's
+# COMPACT output (stats + a few labels — NEVER the full node pile, per the cost
+# principle) into a single factual sentence. The accumulated STAGE LOG is handed to R10
+# synthesis as a ground-truth reference the final answer must not contradict, and is
+# persisted with the message so the reasoning ledger lives in the thread's memory.
+READ_STAGE_DIGEST = os.environ.get("READ_STAGE_DIGEST", "1") not in ("0", "false", "")
+STAGE_DIGEST_MAX_TOKENS = int(os.environ.get("READ_STAGE_DIGEST_MAX_TOKENS", "80"))

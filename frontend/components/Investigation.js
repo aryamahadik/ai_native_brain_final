@@ -1,16 +1,36 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './Investigation.css';
 import { fetchNode } from '@/lib/investigateStream';
 
-// Each pipeline stage gets its own logo in the timeline.
-const ICONS = {
-  compass: '🧭', database: '🗄️', split: '✂️', target: '🎯', lightbulb: '💡',
-  network: '🕸️', ruler: '📏', gavel: '👥', 'share-nodes': '🔗', brain: '🧠',
-  'scale-balanced': '⚔️', 'file-pen': '✍️', 'magnifying-glass': '🔍',
-  'compass-expand': '🧭', default: '•',
+// Each pipeline stage gets its own clean monochrome line-logo in the timeline.
+const ICON_PATHS = {
+  compass: <><circle cx="8" cy="8" r="6.2" /><path d="M10.6 5.4 7.2 7.2 5.4 10.6 8.8 8.8Z" /></>,
+  database: <><ellipse cx="8" cy="4" rx="5" ry="2" /><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4" /><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2" /></>,
+  split: <><path d="M8 14V9" /><path d="M8 9 4 3.5" /><path d="M8 9 12 3.5" /></>,
+  target: <><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="2.4" /></>,
+  lightbulb: <><path d="M6.2 12.5h3.6" /><path d="M6.8 14.3h2.4" /><path d="M8 1.7a4.1 4.1 0 0 1 2.6 7.3c-.5.4-.6.8-.6 1.3H6c0-.5-.1-.9-.6-1.3A4.1 4.1 0 0 1 8 1.7Z" /></>,
+  network: <><circle cx="3.6" cy="4.2" r="1.6" /><circle cx="12.4" cy="4.2" r="1.6" /><circle cx="8" cy="12" r="1.6" /><path d="M4.9 5.4 7.1 10.6M11.1 5.4 8.9 10.6M5.2 4.2h5.6" /></>,
+  ruler: <><rect x="2.5" y="5.4" width="11" height="5.2" rx="1" /><path d="M5 5.4v2M7.5 5.4v2.6M10 5.4v2M12.2 5.4v2" /></>,
+  gavel: <><circle cx="5.6" cy="6" r="1.9" /><circle cx="10.6" cy="6" r="1.9" /><path d="M2.5 13c0-1.9 1.4-3.1 3.1-3.1 1 0 1.9.4 2.4 1.1" /><path d="M9 11c.5-.7 1.4-1.1 2.4-1.1 1.7 0 3.1 1.2 3.1 3.1" /></>,
+  'share-nodes': <><circle cx="4" cy="8" r="1.8" /><circle cx="12" cy="4" r="1.8" /><circle cx="12" cy="12" r="1.8" /><path d="M5.6 7.1 10.4 4.9M5.6 8.9 10.4 11.1" /></>,
+  brain: <><path d="M8 3.4a2.1 2.1 0 0 0-3.9 1.1A2 2 0 0 0 2.8 8a2 2 0 0 0 1 2.7 1.9 1.9 0 0 0 2.1 1.8c.5.4 1.2.6 2.1.6" /><path d="M8 3.4a2.1 2.1 0 0 1 3.9 1.1A2 2 0 0 1 13.2 8a2 2 0 0 1-1 2.7 1.9 1.9 0 0 1-2.1 1.8c-.5.4-1.2.6-2.1.6" /><path d="M8 3.4v9.5" /></>,
+  'scale-balanced': <><path d="M8 2.6v10.8M4.2 13.4h7.6" /><path d="M2.8 5.2h10.4" /><path d="M2.8 5.2 1.4 9h2.8L2.8 5.2ZM13.2 5.2 11.8 9h2.8L13.2 5.2Z" /></>,
+  'file-pen': <><path d="M9 2.2H4.6A1.5 1.5 0 0 0 3.1 3.7v8.6a1.5 1.5 0 0 0 1.5 1.5h6.8a1.5 1.5 0 0 0 1.5-1.5V6.2Z" /><path d="M8.9 2.2v3.9h3.9" /><path d="M5.4 9h4M5.4 11h2.6" /></>,
+  'magnifying-glass': <><circle cx="6.8" cy="6.8" r="4" /><path d="M9.8 9.8 13.6 13.6" /></>,
+  'compass-expand': <><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3" /></>,
+  default: <circle cx="8" cy="8" r="1.6" />,
 };
+
+function StageIcon({ name }) {
+  return (
+    <svg className="inv-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+      strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {ICON_PATHS[name] || ICON_PATHS.default}
+    </svg>
+  );
+}
 
 const CONF_CLASS = { high: 'ok', medium: 'warn', low: 'bad' };
 
@@ -36,10 +56,142 @@ function Bar({ value, max = 1 }) {
   return <span className="inv-bar"><span className="inv-bar-fill" style={{ width: `${pct}%` }} /></span>;
 }
 
+// ── shared renderers for the telemetry scan + agent exploration ──────────────
+function EventBreakdown({ ev }) {
+  if (!ev || !ev.total_events) return null;
+  return (
+    <div className="inv-ev">
+      <div className="inv-ev-stats">
+        <span className="inv-ev-stat"><b>{ev.total_events}</b> events</span>
+        <span className="inv-ev-stat"><b>{ev.distinct_actors}</b> distinct users</span>
+        <span className="inv-ev-stat bad"><b>{ev.failure_events}</b> failed</span>
+        <span className="inv-ev-stat ok"><b>{ev.success_events}</b> succeeded</span>
+        {ev.failure_actor_count > 0 &&
+          <span className="inv-ev-stat bad"><b>{ev.failure_actor_count}</b> users hit a failure</span>}
+      </div>
+
+      {ev.version_breakdown?.length > 0 && (
+        <>
+          <div className="inv-sub">By version</div>
+          <table className="inv-table">
+            <thead><tr><th>version</th><th>events</th><th>failed</th><th>succeeded</th><th>fail %</th></tr></thead>
+            <tbody>
+              {ev.version_breakdown.map((v, i) => (
+                <tr key={i}>
+                  <td className="inv-mono">{v.version}</td><td>{v.total}</td>
+                  <td className="bad">{v.failure}</td><td className="ok">{v.success}</td>
+                  <td><span className={`inv-pct ${v.failure_pct >= 50 ? 'bad' : ''}`}>{v.failure_pct}%</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+
+      {ev.top_errors?.length > 0 && (
+        <>
+          <div className="inv-sub">Top errors</div>
+          {ev.top_errors.map((e, i) => (
+            <div className="inv-row" key={i}>
+              <span className="inv-row-label inv-mono">{e.message}</span>
+              <span className="inv-num">×{e.count}</span>
+            </div>
+          ))}
+        </>
+      )}
+
+      {ev.top_affected_actors?.length > 0 && (
+        <>
+          <div className="inv-sub">Most-affected users</div>
+          <div className="inv-chips">
+            {ev.top_affected_actors.map((a, i) => (
+              <span className="inv-chip" key={i}>{a.actor} · {a.failures}×</span>
+            ))}
+          </div>
+        </>
+      )}
+
+      {ev.by_event_name?.length > 0 && (
+        <>
+          <div className="inv-sub">By event</div>
+          {ev.by_event_name.slice(0, 8).map((r, i) => (
+            <div className="inv-row" key={i}>
+              <span className="inv-row-label">{r.key}</span>
+              <Bar value={r.count} max={ev.total_events} /><span className="inv-num">{r.count}</span>
+            </div>
+          ))}
+        </>
+      )}
+
+      {ev.sample_failures?.length > 0 && (
+        <>
+          <div className="inv-sub">Sample failing events</div>
+          {ev.sample_failures.slice(0, 6).map((s, i) => (
+            <div className="inv-row inv-row--exp" key={i}>
+              <span className="inv-tag">{s.integration}</span>
+              <ExpandableNode id={s.id} className="inv-row-label link" title="Open record">
+                {s.name}{s.version ? ` · ${s.version}` : ''}{s.actor ? ` · ${s.actor}` : ''}
+              </ExpandableNode>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+const TOOL_LABEL = {
+  schema: 'inspected the schema', search: 'searched by meaning', get_node: 'opened a record',
+  neighbors: 'walked the edges', find_path: 'traced a path', aggregate_events: 'counted events',
+};
+
+function AgentTrace({ agent }) {
+  if (!agent || (!agent.summary && !(agent.findings || []).length && !(agent.steps || []).length)) return null;
+  return (
+    <div className="inv-agent">
+      {agent.summary && <p className="inv-p">{agent.summary}</p>}
+      {agent.findings?.length > 0 && (
+        <>
+          <div className="inv-sub">What it grounded</div>
+          <ul className="inv-evilist">
+            {agent.findings.map((f, i) => (
+              <li className="inv-evi" key={i}>
+                <span className="inv-mark ok">✓</span>
+                <span className="inv-evi-claim">{f.observation}</span>
+                {(f.node_ids || []).map((nid, j) => (
+                  <ExpandableNode key={j} id={nid} className="inv-cite">open</ExpandableNode>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {agent.steps?.length > 0 && (
+        <>
+          <div className="inv-sub">Exploration trace</div>
+          <ol className="inv-trace">
+            {agent.steps.map((s, i) => (
+              <li key={i}>
+                <span className="inv-trace-tool">{TOOL_LABEL[s.tool] || s.tool}</span>
+                {s.input && Object.keys(s.input).length > 0 &&
+                  <span className="inv-trace-arg">{Object.values(s.input).join(', ')}</span>}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── per-stage detail renderers ───────────────────────────────────────────────
 function StageDetail({ stage }) {
   const d = stage.detail || {};
   switch (stage.stage) {
+    case 'events':
+      return <EventBreakdown ev={d} />;
+    case 'agent':
+      return <AgentTrace agent={d} />;
     case 'route':
       return <div className="inv-kv"><b>route</b> {d.route} · <span className="inv-dim">{d.reason}</span></div>;
     case 'decompose':
@@ -159,14 +311,35 @@ function StageDetail({ stage }) {
 
 function StageCard({ stage }) {
   const [open, setOpen] = useState(false);
-  const icon = ICONS[stage.icon] || ICONS.default;
   const running = stage.status === 'running';
   const hasDetail = stage.detail && Object.keys(stage.detail).length > 0;
   const prog = stage.progress;
+  // the digest (cheap temp-0 LLM call) — the factual cross-check note for this stage.
+  const summary = stage.summary && stage.summary !== stage.cot ? stage.summary : null;
+
+  // The opening CHAIN OF THOUGHT renders as a full multi-paragraph reasoning block
+  // (Claude-style initial thinking), not a one-line stage row.
+  if (stage.stage === 'think') {
+    return (
+      <div className="inv-stage done inv-stage--think">
+        <div className="inv-rail"><span className="inv-icon">{running ? <span className="inv-spin" /> : <StageIcon name="brain" />}</span></div>
+        <div className="inv-body">
+          <div className="inv-head inv-head--static">
+            <span className="inv-title">Chain of thought</span>
+            {stage.t != null && <span className="inv-time">{stage.t?.toFixed?.(1)}s</span>}
+          </div>
+          <div className="inv-think-cot">
+            {running && !stage.cot ? <span className="inv-dim">thinking…</span> : <MD text={stage.cot} />}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`inv-stage ${running ? 'running' : 'done'}`}>
       <div className="inv-rail">
-        <span className="inv-icon">{running ? <span className="inv-spin" /> : icon}</span>
+        <span className="inv-icon">{running ? <span className="inv-spin" /> : <StageIcon name={stage.icon} />}</span>
       </div>
       <div className="inv-body">
         <button className="inv-head" onClick={() => hasDetail && setOpen((o) => !o)} disabled={!hasDetail}>
@@ -177,14 +350,16 @@ function StageCard({ stage }) {
           <span className="inv-time">{stage.t?.toFixed?.(1)}s</span>
           {hasDetail && <span className={`inv-chev ${open ? 'open' : ''}`}>▾</span>}
         </button>
-        {stage.cot && <div className="inv-cot">💭 {stage.cot}</div>}
+        {stage.cot && <div className="inv-cot">{stage.cot}</div>}
+        {summary && <div className="inv-summary"><span className="inv-summary-mark">✓</span>{summary}</div>}
         {open && hasDetail && <div className="inv-detail"><StageDetail stage={stage} /></div>}
       </div>
     </div>
   );
 }
 
-function EvidenceItem({ c, onOpenNode }) {
+function EvidenceItem({ c }) {
+  const [open, setOpen] = useState(false);
   const mark = c.entailed === true ? '✓' : c.entailed === false ? '✗' : '·';
   const cls = c.entailed === true ? 'ok' : c.entailed === false ? 'bad' : 'dim';
   return (
@@ -192,30 +367,114 @@ function EvidenceItem({ c, onOpenNode }) {
       <span className={`inv-mark ${cls}`} title={c.nli_score != null ? `NLI ${c.nli_score}` : ''}>{mark}</span>
       <span className="inv-evi-claim">{c.claim}</span>
       {c.cite && (
-        <button className="inv-cite" onClick={() => c.node_id && onOpenNode?.(c.node_id)}>{c.cite}</button>
+        <button className={`inv-cite${open ? ' open' : ''}`}
+          onClick={() => c.node_id && setOpen((o) => !o)}
+          disabled={!c.node_id}>{c.cite}</button>
       )}
+      {open && c.node_id && <NodeDetailInline nodeId={c.node_id} />}
     </li>
   );
 }
 
-function NodePeek({ nodeId, onClose }) {
+// Collect a handful of readable scalar fields from a raw payload (≤2 levels deep) — so a
+// structured signal with no narrative text (an amplitude event, a stripe charge) still
+// shows its real values: user_id, event_type, version, error, amount, etc.
+const _SKIP_FIELD = /^(\$|uuid$|insert_id$|_id$|id$|object$|api_version$|livemode$|pending_webhooks$|content_hash$)/i;
+function readableFields(obj, depth = 0, prefix = '', out = []) {
+  if (!obj || typeof obj !== 'object' || depth > 2 || out.length >= 18) return out;
+  for (const [k, v] of Object.entries(obj)) {
+    if (out.length >= 18) break;
+    if (_SKIP_FIELD.test(k)) continue;
+    if (v == null || v === '') continue;
+    if (typeof v === 'object' && !Array.isArray(v)) {
+      readableFields(v, depth + 1, prefix ? `${prefix}.${k}` : k, out);
+    } else if (Array.isArray(v)) {
+      if (v.length && typeof v[0] !== 'object') out.push([prefix ? `${prefix}.${k}` : k, v.slice(0, 6).join(', ')]);
+    } else {
+      out.push([prefix ? `${prefix}.${k}` : k, String(v).slice(0, 120)]);
+    }
+  }
+  return out;
+}
+
+// Inline, expandable node detail — opens in place (a dropdown), not a floating modal.
+// Shows the record's text OR its real structured fields, its facts, and what it links to.
+function NodeDetailInline({ nodeId }) {
   const [data, setData] = useState(undefined);
-  if (data === undefined) { fetchNode(nodeId).then((d) => setData(d || null)); }
+  useEffect(() => {
+    let alive = true;
+    setData(undefined);
+    fetchNode(nodeId).then((d) => { if (alive) setData(d || null); });
+    return () => { alive = false; };
+  }, [nodeId]);
+
+  if (data === undefined) return <div className="inv-nd inv-nd--loading"><span className="inv-spin" /> loading…</div>;
+  if (!data || data.error || (!data.node && !data.source)) return <div className="inv-nd inv-dim">No detail available.</div>;
+
+  const node = data.node || {};
+  const src = data.source || {};
+  const facts = data.facts || [];
+  const text = (src.normalized_text || '').trim();
+  const fields = readableFields(src.payload || src.structured_fields || {});
+  const nbrs = [...(data.outbound || []), ...(data.inbound || [])]
+    .filter((e) => e && e.label).slice(0, 8);
+  const meta = [node.integration, node.stream, node.entity_type || node.node_type].filter(Boolean).join(' · ');
+
   return (
-    <div className="inv-peek" onClick={onClose}>
-      <div className="inv-peek-card" onClick={(e) => e.stopPropagation()}>
-        <button className="inv-peek-x" onClick={onClose}>×</button>
-        {data === undefined ? <div className="inv-dim">loading…</div>
-          : !data ? <div className="inv-dim">No detail.</div>
-            : (
-              <>
-                <div className="inv-peek-h">{data.label || data.node?.label}</div>
-                <div className="inv-dim">{data.integration || data.node?.integration} · {data.node_type || data.node?.node_type}</div>
-                <div className="inv-peek-text">{data.normalized_text || data.text || data.node?.normalized_text || '—'}</div>
-              </>
-            )}
-      </div>
+    <div className="inv-nd">
+      <div className="inv-nd-h">{cleanLabel(node.label || nodeId)}</div>
+      {meta && <div className="inv-dim inv-nd-meta">{meta}</div>}
+      {text && <div className="inv-nd-text">{text}</div>}
+      {fields.length > 0 && (
+        <div className="inv-nd-fields">
+          {fields.map(([k, v], i) => (
+            <div className="inv-nd-field" key={i}>
+              <span className="inv-nd-key">{k}</span><span className="inv-nd-val">{v}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {facts.length > 0 && (
+        <>
+          <div className="inv-sub">Facts</div>
+          {facts.slice(0, 8).map((f, i) => (
+            <div className="inv-nd-field" key={i}>
+              <span className="inv-nd-key">{String(f.predicate || '').replace(/_/g, ' ')}</span>
+              <span className="inv-nd-val">{String(f.value)}</span>
+            </div>
+          ))}
+        </>
+      )}
+      {nbrs.length > 0 && (
+        <>
+          <div className="inv-sub">Connected to</div>
+          <div className="inv-chips">
+            {nbrs.map((e, i) => (
+              <span className="inv-chip dim" key={i}>{(e.edge_type || '').replace(/_/g, ' ').toLowerCase()} → {cleanLabel(e.label)}</span>
+            ))}
+          </div>
+        </>
+      )}
     </div>
+  );
+}
+
+// clean leaked markdown + clip a label (mirrors backend hygiene)
+function cleanLabel(s) {
+  return String(s || '').replace(/\*\*/g, '').replace(/__/g, '').trim().slice(0, 120);
+}
+
+// A clickable node trigger that expands its detail inline (dropdown), reusable anywhere.
+function ExpandableNode({ id, className = 'inv-chip click', title, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={`${className}${open ? ' open' : ''}`}
+        onClick={() => id && setOpen((o) => !o)} disabled={!id} title={title}>
+        {children}
+      </button>
+      {open && id && <NodeDetailInline nodeId={id} />}
+    </>
   );
 }
 
@@ -232,103 +491,228 @@ function Section({ title, count, children, defaultOpen = true }) {
   );
 }
 
-export default function Investigation({ stages = [], result = null, live = false, onOpenNode }) {
-  const [peek, setPeek] = useState(null);
-  const openNode = onOpenNode || setPeek;
+// The canonical investigation pipeline — used while LIVE to show the user what step is
+// coming up next (so the timeline reveals as a flow, not a pile appearing out of nowhere).
+const PIPELINE = [
+  ['think', 'Thinking'],
+  ['load', 'Loading the knowledge graph'],
+  ['decompose', 'Breaking down the question'],
+  ['scope', 'Picking the relevant topics'],
+  ['hypotheses_prelim', 'Forming candidate explanations'],
+  ['recall', 'Recalling connected evidence'],
+  ['score', 'Scoring relevance'],
+  ['jury', 'Convening the node jury'],
+  ['events', 'Scanning behavioral & payment events'],
+  ['bound', 'Bounding the evidence subgraph'],
+  ['hypothesize', 'Reasoning over the evidence'],
+  ['agent', 'Exploring the graph with tools'],
+  ['debate', 'Pressure-testing the verdict'],
+  ['synthesize', 'Writing the cited answer'],
+];
 
-  const isChat = result && result.route === 'chat';
-  if (isChat) return <div className="inv-chatreply"><MD text={result.answer} /></div>;
+function nextStepTitle(stages) {
+  const seen = new Set(stages.map((s) => s.stage));
+  const last = stages[stages.length - 1];
+  // if the last stage is still running, the "next" hint is itself — wait for it
+  if (last && last.status === 'running') return null;
+  for (const [key, title] of PIPELINE) {
+    if (!seen.has(key)) return title;
+  }
+  return null;
+}
 
+// ── the plan timeline (used live while streaming AND inside the Thought dropdown) ──
+function RjrTimeline({ stages = [], live = false }) {
+  // routing is a backend decision — never shown as a timeline card.
+  const visible = stages.filter((s) => s.stage !== 'route');
+  const upNext = live ? nextStepTitle(visible) : null;
   return (
-    <div className="investigation">
-      <div className="inv-timeline">
-        {stages.map((s, i) => <StageCard key={`${s.stage}-${i}`} stage={s} />)}
-        {live && <div className="inv-running"><span className="inv-spin" /> investigating…</div>}
-      </div>
-
-      {result && !live && (
-        <div className="inv-case">
-          <div className="inv-think">💭 {result.root_cause
-            ? "I've gathered and weighed the evidence — here's the verdict."
-            : "I looked, but I don't have grounded evidence for this — here's what I can honestly say."}</div>
-
-          {result.root_cause && (
-            <div className="inv-rootcause">
-              <span className={`inv-conf ${CONF_CLASS[result.confidence] || 'warn'}`}>{result.confidence} confidence</span>
-              <h3>{result.root_cause}</h3>
+    <div className={`inv-timeline${live ? ' inv-timeline--live' : ''}`}>
+      {visible.map((s, i) => <StageCard key={`${s.stage}-${i}`} stage={s} />)}
+      {live && upNext && (
+        <div className="inv-stage running inv-stage--pending">
+          <div className="inv-rail"><span className="inv-icon"><span className="inv-spin" /></span></div>
+          <div className="inv-body">
+            <div className="inv-head">
+              <span className="inv-title inv-title--pending">{upNext}</span>
             </div>
-          )}
-
-          {result.answer && <div className="inv-answer"><MD text={result.answer} /></div>}
-
-          {result.evidence_chain?.length > 0 && (
-            <Section title="Evidence chain" count={result.evidence_chain.length}>
-              <ul className="inv-evilist">
-                {result.evidence_chain.map((c, i) => <EvidenceItem key={i} c={c} onOpenNode={openNode} />)}
-              </ul>
-            </Section>
-          )}
-
-          {result.hypotheses?.length > 0 && (
-            <Section title="Hypotheses considered" count={result.hypotheses.length} defaultOpen={false}>
-              {result.hypotheses.map((h) => (
-                <div className="inv-hyp" key={h.id}>
-                  <span className={`inv-assess ${h.assessment}`}>{(h.assessment || '').replace('_', ' ')}</span>
-                  <b>{h.id}</b> {h.statement}
-                </div>
-              ))}
-            </Section>
-          )}
-
-          {result.ruled_out?.length > 0 && (
-            <Section title="Ruled out" count={result.ruled_out.length} defaultOpen={false}>
-              <ul className="inv-list">
-                {result.ruled_out.map((r, i) => <li key={i}><b>✗ {r.hypothesis}</b> — {r.why}</li>)}
-              </ul>
-            </Section>
-          )}
-
-          {(result.missing_data || (result.counter_evidence || []).length > 0) && (
-            <Section title="What I'm not sure about" defaultOpen={false}>
-              {result.missing_data && <p className="inv-p"><b>Missing data:</b> {result.missing_data}</p>}
-              {(result.counter_evidence || []).length > 0 &&
-                <ul className="inv-list">{result.counter_evidence.map((c, i) => <li key={i}>{c}</li>)}</ul>}
-            </Section>
-          )}
-
-          {result.subgraph?.nodes?.length > 0 && (
-            <Section title="Evidence graph"
-              count={`${result.subgraph.nodes.length} records · ${result.subgraph.edges?.length || 0} links`}
-              defaultOpen={false}>
-              <div className="inv-chips">
-                {result.subgraph.nodes.slice(0, 40).map((n, i) => (
-                  <button className="inv-chip click" key={i} onClick={() => n.id && openNode(n.id)}>
-                    {n.integration ? `${n.integration}: ` : ''}{n.label}
-                  </button>
-                ))}
-              </div>
-            </Section>
-          )}
-
-          {result.hits?.length > 0 && (
-            <Section title="Matching records" count={result.hits.length}>
-              {result.hits.map((h, i) => (
-                <div className="inv-row" key={i}><span className="inv-tag">{h.integration}</span>
-                  <button className="inv-row-label link" onClick={() => h.id && openNode(h.id)}>{h.label}</button></div>
-              ))}
-            </Section>
-          )}
-
-          {result.grounding && result.grounding.checked > 0 && (
-            <div className="inv-grounding">
-              NLI ground-check: {result.grounding.entailed}/{result.grounding.checked} claims entailed by their sources
-              {result.caveat && <span className="inv-caveat"> · {result.caveat}</span>}
-            </div>
-          )}
+          </div>
         </div>
       )}
+    </div>
+  );
+}
 
-      {peek && !onOpenNode && <NodePeek nodeId={peek} onClose={() => setPeek(null)} />}
+function fmtSecs(s) {
+  if (s == null) return '';
+  if (s < 1) return `${Math.round(s * 1000)}ms`;
+  if (s < 60) return s < 10 ? `${s.toFixed(1)}s` : `${Math.round(s)}s`;
+  const m = Math.floor(s / 60), r = Math.round(s % 60);
+  return r ? `${m}m ${r}s` : `${m}m`;
+}
+
+// The collapsed "Thought for Xs ▾" header that expands to the full plan timeline —
+// the Claude-style thinking box. Lives ABOVE the plain-text answer in a message.
+export function RjrThinking({ investigation, defaultOpen = false }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const stages = investigation?.stages || [];
+  const secs = investigation?.thinkingSeconds ??
+    stages.reduce((mx, s) => Math.max(mx, s.t || 0), 0);
+  const label = secs ? `Thought for ${fmtSecs(secs)}` : 'Thought';
+  return (
+    <div className="inline-investigation">
+      <button className={`investigation-toggle${open ? ' investigation-toggle--open' : ''}`}
+        onClick={() => setOpen((o) => !o)}>
+        <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
+          <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>{label}</span>
+      </button>
+      {open && (
+        <div className="investigation-expanded">
+          <RjrTimeline stages={stages} />
+          <RjrDetails result={investigation?.result} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// LIVE state — a "Thinking… {elapsed} ▾" dropdown (open by default) with the streaming
+// timeline inside it and a ticking elapsed timer. Collapses into "Thought for Xs" (the
+// RjrThinking above) once the investigation finishes.
+export function LiveThinking({ stages = [] }) {
+  const [open, setOpen] = useState(true);
+  const [elapsed, setElapsed] = useState(0);
+  const startRef = useRef(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setElapsed((Date.now() - startRef.current) / 1000), 200);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <div className="inline-investigation">
+      <button className={`investigation-toggle${open ? ' investigation-toggle--open' : ''}`}
+        onClick={() => setOpen((o) => !o)}>
+        <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
+          <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span className="inv-thinking-live">Thinking…</span>
+        <span className="inv-thinking-time">{fmtSecs(elapsed)}</span>
+      </button>
+      {open && (
+        <div className="investigation-expanded">
+          <RjrTimeline stages={stages} live />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The grounded supporting evidence, rendered FLAT (no card). Lives inside the Thought
+// dropdown. Every clickable record opens its detail INLINE (a dropdown), not a modal.
+export function RjrDetails({ result }) {
+  if (!result) return null;
+  const hasAny = result.evidence_chain?.length || (result.events && result.events.total_events) ||
+    result.agent?.summary || result.hypotheses?.length || result.ruled_out?.length ||
+    result.missing_data || result.subgraph?.nodes?.length || result.hits?.length;
+  if (!hasAny && !(result.grounding && result.grounding.checked > 0)) return null;
+
+  return (
+    <div className="inv-details">
+      {result.confidence && result.confidence !== 'none' && (
+        <span className={`inv-conf ${CONF_CLASS[result.confidence] || 'warn'}`}>{result.confidence} confidence</span>
+      )}
+
+      {result.evidence_chain?.length > 0 && (
+        <Section title="Evidence chain" count={result.evidence_chain.length}>
+          <ul className="inv-evilist">
+            {result.evidence_chain.map((c, i) => <EvidenceItem key={i} c={c} />)}
+          </ul>
+        </Section>
+      )}
+
+      {result.events && result.events.total_events > 0 && (
+        <Section title="Measured impact (telemetry)"
+          count={`${result.events.failure_events} failed · ${result.events.distinct_actors} users`}>
+          <EventBreakdown ev={result.events} />
+        </Section>
+      )}
+
+      {result.agent && (result.agent.summary || (result.agent.findings || []).length > 0) && (
+        <Section title="Graph exploration (agent)"
+          count={result.agent.steps?.length ? `${result.agent.steps.length} tool calls` : null}
+          defaultOpen={false}>
+          <AgentTrace agent={result.agent} />
+        </Section>
+      )}
+
+      {result.hypotheses?.length > 0 && (
+        <Section title="Hypotheses considered" count={result.hypotheses.length} defaultOpen={false}>
+          {result.hypotheses.map((h) => (
+            <div className="inv-hyp" key={h.id}>
+              <span className={`inv-assess ${h.assessment}`}>{(h.assessment || '').replace('_', ' ')}</span>
+              <b>{h.id}</b> {h.statement}
+            </div>
+          ))}
+        </Section>
+      )}
+
+      {result.ruled_out?.length > 0 && (
+        <Section title="Ruled out" count={result.ruled_out.length} defaultOpen={false}>
+          <ul className="inv-list">
+            {result.ruled_out.map((r, i) => <li key={i}><b>✗ {r.hypothesis}</b> — {r.why}</li>)}
+          </ul>
+        </Section>
+      )}
+
+      {(result.missing_data || (result.counter_evidence || []).length > 0) && (
+        <Section title="What I'm not sure about" defaultOpen={false}>
+          {result.missing_data && <p className="inv-p"><b>Missing data:</b> {result.missing_data}</p>}
+          {(result.counter_evidence || []).length > 0 &&
+            <ul className="inv-list">{result.counter_evidence.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+        </Section>
+      )}
+
+      {result.subgraph?.nodes?.length > 0 && (
+        <Section title="Evidence graph"
+          count={`${result.subgraph.nodes.length} records · ${result.subgraph.edges?.length || 0} links`}
+          defaultOpen={false}>
+          <div className="inv-chips">
+            {result.subgraph.nodes.slice(0, 40).map((n, i) => (
+              <ExpandableNode key={i} id={n.id} className="inv-chip click">
+                {n.integration ? `${n.integration}: ` : ''}{n.label}
+              </ExpandableNode>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {result.hits?.length > 0 && (
+        <Section title="Matching records" count={result.hits.length}>
+          {result.hits.map((h, i) => (
+            <div className="inv-row inv-row--exp" key={i}><span className="inv-tag">{h.integration}</span>
+              <ExpandableNode id={h.id} className="inv-row-label link">{h.label}</ExpandableNode></div>
+          ))}
+        </Section>
+      )}
+
+      {result.grounding && result.grounding.checked > 0 && (
+        <div className="inv-grounding">
+          NLI ground-check: {result.grounding.entailed}/{result.grounding.checked} claims entailed by their sources
+          {result.caveat && <span className="inv-caveat"> · {result.caveat}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Default export — the LIVE timeline while an investigation is streaming.
+export default function Investigation({ stages = [], result = null, live = false }) {
+  const isChat = result && result.route === 'chat';
+  if (isChat) return <div className="inv-chatreply"><MD text={result.answer} /></div>;
+  return (
+    <div className="investigation">
+      <RjrTimeline stages={stages} live={live} />
     </div>
   );
 }

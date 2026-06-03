@@ -15,19 +15,30 @@ missing data + the grounding scorecard. Causality is DERIVED here, at query time
 doubts — never stored.
 """
 from .. import config, verifier
-from . import llm
+from . import llm, digest as digest_mod
 
 _SYSTEM = (
-    "You are writing the final root-cause answer for a product manager. You are given the "
-    "QUESTION, the WINNING hypothesis, the GROUNDED FACTS (F1..Fn, each with a source and a "
-    "verbatim quote), the ruled-out alternatives, and a review (confidence + missing data). "
-    "Write a precise, honest answer. RULES: every claim in the evidence_chain MUST cite a "
-    "fact ref it is supported by. Order the chain causally (what happened first → its "
-    "effects). Use ONLY the provided facts — never invent names, versions, or numbers. Be "
-    "specific (name the change, the error, the impact, the timing) when the facts support it. "
+    "You are writing the final root-cause briefing for a product manager — like a sharp "
+    "analyst presenting to leadership. You are given the QUESTION, the WINNING hypothesis, "
+    "the GROUNDED FACTS (F1..Fn, each with a source + verbatim quote), the quantified "
+    "TELEMETRY EVIDENCE (E1..En — real event counts: how many users, success vs failure, "
+    "per-version splits), the ruled-out alternatives, and a review (confidence + missing "
+    "data). Write a precise, honest, DETAILED answer that reads like a real investigation.\n"
+    "RULES:\n"
+    "• Every claim in the evidence_chain MUST cite a ref it is supported by (an F or an E).\n"
+    "• Order the chain causally and CHRONOLOGICALLY (what changed first → what broke → who "
+    "was hit → how many).\n"
+    "• QUANTIFY with the telemetry: state the real numbers — how many distinct users hit "
+    "the failure, the success-vs-failure split, and the per-version comparison (e.g. version "
+    "X failed N% vs version Y at 0%). These E-facts are your strongest impact evidence.\n"
+    "• Be specific: name the change/version, the exact error string, the affected event(s), "
+    "the user/customer counts, and the timing — but ONLY when a ref supports it. Never "
+    "invent names, versions, numbers, or user ids.\n"
+    "• The narrative should be 4-8 sentences (a thorough paragraph or two): what happened, "
+    "when, the mechanism, the measured impact (with counts), and the confidence.\n"
     "Reply with ONLY JSON: {\"root_cause\": \"<one sentence>\", \"evidence_chain\": "
     "[{\"claim\": \"...\", \"cite\": \"F1\"}], \"ruled_out\": [{\"hypothesis\": \"...\", "
-    "\"why\": \"...\"}], \"narrative\": \"<2-4 sentence markdown answer a PM can read>\"}"
+    "\"why\": \"...\"}], \"narrative\": \"<4-8 sentence markdown briefing a PM can read>\"}"
 )
 
 
@@ -47,6 +58,12 @@ def _premise_for(ref, pack, kg):
     SAME sentence 2-3× and corrupts the entailment score (measured: a clearly-entailed
     claim dropped from 0.74 to 0.001). Keep only non-redundant parts (longest first; drop
     any candidate already contained in a kept one)."""
+    # telemetry refs (E1..En): the premise IS the computed aggregate line — a single event
+    # row can't entail an aggregate count, but the line is itself a grounded fact (derived
+    # deterministically from real rows), so we NLI-check the claim against it.
+    ep = (pack.get("event_premise") or {}).get(ref)
+    if ep:
+        return ep
     nid = pack["ref_to_id"].get(ref)
     if not nid:
         return ""
@@ -72,8 +89,13 @@ def _downgrade(conf):
     return {"high": "medium", "medium": "low", "low": "low"}.get(conf, "low")
 
 
-def synthesize(kg, query, r8, debate_out):
-    """R10+R11. Returns the final case file dict."""
+def synthesize(kg, query, r8, debate_out, stage_digests=None):
+    """R10+R11. Returns the final case file dict.
+
+    `stage_digests` is the per-stage cross-check ledger — independent one-line summaries
+    of what each earlier stage established. It's handed to the writer as a ground-truth
+    reference the answer must not contradict (a second anti-hallucination guard on top of
+    the per-claim NLI gate)."""
     pack = r8["evidence_pack"]
     primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
                    r8["hypotheses"][0] if r8["hypotheses"] else None)
@@ -87,13 +109,21 @@ def synthesize(kg, query, r8, debate_out):
 
     facts_for = [f for f in pack["facts"]
                  if not primary or f["ref"] in set(primary.get("evidence_for", []))] or pack["facts"][:8]
+    # ALL telemetry facts are offered to synthesis — the numbers are the impact evidence.
+    event_facts = pack.get("event_facts") or []
+    events_txt = ("\n".join(f"{e['ref']} [telemetry]: {e['line']}" for e in event_facts)
+                  or "  (no telemetry scanned)")
     ruled_txt = "\n".join(
         f"  {h['id']} ({h.get('assessment')}): {h.get('statement','')}" for h in ruled) or "  (none)"
+    stage_log = digest_mod.format_log(stage_digests or [])
     user = (
         f"QUESTION: {query}\n\n"
         f"WINNING HYPOTHESIS: {primary.get('statement','') if primary else ''}\n\n"
         f"SUPPORTING FACTS:\n{_fmt_facts(facts_for)}\n\n"
+        f"TELEMETRY EVIDENCE (cite as E#; quantify impact with these):\n{events_txt}\n\n"
         f"OTHER HYPOTHESES (rule out with a reason):\n{ruled_txt}\n\n"
+        f"STAGE LOG (what each earlier stage established — your answer MUST be consistent "
+        f"with these; do not contradict them or add facts none of them support):\n{stage_log}\n\n"
         f"REVIEW: confidence={debate_out['confidence']}; missing_data={debate_out['missing_data']}\n\nJSON:"
     )
     out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
@@ -115,7 +145,7 @@ def synthesize(kg, query, r8, debate_out):
         }
 
     # ── R11 — NLI ground-gate every cited claim ──
-    valid = set(pack["ref_to_id"])
+    valid = set(pack["ref_to_id"]) | set(pack.get("event_premise") or {})
     chain = []
     checked = entailed = 0
     for c in (out.get("evidence_chain") or []):
@@ -135,11 +165,13 @@ def synthesize(kg, query, r8, debate_out):
     pass_rate = round(entailed / checked, 2) if checked else None
     root_cause = str(out.get("root_cause", "")).strip() or primary.get("statement", "")
 
-    # NLI-check the ROOT-CAUSE sentence itself (not only the chain) against its best source.
+    # NLI-check the ROOT-CAUSE sentence itself (not only the chain) against its best source
+    # (survivor facts AND telemetry aggregates).
     rc_score = 0.0
     if root_cause:
-        for f in facts_for[:10]:
-            prem = _premise_for(f["ref"], pack, kg)
+        rc_refs = [f["ref"] for f in facts_for[:10]] + [e["ref"] for e in event_facts[:6]]
+        for ref in rc_refs:
+            prem = _premise_for(ref, pack, kg)
             if prem:
                 rc_score = max(rc_score, verifier.entailment_score(prem, root_cause))
     rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN

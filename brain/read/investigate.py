@@ -11,11 +11,13 @@ citations). The model is told it may ONLY use the provided facts → it cannot i
 temperature=0 + fixed seed → the same evidence yields the same hypotheses.
 """
 from .. import config
-from . import llm, tools
+from . import llm, tools, events as events_mod
 
 
-def build_evidence_pack(kg, reduced, bound, top_k=18):
-    """Number the strongest distinct survivors F1..Fn and attach the timeline + prior."""
+def build_evidence_pack(kg, reduced, bound, top_k=18, event_scan=None):
+    """Number the strongest distinct survivors F1..Fn and attach the timeline + prior.
+    If `event_scan` is given, append the quantified telemetry as E1..En grounded facts
+    (counts of real rows) the reasoner may cite for impact/numbers."""
     facts = []
     ref_to_id = {}
     for i, s in enumerate(reduced["survivors"][:top_k]):
@@ -38,24 +40,42 @@ def build_evidence_pack(kg, reduced, bound, top_k=18):
     id_to_ref = {v: k for k, v in ref_to_id.items()}
     timeline = [{"ref": id_to_ref.get(r["id"]), "time": r["iso"][:19],
                  "source": r["integration"], "label": r["label"]} for r in tl[:16]]
+
+    # ── telemetry evidence (E-refs) — counts of REAL rows, each premise IS the grounded
+    # aggregate (a single event node can't entail an aggregate, so we NLI-check E-claims
+    # against the computed line itself). A sample failing event id makes the cite clickable.
+    event_facts, event_premise = [], {}
+    if event_scan:
+        samples = event_scan.get("sample_failures") or []
+        for i, line in enumerate(events_mod.evidence_lines(event_scan)):
+            ref = f"E{i + 1}"
+            sample_id = samples[i % len(samples)]["id"] if samples else None
+            event_facts.append({"ref": ref, "line": line, "id": sample_id})
+            event_premise[ref] = line
+            ref_to_id[ref] = sample_id
+
     return {"facts": facts, "ref_to_id": ref_to_id, "timeline": timeline,
-            "tally": reduced["hyp_tally"]}
+            "tally": reduced["hyp_tally"], "event_facts": event_facts,
+            "event_premise": event_premise, "event_scan": event_scan}
 
 
 _SYSTEM = (
     "You are a senior incident investigator. You are given a QUESTION, a set of GROUNDED "
-    "FACTS (each with a source and a verbatim quote, labelled F1..Fn), a chronological "
-    "TIMELINE, and a preliminary hypothesis tally (a NOISY prior — do not trust it over the "
-    "evidence). Produce 2 to 4 competing root-cause HYPOTHESES. For EACH hypothesis give: "
-    "a one-sentence statement; evidence_for (list of fact refs that support it); "
-    "evidence_against (fact refs that contradict it, or [] ); and an assessment of exactly "
+    "FACTS (each with a source and a verbatim quote, labelled F1..Fn), quantified "
+    "TELEMETRY EVIDENCE (labelled E1..En — counts of real events: how many users, success "
+    "vs failure, per-version splits), a chronological TIMELINE, and a preliminary "
+    "hypothesis tally (a NOISY prior — do not trust it over the evidence). Produce 2 to 4 "
+    "competing root-cause HYPOTHESES. For EACH hypothesis give: a one-sentence statement; "
+    "evidence_for (list of fact refs F1..Fn AND/OR telemetry refs E1..En that support it); "
+    "evidence_against (refs that contradict it, or [] ); and an assessment of exactly "
     "\"likely\", \"possible\", or \"ruled_out\" with a one-line rationale. JUDGE CAUSALITY "
     "FROM THE TIMELINE: a genuine cause must PRECEDE its effects — if a candidate change "
     "happens AFTER the symptoms, rule it out; if it precedes them and shares entities, it "
-    "is more likely. Use ONLY the provided facts — never invent names, versions, or numbers. "
-    "Choose the single most likely as \"primary\". Reply with ONLY JSON: "
-    "{\"reasoning\": \"<2-3 sentence chain of thought>\", \"primary\": \"H1\", "
-    "\"hypotheses\": [{\"id\":\"H1\",\"statement\":\"...\",\"evidence_for\":[\"F1\"],"
+    "is more likely. LEAN ON THE TELEMETRY for impact (cite the real user counts and the "
+    "per-version failure split). Use ONLY the provided facts — never invent names, "
+    "versions, or numbers. Choose the single most likely as \"primary\". Reply with ONLY "
+    "JSON: {\"reasoning\": \"<2-3 sentence chain of thought>\", \"primary\": \"H1\", "
+    "\"hypotheses\": [{\"id\":\"H1\",\"statement\":\"...\",\"evidence_for\":[\"F1\",\"E1\"],"
     "\"evidence_against\":[],\"assessment\":\"likely\",\"rationale\":\"...\"}]}"
 )
 
@@ -69,6 +89,11 @@ def _fmt_facts(facts):
     return "\n".join(out)
 
 
+def _fmt_events(event_facts):
+    return "\n".join(f"{e['ref']} [telemetry]: {e['line']}" for e in (event_facts or [])) \
+        or "  (no telemetry scanned)"
+
+
 def _fmt_timeline(tl):
     return "\n".join(f"  {r['time']} [{r['source']}] {(r['ref'] + ' ') if r['ref'] else ''}{r['label']}"
                      for r in tl) or "  (no timestamped events)"
@@ -79,12 +104,13 @@ def _fmt_tally(tally):
     return "; ".join(f"{h}:{v['score']:+d}" for h, v in rows)
 
 
-def investigate(kg, query, sub_questions, reduced, bound):
+def investigate(kg, query, sub_questions, reduced, bound, event_scan=None):
     """R8. Returns {reasoning, primary, hypotheses, evidence_pack}."""
-    pack = build_evidence_pack(kg, reduced, bound)
+    pack = build_evidence_pack(kg, reduced, bound, event_scan=event_scan)
     user = (
         f"QUESTION: {query}\n\n"
         f"GROUNDED FACTS:\n{_fmt_facts(pack['facts'])}\n\n"
+        f"TELEMETRY EVIDENCE:\n{_fmt_events(pack['event_facts'])}\n\n"
         f"TIMELINE (oldest→newest):\n{_fmt_timeline(pack['timeline'])}\n\n"
         f"PRELIMINARY TALLY (prior, noisy): {_fmt_tally(pack['tally'])}\n\nJSON:"
     )
@@ -99,8 +125,8 @@ def investigate(kg, query, sub_questions, reduced, bound):
                 for h, v in rows[:3]]
         return {"reasoning": "Reasoner unavailable — surfaced the strongest prior.",
                 "primary": prim, "hypotheses": hyps, "evidence_pack": pack}
-    # validate hypothesis fact refs exist
-    valid_refs = set(pack["ref_to_id"])
+    # validate hypothesis fact refs exist (F-survivors AND E-telemetry refs)
+    valid_refs = set(pack["ref_to_id"]) | set(pack.get("event_premise", {}))
     for h in out["hypotheses"]:
         h["evidence_for"] = [r for r in (h.get("evidence_for") or []) if r in valid_refs]
         h["evidence_against"] = [r for r in (h.get("evidence_against") or []) if r in valid_refs]

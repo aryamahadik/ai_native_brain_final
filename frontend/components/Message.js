@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './Message.css';
 import Timeline from './Timeline';
+import { RjrThinking } from './Investigation';
 
 const CITATION_RE = /^\[(e?\d+)\]$/;
 
@@ -26,6 +27,31 @@ function fmtThinkingTime(seconds) {
 
 function isMeaningful(inv) {
   return !!(inv && (inv.cotText || inv.route));
+}
+
+// Client-side typewriter reveal — for answers that arrive complete (the investigation
+// path emits the final answer in one event), so the user SEES it write out like Claude
+// instead of it appearing instantly. Reveals by word for smoothness; ~the whole answer
+// in ≤ ~2.5s regardless of length. Runs once (only when `enabled`).
+function useTypewriter(text, enabled) {
+  const [shown, setShown] = useState(enabled ? '' : text);
+  const doneRef = useRef(!enabled);
+  useEffect(() => {
+    if (!enabled || doneRef.current) { setShown(text); return; }
+    const tokens = (text || '').split(/(\s+)/);   // keep whitespace tokens
+    const total = tokens.length;
+    if (total === 0) { setShown(text); doneRef.current = true; return; }
+    const step = Math.max(1, Math.ceil(total / 90));  // ~90 frames → snappy but visible
+    let i = 0;
+    const id = setInterval(() => {
+      i += step;
+      if (i >= total) { setShown(text); doneRef.current = true; clearInterval(id); }
+      else setShown(tokens.slice(0, i).join(''));
+    }, 24);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { shown, typing: !doneRef.current && shown !== text };
 }
 
 function fmtSize(bytes) {
@@ -172,8 +198,12 @@ export default function Message({ message, index = 0, isLast = false, isStreamin
     hr: () => <hr className="md-hr" />,
   }), [message.citations, onOpenCitation]);
 
-  const content = useMemo(() => preprocessCitations(message.content), [message.content]);
-  const showInvestigation = !isStreaming && isMeaningful(message.investigation);
+  const isRjr = !isStreaming && message.investigation?.kind === 'rjr';
+  const showInvestigation = !isStreaming && !isRjr && isMeaningful(message.investigation);
+  // typewriter-reveal a freshly-arrived assistant answer (investigation/chat path)
+  const animate = !isUser && !isStreaming && !!message.animate;
+  const { shown, typing } = useTypewriter(message.content || '', animate);
+  const content = useMemo(() => preprocessCitations(shown), [shown]);
 
   return (
     <div className={`message-wrapper message-wrapper--${isUser ? 'user' : 'ai'}`} style={{ animationDelay: `${delay}ms` }}>
@@ -205,9 +235,10 @@ export default function Message({ message, index = 0, isLast = false, isStreamin
           ) : (
             <>
               {showInvestigation && <InlineInvestigation investigation={message.investigation} />}
-              <div className={`message-content${isStreaming ? ' message-content--streaming' : ''}`}>
+              {isRjr && <RjrThinking investigation={message.investigation} />}
+              <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
-                {isStreaming && <span className="streaming-cursor" />}
+                {(isStreaming || typing) && <span className="streaming-cursor" />}
               </div>
             </>
           )}

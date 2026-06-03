@@ -3,13 +3,13 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
-export async function runInvestigation({ query, context = '', onEvent, onError }) {
+export async function runInvestigation({ query, context = '', threadId = null, onEvent, onError }) {
   let res;
   try {
     res = await fetch(`${API_BASE}/api/investigate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, context }),
+      body: JSON.stringify({ query, context, thread_id: threadId }),
     });
   } catch (e) {
     onError?.(`Could not reach backend at ${API_BASE} — is server.py running? (${e.message})`);

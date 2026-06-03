@@ -8,7 +8,7 @@ import WelcomeScreen from '@/components/WelcomeScreen';
 import Message from '@/components/Message';
 import ChatInput from '@/components/ChatInput';
 import Timeline from '@/components/Timeline';
-import Investigation from '@/components/Investigation';
+import { LiveThinking } from '@/components/Investigation';
 import CitationDetailPanel from '@/components/CitationDetailPanel';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import GraphPage from '@/components/GraphPage';
@@ -31,6 +31,41 @@ function parseInvestigation(raw) {
   if (!raw) return null;
   if (typeof raw === 'object') return raw;
   try { return JSON.parse(raw); } catch { return null; }
+}
+
+// Build the thread MEMORY handed to the investigator so follow-ups answer FROM the prior
+// investigation (its grounded numbers + per-stage digests) instead of a fresh, possibly
+// contradictory lookup. Compact + bounded.
+function buildContext(messages, maxChars = 9000) {
+  const parts = [];
+  for (const m of messages.slice(-8)) {
+    if (m.role === 'user') {
+      parts.push(`User: ${(m.content || '').slice(0, 600)}`);
+    } else if (m.role === 'assistant') {
+      let a = `Assistant: ${(m.content || '').slice(0, 900)}`;
+      const inv = m.investigation;
+      if (inv?.kind === 'rjr' && inv.result) {
+        const r = inv.result;
+        const mem = [];
+        if (r.root_cause) mem.push(`root cause: ${r.root_cause}`);
+        if (r.confidence) mem.push(`confidence: ${r.confidence}`);
+        const ev = r.events;
+        if (ev?.total_events) {
+          mem.push(`telemetry: ${ev.total_events} events, ${ev.distinct_actors} distinct users, ` +
+            `${ev.failure_events} failed, ${ev.success_events} succeeded, ${ev.failure_actor_count} users hit a failure`);
+          (ev.version_breakdown || []).slice(0, 3).forEach((v) =>
+            mem.push(`version ${v.version}: ${v.total} events, ${v.failure} failed (${v.failure_pct}%), ${v.success} succeeded`));
+          (ev.top_errors || []).slice(0, 3).forEach((e) => mem.push(`error "${e.message}" ×${e.count}`));
+        }
+        (r.stage_digests || []).forEach((d) => mem.push(`[${d.stage}] ${d.summary}`));
+        if (mem.length) a += `\n[prior investigation memory] ${mem.join(' | ')}`;
+      }
+      parts.push(a);
+    }
+  }
+  let ctx = parts.join('\n');
+  if (ctx.length > maxChars) ctx = ctx.slice(-maxChars);
+  return ctx;
 }
 
 export default function App() {
@@ -66,6 +101,8 @@ export default function App() {
 
   // ── Chat ──
   const [messages, setMessages] = useState([]);
+  const messagesRef = useRef([]);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
   const [isThinking, setIsThinking] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamContent, setStreamContent] = useState('');
@@ -151,6 +188,7 @@ export default function App() {
   // persisted to the DB from this path.
   const sendMessage = useCallback((text) => {
     if (!text || isThinking || isStreaming || liveInv) return;
+    const context = buildContext(messagesRef.current);   // thread memory for follow-ups
     const userMsg = { id: `u-${Date.now()}`, role: 'user', content: text };
     setMessages((m) => [...m, userMsg]);
     setIsThinking(true);
@@ -163,11 +201,20 @@ export default function App() {
       if (i >= 0) stages[i] = evt; else stages.push(evt);
     };
     const stop = () => { setLiveInv(null); setIsThinking(false); };
+    const t0 = Date.now();
 
     runInvestigation({
       query: text,
+      context,
+      threadId: currentConvId,
       onEvent: (evt) => {
-        if (evt.type === 'stage') { upsert(evt); flush(); }
+        if (evt.type === 'thread') {
+          // server opened a new thread for this investigation — adopt it so the chat
+          // (and a thread switch back) restores the whole investigation from the DB.
+          setCurrentConvId(evt.thread_id);
+          refreshThreads();
+        }
+        else if (evt.type === 'stage') { upsert(evt); flush(); }
         else if (evt.type === 'progress') {
           const i = stages.findIndex((s) => s.stage === evt.stage);
           if (i >= 0) { stages[i] = { ...stages[i], progress: { done: evt.done, total: evt.total } }; flush(); }
@@ -175,12 +222,19 @@ export default function App() {
         else if (evt.type === 'final') {
           const result = evt.result || {};
           const isChat = result.route === 'chat';
+          const thinkingSeconds = (Date.now() - t0) / 1000;
           const assistant = isChat
-            ? { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '' }
-            : { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '',
-                investigation: { kind: 'rjr', stages: [...stages], result } };
+            ? { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '', animate: true }
+            : { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '', animate: true,
+                investigation: { kind: 'rjr', stages: [...stages], result, thinkingSeconds } };
           setMessages((m) => [...m, assistant]);
           stop();
+          refreshThreads();
+        }
+        else if (evt.type === 'saved') {
+          // the assistant turn is now persisted — refresh the real-token meter so it
+          // reflects the new investigation memory that's carried into context.
+          loadBudget(evt.thread_id || currentConvId);
         }
         else if (evt.type === 'error') {
           setMessages((m) => [...m, { id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${evt.message}`, isError: true }]);
@@ -192,7 +246,7 @@ export default function App() {
         stop();
       },
     });
-  }, [isThinking, isStreaming, liveInv]);
+  }, [isThinking, isStreaming, liveInv, currentConvId, refreshThreads, loadBudget]);
 
   if (activeSection === 'integrations') {
     return (
@@ -270,24 +324,24 @@ export default function App() {
             ) : (
               <div className="messages-area" ref={messagesAreaRef} onScroll={handleScroll}>
                 {messages.map((msg, i) => (
-                  msg.role === 'assistant' && msg.investigation?.kind === 'rjr' ? (
-                    <Investigation
-                      key={`${currentConvId}-${i}`}
-                      stages={msg.investigation.stages}
-                      result={msg.investigation.result}
-                    />
-                  ) : (
-                    <Message
-                      key={`${currentConvId}-${i}`}
-                      message={msg}
-                      index={i}
-                      isLast={i === messages.length - 1 && !isThinking && !isStreaming && !liveInv}
-                      onOpenCitation={setOpenCitation}
-                    />
-                  )
+                  <Message
+                    key={`${currentConvId}-${i}`}
+                    message={msg}
+                    index={i}
+                    isLast={i === messages.length - 1 && !isThinking && !isStreaming && !liveInv}
+                    onOpenCitation={setOpenCitation}
+                  />
                 ))}
 
-                {liveInv && <Investigation stages={liveInv.stages} live />}
+                {liveInv && (
+                  <div className="message-wrapper message-wrapper--ai">
+                    <div className="message-row">
+                      <div className="message-bubble message-bubble--ai">
+                        <LiveThinking stages={liveInv.stages} />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {(isThinking || isPaused) && !isStreaming && !liveInv && (
                   <Timeline cotText={cotText} cotStreaming={isThinking} routeInfo={routeInfo} isPaused={isPaused} connectPrompts={[]} />

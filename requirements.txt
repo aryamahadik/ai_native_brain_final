@@ -1,6 +1,8 @@
 fastapi
 uvicorn[standard]
 mistralai>=1.0,<2
+# real token counting for the context meter (offline Mistral/tekken tokenizer)
+mistral-common
 pypdf
 python-dotenv
 

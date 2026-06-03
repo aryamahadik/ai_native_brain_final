@@ -22,6 +22,7 @@ import json
 import time
 import uuid
 import base64
+import tempfile
 import subprocess
 import httpx
 from datetime import datetime, timezone
@@ -113,24 +114,103 @@ def touch_thread(cid):
 
 
 # ── Token accounting (context / memory pill) ─────────────────────────────────
+# Use the REAL Mistral tokenizer (tekken — the BPE the small/medium/ministral models
+# actually use) so the context meter shows true token counts, not a chars/4 guess. The
+# tokenizer is loaded once, lazily, and offline (bundled with mistral-common). If it's
+# unavailable for any reason we degrade to the ~4 chars/token estimate (never crash).
+_TOKENIZER = None
+_TOKENIZER_SOURCE = "estimated"
+
+
+def _get_tokenizer():
+    global _TOKENIZER, _TOKENIZER_SOURCE
+    if _TOKENIZER is not None:
+        return _TOKENIZER
+    try:
+        import os as _os
+        import mistral_common
+        from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+        data_dir = _os.path.join(_os.path.dirname(mistral_common.__file__), "data")
+        # prefer the newest bundled tekken (the family our 2505/2506 models use)
+        for fname in ("tekken_240911.json", "tekken_240718.json"):
+            fpath = _os.path.join(data_dir, fname)
+            if _os.path.exists(fpath):
+                mt = MistralTokenizer.from_file(fpath)
+                _TOKENIZER = mt.instruct_tokenizer.tokenizer
+                _TOKENIZER_SOURCE = "mistral-tekken"
+                return _TOKENIZER
+    except Exception as e:
+        print("tokenizer load failed, using estimate:", e)
+    _TOKENIZER = False           # sentinel: tried and failed → use estimate
+    return _TOKENIZER
+
+
+def count_tokens(s):
+    """Real Mistral token count for a string (falls back to ~4 chars/token)."""
+    s = s or ""
+    if not s:
+        return 0
+    tk = _get_tokenizer()
+    if tk:
+        try:
+            return len(tk.encode(s, bos=False, eos=False))
+        except Exception:
+            pass
+    return max(1, (len(s) + 3) // 4)
+
+
 def est_tokens(s):
-    # ~4 chars/token is a solid approximation for English Mistral text.
-    return max(1, (len(s or "") + 3) // 4)
+    return count_tokens(s)
+
+
+def _inv_memory_text(inv):
+    """The compact investigation MEMORY that is carried into the next turn's context (the
+    same root-cause + telemetry numbers + per-stage digests the frontend buildContext
+    sends). Counting it makes the meter reflect what's REALLY in context."""
+    if not isinstance(inv, dict) or inv.get("kind") != "rjr":
+        return ""
+    r = inv.get("result") or {}
+    parts = []
+    if r.get("root_cause"):
+        parts.append(f"root cause: {r['root_cause']}")
+    if r.get("confidence"):
+        parts.append(f"confidence: {r['confidence']}")
+    ev = r.get("events") or {}
+    if ev.get("total_events"):
+        parts.append(f"telemetry: {ev.get('total_events')} events, {ev.get('distinct_actors')} "
+                     f"distinct users, {ev.get('failure_events')} failed, "
+                     f"{ev.get('success_events')} succeeded, {ev.get('failure_actor_count')} users hit a failure")
+        for v in (ev.get("version_breakdown") or [])[:3]:
+            parts.append(f"version {v.get('version')}: {v.get('total')} events, "
+                         f"{v.get('failure')} failed ({v.get('failure_pct')}%), {v.get('success')} succeeded")
+        for e in (ev.get("top_errors") or [])[:3]:
+            parts.append(f"error \"{e.get('message')}\" x{e.get('count')}")
+    for d in (r.get("stage_digests") or []):
+        parts.append(f"[{d.get('stage')}] {d.get('summary')}")
+    return " | ".join(parts)
 
 
 def build_token_budget(history):
-    """history = [{role, content}, ...] — the full thread carried into the next turn."""
-    system_tokens = est_tokens(COT_SYSTEM) + est_tokens(ANSWER_SYSTEM)
-    msg_tokens = sum(est_tokens(m.get("content", "")) + 4 for m in history)
-    used = system_tokens + msg_tokens + OUTPUT_RESERVED
+    """history = [{role, content, investigation?}, ...] — the full thread carried into
+    the next turn. Counts real tokens, including the investigation memory (stage digests
+    + telemetry) that is actually fed back as context on follow-ups."""
+    system_tokens = count_tokens(COT_SYSTEM) + count_tokens(ANSWER_SYSTEM)
+    msg_tokens = 0
+    memory_tokens = 0
+    for m in history:
+        msg_tokens += count_tokens(m.get("content", "")) + 4
+        mem = _inv_memory_text(m.get("investigation"))
+        if mem:
+            memory_tokens += count_tokens(mem)
+    used = system_tokens + msg_tokens + memory_tokens + OUTPUT_RESERVED
     return {
         "used": used,
         "window": CONTEXT_WINDOW,
-        "source": "estimated",
+        "source": _TOKENIZER_SOURCE,
         "breakdown": {
             "system": system_tokens,
             "thread_messages": msg_tokens,
-            "thread_context": 0,
+            "thread_context": memory_tokens,
             "tool_results": 0,
             "output_reserved": OUTPUT_RESERVED,
             "autocompact_buffer": 0,
@@ -434,10 +514,17 @@ def token_budget(thread_id: str | None = None):
     if thread_id:
         try:
             rows = arcade_query(
-                "SELECT role, text FROM chat_messages WHERE conversation_id=:cid ORDER BY created_at ASC",
+                "SELECT role, text, investigation FROM chat_messages WHERE conversation_id=:cid ORDER BY created_at ASC",
                 {"cid": thread_id},
             )
-            history = [{"role": r.get("role"), "content": r.get("text", "")} for r in rows]
+            for r in rows:
+                inv = r.get("investigation")
+                if isinstance(inv, str):
+                    try:
+                        inv = json.loads(inv)
+                    except Exception:
+                        inv = None
+                history.append({"role": r.get("role"), "content": r.get("text", ""), "investigation": inv})
         except Exception as e:
             print("token_budget load failed:", e)
     return build_token_budget(history)
@@ -1170,6 +1257,7 @@ INVESTIGATE_LOG = "/tmp/atmos_investigate.log"
 class InvestigateReq(BaseModel):
     query: str
     context: str = ""
+    thread_id: str | None = None
 
 
 @app.post("/api/investigate")
@@ -1188,11 +1276,44 @@ def investigate(req: InvestigateReq):
             yield sse({"type": "final", "result": {"route": "chat",
                        "answer": "Ask me why something is happening across your tools."}})
             return
+
+        # ── thread: create on first message, persist the user turn (so investigations
+        # survive a thread switch / reload exactly like normal chat does) ──
+        thread_id = req.thread_id
+        t0 = time.time()
+        if not thread_id:
+            thread_id = str(uuid.uuid4())
+            title = query.strip()[:48] or "Investigation"
+            try:
+                arcade_command(
+                    "INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c",
+                    {"id": thread_id, "t": title, "c": now_iso()},
+                )
+            except Exception as e:
+                print("inv thread create failed:", e)
+            yield sse({"type": "thread", "thread_id": thread_id, "title": title})
+        try:
+            save_message(thread_id, "user", query)
+        except Exception as e:
+            print("inv save user failed:", e)
+
+        # write the thread memory/context to a temp file the subprocess reads (the read
+        # path uses it so follow-ups answer FROM the prior investigation, consistently).
+        ctx_path = None
+        cmd = [BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", query]
+        if (req.context or "").strip():
+            try:
+                fd, ctx_path = tempfile.mkstemp(prefix="atmos_ctx_", suffix=".txt")
+                with os.fdopen(fd, "w", encoding="utf-8") as cf:
+                    cf.write(req.context[:12000])
+                cmd += ["--context-file", ctx_path]
+            except Exception as e:
+                print("inv context write failed:", e)
+                ctx_path = None
         try:
             logf = open(INVESTIGATE_LOG, "ab")
             proc = subprocess.Popen(
-                [BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", query],
-                cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=logf,
+                cmd, cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=logf,
                 text=True, bufsize=1, env={**os.environ, "BRAIN_DB": ARCADE_KG_DB},
             )
         except Exception as e:
@@ -1200,6 +1321,18 @@ def investigate(req: InvestigateReq):
                        "message": f"Could not start the investigator ({e}). Check BRAIN_PYTHON={BRAIN_PYTHON}."})
             return
         yield sse({"type": "started", "query": query})
+
+        # accumulate stages + the final result so the whole investigation can be persisted
+        # to the thread (end-to-end memory: every stage's data + the cited case file).
+        stages, final_result = [], None
+
+        def _upsert(ev):
+            for i, s in enumerate(stages):
+                if s.get("stage") == ev.get("stage"):
+                    stages[i] = ev
+                    return
+            stages.append(ev)
+
         try:
             for line in proc.stdout:                       # NDJSON, one event per line
                 line = line.strip()
@@ -1209,16 +1342,45 @@ def investigate(req: InvestigateReq):
                     ev = json.loads(line)
                 except Exception:
                     continue                               # skip any non-JSON log noise
-                if isinstance(ev, dict) and ev.get("type"):
-                    yield sse(ev)
+                if not (isinstance(ev, dict) and ev.get("type")):
+                    continue
+                if ev["type"] == "stage":
+                    _upsert(ev)
+                elif ev["type"] == "final":
+                    final_result = ev.get("result") or {}
+                yield sse(ev)
         finally:
             try:
                 proc.wait(timeout=5)
             except Exception:
                 proc.kill()
+            if ctx_path:
+                try:
+                    os.remove(ctx_path)
+                except Exception:
+                    pass
             if proc.returncode not in (0, None):
                 yield sse({"type": "error",
                            "message": f"Investigator exited with code {proc.returncode}. See {INVESTIGATE_LOG}."})
+
+        # ── persist the assistant turn ──
+        if final_result is not None:
+            answer = final_result.get("answer") or ""
+            thinking_seconds = round(time.time() - t0, 2)
+            is_chat = final_result.get("route") == "chat"
+            try:
+                if is_chat:
+                    save_message(thread_id, "assistant", answer)
+                else:
+                    save_message(thread_id, "assistant", answer, investigation={
+                        "kind": "rjr", "stages": stages, "result": final_result,
+                        "thinkingSeconds": thinking_seconds,
+                    })
+                touch_thread(thread_id)
+            except Exception as e:
+                print("inv save assistant failed:", e)
+            yield sse({"type": "saved", "thread_id": thread_id,
+                       "thinkingSeconds": thinking_seconds})
 
     return StreamingResponse(
         gen(),

@@ -36,9 +36,14 @@ def debate(query, primary_statement, evidence_pack):
         t = f"  @{f['time']}" if f["time"] else ""
         q = f' — "{f["quote"]}"' if f["quote"] else ""
         lines.append(f"{f['ref']} [{f['source']}]{t}: {f['label']}{q}")
+    event_facts = evidence_pack.get("event_facts") or []
+    events_block = ("\n".join(f"{e['ref']} [telemetry]: {e['line']}" for e in event_facts)
+                    or "  (no telemetry scanned)")
     user = (f"QUESTION: {query}\n"
             f"PROPOSED ROOT CAUSE: {primary_statement}\n\n"
-            f"GROUNDED FACTS:\n" + "\n".join(lines) + "\n\nJSON:")
+            f"GROUNDED FACTS:\n" + "\n".join(lines) + "\n\n"
+            f"TELEMETRY EVIDENCE (use for the PM impact lens — real user counts):\n"
+            f"{events_block}\n\nJSON:")
     out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
                             json_mode=True, max_tokens=600, default=None)
     if not isinstance(out, dict):

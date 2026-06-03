@@ -19,7 +19,9 @@ import time
 from .. import config
 from . import (router, decompose, scope as scope_mod, ppr, score, jury,
                reduce as reduce_mod, bound as bound_mod, investigate as inv,
-               debate as debate_mod, synthesize as synth, graph as graph_mod, llm)
+               debate as debate_mod, synthesize as synth, graph as graph_mod, llm,
+               events as events_mod, agent as agent_mod, digest as digest_mod,
+               think as think_mod)
 
 FRONTIER_MIN_SURVIVORS = 8   # only spend a 2nd PPR wave if the first recall came up thin
 
@@ -61,6 +63,30 @@ def _brief(kg, nid):
     return kg.node_brief(nid)
 
 
+def _merge_agent_facts(kg, pack, agent_out):
+    """Add the agent's grounded discoveries to the evidence pack as new F-facts so R10
+    synthesis can cite them. Each is a REAL node → its text is the NLI premise (the R11
+    gate still applies), so this enriches without bypassing any grounding check."""
+    existing = set(pack["ref_to_id"].values())
+    next_i = len(pack["facts"]) + 1
+    for nid in agent_out.get("extra_node_ids", []):
+        if nid in existing or nid not in kg.nodes:
+            continue
+        ref = f"F{next_i}"
+        next_i += 1
+        n = kg.get(nid) or {}
+        ts = kg.signal_timestamp(nid) if kg.is_signal(nid) else None
+        pack["facts"].append({
+            "ref": ref, "id": nid,
+            "source": f"{n.get('integration') or n.get('node_type')}"
+                      f"{('/' + n.get('stream')) if n.get('stream') else ''} (agent-found)",
+            "label": kg.label(nid), "quote": "",
+            "time": ts.isoformat()[:19] if ts else None, "dup_count": 1,
+        })
+        pack["ref_to_id"][ref] = nid
+        existing.add(nid)
+
+
 def run(query, context="", stream=True, emit=None):
     """Investigate `query`. Returns the final case-file dict (also streamed via `emit`)."""
     em = emit or Emitter(stream=stream)
@@ -69,30 +95,59 @@ def run(query, context="", stream=True, emit=None):
         em.final({"answer": "Ask me a question about your data.", "route": "chat"})
         return {"answer": "Ask me a question about your data.", "route": "chat"}
 
-    # ── R0 route ──
+    # ── R0 route (SILENT — routing is a backend decision, not a timeline card) ──
     r = router.route(query, context)
-    em.stage("route", "Routing the question", "compass", cot=(
-        f"This looks like a **{r['route']}** request — {r['reason']}."),
-        detail={"route": r["route"], "reason": r["reason"], "via": r["via"]})
 
     if r["route"] == "chat":
-        # Constrained: greet/help normally, but NEVER fabricate an answer to an off-domain
-        # or nonsense question — the chat route is where out-of-scope queries land (T5), and
-        # a free LLM reply would happily invent a plausible story (the last hallucination path).
+        # Constrained: greet/help normally AND answer FOLLOW-UPS from the conversation
+        # memory (a prior investigation's grounded findings are in `context`), but NEVER
+        # fabricate an answer to an off-domain/nonsense question, and NEVER invent a number
+        # that isn't in the memory (the last hallucination path).
         chat_sys = (
             "You are Atmosphor, an AI investigator that answers ONLY from the user's connected "
             "data across 18 SaaS tools (Jira, Linear, GitHub, GitLab, Zendesk, Intercom, Slack, "
             "Teams, Notion, Confluence, Figma, Google Drive, Stripe, Amplitude, Mixpanel, PostHog, "
-            "Datadog, Sentry). If the user greets you or asks what you can do, reply briefly and "
-            "helpfully. If they ask about ANYTHING you don't have connected data for — general "
-            "knowledge, invented terms, or out-of-scope domains (payroll, weather, world facts) — "
+            "Datadog, Sentry).\n"
+            "MEMORY: the RECENT CONVERSATION below is your memory of this thread — including any "
+            "PRIOR INVESTIGATION's grounded findings (root cause, the measured telemetry numbers, "
+            "the per-stage summaries). When the user asks a FOLLOW-UP about what was already found "
+            "('how many users were affected', 'who', 'what was the error', 'recap', 'tell me more', "
+            "'what did you find'), ANSWER DIRECTLY FROM THAT MEMORY and reuse its EXACT numbers — "
+            "e.g. if the prior investigation said 164 distinct users were affected, answer 164. "
+            "Do NOT invent a different number, and do NOT claim you lack access to previous "
+            "messages — the whole thread is right here.\n"
+            "If the user greets you or asks what you can do, reply briefly and helpfully. If they "
+            "ask about ANYTHING not in your connected data or this conversation — general "
+            "knowledge, invented terms, out-of-scope domains (payroll, weather, world facts) — "
             "DO NOT invent an answer; say you can only investigate their connected tools and invite "
-            "a question about that data. Never speculate about things not in the data.")
-        ans = llm.complete_safe(query, model=config.SYNTH_MODEL, system=chat_sys, max_tokens=220,
+            "a question about that data. Never speculate about things not in the data or memory.")
+        ctx_block = f"RECENT CONVERSATION (your memory):\n{context}\n\n" if context else ""
+        ans = llm.complete_safe(f"{ctx_block}Latest message: {query}",
+                                model=config.SYNTH_MODEL, system=chat_sys, max_tokens=400,
                                 default="I can only investigate your connected tools — ask me why something is happening across them.")
         res = {"route": "chat", "query": query, "answer": ans}
         em.final(res)
         return res
+
+    # the per-stage cross-check ledger (small temp-0 digests; cost principle: COMPACT
+    # payloads only — never the full node pile). Fed to R10 synthesis + persisted as memory.
+    digests = []
+
+    def dg(stage_name, payload):
+        s = digest_mod.summarize(stage_name, payload)
+        if s:
+            digests.append({"stage": stage_name, "summary": s})
+        return s
+
+    # ── R0.5 opening CHAIN OF THOUGHT (investigation only) — shown FIRST, like Claude's
+    # initial thinking, before any stage runs. Planning only (no findings yet). ──
+    opening_cot = ""
+    if r["route"] == "investigation" and config.READ_THINK:
+        em.stage("think", "Thinking", "brain", status="running",
+                 cot="Thinking through how to investigate this…")
+        opening_cot = think_mod.think(query, context)
+        em.stage("think", "Thinking", "brain", status="done",
+                 cot=opening_cot or "Let me work through this across the connected tools.")
 
     # load the KG once (used by lookup + investigation)
     em.stage("load", "Loading the knowledge graph", "database", status="running",
@@ -103,7 +158,7 @@ def run(query, context="", stream=True, emit=None):
              detail=kg.stats)
 
     if r["route"] == "lookup":
-        return _lookup(kg, query, em)
+        return _lookup(kg, query, em, context)
 
     # ════════════ INVESTIGATION (the full RJR path) ════════════
     # R1 decompose
@@ -111,7 +166,8 @@ def run(query, context="", stream=True, emit=None):
     em.stage("decompose", "Breaking down the question", "split", cot=(
         f"A good analyst attacks this from several angles — I split it into "
         f"{len(subs)} sub-questions."),
-        detail={"sub_questions": subs})
+        detail={"sub_questions": subs},
+        summary=dg("decompose", {"sub_questions": subs}))
 
     # R2/R3 scope + anchors
     sc = scope_mod.scope(kg, query, subs)
@@ -123,7 +179,10 @@ def run(query, context="", stream=True, emit=None):
         detail={"topics": sc["topics"],
                 "anchors": {"entities": sc["anchors"]["entities"][:8],
                             "signals": sc["anchors"]["signals"][:5]},
-                "scope_size": len(sc["scope_signal_ids"])})
+                "scope_size": len(sc["scope_signal_ids"])},
+        summary=dg("scope", {"topics": topic_labels, "anchor_entities": anchor_labels[:8],
+                             "scope_size": len(sc["scope_signal_ids"]),
+                             "named_integration": sc.get("named_integration")}))
 
     # R3.5 preliminary hypotheses (stance targets for the jury)
     hyps = scope_mod.prelim_hypotheses(query, subs, topic_labels, anchor_labels)
@@ -165,7 +224,9 @@ def run(query, context="", stream=True, emit=None):
         detail={"stats": st, "hyp_tally": red["hyp_tally"],
                 "survivors": [{"label": kg.label(s["id"]), "ml": s["ml_score"],
                                "consensus": s["consensus"], "span": s["evidence_span"],
-                               "verdict": s.get("verdict", {})} for s in red["survivors"][:20]]})
+                               "verdict": s.get("verdict", {})} for s in red["survivors"][:20]]},
+        summary=dg("jury", {"stats": st,
+                            "top_survivors": [kg.label(s["id"]) for s in red["survivors"][:8]]}))
 
     # R6 frontier — only if recall came up thin. Expansion STAYS WITHIN the entered topics
     # (frontier fidelity) so a thin-telemetry query can't drift into an unrelated narrative
@@ -223,6 +284,34 @@ def run(query, context="", stream=True, emit=None):
         em.final(result)
         return result
 
+    # R5.5 EVENT SCAN — quantify the telemetry the topic-scoped pipeline can't see (WHO,
+    # HOW MANY, success vs failure, per-version split). Pure read, real counts, by meaning.
+    event_scan = None
+    if config.READ_EVENT_SCAN:
+        focus = topic_labels + anchor_labels
+        event_scan = events_mod.scan(kg, sc["query_emb"], focus_terms=focus)
+        if event_scan:
+            es = event_scan
+            ver = es["version_breakdown"][0] if es["version_breakdown"] else None
+            ver_txt = (f" — {ver['version']} failed {ver['failure_pct']}% of {ver['total']}"
+                       if ver else "")
+            em.stage("events", "Scanning behavioral & payment events", "ruler", cot=(
+                f"Beyond the narrative, I counted the real telemetry: {es['total_events']} "
+                f"relevant events from {es['distinct_actors']} distinct users — "
+                f"{es['failure_events']} failed, {es['success_events']} succeeded"
+                f"{ver_txt}. That's the measured impact, not a guess."),
+                detail=event_scan,
+                summary=dg("events", {
+                    "total_events": es["total_events"], "distinct_actors": es["distinct_actors"],
+                    "failure_events": es["failure_events"], "success_events": es["success_events"],
+                    "failure_actor_count": es["failure_actor_count"],
+                    "version_breakdown": es["version_breakdown"][:4],
+                    "top_errors": es["top_errors"][:3]}))
+        else:
+            em.stage("events", "Scanning behavioral & payment events", "ruler", cot=(
+                "No quantifiable telemetry was relevant enough to this question to count."),
+                detail={})
+
     # R7 bound (PCST)
     bd = bound_mod.bound(kg, red["survivors"])
     em.stage("bound", "Bounding the evidence subgraph", "share-nodes", cot=(
@@ -230,18 +319,46 @@ def run(query, context="", stream=True, emit=None):
         f"({bd['stats']['steiner_added']} bridging nodes) — a chain I can walk."),
         detail={"stats": bd["stats"]})
 
-    # R8 hypothesize (abductive, Mistral-Medium, reasons from the timeline)
-    r8 = inv.investigate(kg, query, subs, red, bd)
+    # R8 hypothesize (abductive, Mistral-Medium, reasons from the timeline + telemetry)
+    r8 = inv.investigate(kg, query, subs, red, bd, event_scan=event_scan)
     em.stage("hypothesize", "Reasoning over the evidence", "brain", cot=r8["reasoning"], detail={
         "primary": r8["primary"],
         "hypotheses": [{"id": h["id"], "statement": h["statement"],
                         "assessment": h.get("assessment"), "for": h.get("evidence_for", []),
                         "against": h.get("evidence_against", []), "rationale": h.get("rationale", "")}
                        for h in r8["hypotheses"]],
-        "timeline": r8["evidence_pack"]["timeline"]})
+        "timeline": r8["evidence_pack"]["timeline"]},
+        summary=dg("hypothesize", {
+            "primary": r8["primary"],
+            "hypotheses": [{"id": h["id"], "assessment": h.get("assessment"),
+                            "statement": h["statement"]} for h in r8["hypotheses"]]}))
 
     primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
                    r8["hypotheses"][0] if r8["hypotheses"] else {"statement": ""})
+
+    # R8.5 AGENT — let a strong model explore the raw graph with read-only tools to verify
+    # the hypothesis and surface extra grounded evidence the bounded pipeline missed.
+    agent_out = {"steps": [], "findings": [], "extra_node_ids": [], "summary": ""}
+    if config.READ_AGENT:
+        em.stage("agent", "Exploring the graph with tools", "magnifying-glass",
+                 status="running", cot=(
+                     "Now I dig like an analyst — searching the graph, opening records, "
+                     "walking edges and re-counting events to confirm the story holds."))
+        agent_out = agent_mod.explore(
+            kg, query, primary_hypothesis=primary.get("statement", ""),
+            survivors=red["survivors"], event_scan=event_scan,
+            on_step=lambda s: em.progress("agent", len(agent_out["steps"]) + 1,
+                                          config.AGENT_MAX_STEPS))
+        # fold the agent's grounded discoveries into the evidence pack so synthesis can
+        # cite them (still NLI-gated downstream — enrich, never fabricate).
+        _merge_agent_facts(kg, r8["evidence_pack"], agent_out)
+        em.stage("agent", "Graph exploration done", "magnifying-glass", status="done", cot=(
+            agent_out.get("summary") or
+            f"Ran {len(agent_out['steps'])} tool call(s); folded "
+            f"{len(agent_out['extra_node_ids'])} new grounded record(s) into the evidence."),
+            detail={"steps": [{"tool": s["tool"], "input": s["input"],
+                               "thought": s.get("thought", "")} for s in agent_out["steps"]],
+                    "findings": agent_out["findings"], "summary": agent_out["summary"]})
 
     # R9 debate (PM ⚔ Engineer)
     dbt = debate_mod.debate(query, primary.get("statement", ""), r8["evidence_pack"])
@@ -250,10 +367,13 @@ def run(query, context="", stream=True, emit=None):
         "(Engineer) before I commit."),
         detail={"pm_view": dbt["pm_view"], "eng_view": dbt["eng_view"],
                 "counter_evidence": dbt["counter_evidence"], "missing_data": dbt["missing_data"],
-                "confidence": dbt["confidence"]})
+                "confidence": dbt["confidence"]},
+        summary=dg("debate", {"confidence": dbt["confidence"],
+                              "missing_data": dbt["missing_data"],
+                              "counter_evidence": dbt["counter_evidence"][:4]}))
 
-    # R10/R11 synthesize + NLI gate
-    case = synth.synthesize(kg, query, r8, dbt)
+    # R10/R11 synthesize + NLI gate (the STAGE LOG is handed in as a cross-check ledger)
+    case = synth.synthesize(kg, query, r8, dbt, stage_digests=digests)
     g = case["grounding"]
     em.stage("synthesize", "Writing the cited answer", "file-pen", cot=(
         f"Composed the answer and NLI-checked every claim against its source — "
@@ -302,6 +422,12 @@ def run(query, context="", stream=True, emit=None):
         "timeline": r8["evidence_pack"]["timeline"],
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
         "grounding": case["grounding"],
+        "events": event_scan,
+        "agent": {"summary": agent_out.get("summary", ""),
+                  "findings": agent_out.get("findings", []),
+                  "steps": [{"tool": s["tool"], "input": s["input"],
+                             "thought": s.get("thought", "")} for s in agent_out.get("steps", [])]},
+        "stage_digests": digests,
         "stats": {"candidates": len(node_ids), "survivors": red["stats"]["survivors"],
                   "judged": red["stats"]["judged"], "scorer": score.scorer_kind()},
     }
@@ -309,7 +435,7 @@ def run(query, context="", stream=True, emit=None):
     return result
 
 
-def _lookup(kg, query, em):
+def _lookup(kg, query, em, context=""):
     """Light retrieval path — semantic match + a short cited summary (no hypotheses)."""
     from .. import embedder
     qv = embedder.embed([query])[0]
@@ -320,8 +446,12 @@ def _lookup(kg, query, em):
         f"Direct lookup — found {len(hits)} records most similar to your query."),
         detail={"hits": hits})
     facts = "\n".join(f"- [{h['integration']}] {h['label']}" for h in hits)
+    ctx_block = (f"RECENT CONVERSATION (memory — if the answer is already established here, "
+                 f"use it and stay consistent with its numbers):\n{context}\n\n") if context else ""
     ans = llm.complete_safe(
-        f"Answer the user's request using ONLY these records. Be concise; cite integrations.\n\n"
+        f"{ctx_block}Answer the user's request using ONLY these records (and the memory above "
+        f"if relevant). Be concise; cite integrations. Do not contradict numbers already "
+        f"established in the conversation.\n\n"
         f"Request: {query}\n\nRecords:\n{facts}\n\nAnswer:",
         model=config.SYNTH_MODEL, max_tokens=400, default="Here are the matching records.")
     res = {"route": "lookup", "query": query, "answer": ans,
@@ -335,11 +465,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("query", nargs="*")
     ap.add_argument("--pretty", action="store_true", help="human-readable, not NDJSON")
+    ap.add_argument("--context-file", default=None,
+                    help="path to a file holding the thread memory/context (UTF-8)")
     args = ap.parse_args()
     q = " ".join(args.query) or "why are checkouts dropping?"
+    context = ""
+    if args.context_file:
+        try:
+            with open(args.context_file, "r", encoding="utf-8") as f:
+                context = f.read()
+        except Exception:
+            context = ""
     if args.pretty:
         em = Emitter(stream=False)
-        res = run(q, stream=False, emit=em)
+        res = run(q, context=context, stream=False, emit=em)
         for ev in em.events:
             if ev["type"] == "stage":
                 print(f"\n[{ev['t']:5.1f}s] ▸ {ev['title']}  ({ev['status']})")
@@ -361,7 +500,7 @@ def main():
         print("\nMISSING DATA:", res.get("missing_data"))
         print("GROUNDING:", res.get("grounding"))
     else:
-        run(q, stream=True)
+        run(q, context=context, stream=True)
 
 
 if __name__ == "__main__":

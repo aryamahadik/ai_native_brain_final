@@ -116,7 +116,11 @@ export default function ContextMeter({ tokenBudget }) {
               );
             })}
           </div>
-          {tokenBudget.source === 'estimated' && <div className="cm-note">Counts are estimated</div>}
+          <div className="cm-note">
+            {tokenBudget.source === 'estimated'
+              ? 'Counts are estimated'
+              : 'Exact counts · Mistral tokenizer'}
+          </div>
         </div>,
         document.body,
       )}
