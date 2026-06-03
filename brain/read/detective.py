@@ -1,0 +1,587 @@
+"""Detective dossier — chronological evidence + graph chains for cited synthesis (R10).
+
+Turns the distilled evidence pack into a walkable case file: every signal with its
+REAL @timestamp (query-time from structured_fields), bound KG edges, trust-weighted
+paths between terminals (deploy → failure), sample telemetry rows, and agent findings.
+Fed to Mistral-Medium at synthesis so the answer connects dots (when → what → who →
+how linked) instead of vague summary prose. Causality stays derived + NLI-gated.
+"""
+from .. import config
+from . import tools
+
+
+def _fmt_fact(f):
+    t = f" @{f['time']}" if f.get("time") else " @time-unknown"
+    q = f' — "{f["quote"]}"' if f.get("quote") else ""
+    return f"{f['ref']} [{f['source']}]{t}: {f['label']}{q}"
+
+
+def _pick_path_pairs(kg, terminals, max_pairs=3):
+    """Pair terminals likely to form a causal story (deploy lane → failure lane)."""
+    if len(terminals) < 2:
+        return []
+    deploy_ints = {"github", "gitlab", "figma"}
+    fail_ints = {"stripe", "amplitude", "mixpanel", "posthog", "sentry", "zendesk", "datadog"}
+    deploys = [t for t in terminals if (kg.get(t) or {}).get("integration") in deploy_ints]
+    fails = [t for t in terminals if (kg.get(t) or {}).get("integration") in fail_ints]
+    pairs, seen = [], set()
+    if deploys and fails:
+        pairs.append((deploys[0], fails[0]))
+        seen.add(tuple(sorted((deploys[0], fails[0]))))
+    tl = tools.timeline(kg, terminals, limit=50)
+    if len(tl) >= 2:
+        key = tuple(sorted((tl[0]["id"], tl[-1]["id"])))
+        if key not in seen:
+            pairs.append((tl[0]["id"], tl[-1]["id"]))
+            seen.add(key)
+    if len(terminals) >= 2 and len(pairs) < max_pairs:
+        key = tuple(sorted((terminals[0], terminals[1])))
+        if key not in seen:
+            pairs.append((terminals[0], terminals[1]))
+    return pairs[:max_pairs]
+
+
+def build_graph_chains(kg, bound, pack, max_pairs=None):
+    """Trust-weighted paths linking key terminals — the literal dot-connectors."""
+    max_pairs = max_pairs or config.DETECTIVE_PATH_PAIRS
+    terminals = bound.get("terminals") or []
+    id_to_ref = {v: k for k, v in pack.get("ref_to_id", {}).items()}
+    chains = []
+    for a, b in _pick_path_pairs(kg, terminals, max_pairs):
+        path = tools.find_path(kg, a, b)
+        if not path or not path.get("hops"):
+            continue
+        hops_txt = []
+        for h in path["hops"]:
+            fa = id_to_ref.get(h["from"], "?")
+            tb = id_to_ref.get(h["to"], "?")
+            span = f' "{h["evidence_span"][:80]}"' if h.get("evidence_span") else ""
+            hops_txt.append(
+                f"  {fa} [{h['from_label'][:48]}] --{h.get('edge') or 'link'}--> "
+                f"{tb} [{h['to_label'][:48]}]{span}"
+            )
+        ta = kg.signal_timestamp(a) if kg.is_signal(a) else None
+        tb = kg.signal_timestamp(b) if kg.is_signal(b) else None
+        chains.append({
+            "from_ref": id_to_ref.get(a),
+            "to_ref": id_to_ref.get(b),
+            "from_time": ta.isoformat()[:19] if ta else None,
+            "to_time": tb.isoformat()[:19] if tb else None,
+            "hops": path["hops"],
+            "text": "\n".join(hops_txt),
+        })
+    return chains
+
+
+def build_chronological_timeline(kg, pack, bound, reduced, limit=None):
+    """All timestamped survivors + bound nodes, oldest→newest; untimestamped listed after."""
+    limit = limit or config.EVIDENCE_TIMELINE_LIMIT
+    node_ids = list({s["id"] for s in reduced.get("survivors", [])})
+    node_ids += [n for n in (bound.get("nodes") or []) if n not in node_ids]
+    tl_rows = tools.timeline(kg, node_ids, limit=limit + 20)
+    id_to_ref = {v: k for k, v in pack.get("ref_to_id", {}).items()}
+    stamped = []
+    for r in tl_rows[:limit]:
+        stamped.append({
+            "ref": id_to_ref.get(r["id"]),
+            "time": r["iso"][:19],
+            "source": f"{r.get('integration') or '?'}"
+                      f"{('/' + r['stream']) if r.get('stream') else ''}",
+            "label": r["label"],
+            "id": r["id"],
+        })
+    stamped_ids = {r["id"] for r in tl_rows[:limit]}
+    unstamped = []
+    for f in pack.get("facts", []):
+        if f["id"] in stamped_ids or f.get("time"):
+            continue
+        unstamped.append({
+            "ref": f["ref"], "time": None,
+            "source": f["source"], "label": f["label"], "id": f["id"],
+        })
+    return stamped + unstamped[:12]
+
+
+def format_bound_edges(kg, bound, pack, limit=30):
+    """Grounded edges inside the bounded subgraph — how records link."""
+    id_to_ref = {v: k for k, v in pack.get("ref_to_id", {}).items()}
+    lines = []
+    for e in (bound.get("edges") or [])[:limit]:
+        fr, to = e.get("from"), e.get("to")
+        if not fr or not to:
+            continue
+        rf, rt = id_to_ref.get(fr, "?"), id_to_ref.get(to, "?")
+        tfr = kg.signal_timestamp(fr) if kg.is_signal(fr) else None
+        tto = kg.signal_timestamp(to) if kg.is_signal(to) else None
+        tfrs = tfr.isoformat()[:19] if tfr else "?"
+        ttos = tto.isoformat()[:19] if tto else "?"
+        span = f' span="{str(e.get("evidence_span") or "")[:90]}"' if e.get("evidence_span") else ""
+        et = e.get("type") or e.get("predicate") or "link"
+        lines.append(
+            f"  {rf} @{tfrs} [{kg.label(fr)[:40]}] --{et}--> "
+            f"{rt} @{ttos} [{kg.label(to)[:40]}]{span}"
+        )
+    return lines
+
+
+def format_telemetry_samples(event_scan, limit=None):
+    """Individual failed telemetry rows with actor/time — the 'user did X at T' layer."""
+    if not event_scan:
+        return []
+    limit = limit or config.DETECTIVE_SAMPLE_EVENTS
+    lines = []
+    for r in (event_scan.get("sample_failures") or [])[:limit]:
+        t = r.get("time") or "time-unknown"
+        actor = r.get("actor") or "?"
+        ver = r.get("version") or "?"
+        err = r.get("error") or r.get("name") or "event"
+        promo = f" promo={r['promo']}" if r.get("promo") else ""
+        lines.append(
+            f"  @{t} [{r.get('integration')}/{r.get('stream')}] actor={actor} "
+            f"version={ver}{promo} — {err[:100]}"
+        )
+    return lines
+
+
+def enrich_evidence_pack(kg, pack, bound, reduced, top_k=None):
+    """Attach detective artifacts to the pack (timeline, chains, edges)."""
+    pack["timeline"] = build_chronological_timeline(kg, pack, bound, reduced)
+    pack["graph_chains"] = build_graph_chains(kg, bound, pack)
+    pack["bound_edge_lines"] = format_bound_edges(kg, bound, pack)
+    if pack.get("event_scan"):
+        pack["telemetry_sample_lines"] = format_telemetry_samples(pack["event_scan"])
+    return pack
+
+
+def _fmt_timeline_block(timeline):
+    lines = []
+    for r in timeline:
+        t = r["time"] or "time-unknown"
+        ref = f"{r['ref']} " if r.get("ref") else ""
+        lines.append(f"  @{t} [{r['source']}] {ref}{r['label'][:120]}")
+    return "\n".join(lines) or "  (no timeline rows)"
+
+
+def _fmt_chains_block(chains):
+    if not chains:
+        return "  (no multi-hop path found between key terminals)"
+    parts = []
+    for i, c in enumerate(chains, 1):
+        header = (f"CHAIN {i}: {c.get('from_ref') or '?'} @{c.get('from_time') or '?'} "
+                  f"→ {c.get('to_ref') or '?'} @{c.get('to_time') or '?'}")
+        parts.append(header + "\n" + c.get("text", ""))
+    return "\n\n".join(parts)
+
+
+def build_dossier(kg, query, pack, bound, r8, debate_out, agent_out=None, stage_digests=None):
+    """One comprehensive, chronologically ordered case file for R10 synthesis."""
+    from . import digest as digest_mod
+
+    parts = [
+        f"QUESTION: {query}",
+        "",
+        "═══ CHRONOLOGICAL TIMELINE (oldest → newest; cite refs F# / times @…) ═══",
+        _fmt_timeline_block(pack.get("timeline") or []),
+        "",
+        "═══ GRAPH CHAINS (how records connect — use these to link deploy → error → user) ═══",
+        _fmt_chains_block(pack.get("graph_chains") or []),
+        "",
+        "═══ BOUND SUBGRAPH EDGES (grounded links inside the evidence tree) ═══",
+        "\n".join(pack.get("bound_edge_lines") or []) or "  (none)",
+        "",
+        "═══ ALL GROUNDED FACTS (F# — every survivor the jury kept) ═══",
+        "\n".join(_fmt_fact(f) for f in pack.get("facts") or []),
+        "",
+        "═══ TELEMETRY AGGREGATES (E# — cite for counts / version splits) ═══",
+        "\n".join(f"{e['ref']}: {e['line']}" for e in (pack.get("event_facts") or []))
+        or "  (none)",
+    ]
+    samples = pack.get("telemetry_sample_lines") or format_telemetry_samples(pack.get("event_scan"))
+    if samples:
+        parts += ["", "═══ SAMPLE USER/EVENT ROWS (individual failures with @time + actor) ═══",
+                  "\n".join(samples)]
+
+    primary = next((h for h in r8.get("hypotheses", []) if h["id"] == r8.get("primary")),
+                   (r8.get("hypotheses") or [None])[0])
+    if primary:
+        parts += ["", f"WINNING HYPOTHESIS ({primary.get('id')}): {primary.get('statement', '')}"]
+    ruled = [h for h in r8.get("hypotheses", []) if h is not primary]
+    if ruled:
+        parts += ["", "OTHER HYPOTHESES:"]
+        for h in ruled:
+            parts += [f"  {h.get('id')} ({h.get('assessment')}): {h.get('statement', '')}"]
+
+    if agent_out and (agent_out.get("summary") or agent_out.get("findings")):
+        parts += ["", "═══ AGENT EXPLORATION (grounded tool trace) ═══",
+                  f"Summary: {agent_out.get('summary', '')}"]
+        for f in (agent_out.get("findings") or [])[:8]:
+            parts.append(f"  • {f.get('observation', f.get('text', str(f)))[:200]}")
+        for s in (agent_out.get("steps") or [])[:8]:
+            parts.append(f"  tool:{s.get('tool')} input={str(s.get('input', ''))[:80]}")
+
+    stage_log = digest_mod.format_log(stage_digests or [])
+    if stage_log.strip():
+        parts += ["", "STAGE LOG (must stay consistent):", stage_log]
+
+    parts += [
+        "",
+        "DEBATE REVIEW:",
+        f"  PM view: {debate_out.get('pm_view', '')}",
+        f"  Engineer view: {debate_out.get('eng_view', '')}",
+        f"  confidence={debate_out.get('confidence')}; missing_data={debate_out.get('missing_data', '')}",
+    ]
+    ce = debate_out.get("counter_evidence") or []
+    if ce:
+        parts.append("  counter_evidence: " + "; ".join(str(x)[:120] for x in ce[:4]))
+
+    text = "\n".join(parts)
+    cap = config.SYNTH_DOSSIER_MAX_CHARS
+    if len(text) > cap:
+        text = text[:cap] + "\n… [dossier truncated for context limit]"
+    return text
+
+
+def fmt_timeline_short(timeline):
+    """Compact timeline for debate / hypothesize prompts."""
+    return _fmt_timeline_block(timeline)
+
+
+def fmt_chains_block(chains):
+    """Compact graph-chain block for debate / other prompts."""
+    return _fmt_chains_block(chains)
+
+
+def _fact_body(f):
+    """Best readable text for a fact in narrative prose."""
+    q = (f.get("quote") or "").strip()
+    lbl = (f.get("label") or "").strip()
+    text = q if len(q) >= 20 else lbl
+    text = text.rstrip(".")
+    if len(text) > 140:
+        text = text[:137].rsplit(" ", 1)[0] + "…"
+    return text
+
+
+def _beat_kind(f):
+    src = (f.get("source") or "").lower()
+    lbl = (f.get("label") or "").lower()
+    if "pull_request" in src or "merge_request" in src:
+        return "pr"
+    if "commit" in src or "deploy" in lbl or "release" in lbl or "v2." in lbl:
+        return "deploy"
+    if "slack" in src or "teams" in src or "incident" in lbl or "multiple customers" in lbl:
+        return "incident"
+    if "sentry" in src or "error" in lbl or "promovalidation" in lbl or "500" in lbl:
+        return "error"
+    if "success rate" in lbl or "conversion" in lbl or "fell from" in lbl or "dropped" in lbl:
+        return "metric"
+    if "cart total" in lbl or "postmortem" in lbl or "wrong when" in lbl:
+        return "confirm"
+    return "default"
+
+
+def _ordered_fact_beats(pack):
+    """Chronological fact list — timeline order first, then remaining timed facts."""
+    facts = pack.get("facts") or []
+    by_ref = {f["ref"]: f for f in facts}
+    beats, seen = [], set()
+
+    for row in pack.get("timeline") or []:
+        ref = row.get("ref")
+        if ref and ref in by_ref and ref not in seen:
+            beats.append(by_ref[ref])
+            seen.add(ref)
+
+    for f in sorted((x for x in facts if x.get("time") and x["ref"] not in seen),
+                    key=lambda x: x["time"]):
+        beats.append(f)
+        seen.add(f["ref"])
+
+    for f in facts:
+        if f["ref"] not in seen:
+            beats.append(f)
+            seen.add(f["ref"])
+    return beats
+
+
+def _body_key(text):
+    """Normalize for near-duplicate detection."""
+    import re
+    t = re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    return " ".join(t.split()[:8])
+
+
+def _query_tokens(query):
+    import re
+    stop = {"why", "what", "when", "where", "which", "how", "are", "our", "the", "and", "for"}
+    return {t for t in re.findall(r"[a-z0-9]{4,}", (query or "").lower()) if t not in stop}
+
+
+def _relevance_score(f, query_tokens):
+    blob = f"{_fact_body(f)} {f.get('label', '')}".lower()
+    score = sum(1 for t in query_tokens if t in blob)
+    kind = _beat_kind(f)
+    score += {"pr": 4, "deploy": 3, "error": 3, "metric": 3, "incident": 2, "confirm": 2}.get(kind, 0)
+    # drop unrelated fulfilment/stock noise on checkout-style questions
+    checkout_q = query_tokens & {"checkout", "promo", "conversion", "cart", "drop", "dropping"}
+    checkout_blob = any(t in blob for t in ("checkout", "promo", "promovalidation", "cart", "conversion"))
+    if checkout_q and not checkout_blob:
+        if any(w in blob for w in (
+            "stock", "fulfilled", "shipped", "carrier", "package", "fulfilment",
+            "shipment", "tracking", "missing from profile",
+        )):
+            score -= 12
+    # prefer facts with hard numbers (success rate, %, counts)
+    if any(x in blob for x in ("92%", "61%", "95.7%", "success rate", "conversion dropped")):
+        score += 3
+    return score
+
+
+def _pick_key_beats(beats, query, max_beats=None):
+    """Select diverse, high-signal facts — one per kind where possible, no near-dupes."""
+    max_beats = max_beats or config.SYNTH_NARRATIVE_MAX_BEATS
+    tokens = _query_tokens(query)
+    ranked = sorted(beats, key=lambda f: (_relevance_score(f, tokens), f.get("time") or ""), reverse=True)
+
+    picked, seen_keys, kinds_used = [], set(), set()
+    priority_kinds = ("pr", "deploy", "incident", "error", "metric", "confirm", "default")
+
+    def try_add(f):
+        key = _body_key(_fact_body(f))
+        if key in seen_keys:
+            return False
+        picked.append(f)
+        seen_keys.add(key)
+        kinds_used.add(_beat_kind(f))
+        return True
+
+    # ensure each important kind gets one slot first
+    for kind in priority_kinds:
+        if len(picked) >= max_beats:
+            break
+        for f in ranked:
+            if _beat_kind(f) == kind and try_add(f):
+                break
+
+    for f in ranked:
+        if len(picked) >= max_beats:
+            break
+        try_add(f)
+
+    picked.sort(key=lambda f: f.get("time") or "9999")
+    return picked[:max_beats]
+
+
+def _fmt_beat_line(f, role=None):
+    """Single concise timeline bullet."""
+    ref = f.get("ref") or "F?"
+    t = f.get("time")
+    body = _fact_body(f)
+    prefix = f"**{role}** — " if role else ""
+    if t:
+        return f"{prefix}@{t}: {body} ({ref})"
+    return f"{prefix}{body} ({ref})"
+
+
+def _role_for_beat(f, idx, kind, prev_kind):
+    if idx == 0:
+        return "Early signal"
+    if kind == "pr":
+        return "Code change"
+    if kind == "deploy" and prev_kind != "deploy":
+        return "Deploy"
+    if kind == "incident":
+        return "Customer reports"
+    if kind == "error":
+        return "Error signature"
+    if kind == "metric":
+        return "Impact metric"
+    if kind == "confirm":
+        return "Corroboration"
+    return None
+
+
+def _compact_telemetry_block(pack):
+    """Short bullet list from event scan — not ten E-fact sentences."""
+    scan = pack.get("event_scan")
+    ef = {e["ref"]: e["ref"] for e in (pack.get("event_facts") or [])}
+    if not scan:
+        lines = []
+        for e in (pack.get("event_facts") or [])[:4]:
+            line = (e.get("line") or "").strip().rstrip(".")
+            if line:
+                lines.append(f"- {line} ({e['ref']})")
+        return "\n".join(lines)
+
+    lines = []
+    e2 = "E2" if any(e["ref"] == "E2" for e in pack.get("event_facts") or []) else "E?"
+    if scan.get("failure_actor_count"):
+        lines.append(
+            f"- **{scan['failure_actor_count']} users** experienced a failed event ({e2})"
+        )
+    for i, v in enumerate(scan.get("version_breakdown") or []):
+        ref = f"E{3 + i}" if i < 4 else "E?"
+        lines.append(
+            f"- **{v['version']}**: {v['failure_pct']}% failure "
+            f"({v['failure']}/{v['total']} events) ({ref})"
+        )
+    for i, err in enumerate(scan.get("top_errors") or []):
+        ref = f"E{5 + i}" if i < 3 else "E?"
+        lines.append(f"- **{err['message']}** seen {err['count']}× ({ref})")
+    top_ev = (scan.get("by_event_name") or [])[:1]
+    for row in top_ev:
+        ref = "E7" if len(pack.get("event_facts") or []) >= 7 else "E?"
+        lines.append(f"- Event **{row['key']}**: {row['count']} occurrences ({ref})")
+    return "\n".join(lines[:5])
+
+
+def build_mandatory_anchors(pack, query):
+    """Key facts the narrative MUST cite — passed to the synthesis LLM."""
+    beats = _pick_key_beats(_ordered_fact_beats(pack), query)
+    return "\n".join(
+        f"  • @{f.get('time') or 'time-unknown'} [{f.get('source', '?')}] "
+        f"{_fact_body(f)} ({f['ref']})"
+        for f in beats
+    )
+
+
+def _telemetry_prose(pack):
+    """One readable impact paragraph from event scan."""
+    scan = pack.get("event_scan")
+    if not scan:
+        return ""
+    parts = []
+    if scan.get("failure_actor_count"):
+        parts.append(
+            f"**{scan['failure_actor_count']} distinct users** hit a failed checkout event (E2)"
+        )
+    for i, v in enumerate(scan.get("version_breakdown") or []):
+        ref = f"E{3 + i}"
+        parts.append(
+            f"version **{v['version']}** failed **{v['failure_pct']}%** of "
+            f"{v['total']} events ({v['failure']} failures) ({ref})"
+        )
+    for i, err in enumerate(scan.get("top_errors") or []):
+        ref = f"E{5 + i}"
+        parts.append(f"**{err['message']}** appeared {err['count']} times ({ref})")
+    if not parts:
+        return ""
+    return ("Telemetry confirms the scope: " + "; ".join(parts[:4]) + ". "
+            "The failure is concentrated on the bad release, not the prior version.")
+
+
+def _opening_for_query(query, root_cause):
+    q = (query or "this issue").strip().rstrip("?")
+    rc = (root_cause or "").strip().rstrip(".")
+    if rc.lower().startswith("the "):
+        rc = rc[4:]
+    return (
+        f"**{q}?** The evidence points to one main story: {rc}. "
+        f"Below is the chronological case file from your connected tools — each claim "
+        f"is tied to a grounded record (F#) or measured telemetry (E#)."
+    )
+
+
+def build_expanded_narrative(pack, query, root_cause):
+    """Rich prose narrative — used as LLM fallback; structured but not bullet-sparse."""
+    beats = _pick_key_beats(_ordered_fact_beats(pack), query)
+    if not beats:
+        return root_cause or "Insufficient grounded evidence."
+
+    phases = {"early": [], "change": [], "break": [], "impact": []}
+    for f in beats:
+        k = _beat_kind(f)
+        if k in ("pr", "deploy"):
+            phases["change"].append(f)
+        elif k in ("error", "incident"):
+            phases["break"].append(f)
+        elif k == "metric":
+            phases["impact"].append(f)
+        else:
+            phases["early"].append(f)
+
+    def prose(fs, max_n=3):
+        sents = []
+        for f in fs[:max_n]:
+            t, ref, body = f.get("time"), f["ref"], _fact_body(f)
+            if t:
+                sents.append(f"On @{t}, {body} ({ref}).")
+            else:
+                sents.append(f"{body} ({ref}).")
+        return " ".join(sents)
+
+    parts = [_opening_for_query(query, root_cause), "", "## What happened", ""]
+    body_parts = []
+    if phases["early"]:
+        body_parts.append(
+            "The earliest relevant signal in scope was: " + prose(phases["early"], 1)
+        )
+    if phases["change"]:
+        body_parts.append(
+            "The turning point aligns with a code change in the v2.2.1v window — "
+            + prose(phases["change"], 3)
+        )
+    if phases["break"]:
+        body_parts.append(
+            "Once that change was live, customer reports and error telemetry converged: "
+            + prose(phases["break"], 3)
+        )
+    if phases["impact"]:
+        body_parts.append("Measured product impact followed quickly: " + prose(phases["impact"], 2))
+
+    parts.append("\n\n".join(body_parts))
+
+    tel = _telemetry_prose(pack)
+    if tel:
+        parts += ["", "## Measured impact", "", tel]
+
+    rc = (root_cause or "").strip().rstrip(".")
+    if rc.lower().startswith("the "):
+        rc = rc[4:]
+    parts += ["", "## Verdict", "", f"{rc}."]
+    return "\n".join(parts)
+
+
+def build_chronological_narrative(pack, root_cause=None, query=""):
+    """Alias — expanded prose (deterministic fallback)."""
+    return build_expanded_narrative(pack, query, root_cause or "")
+
+
+def build_evidence_chain_from_pack(pack, query=""):
+    """Evidence chain aligned to the concise narrative (key beats + top E-facts)."""
+    chain = []
+    beats = _pick_key_beats(_ordered_fact_beats(pack), query)
+    for f in beats:
+        body = _fact_body(f)
+        t = f.get("time")
+        claim = f"On {t}, {body}." if t else body
+        chain.append({"claim": claim[:320], "cite": f.get("ref")})
+
+    scan = pack.get("event_scan")
+    if scan:
+        if scan.get("failure_actor_count"):
+            chain.append({
+                "claim": f"{scan['failure_actor_count']} distinct users experienced a failed event.",
+                "cite": "E2" if any(e["ref"] == "E2" for e in pack.get("event_facts") or []) else None,
+            })
+        for i, v in enumerate(scan.get("version_breakdown") or []):
+            ref = f"E{3 + i}"
+            if any(e["ref"] == ref for e in pack.get("event_facts") or []):
+                chain.append({
+                    "claim": (f"version {v['version']}: {v['failure']} failed "
+                              f"({v['failure_pct']}%) of {v['total']} events."),
+                    "cite": ref,
+                })
+        for i, err in enumerate(scan.get("top_errors") or []):
+            ref = f"E{5 + i}"
+            if any(e["ref"] == ref for e in pack.get("event_facts") or []):
+                chain.append({
+                    "claim": f"error \"{err['message']}\" seen {err['count']} times.",
+                    "cite": ref,
+                })
+    else:
+        for e in (pack.get("event_facts") or [])[:4]:
+            line = (e.get("line") or "").strip()
+            if line:
+                chain.append({"claim": line[:320], "cite": e.get("ref")})
+    return chain

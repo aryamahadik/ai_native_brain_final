@@ -11,10 +11,11 @@ citations). The model is told it may ONLY use the provided facts → it cannot i
 temperature=0 + fixed seed → the same evidence yields the same hypotheses.
 """
 from .. import config
-from . import llm, tools, events as events_mod
+from . import llm, tools, events as events_mod, detective as detective_mod
 
 
-def build_evidence_pack(kg, reduced, bound, top_k=18, event_scan=None):
+def build_evidence_pack(kg, reduced, bound, top_k=None, event_scan=None):
+    top_k = top_k or config.EVIDENCE_PACK_TOP_K
     """Number the strongest distinct survivors F1..Fn and attach the timeline + prior.
     If `event_scan` is given, append the quantified telemetry as E1..En grounded facts
     (counts of real rows) the reasoner may cite for impact/numbers."""
@@ -38,8 +39,9 @@ def build_evidence_pack(kg, reduced, bound, top_k=18, event_scan=None):
     tl = tools.timeline(kg, [s["id"] for s in reduced["survivors"]] + bound.get("nodes", []))
     # map timeline rows to fact refs where possible
     id_to_ref = {v: k for k, v in ref_to_id.items()}
+    tl_cap = config.EVIDENCE_TIMELINE_LIMIT
     timeline = [{"ref": id_to_ref.get(r["id"]), "time": r["iso"][:19],
-                 "source": r["integration"], "label": r["label"]} for r in tl[:16]]
+                 "source": r["integration"], "label": r["label"]} for r in tl[:tl_cap]]
 
     # ── telemetry evidence (E-refs) — counts of REAL rows, each premise IS the grounded
     # aggregate (a single event node can't entail an aggregate, so we NLI-check E-claims
@@ -60,23 +62,18 @@ def build_evidence_pack(kg, reduced, bound, top_k=18, event_scan=None):
 
 
 _SYSTEM = (
-    "You are a senior incident investigator. You are given a QUESTION, a set of GROUNDED "
-    "FACTS (each with a source and a verbatim quote, labelled F1..Fn), quantified "
-    "TELEMETRY EVIDENCE (labelled E1..En — counts of real events: how many users, success "
-    "vs failure, per-version splits), a chronological TIMELINE, and a preliminary "
-    "hypothesis tally (a NOISY prior — do not trust it over the evidence). Produce 2 to 4 "
-    "competing root-cause HYPOTHESES. For EACH hypothesis give: a one-sentence statement; "
-    "evidence_for (list of fact refs F1..Fn AND/OR telemetry refs E1..En that support it); "
-    "evidence_against (refs that contradict it, or [] ); and an assessment of exactly "
-    "\"likely\", \"possible\", or \"ruled_out\" with a one-line rationale. JUDGE CAUSALITY "
-    "FROM THE TIMELINE: a genuine cause must PRECEDE its effects — if a candidate change "
-    "happens AFTER the symptoms, rule it out; if it precedes them and shares entities, it "
-    "is more likely. LEAN ON THE TELEMETRY for impact (cite the real user counts and the "
-    "per-version failure split). Use ONLY the provided facts — never invent names, "
-    "versions, or numbers. Choose the single most likely as \"primary\". Reply with ONLY "
-    "JSON: {\"reasoning\": \"<2-3 sentence chain of thought>\", \"primary\": \"H1\", "
-    "\"hypotheses\": [{\"id\":\"H1\",\"statement\":\"...\",\"evidence_for\":[\"F1\",\"E1\"],"
-    "\"evidence_against\":[],\"assessment\":\"likely\",\"rationale\":\"...\"}]}"
+    "You are a senior incident investigator. You are given a QUESTION, GROUNDED FACTS "
+    "(F1..Fn with @times), TELEMETRY (E1..En), a CHRONOLOGICAL TIMELINE, GRAPH CHAINS "
+    "(how deploy/commit records link to errors via edges), and a noisy hypothesis tally. "
+    "Produce 2 to 4 competing root-cause HYPOTHESES. For EACH: one-sentence statement; "
+    "evidence_for (F# and/or E# refs); evidence_against; assessment "
+    "(\"likely\" / \"possible\" / \"ruled_out\") with rationale. JUDGE CAUSALITY FROM THE "
+    "TIMELINE AND CHAINS: a cause must PRECEDE effects and connect via grounded edges. "
+    "Use ONLY provided facts — never invent. Choose the single most likely as \"primary\". "
+    "Reply with ONLY JSON: {\"reasoning\": \"<2-3 sentence chain of thought>\", "
+    "\"primary\": \"H1\", \"hypotheses\": [{\"id\":\"H1\",\"statement\":\"...\","
+    "\"evidence_for\":[\"F1\",\"E1\"],\"evidence_against\":[],\"assessment\":\"likely\","
+    "\"rationale\":\"...\"}]}"
 )
 
 
@@ -107,11 +104,14 @@ def _fmt_tally(tally):
 def investigate(kg, query, sub_questions, reduced, bound, event_scan=None):
     """R8. Returns {reasoning, primary, hypotheses, evidence_pack}."""
     pack = build_evidence_pack(kg, reduced, bound, event_scan=event_scan)
+    detective_mod.enrich_evidence_pack(kg, pack, bound, reduced)
+    chains_txt = detective_mod.fmt_chains_block(pack.get("graph_chains") or [])
     user = (
         f"QUESTION: {query}\n\n"
         f"GROUNDED FACTS:\n{_fmt_facts(pack['facts'])}\n\n"
         f"TELEMETRY EVIDENCE:\n{_fmt_events(pack['event_facts'])}\n\n"
         f"TIMELINE (oldest→newest):\n{_fmt_timeline(pack['timeline'])}\n\n"
+        f"GRAPH CHAINS:\n{chains_txt}\n\n"
         f"PRELIMINARY TALLY (prior, noisy): {_fmt_tally(pack['tally'])}\n\nJSON:"
     )
     out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,

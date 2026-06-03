@@ -1,66 +1,48 @@
-"""R10 — Synthesize + R11 — NLI ground-gate. The final, cited, hallucination-checked answer.
+"""R10 — Synthesize + R11 — NLI ground-gate.
 
-R10 (Mistral-Medium) writes the answer from the WINNING hypothesis + its evidence: a
-one-line root cause, an ordered evidence_chain where EVERY claim cites a fact ref, the
-ruled-out alternatives, the confidence + missing-data from the debate. Citation is
-required per claim.
-
-R11 (DeBERTa-NLI, the same write-path verifier) is the last lock: each claim must be
-ENTAILED by the source it cites. Claims that fail are flagged ungrounded and, if the
-grounding rate is low, the confidence is downgraded and a caveat added — the system would
-rather admit weakness than assert something its own evidence doesn't support.
-
-Output = a case file: root cause + clickable evidence chain + ruled-out + confidence +
-missing data + the grounding scorecard. Causality is DERIVED here, at query time, with its
-doubts — never stored.
+Hybrid synthesis: Mistral-Medium writes a query-aware detective briefing in flowing
+prose (structured markdown sections, @timestamps, F#/E# on every claim). Mandatory
+evidence anchors + full dossier constrain the LLM. Falls back to deterministic
+expanded prose if the LLM output is too short or missing citations.
 """
+import re
+
 from .. import config, verifier
-from . import llm, digest as digest_mod
+from . import llm, detective as detective_mod
 
 _SYSTEM = (
-    "You are writing the final root-cause briefing for a product manager — like a sharp "
-    "analyst presenting to leadership. You are given the QUESTION, the WINNING hypothesis, "
-    "the GROUNDED FACTS (F1..Fn, each with a source + verbatim quote), the quantified "
-    "TELEMETRY EVIDENCE (E1..En — real event counts: how many users, success vs failure, "
-    "per-version splits), the ruled-out alternatives, and a review (confidence + missing "
-    "data). Write a precise, honest, DETAILED answer that reads like a real investigation.\n"
+    "You are a senior investigator writing the FINAL ANSWER for a product manager.\n\n"
+    "The user asked a specific question — OPEN by answering THAT question directly in "
+    "2-3 sentences (mirror their wording). Then walk the evidence chronologically.\n\n"
+    "FORMAT (markdown, exactly these sections):\n"
+    "1) Opening paragraph — direct answer to the user's question.\n"
+    "2) ## What happened — 3-5 flowing PROSE paragraphs (NOT bullet lists). Walk "
+    "oldest→newest. Each paragraph connects the dots: early signal → code change/deploy "
+    "→ failure mode → customer impact. Use inline @timestamps and (F#) citations on "
+    "every factual claim.\n"
+    "3) ## Measured impact — 1-2 prose paragraphs quantifying users affected, version "
+    "split, top errors. Cite (E#) telemetry facts.\n"
+    "4) ## Verdict — one crisp root-cause sentence.\n\n"
     "RULES:\n"
-    "• Every claim in the evidence_chain MUST cite a ref it is supported by (an F or an E).\n"
-    "• Order the chain causally and CHRONOLOGICALLY (what changed first → what broke → who "
-    "was hit → how many).\n"
-    "• QUANTIFY with the telemetry: state the real numbers — how many distinct users hit "
-    "the failure, the success-vs-failure split, and the per-version comparison (e.g. version "
-    "X failed N% vs version Y at 0%). These E-facts are your strongest impact evidence.\n"
-    "• Be specific: name the change/version, the exact error string, the affected event(s), "
-    "the user/customer counts, and the timing — but ONLY when a ref supports it. Never "
-    "invent names, versions, numbers, or user ids.\n"
-    "• The narrative should be 4-8 sentences (a thorough paragraph or two): what happened, "
-    "when, the mechanism, the measured impact (with counts), and the confidence.\n"
-    "Reply with ONLY JSON: {\"root_cause\": \"<one sentence>\", \"evidence_chain\": "
-    "[{\"claim\": \"...\", \"cite\": \"F1\"}], \"ruled_out\": [{\"hypothesis\": \"...\", "
-    "\"why\": \"...\"}], \"narrative\": \"<4-8 sentence markdown briefing a PM can read>\"}"
+    "• You MUST include EVERY mandatory anchor listed below — do not skip any.\n"
+    "• Minimum 14 sentences total. Write like a clear analyst, not a novelist — no "
+    "\"plot thickened\", no vague summaries.\n"
+    "• Use ONLY provided facts — never invent versions, numbers, or user ids.\n"
+    "• If a timestamp is missing, write \"time unknown\".\n"
+    "• evidence_chain: one row per major claim, chronological, each with cite F# or E#.\n\n"
+    "Reply ONLY JSON:\n"
+    '{"root_cause":"...", "narrative":"...", "evidence_chain":[{"claim":"...","cite":"F1"}], '
+    '"ruled_out":[{"hypothesis":"...","why":"..."}]}'
+)
+
+_Ruled_SYSTEM = (
+    "Given grounded hypotheses already assessed, write brief ruled_out explanations. "
+    "Use ONLY provided hypothesis text — do not invent. Reply ONLY JSON: "
+    '{"ruled_out": [{"hypothesis": "...", "why": "..."}]}'
 )
 
 
-def _fmt_facts(facts):
-    out = []
-    for f in facts:
-        t = f"  @{f['time']}" if f["time"] else ""
-        q = f' — "{f["quote"]}"' if f["quote"] else ""
-        out.append(f"{f['ref']} [{f['source']}]{t}: {f['label']}{q}")
-    return "\n".join(out)
-
-
 def _premise_for(ref, pack, kg):
-    """Source text a claim citing `ref` must be entailed by. Use the record's full text,
-    but DE-DUPLICATE: the stored signal label is a prefix of normalized_text and the
-    grounded span is a substring of it, so naively concatenating them feeds DeBERTa the
-    SAME sentence 2-3× and corrupts the entailment score (measured: a clearly-entailed
-    claim dropped from 0.74 to 0.001). Keep only non-redundant parts (longest first; drop
-    any candidate already contained in a kept one)."""
-    # telemetry refs (E1..En): the premise IS the computed aggregate line — a single event
-    # row can't entail an aggregate count, but the line is itself a grounded fact (derived
-    # deterministically from real rows), so we NLI-check the claim against it.
     ep = (pack.get("event_premise") or {}).get(ref)
     if ep:
         return ep
@@ -89,66 +71,10 @@ def _downgrade(conf):
     return {"high": "medium", "medium": "low", "low": "low"}.get(conf, "low")
 
 
-def synthesize(kg, query, r8, debate_out, stage_digests=None):
-    """R10+R11. Returns the final case file dict.
-
-    `stage_digests` is the per-stage cross-check ledger — independent one-line summaries
-    of what each earlier stage established. It's handed to the writer as a ground-truth
-    reference the answer must not contradict (a second anti-hallucination guard on top of
-    the per-claim NLI gate)."""
-    pack = r8["evidence_pack"]
-    primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
-                   r8["hypotheses"][0] if r8["hypotheses"] else None)
-    if primary is None:                          # defensive — investigate always yields ≥1
-        rc = "Inconclusive — no hypotheses could be formed from the evidence."
-        return {"root_cause": rc, "confidence": "low", "narrative": rc, "evidence_chain": [],
-                "ruled_out": [], "missing_data": debate_out.get("missing_data", ""),
-                "counter_evidence": debate_out.get("counter_evidence", []), "caveat": None,
-                "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
-    ruled = [h for h in r8["hypotheses"] if h is not primary]
-
-    facts_for = [f for f in pack["facts"]
-                 if not primary or f["ref"] in set(primary.get("evidence_for", []))] or pack["facts"][:8]
-    # ALL telemetry facts are offered to synthesis — the numbers are the impact evidence.
-    event_facts = pack.get("event_facts") or []
-    events_txt = ("\n".join(f"{e['ref']} [telemetry]: {e['line']}" for e in event_facts)
-                  or "  (no telemetry scanned)")
-    ruled_txt = "\n".join(
-        f"  {h['id']} ({h.get('assessment')}): {h.get('statement','')}" for h in ruled) or "  (none)"
-    stage_log = digest_mod.format_log(stage_digests or [])
-    user = (
-        f"QUESTION: {query}\n\n"
-        f"WINNING HYPOTHESIS: {primary.get('statement','') if primary else ''}\n\n"
-        f"SUPPORTING FACTS:\n{_fmt_facts(facts_for)}\n\n"
-        f"TELEMETRY EVIDENCE (cite as E#; quantify impact with these):\n{events_txt}\n\n"
-        f"OTHER HYPOTHESES (rule out with a reason):\n{ruled_txt}\n\n"
-        f"STAGE LOG (what each earlier stage established — your answer MUST be consistent "
-        f"with these; do not contradict them or add facts none of them support):\n{stage_log}\n\n"
-        f"REVIEW: confidence={debate_out['confidence']}; missing_data={debate_out['missing_data']}\n\nJSON:"
-    )
-    out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
-                            json_mode=True, max_tokens=900, default=None)
-
-    confidence = debate_out["confidence"]
-    if not isinstance(out, dict):
-        # deterministic fallback narrative from the structured pieces
-        rc = primary.get("statement", "Inconclusive.") if primary else "Inconclusive."
-        return {
-            "root_cause": rc, "confidence": _downgrade(confidence),
-            "narrative": f"**Likely root cause:** {rc}\n\n_Synthesis model was unavailable; "
-                         f"this is the strongest grounded hypothesis._",
-            "evidence_chain": [], "ruled_out": [{"hypothesis": h.get("statement", ""),
-                                                 "why": h.get("rationale", "")} for h in ruled],
-            "missing_data": debate_out["missing_data"],
-            "counter_evidence": debate_out["counter_evidence"],
-            "grounding": {"checked": 0, "entailed": 0, "pass_rate": None},
-        }
-
-    # ── R11 — NLI ground-gate every cited claim ──
+def _nli_gate_chain(chain, pack, kg):
     valid = set(pack["ref_to_id"]) | set(pack.get("event_premise") or {})
-    chain = []
-    checked = entailed = 0
-    for c in (out.get("evidence_chain") or []):
+    out, checked, entailed = [], 0, 0
+    for c in chain:
         ref = c.get("cite")
         claim = str(c.get("claim", "")).strip()
         if not claim:
@@ -159,26 +85,115 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None):
             score = round(verifier.entailment_score(_premise_for(ref, pack, kg), claim), 3)
             ok = score >= config.ANSWER_NLI_ENTAIL_MIN
             entailed += int(ok)
-        chain.append({"claim": claim, "cite": ref if ref in valid else None,
-                      "node_id": pack["ref_to_id"].get(ref), "entailed": ok, "nli_score": score})
-
+        out.append({"claim": claim, "cite": ref if ref in valid else None,
+                    "node_id": pack["ref_to_id"].get(ref), "entailed": ok, "nli_score": score})
     pass_rate = round(entailed / checked, 2) if checked else None
-    root_cause = str(out.get("root_cause", "")).strip() or primary.get("statement", "")
+    return out, checked, entailed, pass_rate
 
-    # NLI-check the ROOT-CAUSE sentence itself (not only the chain) against its best source
-    # (survivor facts AND telemetry aggregates).
+
+def _narrative_quality_ok(text, pack, query):
+    """Reject LLM output that is too short or under-cited."""
+    if not text or len(text) < config.SYNTH_NARRATIVE_MIN_CHARS:
+        return False
+    if "## What happened" not in text:
+        return False
+    f_cites = len(re.findall(r"\(F\d+\)", text))
+    e_cites = len(re.findall(r"\(E\d+\)", text))
+    if f_cites < 4 or e_cites < 2:
+        return False
+    anchor_text = detective_mod.build_mandatory_anchors(pack, query)
+    refs = re.findall(r"\(F\d+\)", anchor_text)
+    if refs:
+        hit = sum(1 for r in refs if r in text)
+        if hit < max(3, len(refs) // 2):
+            return False
+    return True
+
+
+def _ruled_out_llm(ruled, primary_statement):
+    if not ruled or not llm.have_keys():
+        return [{"hypothesis": h.get("statement", ""), "why": h.get("rationale", "")}
+                for h in ruled]
+    user = (
+        f"Primary (confirmed): {primary_statement}\n\n"
+        "Rule out these alternatives:\n"
+        + "\n".join(f"- {h.get('id')}: {h.get('statement')} ({h.get('assessment')})"
+                    for h in ruled)
+        + "\nJSON:"
+    )
+    out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_Ruled_SYSTEM,
+                            json_mode=True, max_tokens=400, default=None)
+    if isinstance(out, dict) and out.get("ruled_out"):
+        return out["ruled_out"]
+    return [{"hypothesis": h.get("statement", ""), "why": h.get("rationale", "")}
+            for h in ruled]
+
+
+def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_out=None):
+    pack = r8["evidence_pack"]
+    primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
+                   r8["hypotheses"][0] if r8["hypotheses"] else None)
+    if primary is None:
+        rc = "Inconclusive — no hypotheses could be formed from the evidence."
+        return {"root_cause": rc, "confidence": "low", "narrative": rc, "evidence_chain": [],
+                "ruled_out": [], "missing_data": debate_out.get("missing_data", ""),
+                "counter_evidence": debate_out.get("counter_evidence", []), "caveat": None,
+                "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
+
+    ruled = [h for h in r8["hypotheses"] if h is not primary]
+    root_cause = str(primary.get("statement", "")).strip() or "Inconclusive."
+    fallback_narrative = detective_mod.build_expanded_narrative(pack, query, root_cause)
+    fallback_chain = detective_mod.build_evidence_chain_from_pack(pack, query=query)
+
+    narrative = fallback_narrative
+    raw_chain = fallback_chain
+    ruled_out = _ruled_out_llm(ruled, root_cause)
+
+    if llm.have_keys():
+        dossier = detective_mod.build_dossier(
+            kg, query, pack, bound or {}, r8, debate_out,
+            agent_out=agent_out, stage_digests=stage_digests,
+        )
+        anchors = detective_mod.build_mandatory_anchors(pack, query)
+        tel = detective_mod._telemetry_prose(pack)  # noqa: SLF001 — shared formatter
+        user = (
+            f"USER QUESTION: {query}\n\n"
+            f"MANDATORY ANCHORS (every one must appear in your narrative with its ref):\n"
+            f"{anchors}\n\n"
+            f"TELEMETRY SUMMARY:\n{tel or '(none)'}\n\n"
+            f"PRIMARY HYPOTHESIS: {root_cause}\n"
+            f"RULE OUT: {', '.join(h['id'] for h in ruled) or 'none'}\n\n"
+            f"FULL DOSSIER:\n{dossier}\n\n"
+            f"Write the JSON answer now."
+        )
+        out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+                                json_mode=True, max_tokens=config.SYNTH_MAX_TOKENS,
+                                default=None)
+        if isinstance(out, dict):
+            cand = str(out.get("narrative") or "").strip()
+            if _narrative_quality_ok(cand, pack, query):
+                narrative = cand
+            if out.get("root_cause"):
+                root_cause = str(out["root_cause"]).strip()
+            if out.get("evidence_chain"):
+                raw_chain = out["evidence_chain"]
+            if out.get("ruled_out"):
+                ruled_out = out["ruled_out"]
+
+    chain, checked, entailed, pass_rate = _nli_gate_chain(raw_chain, pack, kg)
+
+    confidence = debate_out["confidence"]
     rc_score = 0.0
     if root_cause:
-        rc_refs = [f["ref"] for f in facts_for[:10]] + [e["ref"] for e in event_facts[:6]]
+        all_facts = pack.get("facts") or []
+        event_facts = pack.get("event_facts") or []
+        rc_refs = [f["ref"] for f in all_facts[:14]] + [e["ref"] for e in event_facts[:8]]
         for ref in rc_refs:
             prem = _premise_for(ref, pack, kg)
             if prem:
                 rc_score = max(rc_score, verifier.entailment_score(prem, root_cause))
-    rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN
 
-    # Honest, but STABLE: downgrade only when grounding is genuinely poor — a margin below
-    # the typical ~0.8 — so one peripheral claim's wobble can't flip the label run-to-run;
-    # and never claim "high" if the root-cause sentence itself isn't entailed by a source.
+    rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN
     caveat = None
     if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE:
         confidence = _downgrade(confidence)
@@ -188,14 +203,12 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None):
         caveat = (caveat + " " if caveat else "") + \
             "The root-cause statement is not directly entailed by a cited source."
 
-    narrative = str(out.get("narrative", "")).strip() or root_cause
     return {
         "root_cause": root_cause,
         "confidence": confidence,
         "narrative": narrative,
         "evidence_chain": chain,
-        "ruled_out": (out.get("ruled_out") or
-                      [{"hypothesis": h.get("statement", ""), "why": h.get("rationale", "")} for h in ruled]),
+        "ruled_out": ruled_out,
         "missing_data": debate_out["missing_data"],
         "counter_evidence": debate_out["counter_evidence"],
         "caveat": caveat,

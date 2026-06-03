@@ -8,6 +8,8 @@ import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './Message.css';
 import Timeline from './Timeline';
 import { RjrThinking } from './Investigation';
+import { InvestigationViz } from './InvestigationViz';
+import '@/components/InvestigationViz.css';
 
 const CITATION_RE = /^\[(e?\d+)\]$/;
 
@@ -240,6 +242,9 @@ export default function Message({ message, index = 0, isLast = false, isStreamin
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
                 {(isStreaming || typing) && <span className="streaming-cursor" />}
               </div>
+              {isRjr && !typing && message.investigation?.result?.visualizations?.length > 0 && (
+                <InvestigationViz visualizations={message.investigation.result.visualizations} />
+              )}
             </>
           )}
         </div>

@@ -1,3 +1,5 @@
+@import './InvestigationViz.css';
+
 /* The Investigator — live plan-card timeline + cited case file. */
 .investigation {
   width: 100%; max-width: 728px; margin: 6px auto 14px;

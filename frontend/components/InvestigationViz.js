@@ -1,0 +1,120 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import './InvestigationViz.css';
+import { fetchNode } from '@/lib/investigateStream';
+import InvSpinner from './InvSpinner';
+import BlockFlowDiagram from './viz/BlockFlowDiagram';
+import TimelineDiagram from './viz/TimelineDiagram';
+import ImpactCharts from './viz/ImpactCharts';
+import EvidenceGraph from './viz/EvidenceGraph';
+import HypothesisBoard from './viz/HypothesisBoard';
+
+const TAB_SHORT = {
+  timeline: 'Timeline',
+  flow: 'Flow',
+  impact: 'Metrics',
+  graph: 'Graph',
+  hypotheses: 'Theories',
+};
+
+function tabLabel(v) {
+  return TAB_SHORT[v.type] || (v.title || '').split('—')[0].trim() || v.id;
+}
+
+function NodeDetail({ nodeId }) {
+  const [data, setData] = useState(undefined);
+  useEffect(() => {
+    let alive = true;
+    setData(undefined);
+    if (!nodeId) return;
+    fetchNode(nodeId).then((d) => { if (alive) setData(d || null); });
+    return () => { alive = false; };
+  }, [nodeId]);
+  if (!nodeId) return null;
+  if (data === undefined) {
+    return <div className="iviz-detail iviz-detail--load"><InvSpinner size={12} /> Loading…</div>;
+  }
+  const node = data?.node || {};
+  const src = data?.source || {};
+  const text = (src.normalized_text || '').trim();
+  return (
+    <div className="iviz-detail">
+      <div className="iviz-detail-title">{String(node.label || '').replace(/\*\*/g, '')}</div>
+      <div className="iviz-detail-meta">{[node.integration, node.stream].filter(Boolean).join(' · ')}</div>
+      {text && <div className="iviz-detail-text">{text.slice(0, 360)}{text.length > 360 ? '…' : ''}</div>}
+    </div>
+  );
+}
+
+function VizPanel({ viz, selectedId, onSelect }) {
+  switch (viz.type) {
+    case 'timeline':
+      return (
+        <>
+          <TimelineDiagram events={viz.data?.events} selectedId={selectedId} onSelect={onSelect} />
+          {selectedId && <NodeDetail nodeId={selectedId} />}
+        </>
+      );
+    case 'flow':
+      return (
+        <>
+          <BlockFlowDiagram
+            blocks={viz.data?.blocks?.length ? viz.data.blocks : viz.data?.nodes}
+            edges={(viz.data?.edges || viz.data?.links || []).map((e) => ({
+              from: e.from || e.source,
+              to: e.to || e.target,
+              type: e.type,
+              label: e.label,
+            }))}
+            selectedId={selectedId}
+            onSelect={onSelect}
+          />
+          {selectedId && <NodeDetail nodeId={selectedId} />}
+        </>
+      );
+    case 'graph':
+      return <EvidenceGraph data={viz.data} height={420} dag={false} />;
+    case 'impact':
+      return <ImpactCharts data={viz.data} />;
+    case 'hypotheses':
+      return <HypothesisBoard data={viz.data} />;
+    default:
+      return null;
+  }
+}
+
+/** Investigation diagrams — borderless, full-width, sits directly in the answer. */
+export function InvestigationViz({ visualizations }) {
+  const panels = visualizations || [];
+  const [active, setActive] = useState(0);
+  const [selectedId, setSelectedId] = useState(null);
+
+  if (!panels.length) return null;
+  const cur = panels[Math.min(active, panels.length - 1)];
+
+  return (
+    <div className="iviz">
+      <div className="iviz-tabs" role="tablist">
+        {panels.map((v, i) => (
+          <button
+            key={v.id || i}
+            type="button"
+            role="tab"
+            aria-selected={i === active}
+            className={`iviz-tab${i === active ? ' iviz-tab--on' : ''}`}
+            onClick={() => { setActive(i); setSelectedId(null); }}
+            title={v.reason || v.title}
+          >
+            {tabLabel(v)}
+          </button>
+        ))}
+      </div>
+      <div className="iviz-body" role="tabpanel">
+        <VizPanel viz={cur} selectedId={selectedId} onSelect={setSelectedId} />
+      </div>
+    </div>
+  );
+}
+
+export default InvestigationViz;

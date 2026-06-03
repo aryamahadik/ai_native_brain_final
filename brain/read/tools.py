@@ -16,7 +16,7 @@ read-only ML/graph work (no LLM inside); the reasoner calls them, cheap code exe
 Causality is never asserted here — these just expose grounded structure + timing; the
 reasoner forms the hypothesis and the answer gate checks it.
 """
-from .. import embedder
+from .. import config, embedder
 from . import ppr as ppr_mod
 
 
@@ -87,11 +87,59 @@ def expand_node(kg, nid):
         out["integration"] = s.get("integration")
         out["stream"] = s.get("stream")
         out["text"] = (s.get("normalized_text") or "").strip()[:1200]
+        sf = s.get("structured_fields") or {}
+        if sf:
+            out["structured_fields"] = {k: v for k, v in list(sf.items())[:20]
+                                        if not isinstance(v, (dict, list))}
         ts = kg.signal_timestamp(nid)
         out["timestamp"] = ts.isoformat() if ts else None
     elif n.get("node_type") == "entity":
         out["entity_type"] = n.get("entity_type")
         out["source_count"] = n.get("source_count")
+    return out
+
+
+def search_integration(kg, query, integration, k=None):
+    """Semantic search restricted to one integration's signals."""
+    k = k or config.AGENT_SEARCH_K
+    ix = (integration or "").strip().lower()
+    restrict = kg.signals_for_integration(ix)
+    if not restrict:
+        return []
+    return explore_topic(kg, query, k=k, restrict=restrict)
+
+
+def integration_overview(kg, integration, scope_signals=None):
+    """Counts and top streams for one integration (optionally scoped)."""
+    ix = (integration or "").strip().lower()
+    all_sigs = kg.signals_for_integration(ix)
+    scoped = all_sigs & (scope_signals or set()) if scope_signals else all_sigs
+    from collections import Counter
+    streams = Counter()
+    for sid in scoped:
+        st = (kg.signals.get(sid) or {}).get("stream") or "unknown"
+        streams[st] += 1
+    return {
+        "integration": ix,
+        "total_signals": len(all_sigs),
+        "scoped_signals": len(scoped),
+        "top_streams": [{"stream": s, "count": c} for s, c in streams.most_common(8)],
+    }
+
+
+def search_facts(kg, query, k=12):
+    """Find entity nodes whose label/facts match the query embedding."""
+    qv = embedder.embed([query])[0]
+    ents = kg.topk_entities(qv, k=k)
+    out = []
+    for nid, c in ents:
+        n = kg.get(nid) or {}
+        out.append({
+            "id": nid, "label": kg.label(nid), "score": round(c, 4),
+            "entity_type": n.get("entity_type"),
+            "facts": [f"{f.get('predicate','').replace('_',' ')} {f.get('value')}"
+                      for f in (kg.facts.get(nid) or [])][:4],
+        })
     return out
 
 

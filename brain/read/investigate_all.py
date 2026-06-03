@@ -21,7 +21,8 @@ from . import (router, decompose, scope as scope_mod, ppr, score, jury,
                reduce as reduce_mod, bound as bound_mod, investigate as inv,
                debate as debate_mod, synthesize as synth, graph as graph_mod, llm,
                events as events_mod, agent as agent_mod, digest as digest_mod,
-               think as think_mod)
+               think as think_mod, detective as detective_mod, viz as viz_mod,
+               integration_plan as ip_mod)
 
 FRONTIER_MIN_SURVIVORS = 8   # only spend a 2nd PPR wave if the first recall came up thin
 
@@ -69,7 +70,10 @@ def _merge_agent_facts(kg, pack, agent_out):
     gate still applies), so this enriches without bypassing any grounding check."""
     existing = set(pack["ref_to_id"].values())
     next_i = len(pack["facts"]) + 1
-    for nid in agent_out.get("extra_node_ids", []):
+    to_add = list(agent_out.get("extra_node_ids") or [])
+    for f in agent_out.get("findings") or []:
+        to_add.extend(f.get("node_ids") or [])
+    for nid in dict.fromkeys(to_add):
         if nid in existing or nid not in kg.nodes:
             continue
         ref = f"F{next_i}"
@@ -139,16 +143,6 @@ def run(query, context="", stream=True, emit=None):
             digests.append({"stage": stage_name, "summary": s})
         return s
 
-    # ── R0.5 opening CHAIN OF THOUGHT (investigation only) — shown FIRST, like Claude's
-    # initial thinking, before any stage runs. Planning only (no findings yet). ──
-    opening_cot = ""
-    if r["route"] == "investigation" and config.READ_THINK:
-        em.stage("think", "Thinking", "brain", status="running",
-                 cot="Thinking through how to investigate this…")
-        opening_cot = think_mod.think(query, context)
-        em.stage("think", "Thinking", "brain", status="done",
-                 cot=opening_cot or "Let me work through this across the connected tools.")
-
     # load the KG once (used by lookup + investigation)
     em.stage("load", "Loading the knowledge graph", "database", status="running",
              cot="Reading the graph into memory (signals, entities, topics, edges).")
@@ -169,20 +163,34 @@ def run(query, context="", stream=True, emit=None):
         detail={"sub_questions": subs},
         summary=dg("decompose", {"sub_questions": subs}))
 
+    # R0.5 opening CHAIN OF THOUGHT — after decompose so angles are known
+    opening_cot = ""
+    if config.READ_THINK:
+        em.stage("think", "Thinking", "brain", status="running",
+                 cot="Thinking through how to investigate this…")
+        opening_cot = think_mod.think(query, context, sub_questions=subs)
+        em.stage("think", "Thinking", "brain", status="done",
+                 cot=opening_cot or "Let me work through this across the connected tools.")
+
     # R2/R3 scope + anchors
     sc = scope_mod.scope(kg, query, subs)
+    sc["sub_questions"] = subs
+    int_plan = ip_mod.plan_integrations(kg, query, sc["query_emb"], sc, subs)
     topic_labels = [t["label"] for t in sc["topics"]]
     anchor_labels = [a["label"] for a in sc["anchors"]["entities"]]
+    plan_cot = ip_mod.format_plan_cot(int_plan)
     em.stage("scope", "Picking the relevant topics", "target", cot=(
         f"Entered {len(sc['topics'])} topic(s) — best match “{topic_labels[0] if topic_labels else '—'}”. "
-        f"{len(sc['scope_signal_ids'])} records are in scope."),
+        f"{len(sc['scope_signal_ids'])} records are in scope. {plan_cot}"),
         detail={"topics": sc["topics"],
                 "anchors": {"entities": sc["anchors"]["entities"][:8],
                             "signals": sc["anchors"]["signals"][:5]},
-                "scope_size": len(sc["scope_signal_ids"])},
+                "scope_size": len(sc["scope_signal_ids"]),
+                "integration_plan": int_plan},
         summary=dg("scope", {"topics": topic_labels, "anchor_entities": anchor_labels[:8],
                              "scope_size": len(sc["scope_signal_ids"]),
-                             "named_integration": sc.get("named_integration")}))
+                             "named_integration": sc.get("named_integration"),
+                             "search_priority": [p["integration"] for p in int_plan.get("integrations", [])[:5]]}))
 
     # R3.5 preliminary hypotheses (stance targets for the jury)
     hyps = scope_mod.prelim_hypotheses(query, subs, topic_labels, anchor_labels)
@@ -284,22 +292,27 @@ def run(query, context="", stream=True, emit=None):
         em.final(result)
         return result
 
-    # R5.5 EVENT SCAN — quantify the telemetry the topic-scoped pipeline can't see (WHO,
-    # HOW MANY, success vs failure, per-version split). Pure read, real counts, by meaning.
+    # R5.5 EVENT SCAN — telemetry matched to scoped survivors (not global checkout noise).
     event_scan = None
     if config.READ_EVENT_SCAN:
         focus = topic_labels + anchor_labels
-        event_scan = events_mod.scan(kg, sc["query_emb"], focus_terms=focus)
+        survivor_ids = [s["id"] for s in red["survivors"]]
+        priority_ix = [p["integration"] for p in int_plan.get("integrations", [])[:5]]
+        event_scan = events_mod.scan(
+            kg, sc["query_emb"], focus_terms=focus, query_text=query,
+            survivor_ids=survivor_ids, sub_questions=subs,
+            priority_integrations=priority_ix,
+        )
         if event_scan:
             es = event_scan
             ver = es["version_breakdown"][0] if es["version_breakdown"] else None
             ver_txt = (f" — {ver['version']} failed {ver['failure_pct']}% of {ver['total']}"
                        if ver else "")
-            em.stage("events", "Scanning behavioral & payment events", "ruler", cot=(
-                f"Beyond the narrative, I counted the real telemetry: {es['total_events']} "
-                f"relevant events from {es['distinct_actors']} distinct users — "
-                f"{es['failure_events']} failed, {es['success_events']} succeeded"
-                f"{ver_txt}. That's the measured impact, not a guess."),
+            em.stage("events", "Counting telemetry matched to this investigation", "ruler", cot=(
+                f"Beyond the narrative, I counted scoped telemetry tied to the grounded "
+                f"evidence: {es['total_events']} relevant events from {es['distinct_actors']} "
+                f"distinct users — {es['failure_events']} failed, {es['success_events']} succeeded"
+                f"{ver_txt}. That's the measured impact for THIS question, not unrelated metrics."),
                 detail=event_scan,
                 summary=dg("events", {
                     "total_events": es["total_events"], "distinct_actors": es["distinct_actors"],
@@ -308,9 +321,10 @@ def run(query, context="", stream=True, emit=None):
                     "version_breakdown": es["version_breakdown"][:4],
                     "top_errors": es["top_errors"][:3]}))
         else:
-            em.stage("events", "Scanning behavioral & payment events", "ruler", cot=(
-                "No quantifiable telemetry was relevant enough to this question to count."),
-                detail={})
+            em.stage("events", "Scanning scoped telemetry", "ruler", cot=(
+                "No behavioral/payment telemetry matched this investigation's grounded evidence "
+                "— skipping unrelated checkout metrics so they don't pollute the answer."),
+                detail={"skipped": True, "reason": "no_telemetry_matched_survivors"})
 
     # R7 bound (PCST)
     bd = bound_mod.bound(kg, red["survivors"])
@@ -342,23 +356,35 @@ def run(query, context="", stream=True, emit=None):
     if config.READ_AGENT:
         em.stage("agent", "Exploring the graph with tools", "magnifying-glass",
                  status="running", cot=(
-                     "Now I dig like an analyst — searching the graph, opening records, "
-                     "walking edges and re-counting events to confirm the story holds."))
+                     "Now I dig like an analyst — searching priority integrations "
+                     f"({', '.join(p['integration'] for p in int_plan.get('integrations', [])[:4]) or 'global'}), "
+                     "opening records, walking edges, and re-counting scoped telemetry."))
+        agent_steps = []
+        def _on_agent_step(step):
+            agent_steps.append(step)
+            em.progress("agent", len(agent_steps), config.AGENT_MAX_STEPS)
+
         agent_out = agent_mod.explore(
             kg, query, primary_hypothesis=primary.get("statement", ""),
             survivors=red["survivors"], event_scan=event_scan,
-            on_step=lambda s: em.progress("agent", len(agent_out["steps"]) + 1,
-                                          config.AGENT_MAX_STEPS))
+            scope=sc, integration_plan=int_plan,
+            on_step=_on_agent_step)
         # fold the agent's grounded discoveries into the evidence pack so synthesis can
         # cite them (still NLI-gated downstream — enrich, never fabricate).
         _merge_agent_facts(kg, r8["evidence_pack"], agent_out)
+        pre = sum(1 for s in agent_out["steps"] if s.get("preflight"))
+        llm_n = len(agent_out["steps"]) - pre
         em.stage("agent", "Graph exploration done", "magnifying-glass", status="done", cot=(
             agent_out.get("summary") or
-            f"Ran {len(agent_out['steps'])} tool call(s); folded "
+            f"Ran {len(agent_out['steps'])} tool call(s) ({pre} scoped searches + "
+            f"{llm_n} follow-up); folded "
             f"{len(agent_out['extra_node_ids'])} new grounded record(s) into the evidence."),
             detail={"steps": [{"tool": s["tool"], "input": s["input"],
                                "thought": s.get("thought", "")} for s in agent_out["steps"]],
                     "findings": agent_out["findings"], "summary": agent_out["summary"]})
+
+    # Enrich evidence pack with full timeline, graph chains, bound edges (detective dossier)
+    detective_mod.enrich_evidence_pack(kg, r8["evidence_pack"], bd, red)
 
     # R9 debate (PM ⚔ Engineer)
     dbt = debate_mod.debate(query, primary.get("statement", ""), r8["evidence_pack"])
@@ -372,8 +398,9 @@ def run(query, context="", stream=True, emit=None):
                               "missing_data": dbt["missing_data"],
                               "counter_evidence": dbt["counter_evidence"][:4]}))
 
-    # R10/R11 synthesize + NLI gate (the STAGE LOG is handed in as a cross-check ledger)
-    case = synth.synthesize(kg, query, r8, dbt, stage_digests=digests)
+    # R10/R11 synthesize + NLI gate — full detective dossier → Mistral-Medium
+    case = synth.synthesize(kg, query, r8, dbt, stage_digests=digests,
+                              bound=bd, agent_out=agent_out)
     g = case["grounding"]
     em.stage("synthesize", "Writing the cited answer", "file-pen", cot=(
         f"Composed the answer and NLI-checked every claim against its source — "
@@ -406,6 +433,18 @@ def run(query, context="", stream=True, emit=None):
 
     # assemble the case file
     sub_nodes = [_brief(kg, nid) for nid in bd["nodes"]]
+    pack = r8["evidence_pack"]
+    viz_result = {
+        "route": "investigation", "query": query,
+        "root_cause": case["root_cause"],
+        "confidence": case["confidence"],
+        "primary": r8.get("primary"),
+        "hypotheses": r8["hypotheses"],
+        "timeline": pack.get("timeline"),
+        "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
+        "events": event_scan,
+    }
+    visualizations = viz_mod.plan_visualizations(kg, query, pack, viz_result)
     result = {
         "route": "investigation", "query": query,
         "sub_questions": subs,
@@ -419,10 +458,13 @@ def run(query, context="", stream=True, emit=None):
         "counter_evidence": case["counter_evidence"],
         "caveat": case.get("caveat"),
         "hypotheses": r8["hypotheses"],
-        "timeline": r8["evidence_pack"]["timeline"],
+        "timeline": pack.get("timeline"),
+        "graph_chains": pack.get("graph_chains"),
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
         "grounding": case["grounding"],
         "events": event_scan,
+        "integration_plan": int_plan,
+        "visualizations": visualizations,
         "agent": {"summary": agent_out.get("summary", ""),
                   "findings": agent_out.get("findings", []),
                   "steps": [{"tool": s["tool"], "input": s["input"],

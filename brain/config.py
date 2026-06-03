@@ -485,6 +485,8 @@ READ_EVENT_STREAMS = tuple(s for s in os.environ.get(
     "READ_EVENT_STREAMS",
     "events,charges,event_segmentation,logs,transactions").split(",") if s.strip())
 READ_EVENT_RELEVANCE_COSINE = float(os.environ.get("READ_EVENT_RELEVANCE_COSINE", "0.40"))
+READ_EVENT_SURVIVOR_COSINE = float(os.environ.get("READ_EVENT_SURVIVOR_COSINE", "0.38"))
+READ_EVENT_SCOPE_BLEND = float(os.environ.get("READ_EVENT_SCOPE_BLEND", "0.55"))
 READ_EVENT_MAX_SCAN = int(os.environ.get("READ_EVENT_MAX_SCAN", "800"))   # cap events aggregated
 READ_EVENT_MIN_RELEVANT = int(os.environ.get("READ_EVENT_MIN_RELEVANT", "5"))  # < this → skip (not enough telemetry)
 READ_EVENT_TOP_ACTORS = int(os.environ.get("READ_EVENT_TOP_ACTORS", "12"))  # affected user IDs surfaced
@@ -498,9 +500,12 @@ READ_EVENT_TOP_ACTORS = int(os.environ.get("READ_EVENT_TOP_ACTORS", "12"))  # af
 # enrich but never fabricate. Bounded by AGENT_MAX_STEPS so cost/latency stay capped.
 READ_AGENT = os.environ.get("READ_AGENT", "1") not in ("0", "false", "")
 AGENT_MODEL = os.environ.get("READ_AGENT_MODEL", "mistral-medium-2505")
-AGENT_MAX_STEPS = int(os.environ.get("READ_AGENT_MAX_STEPS", "6"))   # tool calls before it must conclude
-AGENT_SEARCH_K = int(os.environ.get("READ_AGENT_SEARCH_K", "8"))     # results per search() call
-AGENT_MAX_FINDINGS = int(os.environ.get("READ_AGENT_MAX_FINDINGS", "8"))
+AGENT_MAX_STEPS = int(os.environ.get("READ_AGENT_MAX_STEPS", "8"))   # tool calls before it must conclude
+AGENT_SEARCH_K = int(os.environ.get("READ_AGENT_SEARCH_K", "10"))     # results per search() call
+AGENT_MAX_FINDINGS = int(os.environ.get("READ_AGENT_MAX_FINDINGS", "10"))
+AGENT_MIN_STEPS = int(os.environ.get("READ_AGENT_MIN_STEPS", "3"))  # finish blocked until this many tools
+AGENT_PREFLIGHT = os.environ.get("READ_AGENT_PREFLIGHT", "1") not in ("0", "false", "")
+INTEGRATION_PLAN_TOP = int(os.environ.get("READ_INTEGRATION_PLAN_TOP", "8"))  # integrations ranked for agent
 
 # ── R0.5 opening CHAIN OF THOUGHT (Claude-style initial thinking) ──────────────
 # A short Mistral-Medium monologue PLANNING the investigation (what's asked, candidate
@@ -518,3 +523,14 @@ THINK_MAX_TOKENS = int(os.environ.get("READ_THINK_MAX_TOKENS", "420"))
 # persisted with the message so the reasoning ledger lives in the thread's memory.
 READ_STAGE_DIGEST = os.environ.get("READ_STAGE_DIGEST", "1") not in ("0", "false", "")
 STAGE_DIGEST_MAX_TOKENS = int(os.environ.get("READ_STAGE_DIGEST_MAX_TOKENS", "80"))
+
+# ── Detective synthesis (R10) — full dossier → Mistral-Medium ──
+EVIDENCE_PACK_TOP_K = int(os.environ.get("READ_EVIDENCE_TOP_K", "30"))
+EVIDENCE_TIMELINE_LIMIT = int(os.environ.get("READ_EVIDENCE_TIMELINE_LIMIT", "40"))
+SYNTH_MAX_TOKENS = int(os.environ.get("READ_SYNTH_MAX_TOKENS", "3200"))
+SYNTH_NARRATIVE_MAX_BEATS = int(os.environ.get("READ_SYNTH_NARRATIVE_MAX_BEATS", "10"))
+SYNTH_NARRATIVE_MIN_CHARS = int(os.environ.get("READ_SYNTH_NARRATIVE_MIN_CHARS", "900"))
+SYNTH_DOSSIER_MAX_CHARS = int(os.environ.get("READ_SYNTH_DOSSIER_MAX_CHARS", "90000"))
+DETECTIVE_PATH_PAIRS = int(os.environ.get("READ_DETECTIVE_PATH_PAIRS", "3"))
+DETECTIVE_SAMPLE_EVENTS = int(os.environ.get("READ_DETECTIVE_SAMPLE_EVENTS", "15"))
+VIZ_MAX_PANELS = int(os.environ.get("READ_VIZ_MAX_PANELS", "5"))

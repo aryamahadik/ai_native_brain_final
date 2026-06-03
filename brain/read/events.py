@@ -1,34 +1,17 @@
 """R5.5 — EVENT SCAN: telemetry quantification (the "how many users / success vs
 failure" evidence the topic-scoped pipeline can't see).
 
-WHY THIS EXISTS. Structured behavioral & payment telemetry — Amplitude / Mixpanel /
-PostHog events, Stripe charges + events, Sentry / Datadog events — is the GROUND TRUTH
-for impact: WHO did a thing, HOW MANY of them, and whether it SUCCEEDED or FAILED. But
-by design (CLAUDE.md §4) this telemetry is kept OUT of topic membership — a templated
-field-dump embeds as noise — so PPR recall + the topic-scoped Node-Jury never surface
-it. The result: a great causal story with NO numbers behind it ("checkouts are
-dropping" but not "47 distinct users hit PromoValidationError on v2.2.1V, 0 on v2.2.0").
-
-WHAT THIS DOES. Pure read. Scans the telemetry streams directly, selects the events
-RELEVANT to the query by MEANING (EmbeddingGemma cosine over the same shared space,
-reproducible), and derives — from REAL field values, nothing invented — a grounded
-breakdown:
-  • total relevant events + distinct actors (user_id / distinct_id / customer)
-  • SUCCESS vs FAILURE vs neutral counts (from status / error / failure fields)
-  • a per-event-name table, a per-version table (the v2.2.0 → v2.2.1V comparison the
-    user wants), and the top affected actor IDs.
-
-Every number is a count of real rows; every row keeps its signal_id provenance. This is
-query-time evidence (P2 — derived, never stored), fed to the reasoner as numbered facts
-(E1..En) it may cite, and surfaced to the UI as a table. It does NOT write the KG or
-enter topics.
+Scoped to the INVESTIGATION — not global checkout/payment noise. Events must match the
+query+topics by meaning AND cohere with jury survivors (shared entity, survivor cosine,
+or lexical overlap). Unrelated telemetry (e.g. checkout metrics on a DTF query) is dropped.
 """
 import re
 
-from .. import config
+import numpy as np
+
+from .. import config, embedder
 
 # ── field knowledge (separator-insensitive canonical keys; same convention as graph.py).
-# We KNOW the field names across the 18 integrations (studied), we read the real VALUES.
 _EVENT_NAME_KEYS = ["event_type", "event", "action", "name", "type", "title"]
 _ACTOR_KEYS = ["user_id", "distinct_id", "userid", "customer", "customer_id",
                "actor_id", "actorid", "person_id", "personid", "account_id",
@@ -46,6 +29,10 @@ _OK_STATUS = {"succeeded", "success", "successful", "paid", "completed", "comple
               "ok", "captured", "delivered", "resolved", "active", "won"}
 _FAIL_NAME = re.compile(r"fail|error|declin|abandon|drop|cancel|crash|reject|timeout|bounce", re.I)
 _OK_NAME = re.compile(r"success|complet|paid|purchase|checkout completed|order placed|converted|signup|sign up", re.I)
+_STOP = frozenset(
+    "the and for with are was were has have had any about what when where which that this "
+    "from into your their there issues issue major tell".split()
+)
 
 
 def _canon(k):
@@ -53,8 +40,6 @@ def _canon(k):
 
 
 def _flatten(obj, out, depth=0, max_depth=3):
-    """Collect {canon_key: scalar} from a nested dict (shallow keys win — top-level
-    fields are the record's own, nested are its properties)."""
     if depth > max_depth or not isinstance(obj, dict):
         return
     nested = []
@@ -72,7 +57,6 @@ def _flatten(obj, out, depth=0, max_depth=3):
 
 
 def _first(flat, keys):
-    """First present, non-empty value among canonicalized `keys`."""
     for k in keys:
         ck = _canon(k)
         if ck in flat:
@@ -89,18 +73,11 @@ def _is_truthy_error(v):
 
 
 def _classify(name, flat):
-    """Return 'failure' | 'success' | 'neutral' from real fields (no guessing beyond
-    well-known success/failure vocab)."""
-    # explicit error/failure field present and truthy → failure (strongest signal)
     for k in _ERROR_KEYS:
         if _canon(k) in flat and _is_truthy_error(flat[_canon(k)]):
             return "failure"
-    # boolean paid/captured/succeeded style flags
     if flat.get("paid") is False or flat.get("captured") is False:
         return "failure"
-    if flat.get("paid") is True or flat.get("captured") is True:
-        # only call it success if not already flagged failed by status below
-        pass
     status = _first(flat, _STATUS_KEYS)
     if status is not None:
         s = str(status).strip().lower()
@@ -119,7 +96,6 @@ def _classify(name, flat):
 
 
 def _event_signal_ids(kg):
-    """Signal ids whose stream is a telemetry stream we quantify."""
     streams = {s.strip().lower() for s in config.READ_EVENT_STREAMS}
     out = []
     for sid, s in kg.signals.items():
@@ -129,7 +105,6 @@ def _event_signal_ids(kg):
 
 
 def _record(kg, sid):
-    """Derive the grounded per-event view from one telemetry signal."""
     s = kg.signals.get(sid) or {}
     sf = s.get("structured_fields") or {}
     flat = {}
@@ -160,24 +135,151 @@ def _table(counter, total, top=None):
             for k, v in rows]
 
 
-def scan(kg, query_emb, focus_terms=None):
-    """Scan telemetry relevant to the query and return a grounded breakdown, or None
-    if there isn't enough relevant telemetry to be worth surfacing.
+def _scoped_query_vec(query_emb, query_text=None, focus_terms=None):
+    """Blend query embedding with topic/anchor context so telemetry matches the investigation."""
+    if query_emb is None:
+        return None
+    q = np.asarray(query_emb, dtype="float32")
+    q = q / (np.linalg.norm(q) or 1.0)
+    parts = []
+    if query_text:
+        parts.append(str(query_text).strip())
+    if focus_terms:
+        parts.extend(str(t).strip() for t in focus_terms[:12] if t)
+    if not parts:
+        return q
+    ctx = " ".join(parts)
+    ctx_vec = np.asarray(embedder.embed([ctx])[0], dtype="float32")
+    ctx_vec = ctx_vec / (np.linalg.norm(ctx_vec) or 1.0)
+    w = config.READ_EVENT_SCOPE_BLEND
+    blended = (1.0 - w) * q + w * ctx_vec
+    blended = blended / (np.linalg.norm(blended) or 1.0)
+    return blended
 
-    Relevance is EmbeddingGemma cosine(query, event-signal) ≥ floor — the same shared
-    space the rest of the read path uses, so it's reproducible and meaning-based, not a
-    keyword guess. `focus_terms` (anchor labels / topic keywords) can refine the query
-    vector but are optional."""
+
+def _query_tokens(query_text=None, focus_terms=None):
+    """Significant tokens from the question + scoped topics/anchors (for lexical gate)."""
+    blob = " ".join([str(query_text or "")] + [str(t) for t in (focus_terms or [])])
+    low = blob.lower()
+    tokens = set(re.findall(r"[a-z0-9]{3,}", low))
+    tokens |= {t.lower() for t in re.findall(r"\b[A-Z]{2,6}\b", blob)}
+    return {t for t in tokens if t not in _STOP and len(t) >= 3}
+
+
+def _event_text_blob(kg, sid):
+    s = kg.signals.get(sid) or {}
+    parts = [
+        s.get("normalized_text") or "",
+        s.get("embed_text") or "",
+        kg.label(sid),
+        str(s.get("structured_fields") or "")[:600],
+    ]
+    rec = _record(kg, sid)
+    parts.extend([rec.get("name") or "", rec.get("error") or ""])
+    return " ".join(str(p) for p in parts if p).lower()
+
+
+def _lexical_overlap(kg, sid, tokens):
+    if not tokens:
+        return False
+    blob = _event_text_blob(kg, sid)
+    return any(t in blob for t in tokens)
+
+
+def _pair_cosine(kg, a, b):
+    na, nb = kg.get(a), kg.get(b)
+    if not na or not nb or na.get("emb") is None or nb.get("emb") is None:
+        return 0.0
+    va, vb = na["emb"], nb["emb"]
+    return float(np.dot(va, vb) / ((np.linalg.norm(va) or 1.0) * (np.linalg.norm(vb) or 1.0)))
+
+
+def _linked_entities(kg, node_ids):
+    out = set()
+    for nid in node_ids or []:
+        if nid not in kg.nodes:
+            continue
+        for nbr, _e in kg.neighbors(nid):
+            if kg.is_entity(nbr):
+                out.add(nbr)
+    return out
+
+
+def _shares_entity(kg, sid, survivor_entities):
+    if not survivor_entities:
+        return False
+    for nbr, _e in kg.neighbors(sid):
+        if nbr in survivor_entities:
+            return True
+    return False
+
+
+def _max_survivor_cosine(kg, sid, survivor_ids):
+    best = 0.0
+    for nid in survivor_ids or []:
+        if nid == sid:
+            return 1.0
+        best = max(best, _pair_cosine(kg, sid, nid))
+    return best
+
+
+def _passes_coherence_gate(kg, sid, survivor_ids, survivor_entities, tokens, survivor_integrations,
+                           priority_integrations=None):
+    """Telemetry must connect to the jury's grounded story — not random global events."""
+    if not survivor_ids:
+        return True
+    reasons = []
+    if _max_survivor_cosine(kg, sid, survivor_ids) >= config.READ_EVENT_SURVIVOR_COSINE:
+        reasons.append("survivor_cosine")
+    if _shares_entity(kg, sid, survivor_entities):
+        reasons.append("shared_entity")
+    if tokens and _lexical_overlap(kg, sid, tokens):
+        reasons.append("lexical")
+    evt_int = (kg.get(sid) or {}).get("integration")
+    if evt_int and evt_int in survivor_integrations:
+        reasons.append("survivor_integration")
+    pri = set(priority_integrations or [])
+    if evt_int and evt_int in pri and tokens and _lexical_overlap(kg, sid, tokens):
+        reasons.append("priority_integration")
+    return bool(reasons)
+
+
+def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
+         sub_questions=None, priority_integrations=None):
+    """Scan telemetry relevant to THIS investigation.
+
+    Two gates: (1) cosine to scoped query+topics ≥ floor; (2) coherence with jury
+    survivors — shared entity, survivor cosine, lexical overlap, or same integration.
+    Returns None when no telemetry genuinely matches (honest skip, not checkout noise)."""
     if not config.READ_EVENT_SCAN or query_emb is None:
         return None
     event_ids = set(_event_signal_ids(kg))
     if len(event_ids) < config.READ_EVENT_MIN_RELEVANT:
         return None
 
-    # rank ALL telemetry signals by cosine to the query; keep those above the floor.
-    ranked = kg.topk_signals(query_emb, k=config.READ_EVENT_MAX_SCAN, restrict=event_ids)
+    focus = list(focus_terms or [])
+    if sub_questions:
+        focus.extend(sub_questions[:4])
+    qvec = _scoped_query_vec(query_emb, query_text=query_text, focus_terms=focus)
+    tokens = _query_tokens(query_text, focus)
+    survivor_ids = list(dict.fromkeys(survivor_ids or []))
+    survivor_entities = _linked_entities(kg, survivor_ids)
+    survivor_integrations = {
+        (kg.get(nid) or {}).get("integration")
+        for nid in survivor_ids if kg.is_signal(nid)
+    } - {None}
+
+    ranked = kg.topk_signals(qvec, k=config.READ_EVENT_MAX_SCAN, restrict=event_ids)
     floor = config.READ_EVENT_RELEVANCE_COSINE
-    relevant = [(sid, c) for sid, c in ranked if c >= floor]
+    relevant, rejected = [], 0
+    for sid, c in ranked:
+        if c < floor:
+            break
+        if not _passes_coherence_gate(kg, sid, survivor_ids, survivor_entities,
+                                      tokens, survivor_integrations, priority_integrations):
+            rejected += 1
+            continue
+        relevant.append((sid, c))
     if len(relevant) < config.READ_EVENT_MIN_RELEVANT:
         return None
 
@@ -193,7 +295,6 @@ def scan(kg, query_emb, focus_terms=None):
     actors = {r["actor"] for r in recs if r["actor"]}
     failure_actors = {r["actor"] for r in recs if r["actor"] and r["outcome"] == "failure"}
 
-    # per-version outcome split (the v2.2.0 → v2.2.1V comparison)
     ver_split = defaultdict(lambda: Counter())
     for r in recs:
         if r["version"]:
@@ -208,18 +309,13 @@ def scan(kg, query_emb, focus_terms=None):
             "failure_pct": round(100.0 * cnt.get("failure", 0) / tot, 1) if tot else 0.0,
         })
 
-    # top affected actors = distinct ids that appear in a FAILURE event, ranked by how
-    # many failing events they had (the "these N users hit it" evidence).
     fail_actor_counts = Counter(r["actor"] for r in recs
                                 if r["actor"] and r["outcome"] == "failure")
     top_actors = [{"actor": a, "failures": c}
                   for a, c in fail_actor_counts.most_common(config.READ_EVENT_TOP_ACTORS)]
 
-    # most common error messages (real strings)
     errors = Counter(r["error"] for r in recs if r["error"])
 
-    # a few representative failing events (with provenance) for citing — prefer the
-    # user-facing ones (real actor + version + error) over null-actor infra logs.
     fails = [r for r in recs if r["outcome"] == "failure"]
     fails.sort(key=lambda r: (-(bool(r["actor"]) + bool(r["version"]) + bool(r["error"])),
                               r["time"] or ""))
@@ -245,17 +341,23 @@ def scan(kg, query_emb, focus_terms=None):
         "top_affected_actors": top_actors,
         "sample_failures": sample_failures,
         "relevance_floor": floor,
+        "scope": {
+            "candidates_scored": len(ranked),
+            "rejected_off_story": rejected,
+            "survivor_count": len(survivor_ids),
+            "focus_terms": focus[:8],
+            "priority_integrations": list(priority_integrations or [])[:6],
+        },
     }
 
 
 def evidence_lines(scan_result):
-    """Render the scan into compact numbered facts (E1..En) for the reasoner/synthesis.
-    Every line is a count of real telemetry rows — grounded, citable as `EVENTS`."""
+    """Render the scan into compact numbered facts (E1..En) for the reasoner/synthesis."""
     if not scan_result:
         return []
     s = scan_result
     lines = []
-    lines.append(f"{s['total_events']} relevant telemetry events from "
+    lines.append(f"{s['total_events']} scoped telemetry events from "
                  f"{s['distinct_actors']} distinct users/customers — "
                  f"{s['failure_events']} failures, {s['success_events']} successes, "
                  f"{s['neutral_events']} neutral.")
@@ -274,15 +376,12 @@ def evidence_lines(scan_result):
 
 if __name__ == "__main__":
     from . import graph
-    from .. import embedder
     kg = graph.load()
-    qv = embedder.embed(["why are checkouts dropping? promo code checkout failures"])[0]
-    res = scan(kg, qv)
+    q = "why are checkouts dropping? promo code checkout failures"
+    qv = embedder.embed([q])[0]
+    res = scan(kg, qv, query_text=q, focus_terms=["checkout", "promo code"])
     if not res:
         print("no relevant telemetry")
     else:
         import json
         print(json.dumps(res, indent=2, default=str))
-        print("\nEVIDENCE LINES:")
-        for ln in evidence_lines(res):
-            print("  •", ln)
