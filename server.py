@@ -113,6 +113,50 @@ def touch_thread(cid):
     arcade_command("UPDATE chat_conversations SET updated_at=:u WHERE id=:cid", {"u": now_iso(), "cid": cid})
 
 
+def _fallback_thread_title(text, max_len=48):
+    t = re.sub(r"\s+", " ", (text or "").strip())
+    if not t:
+        return "New chat"
+    return t[:max_len] + ("…" if len(t) > max_len else "")
+
+
+TITLE_SYSTEM = (
+    "You name chat threads for a workplace AI assistant (Jira, GitHub, Stripe, Sentry, "
+    "Slack, Datadog, etc.). Given the user's first message, reply with ONLY a short title: "
+    "3–7 words, topic-focused, no quotes, no trailing punctuation, no prefix like 'Title:'. "
+    "Fix obvious typos in product or feature names."
+)
+
+
+def generate_thread_title(user_text):
+    """Quick Mistral-Small call — short descriptive thread name from the first user turn."""
+    q = (user_text or "").strip()
+    if not q:
+        return "New chat"
+    if not API_KEY:
+        return _fallback_thread_title(q)
+    try:
+        resp = client.chat.complete(
+            model=SMALL_MODEL,
+            messages=[
+                {"role": "system", "content": TITLE_SYSTEM},
+                {"role": "user", "content": q[:500]},
+            ],
+            max_tokens=24,
+            temperature=0,
+        )
+        title = (resp.choices[0].message.content or "").strip()
+        title = re.sub(r'^["\']+|["\']+$', "", title)
+        title = re.sub(r"^title:\s*", "", title, flags=re.I).strip()
+        title = title.rstrip(".!?")
+        if not title or len(title) > 60:
+            return _fallback_thread_title(q)
+        return title
+    except Exception as e:
+        print("generate_thread_title failed:", e)
+        return _fallback_thread_title(q)
+
+
 # ── Token accounting (context / memory pill) ─────────────────────────────────
 # Use the REAL Mistral tokenizer (tekken — the BPE the small/medium/ministral models
 # actually use) so the context meter shows true token counts, not a chars/4 guess. The
@@ -1163,7 +1207,9 @@ def chat(req: ChatReq):
         att_meta = [{"name": a.get("name"), "kind": a.get("kind"), "size": a.get("size")} for a in (req.attachments or [])]
         if not thread_id:
             thread_id = str(uuid.uuid4())
-            title = (last_user.strip()[:48] or (att_summary[0] if att_summary else "New chat"))
+            title = generate_thread_title(
+                last_user.strip() or (att_summary[0] if att_summary else "")
+            )
             try:
                 arcade_command(
                     "INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c",
@@ -1283,7 +1329,7 @@ def investigate(req: InvestigateReq):
         t0 = time.time()
         if not thread_id:
             thread_id = str(uuid.uuid4())
-            title = query.strip()[:48] or "Investigation"
+            title = generate_thread_title(query)
             try:
                 arcade_command(
                     "INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c",

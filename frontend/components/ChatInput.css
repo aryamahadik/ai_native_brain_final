@@ -150,14 +150,10 @@
 }
 .composer-send--active:hover  { background: #c0d8ff; }
 .composer-send--active:active { transform: scale(0.92); }
-.composer-send--loading { border-color: var(--border-strong); cursor: not-allowed; }
-
-.composer-spinner {
-  display: block;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 1.5px solid var(--border-strong);
-  border-top-color: var(--accent);
-  animation: spin 0.7s linear infinite;
+.composer-send--disabled {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted-2);
+  cursor: not-allowed;
+  opacity: 0.45;
 }

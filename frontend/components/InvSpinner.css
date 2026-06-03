@@ -1,0 +1,18 @@
+.inv-spinner-ring {
+  display: inline-block;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border-style: solid;
+  border-color: var(--border-strong);
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+  transform-origin: center center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inv-spinner-ring {
+    animation-duration: 0.7s !important;
+    animation-iteration-count: infinite !important;
+  }
+}

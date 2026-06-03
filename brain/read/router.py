@@ -13,6 +13,8 @@ The route is CATEGORICAL (reproducible); the confidence float is advisory displa
 and is NEVER gated on. A deterministic keyword heuristic backs the LLM up so routing
 still works if the API is unavailable or returns junk.
 """
+import re
+
 from .. import config
 from . import llm
 
@@ -22,17 +24,21 @@ _SYSTEM = (
     "Notion, Confluence, Figma, Google Drive, Stripe, Amplitude, Mixpanel, PostHog, Datadog, "
     "Sentry). Classify the user's latest request into EXACTLY one route. Reply with ONLY a "
     "JSON object — no prose.\n\n"
+    "GREETING WRAPPER RULE (critical): many messages start with \"hi/hello\" then ask a REAL "
+    "workspace question. Strip the pleasantry mentally and route on the SUBSTANTIVE question. "
+    "\"hi, are there any issues with DTF printing?\" is NOT chat — it is a diagnostic question "
+    "about workspace data → route \"investigation\" (or \"lookup\" if it is purely list/count). "
+    "Route \"chat\" ONLY when the message is PURE greeting/capability/small-talk with NO "
+    "substantive workspace question, OR a memory follow-up, OR out-of-scope.\n\n"
     "Routes:\n"
-    "• \"investigation\" — a diagnostic or causal question that needs reasoning across signals "
-    "to find a root cause: why is X happening, what caused Y, why did a metric move, why are "
-    "users churning, what's behind the spike/drop, how did this break.\n"
-    "• \"lookup\" — a direct retrieval answerable by listing matching records: show/list/find X, "
+    "• \"investigation\" — needs reasoning across signals: why/cause/root-cause questions; "
+    "what's wrong / what's behind / how did X break; are there (major) issues/problems with X; "
+    "diagnose or assess severity/impact of something in the connected tools.\n"
+    "• \"lookup\" — direct retrieval answerable by listing matching records: show/list/find X, "
     "what is the status of X, how many X, when did X happen, who owns X.\n"
-    "• \"chat\" — greeting, small talk, capability/meta question, anything NOT answerable "
-    "from these 18 tools' data, OR a FOLLOW-UP already answerable from the Recent conversation "
-    "/ a prior investigation in context. A diagnostic/\"why\" question about an OUT-OF-SCOPE "
-    "domain (payroll, taxes, HR, hiring, legal, office logistics, or general world knowledge) "
-    "is NOT answerable from this data → route \"chat\", never \"investigation\".\n\n"
+    "• \"chat\" — PURE greeting/small talk/capability with no workspace question, OR a FOLLOW-UP "
+    "already answerable from Recent conversation / prior investigation in context, OR "
+    "out-of-scope domain (payroll, taxes, HR, weather, general world knowledge).\n\n"
     "MEMORY RULE (critical): if a prior investigation/answer is present in the Recent "
     "conversation and the latest request is a FOLLOW-UP that can be answered from it — e.g. "
     "'how many users were affected?', 'who was impacted?', 'what was the error?', 'tell me "
@@ -44,30 +50,83 @@ _SYSTEM = (
     "Examples:\n"
     "Q: why are checkouts dropping? -> {\"route\":\"investigation\",\"reason\":\"causal why-question about a metric drop\",\"confidence\":0.95}\n"
     "Q: what caused the promo code failures last week? -> {\"route\":\"investigation\",\"reason\":\"root-cause question\",\"confidence\":0.96}\n"
+    "Q: are there any major issues with DTF printing? -> {\"route\":\"investigation\",\"reason\":\"diagnostic issue scan across workspace tools\",\"confidence\":0.93}\n"
+    "Q: hi, can you tell me if there are any major issues with DTF printing? -> {\"route\":\"investigation\",\"reason\":\"greeting wrapper + diagnostic issue question\",\"confidence\":0.92}\n"
     "Q: show me all open Sentry errors -> {\"route\":\"lookup\",\"reason\":\"direct list retrieval\",\"confidence\":0.95}\n"
     "Q: how many customers churned this month? -> {\"route\":\"lookup\",\"reason\":\"count retrieval\",\"confidence\":0.8}\n"
     "Q: what's the status of AT-355? -> {\"route\":\"lookup\",\"reason\":\"status lookup\",\"confidence\":0.97}\n"
     "Q (after an investigation about checkout): how many users were affected? -> {\"route\":\"chat\",\"reason\":\"follow-up answerable from the prior investigation in memory\",\"confidence\":0.9}\n"
     "Q (after an investigation): what can you tell me from the previous investigation? -> {\"route\":\"chat\",\"reason\":\"recap of prior findings from memory\",\"confidence\":0.95}\n"
-    "Q: hi / what can you do? -> {\"route\":\"chat\",\"reason\":\"greeting or capability question\",\"confidence\":0.98}\n"
+    "Q: hi / what can you do? -> {\"route\":\"chat\",\"reason\":\"pure greeting or capability question\",\"confidence\":0.98}\n"
     "Q: why are payroll taxes wrong? -> {\"route\":\"chat\",\"reason\":\"out-of-scope domain, not covered by the 18 tools\",\"confidence\":0.9}"
 )
 
-# deterministic fallback — used only if the LLM is unavailable/unparseable
-_INVESTIGATE_HINTS = ("why", "cause", "caused", "root cause", "reason", "drop", "dropping",
-                      "spike", "spiking", "broke", "broken", "failing", "regress", "churn",
-                      "diagnos", "what happened", "behind", "blame")
-_LOOKUP_HINTS = ("show", "list", "find", "how many", "count", "status of", "when did",
-                 "who owns", "give me", "fetch", "search for", "display")
-_CHAT_HINTS = ("hi", "hello", "hey", "thanks", "thank you", "what can you do", "who are you",
-               "help", "good morning", "good evening")
+# Strip leading pleasantry / filler so "hi, are there issues with X?" routes on X.
+_PREAMBLE_RE = re.compile(
+    r"^(?:"
+    r"(?:hi|hello|hey|yo|thanks|thank you|good morning|good evening|good afternoon)"
+    r"(?:\s+there)?[\s,!.\-]*"
+    r")+"
+    r"(?:"
+    r"(?:(?:can|could|would)\s+(?:you|u)\s+)?"
+    r"(?:(?:please|pls)\s+)?"
+    r"(?:(?:you\s+)?(?:tell me|let me know|help me(?:\s+understand)?|explain)\s+)?"
+    r")*",
+    re.I,
+)
+
+_PURE_CHITCHAT = frozenset({
+    "hi", "hello", "hey", "yo", "thanks", "thank you", "help",
+    "good morning", "good evening", "good afternoon",
+    "what can you do", "who are you", "how can you help",
+})
+
+# deterministic fallback — used when LLM is unavailable/unparseable OR to override bad LLM chat routes
+_INVESTIGATE_HINTS = (
+    "why", "cause", "caused", "root cause", "reason", "drop", "dropping",
+    "spike", "spiking", "broke", "broken", "failing", "regress", "churn",
+    "diagnos", "what happened", "behind", "blame", "what's wrong", "what is wrong",
+    "going wrong", "any issues", "any issue", "major issues", "major issue",
+    "any problems", "any problem", "issues with", "issue with", "problems with",
+    "problem with", "is there any", "are there any",
+)
+_LOOKUP_HINTS = (
+    "show", "list", "find", "how many", "count", "status of", "when did",
+    "who owns", "give me", "fetch", "search for", "display",
+)
+
+
+def _substantive_query(query):
+    """Drop leading hi/hello/can-you-tell-me wrappers; route on the real question."""
+    q = (query or "").strip()
+    if not q:
+        return ""
+    prev = None
+    while prev != q:
+        prev = q
+        q = _PREAMBLE_RE.sub("", q, count=1).strip()
+    return q or (query or "").strip()
+
+
+def _normalize_short(query):
+    return re.sub(r"[^\w\s']", " ", (query or "").lower()).strip()
+
+
+def _is_pure_chitchat(query):
+    sub = _normalize_short(_substantive_query(query) or query)
+    if not sub:
+        return True
+    if sub in _PURE_CHITCHAT:
+        return True
+    return any(sub == p or sub.startswith(p + " ") for p in _PURE_CHITCHAT)
 
 
 def _heuristic(query):
-    q = (query or "").strip().lower()
+    sub = _substantive_query(query)
+    q = sub.lower()
     if not q:
         return "chat"
-    if any(h in q for h in _CHAT_HINTS) and len(q.split()) <= 6:
+    if _is_pure_chitchat(sub):
         return "chat"
     if any(h in q for h in _INVESTIGATE_HINTS):
         return "investigation"
@@ -84,16 +143,50 @@ def _f(v, default=None):
         return default
 
 
+def _safeguard_chat_override(query, llm_route, llm_reason):
+    """LLM often misroutes 'hi, <real question>' to chat — override with heuristic."""
+    if llm_route != "chat":
+        return None
+    if _is_pure_chitchat(query):
+        return None
+    sub = _substantive_query(query)
+    if not sub or sub.lower() == (query or "").strip().lower():
+        # no preamble stripped — if LLM said chat, trust it for non-greeting cases
+        if len(sub.split()) <= 6 and any(sub.lower().startswith(p) for p in ("hi", "hello", "hey")):
+            pass  # still might be greeting-heavy; fall through to heuristic
+        else:
+            return None
+    h = _heuristic(query)
+    if h == "chat":
+        return None
+    return {
+        "route": h,
+        "reason": f"greeting-wrapped workspace question (override chat: {llm_reason})"[:200],
+        "confidence": 0.85,
+        "via": "safeguard",
+    }
+
+
 def route(query, context=""):
     """Return {route, reason, confidence, via} for the query. Never raises."""
+    if not (query or "").strip():
+        return {"route": "chat", "reason": "empty query", "confidence": 1.0, "via": "heuristic"}
+    substantive = _substantive_query(query)
     ctx = f"Recent conversation:\n{context}\n\n" if context else ""
-    user = f"{ctx}Latest request: {query}\nJSON:"
+    user = (
+        f"{ctx}Latest request (substantive): {substantive}\n"
+        f"Original wording: {query}\nJSON:"
+    )
     out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
                             json_mode=True, max_tokens=120, default=None)
     if isinstance(out, dict):
         r = str(out.get("route", "")).strip().lower()
+        reason = str(out.get("reason", ""))[:200]
         if r in ("investigation", "lookup", "chat"):
-            return {"route": r, "reason": str(out.get("reason", ""))[:200],
+            override = _safeguard_chat_override(query, r, reason)
+            if override:
+                return override
+            return {"route": r, "reason": reason,
                     "confidence": _f(out.get("confidence"), 0.7), "via": "llm"}
     # fallback
     r = _heuristic(query)
@@ -102,11 +195,17 @@ def route(query, context=""):
 
 
 if __name__ == "__main__":
-    for q in ["why are checkouts dropping?",
-              "show me all open Sentry errors",
-              "hi",
-              "what caused the promo code validation failures?",
-              "how many failed Stripe charges last week?",
-              "what's behind the spike in checkout errors?",
-              ""]:
-        print(f"{q!r:55s} -> {route(q)}")
+    tests = [
+        "why are checkouts dropping?",
+        "show me all open Sentry errors",
+        "hi",
+        "what caused the promo code validation failures?",
+        "how many failed Stripe charges last week?",
+        "what's behind the spike in checkout errors?",
+        "hi can u tell me is there any major issues wiht DTF printing ?",
+        "are there any major issues with DTF printing?",
+        "hello, what can you do?",
+        "",
+    ]
+    for q in tests:
+        print(f"{q!r:60s} -> {route(q)}")

@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import './Investigation.css';
 import { fetchNode } from '@/lib/investigateStream';
+import { AtmosThinkingMark } from './AtmosThinkingMark';
+import InvSpinner from './InvSpinner';
 
 // Each pipeline stage gets its own clean monochrome line-logo in the timeline.
 const ICON_PATHS = {
@@ -33,6 +35,63 @@ function StageIcon({ name }) {
 }
 
 const CONF_CLASS = { high: 'ok', medium: 'warn', low: 'bad' };
+const THINK_PLACEHOLDER = 'Thinking through how to investigate this…';
+
+function isThinkWaiting(stage) {
+  if (!stage) return true;
+  const cot = stage.cot || '';
+  return stage.status === 'running' && (!cot || cot === THINK_PLACEHOLDER);
+}
+
+function shouldShowWaitMark(stages) {
+  const visible = stages.filter((s) => s.stage !== 'route');
+  if (visible.some((s) => s.stage !== 'think')) return false;
+  return isThinkWaiting(visible.find((s) => s.stage === 'think'));
+}
+// Remember completed typewriter reveals so toggling the dropdown never replays them.
+const _twDone = new Set();
+
+// Word-by-word reveal — makes thinking text feel generated, not pasted in.
+function useTypewriter(text, enabled) {
+  const already = text && _twDone.has(text);
+  const shouldAnimate = enabled && !already;
+  const [shown, setShown] = useState(shouldAnimate ? '' : (text || ''));
+  const doneRef = useRef(!shouldAnimate);
+  const prevRef = useRef(text);
+
+  useEffect(() => {
+    if (!shouldAnimate) { setShown(text || ''); doneRef.current = true; return; }
+    if (!text) { setShown(''); return; }
+    if (text !== prevRef.current) { prevRef.current = text; doneRef.current = false; setShown(''); }
+    if (doneRef.current) { setShown(text); return; }
+    const tokens = text.split(/(\s+)/);
+    const total = tokens.length;
+    if (!total) { setShown(text); doneRef.current = true; _twDone.add(text); return; }
+    const step = Math.max(1, Math.ceil(total / 110));
+    let i = 0;
+    const id = setInterval(() => {
+      i += step;
+      if (i >= total) {
+        setShown(text); doneRef.current = true; _twDone.add(text); clearInterval(id);
+      } else setShown(tokens.slice(0, i).join(''));
+    }, 22);
+    return () => clearInterval(id);
+  }, [text, shouldAnimate]);
+
+  return { shown, typing: shouldAnimate && !doneRef.current && shown !== text };
+}
+
+/** True when a stage's cot + summary have finished typing (or there's nothing left to type). */
+function stageProseIdle(stage, live, cot, summary, cotTyping, cotShown, sumTyping, sumShown) {
+  if (!live) return true;
+  if (stage.status === 'running' && !cot && !summary) return false;
+  if (cot && (cotTyping || cotShown !== cot)) return false;
+  if (summary) {
+    if (cot && cotShown !== cot) return false;
+    if (sumTyping || sumShown !== summary) return false;
+  }
+  return true;
+}
 
 // tiny markdown: **bold** + paragraphs
 function MD({ text }) {
@@ -309,37 +368,56 @@ function StageDetail({ stage }) {
   }
 }
 
-function StageCard({ stage }) {
+// Plain thinking prose — no timeline node, just the text above the stage list.
+function ThinkText({ stage, live, onThinkBusy }) {
+  const running = stage.status === 'running';
+  const cot = stage.cot || '';
+  const isPlaceholder = !cot || cot === THINK_PLACEHOLDER;
+  const hasRealCot = !isPlaceholder;
+  const animate = live && hasRealCot;
+  const { shown, typing } = useTypewriter(cot, animate);
+  const stillActive = running || (live && hasRealCot && typing);
+
+  useEffect(() => {
+    if (!live) return;
+    onThinkBusy?.(stillActive);
+  }, [live, stillActive, onThinkBusy]);
+
+  if (!hasRealCot) return null;
+
+  return (
+    <div className="inv-think-text">
+      <MD text={animate ? shown : cot} />
+      {typing && <span className="inv-stream-cursor" />}
+    </div>
+  );
+}
+
+function StageCard({ stage, live = false, stageIndex = 0, onProseIdle }) {
   const [open, setOpen] = useState(false);
   const running = stage.status === 'running';
   const hasDetail = stage.detail && Object.keys(stage.detail).length > 0;
   const prog = stage.progress;
-  // the digest (cheap temp-0 LLM call) — the factual cross-check note for this stage.
-  const summary = stage.summary && stage.summary !== stage.cot ? stage.summary : null;
+  const cot = stage.cot || '';
+  const summary = stage.summary && stage.summary !== cot ? stage.summary : null;
 
-  // The opening CHAIN OF THOUGHT renders as a full multi-paragraph reasoning block
-  // (Claude-style initial thinking), not a one-line stage row.
-  if (stage.stage === 'think') {
-    return (
-      <div className="inv-stage done inv-stage--think">
-        <div className="inv-rail"><span className="inv-icon">{running ? <span className="inv-spin" /> : <StageIcon name="brain" />}</span></div>
-        <div className="inv-body">
-          <div className="inv-head inv-head--static">
-            <span className="inv-title">Chain of thought</span>
-            {stage.t != null && <span className="inv-time">{stage.t?.toFixed?.(1)}s</span>}
-          </div>
-          <div className="inv-think-cot">
-            {running && !stage.cot ? <span className="inv-dim">thinking…</span> : <MD text={stage.cot} />}
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const { shown: cotShown, typing: cotTyping } = useTypewriter(cot, live && !!cot);
+  const cotComplete = !cot || (!cotTyping && cotShown === cot);
+  const { shown: sumShown, typing: sumTyping } = useTypewriter(
+    summary || '',
+    live && !!summary && cotComplete,
+  );
+  const proseIdle = stageProseIdle(stage, live, cot, summary, cotTyping, cotShown, sumTyping, sumShown);
+
+  useEffect(() => {
+    if (!live || !onProseIdle) return;
+    onProseIdle(stageIndex, proseIdle);
+  }, [live, onProseIdle, stageIndex, proseIdle]);
 
   return (
     <div className={`inv-stage ${running ? 'running' : 'done'}`}>
       <div className="inv-rail">
-        <span className="inv-icon">{running ? <span className="inv-spin" /> : <StageIcon name={stage.icon} />}</span>
+        <span className="inv-icon">{running ? <InvSpinner size={13} /> : <StageIcon name={stage.icon} />}</span>
       </div>
       <div className="inv-body">
         <button className="inv-head" onClick={() => hasDetail && setOpen((o) => !o)} disabled={!hasDetail}>
@@ -350,8 +428,19 @@ function StageCard({ stage }) {
           <span className="inv-time">{stage.t?.toFixed?.(1)}s</span>
           {hasDetail && <span className={`inv-chev ${open ? 'open' : ''}`}>▾</span>}
         </button>
-        {stage.cot && <div className="inv-cot">{stage.cot}</div>}
-        {summary && <div className="inv-summary"><span className="inv-summary-mark">✓</span>{summary}</div>}
+        {cot && (
+          <div className="inv-cot">
+            {live ? cotShown : cot}
+            {live && cotTyping && <span className="inv-stream-cursor" />}
+          </div>
+        )}
+        {summary && (!cot || cotComplete) && (
+          <div className="inv-summary">
+            <span className="inv-summary-mark">✓</span>
+            {live ? sumShown : summary}
+            {live && sumTyping && <span className="inv-stream-cursor" />}
+          </div>
+        )}
         {open && hasDetail && <div className="inv-detail"><StageDetail stage={stage} /></div>}
       </div>
     </div>
@@ -408,7 +497,7 @@ function NodeDetailInline({ nodeId }) {
     return () => { alive = false; };
   }, [nodeId]);
 
-  if (data === undefined) return <div className="inv-nd inv-nd--loading"><span className="inv-spin" /> loading…</div>;
+  if (data === undefined) return <div className="inv-nd inv-nd--loading"><InvSpinner size={13} /> loading…</div>;
   if (!data || data.error || (!data.node && !data.source)) return <div className="inv-nd inv-dim">No detail available.</div>;
 
   const node = data.node || {};
@@ -511,35 +600,89 @@ const PIPELINE = [
 ];
 
 function nextStepTitle(stages) {
-  const seen = new Set(stages.map((s) => s.stage));
-  const last = stages[stages.length - 1];
-  // if the last stage is still running, the "next" hint is itself — wait for it
+  const visible = stages.filter((s) => s.stage !== 'route');
+  if (!visible.length) return null;
+  const seen = new Set(visible.map((s) => s.stage));
+  const last = visible[visible.length - 1];
   if (last && last.status === 'running') return null;
   for (const [key, title] of PIPELINE) {
+    if (key === 'think') continue; // LiveThinking header + A mark cover the think phase
     if (!seen.has(key)) return title;
   }
   return null;
 }
 
 // ── the plan timeline (used live while streaming AND inside the Thought dropdown) ──
-function RjrTimeline({ stages = [], live = false }) {
-  // routing is a backend decision — never shown as a timeline card.
+function RjrTimeline({ stages = [], live = false, hidePending = false }) {
   const visible = stages.filter((s) => s.stage !== 'route');
-  const upNext = live ? nextStepTitle(visible) : null;
+  const thinkStage = visible.find((s) => s.stage === 'think');
+  const pipelineStages = visible.filter((s) => s.stage !== 'think');
+  const pipelineLen = pipelineStages.length;
+  const [thinkBusy, setThinkBusy] = useState(live);
+  const [revealed, setRevealed] = useState(live ? 0 : pipelineLen);
+  const [frontierIdle, setFrontierIdle] = useState(!live);
+  const hasThink = !!thinkStage;
+  const holdThink = live && hasThink && thinkBusy;
+
+  useEffect(() => {
+    if (live && visible.length > 0 && !hasThink) setThinkBusy(false);
+  }, [live, visible.length, hasThink]);
+
+  // Non-live: show every stage immediately (collapsed Thought dropdown).
+  useEffect(() => {
+    if (!live) setRevealed(pipelineLen);
+  }, [live, pipelineLen]);
+
+  // Live: reveal the first pipeline stage once think prose finishes.
+  useEffect(() => {
+    if (!live || holdThink) return;
+    if (pipelineLen > 0 && revealed === 0) {
+      setRevealed(1);
+      setFrontierIdle(false);
+    }
+  }, [live, holdThink, pipelineLen, revealed]);
+
+  // Live: when the visible frontier finishes typing, show the next buffered stage.
+  useEffect(() => {
+    if (!live || !frontierIdle || revealed === 0) return;
+    if (revealed < pipelineLen) {
+      setRevealed((r) => r + 1);
+      setFrontierIdle(false);
+    }
+  }, [live, frontierIdle, revealed, pipelineLen]);
+
+  const onProseIdle = useCallback((index, idle) => {
+    if (!live) return;
+    if (index === revealed - 1) setFrontierIdle(idle);
+  }, [live, revealed]);
+
+  const shownPipeline = holdThink
+    ? []
+    : (live ? pipelineStages.slice(0, revealed) : pipelineStages);
+
+  const upNext = live && !holdThink && !hidePending && frontierIdle && revealed >= pipelineLen
+    ? nextStepTitle(visible)
+    : null;
+
   return (
-    <div className={`inv-timeline${live ? ' inv-timeline--live' : ''}`}>
-      {visible.map((s, i) => <StageCard key={`${s.stage}-${i}`} stage={s} />)}
-      {live && upNext && (
-        <div className="inv-stage running inv-stage--pending">
-          <div className="inv-rail"><span className="inv-icon"><span className="inv-spin" /></span></div>
-          <div className="inv-body">
-            <div className="inv-head">
-              <span className="inv-title inv-title--pending">{upNext}</span>
+    <>
+      {thinkStage && <ThinkText stage={thinkStage} live={live} onThinkBusy={setThinkBusy} />}
+      <div className={`inv-timeline${live ? ' inv-timeline--live' : ''}`}>
+        {shownPipeline.map((s, i) => (
+          <StageCard key={`${s.stage}-${i}`} stage={s} live={live} stageIndex={i} onProseIdle={onProseIdle} />
+        ))}
+        {live && upNext && (
+          <div className="inv-stage running inv-stage--pending">
+            <div className="inv-rail"><span className="inv-icon"><InvSpinner size={13} /></span></div>
+            <div className="inv-body">
+              <div className="inv-head">
+                <span className="inv-title inv-title--pending">{upNext}</span>
+              </div>
             </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -568,12 +711,10 @@ export function RjrThinking({ investigation, defaultOpen = false }) {
         </svg>
         <span>{label}</span>
       </button>
-      {open && (
-        <div className="investigation-expanded">
+      <div className={`investigation-expanded${open ? '' : ' investigation-expanded--collapsed'}`}>
           <RjrTimeline stages={stages} />
           <RjrDetails result={investigation?.result} />
         </div>
-      )}
     </div>
   );
 }
@@ -581,14 +722,17 @@ export function RjrThinking({ investigation, defaultOpen = false }) {
 // LIVE state — a "Thinking… {elapsed} ▾" dropdown (open by default) with the streaming
 // timeline inside it and a ticking elapsed timer. Collapses into "Thought for Xs" (the
 // RjrThinking above) once the investigation finishes.
-export function LiveThinking({ stages = [] }) {
+export function LiveThinking({ stages = [], startedAt }) {
   const [open, setOpen] = useState(true);
-  const [elapsed, setElapsed] = useState(0);
-  const startRef = useRef(Date.now());
+  const startMs = startedAt || Date.now();
+  const [elapsed, setElapsed] = useState(() => (Date.now() - startMs) / 1000);
+  const showWaitMark = shouldShowWaitMark(stages);
   useEffect(() => {
-    const id = setInterval(() => setElapsed((Date.now() - startRef.current) / 1000), 200);
+    const base = startedAt || Date.now();
+    setElapsed((Date.now() - base) / 1000);
+    const id = setInterval(() => setElapsed((Date.now() - base) / 1000), 200);
     return () => clearInterval(id);
-  }, []);
+  }, [startedAt]);
   return (
     <div className="inline-investigation">
       <button className={`investigation-toggle${open ? ' investigation-toggle--open' : ''}`}
@@ -599,11 +743,14 @@ export function LiveThinking({ stages = [] }) {
         <span className="inv-thinking-live">Thinking…</span>
         <span className="inv-thinking-time">{fmtSecs(elapsed)}</span>
       </button>
-      {open && (
-        <div className="investigation-expanded">
-          <RjrTimeline stages={stages} live />
+      {showWaitMark && (
+        <div className="inv-atmos-wait" role="status" aria-label="Working">
+          <AtmosThinkingMark size={26} className="inv-atmos-mark" />
         </div>
       )}
+      <div className={`investigation-expanded${open ? '' : ' investigation-expanded--collapsed'}`}>
+        <RjrTimeline stages={stages} live hidePending={showWaitMark} />
+      </div>
     </div>
   );
 }

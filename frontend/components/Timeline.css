@@ -72,9 +72,12 @@
   width: 11px;
   height: 11px;
   border: 1.4px solid var(--border);
-  border-top-color: var(--muted);
+  border-top-color: var(--accent);
   border-radius: 50%;
-  animation: tlSpin 0.7s linear infinite;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  animation: spin 0.7s linear infinite;
+  will-change: transform;
 }
 
 .tl-body {
@@ -271,9 +274,6 @@
 @keyframes tlFadeIn {
   from { opacity: 0; transform: translateY(2px); }
   to   { opacity: 1; transform: none; }
-}
-@keyframes tlSpin {
-  to { transform: rotate(360deg); }
 }
 @keyframes tlSlideDown {
   from { opacity: 0; transform: translateY(-2px); }

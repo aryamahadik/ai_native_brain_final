@@ -157,18 +157,15 @@ export default function ChatInput({ onSend, disabled, tokenBudget, effort, onEff
             </div>
 
             <button
-              className={`composer-send${sendActive ? ' composer-send--active' : ''}${disabled ? ' composer-send--loading' : ''}`}
+              className={`composer-send${sendActive && !disabled ? ' composer-send--active' : ''}${disabled ? ' composer-send--disabled' : ''}`}
               onClick={submit}
               disabled={disabled || !sendActive}
-              title="Send"
+              title={disabled ? 'Generating…' : 'Send'}
+              aria-busy={disabled || undefined}
             >
-              {disabled ? (
-                <span className="composer-spinner" />
-              ) : (
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
-                  <path d="M7 1.5L12.5 7H9v5.5H5V7H1.5z" />
-                </svg>
-              )}
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                <path d="M7 1.5L12.5 7H9v5.5H5V7H1.5z" />
+              </svg>
             </button>
           </div>
         </div>

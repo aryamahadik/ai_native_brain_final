@@ -33,6 +33,33 @@ function parseInvestigation(raw) {
   try { return JSON.parse(raw); } catch { return null; }
 }
 
+function normalizeLoadedMessage(m, i, threadId) {
+  let investigation = parseInvestigation(m.investigation);
+  if (investigation && typeof investigation === 'object') {
+    if (investigation.kind === 'rjr' || investigation.stages || investigation.result) {
+      investigation = {
+        kind: 'rjr',
+        stages: investigation.stages || [],
+        result: investigation.result || {},
+        thinkingSeconds: investigation.thinkingSeconds ?? investigation.thinking_seconds ?? 0,
+      };
+    }
+  }
+  let attachments = parseInvestigation(m.attachments);
+  if (!Array.isArray(attachments)) attachments = [];
+  return {
+    id: m.id || `m-${threadId}-${i}`,
+    role: m.role,
+    content: m.text || '',
+    investigation,
+    attachments,
+  };
+}
+
+function rowsToMessages(rows, threadId) {
+  return rows.map((m, i) => normalizeLoadedMessage(m, i, threadId));
+}
+
 // Build the thread MEMORY handed to the investigator so follow-ups answer FROM the prior
 // investigation (its grounded numbers + per-stage digests) instead of a fresh, possibly
 // contradictory lookup. Compact + bounded.
@@ -99,6 +126,17 @@ export default function App() {
     })));
   }, []);
 
+  const upsertConversation = useCallback((threadId, title) => {
+    if (!threadId) return;
+    setConversations((prev) => {
+      const hit = prev.find((c) => c.id === threadId);
+      if (hit) {
+        return prev.map((c) => (c.id === threadId ? { ...c, title: title || c.title } : c));
+      }
+      return [{ id: threadId, title: title || 'New chat', createdAt: Date.now() }, ...prev];
+    });
+  }, []);
+
   // ── Chat ──
   const [messages, setMessages] = useState([]);
   const messagesRef = useRef([]);
@@ -110,6 +148,14 @@ export default function App() {
   const [tokenBudget, setTokenBudget] = useState(MOCK_TOKEN_BUDGET);
   const [openCitation, setOpenCitation] = useState(null);
   const [liveInv, setLiveInv] = useState(null);   // live read-path investigation
+
+  // Per-thread investigation state — survives thread switches while SSE keeps running.
+  const viewingThreadRef = useRef(null);
+  const threadLoadRef = useRef(0);
+  const invCacheRef = useRef({});   // threadId -> { running, stages, query, messages, pendingAssistant }
+  const invRunsRef = useRef({});    // runId -> { originViewId, threadId, stages, query, messages, running, t0 }
+
+  useEffect(() => { viewingThreadRef.current = currentConvId; }, [currentConvId]);
 
   const loadBudget = useCallback(async (threadId) => {
     const b = await getTokenBudget(threadId || null);
@@ -144,6 +190,64 @@ export default function App() {
     setShowScrollBtn(dist > 160);
   };
 
+  const detachInvestigationUI = useCallback(() => {
+    setLiveInv(null);
+    setIsThinking(false);
+  }, []);
+
+  const persistActiveInvestigation = useCallback((threadId) => {
+    if (!liveInv && !isThinking) return;
+    const snapshot = {
+      running: true,
+      stages: liveInv?.stages || [],
+      query: liveInv?.query,
+      startedAt: liveInv?.startedAt,
+      messages: [...messagesRef.current],
+    };
+    const run = Object.values(invRunsRef.current).find(
+      (r) => r.running && r.originViewId === threadId,
+    );
+    const key = run?.threadId || (run ? `pending:${run.runId}` : (threadId ?? '__draft__'));
+    invCacheRef.current[key] = { ...(invCacheRef.current[key] || {}), ...snapshot };
+  }, [liveInv, isThinking]);
+
+  const restoreLiveInvForThread = useCallback((threadId, loadedMessages = []) => {
+    const cached = threadId ? invCacheRef.current[threadId] : null;
+    const hasAssistant = loadedMessages.some(
+      (m) => m.role === 'assistant' && (m.content || m.investigation),
+    );
+    if (hasAssistant) {
+      if (threadId) delete invCacheRef.current[threadId];
+      detachInvestigationUI();
+      return;
+    }
+    if (cached?.pendingAssistant) {
+      const merged = [...loadedMessages];
+      if (!merged.some((m) => m.role === 'assistant')) merged.push(cached.pendingAssistant);
+      setMessages(merged);
+      delete invCacheRef.current[threadId];
+      detachInvestigationUI();
+      return;
+    }
+    if (cached?.running) {
+      let merged = loadedMessages;
+      if (cached.messages?.length) {
+        const dbHasUser = loadedMessages.some((m) => m.role === 'user');
+        if (!dbHasUser || loadedMessages.length < cached.messages.length) merged = cached.messages;
+      }
+      setMessages(merged);
+      setLiveInv({
+        stages: cached.stages || [],
+        running: true,
+        query: cached.query,
+        startedAt: cached.startedAt,
+      });
+      setIsThinking(true);
+      return;
+    }
+    detachInvestigationUI();
+  }, [detachInvestigationUI]);
+
   const clearChat = () => {
     setMessages([]);
     setLiveInv(null);
@@ -156,6 +260,7 @@ export default function App() {
   };
 
   const handleNewChat = () => {
+    persistActiveInvestigation(currentConvId);
     clearChat();
     setCurrentConvId(null);
     loadBudget(null);
@@ -163,18 +268,17 @@ export default function App() {
 
   const handleSelectConversation = useCallback(async (id) => {
     if (id === currentConvId) return;
+    persistActiveInvestigation(currentConvId);
     clearChat();
     setCurrentConvId(id);
+    const loadId = ++threadLoadRef.current;
     const rows = await getThreadMessages(id);
-    setMessages(rows.map((m, i) => ({
-      id: m.id || `m-${i}`,
-      role: m.role,
-      content: m.text || '',
-      investigation: parseInvestigation(m.investigation),
-      attachments: parseInvestigation(m.attachments) || [],
-    })));
+    if (loadId !== threadLoadRef.current) return;
+    const msgs = rowsToMessages(rows, id);
+    setMessages(msgs);
+    restoreLiveInvForThread(id, msgs);
     loadBudget(id);
-  }, [currentConvId, loadBudget]);
+  }, [currentConvId, loadBudget, persistActiveInvestigation, restoreLiveInvForThread]);
 
   const handleDeleteConversation = useCallback(async (id) => {
     await deleteThread(id);
@@ -188,36 +292,101 @@ export default function App() {
   // persisted to the DB from this path.
   const sendMessage = useCallback((text) => {
     if (!text || isThinking || isStreaming || liveInv) return;
-    const context = buildContext(messagesRef.current);   // thread memory for follow-ups
+    const originViewId = viewingThreadRef.current;
+    const context = buildContext(messagesRef.current);
     const userMsg = { id: `u-${Date.now()}`, role: 'user', content: text };
-    setMessages((m) => [...m, userMsg]);
-    setIsThinking(true);
+    const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const stages = [];
-    setLiveInv({ stages: [], running: true, query: text });
+    const t0 = Date.now();
+    const baseMessages = [...messagesRef.current, userMsg];
 
-    const flush = () => setLiveInv({ stages: [...stages], running: true, query: text });
+    invRunsRef.current[runId] = {
+      runId,
+      originViewId,
+      threadId: originViewId,
+      stages,
+      query: text,
+      messages: baseMessages,
+      running: true,
+      t0,
+    };
+
+    setMessages(baseMessages);
+    setIsThinking(true);
+    setLiveInv({ stages: [], running: true, query: text, startedAt: t0 });
+
+    const cacheKey = () => {
+      const run = invRunsRef.current[runId];
+      return run?.threadId || `pending:${runId}`;
+    };
+    const syncCache = (patch = {}) => {
+      const run = invRunsRef.current[runId];
+      if (!run) return;
+      const key = cacheKey();
+      invCacheRef.current[key] = {
+        ...(invCacheRef.current[key] || {}),
+        running: run.running,
+        stages: [...run.stages],
+        query: run.query,
+        messages: [...run.messages],
+        startedAt: run.t0,
+        ...patch,
+      };
+    };
+    const isViewingRun = () => {
+      const run = invRunsRef.current[runId];
+      if (!run) return false;
+      const view = viewingThreadRef.current;
+      return run.threadId ? view === run.threadId : view === run.originViewId;
+    };
+    const flush = () => {
+      syncCache();
+      if (isViewingRun()) setLiveInv({ stages: [...stages], running: true, query: text, startedAt: t0 });
+    };
     const upsert = (evt) => {
       const i = stages.findIndex((s) => s.stage === evt.stage);
       if (i >= 0) stages[i] = evt; else stages.push(evt);
+      const run = invRunsRef.current[runId];
+      if (run) run.stages = stages;
     };
-    const stop = () => { setLiveInv(null); setIsThinking(false); };
-    const t0 = Date.now();
+    const stop = () => {
+      const run = invRunsRef.current[runId];
+      if (run) run.running = false;
+      syncCache({ running: false });
+      if (isViewingRun()) detachInvestigationUI();
+    };
 
     runInvestigation({
       query: text,
       context,
-      threadId: currentConvId,
+      threadId: originViewId,
       onEvent: (evt) => {
+        const run = invRunsRef.current[runId];
+        if (!run) return;
+
         if (evt.type === 'thread') {
-          // server opened a new thread for this investigation — adopt it so the chat
-          // (and a thread switch back) restores the whole investigation from the DB.
-          setCurrentConvId(evt.thread_id);
+          const prevKey = cacheKey();
+          run.threadId = evt.thread_id;
+          if (invCacheRef.current[prevKey]) {
+            invCacheRef.current[run.threadId] = { ...invCacheRef.current[prevKey], ...invCacheRef.current[run.threadId] };
+            delete invCacheRef.current[prevKey];
+          }
+          syncCache();
+          // Only adopt the thread in the sidebar if the user is still on the chat that started it.
+          if (viewingThreadRef.current === run.originViewId) {
+            setCurrentConvId(evt.thread_id);
+          }
+          upsertConversation(evt.thread_id, evt.title);
           refreshThreads();
         }
         else if (evt.type === 'stage') { upsert(evt); flush(); }
         else if (evt.type === 'progress') {
           const i = stages.findIndex((s) => s.stage === evt.stage);
-          if (i >= 0) { stages[i] = { ...stages[i], progress: { done: evt.done, total: evt.total } }; flush(); }
+          if (i >= 0) {
+            stages[i] = { ...stages[i], progress: { done: evt.done, total: evt.total } };
+            run.stages = stages;
+          }
+          flush();
         }
         else if (evt.type === 'final') {
           const result = evt.result || {};
@@ -225,28 +394,62 @@ export default function App() {
           const thinkingSeconds = (Date.now() - t0) / 1000;
           const assistant = isChat
             ? { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '', animate: true }
-            : { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '', animate: true,
-                investigation: { kind: 'rjr', stages: [...stages], result, thinkingSeconds } };
-          setMessages((m) => [...m, assistant]);
-          stop();
+            : {
+                id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '', animate: true,
+                investigation: { kind: 'rjr', stages: [...stages], result, thinkingSeconds },
+              };
+          run.messages = [...run.messages, assistant];
+          run.running = false;
+          syncCache({ running: false, pendingAssistant: assistant, messages: run.messages });
+          if (isViewingRun()) {
+            setMessages((m) => [...m, assistant]);
+            detachInvestigationUI();
+          }
           refreshThreads();
         }
         else if (evt.type === 'saved') {
-          // the assistant turn is now persisted — refresh the real-token meter so it
-          // reflects the new investigation memory that's carried into context.
-          loadBudget(evt.thread_id || currentConvId);
+          const tid = evt.thread_id || run.threadId;
+          if (tid && invCacheRef.current[tid]) {
+            delete invCacheRef.current[tid].pendingAssistant;
+            if (!invCacheRef.current[tid].running) delete invCacheRef.current[tid];
+          }
+          if (isViewingRun()) {
+            loadBudget(tid);
+            if (tid) {
+              getThreadMessages(tid).then((rows) => {
+                if (viewingThreadRef.current !== tid) return;
+                setMessages(rowsToMessages(rows, tid));
+                detachInvestigationUI();
+              });
+            }
+          }
         }
         else if (evt.type === 'error') {
-          setMessages((m) => [...m, { id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${evt.message}`, isError: true }]);
-          stop();
+          const errMsg = { id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${evt.message}`, isError: true };
+          run.messages = [...run.messages, errMsg];
+          run.running = false;
+          syncCache({ running: false, pendingAssistant: errMsg, messages: run.messages });
+          if (isViewingRun()) {
+            setMessages((m) => [...m, errMsg]);
+            detachInvestigationUI();
+          }
         }
       },
       onError: (msg) => {
-        setMessages((m) => [...m, { id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${msg}`, isError: true }]);
-        stop();
+        const run = invRunsRef.current[runId];
+        const errMsg = { id: `e-${Date.now()}`, role: 'assistant', content: `⚠️ ${msg}`, isError: true };
+        if (run) {
+          run.messages = [...run.messages, errMsg];
+          run.running = false;
+          syncCache({ running: false, pendingAssistant: errMsg, messages: run.messages });
+        }
+        if (isViewingRun()) {
+          setMessages((m) => [...m, errMsg]);
+          detachInvestigationUI();
+        }
       },
     });
-  }, [isThinking, isStreaming, liveInv, currentConvId, refreshThreads, loadBudget]);
+  }, [isThinking, isStreaming, liveInv, refreshThreads, loadBudget, detachInvestigationUI, upsertConversation]);
 
   if (activeSection === 'integrations') {
     return (
@@ -337,7 +540,7 @@ export default function App() {
                   <div className="message-wrapper message-wrapper--ai">
                     <div className="message-row">
                       <div className="message-bubble message-bubble--ai">
-                        <LiveThinking stages={liveInv.stages} />
+                        <LiveThinking stages={liveInv.stages} startedAt={liveInv.startedAt} />
                       </div>
                     </div>
                   </div>

@@ -150,6 +150,14 @@ textarea, input { font-family: var(--font-sans); outline: none; border: none; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  /* Functional loading indicators must stay visible */
+  .inv-spinner-ring,
+  .tl-spinner,
+  .intg-spinner,
+  .intg-spinner--sm {
+    animation-duration: 0.75s !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 /* ============================================================================
