@@ -149,7 +149,21 @@ class KG:
         self._load_signals()
         self._build_matrices()
         self._build_ppr_graph()
+        # G3: surface an under-populated KG (schema-only clone, mid-rebuild, or a failed
+        # §3 write) so it's diagnosable instead of silently looking like "no evidence".
+        if self.looks_empty():
+            import sys
+            print(f"[graph] WARNING: KG looks under-populated "
+                  f"(nodes={self.stats.get('nodes', 0)}, edges={self.stats.get('edges', 0)}, "
+                  f"signals={self.stats.get('signals', 0)}) — investigations cannot find "
+                  f"grounded evidence. Is atmos_kg built and not mid-rebuild?",
+                  file=sys.stderr, flush=True)
         return self
+
+    def looks_empty(self):
+        """True if the KG has no nodes or no edges — lets the read path distinguish a
+        genuinely empty/unbuilt graph from a real 'no evidence for this query' result."""
+        return self.stats.get("nodes", 0) == 0 or self.stats.get("edges", 0) == 0
 
     def _emb(self, raw):
         # ArcadeDB returns the 768-d vector as a JSON STRING ("[-0.19, ...]"), so

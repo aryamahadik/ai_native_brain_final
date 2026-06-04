@@ -89,6 +89,7 @@ _INVESTIGATE_HINTS = (
     "going wrong", "any issues", "any issue", "major issues", "major issue",
     "any problems", "any problem", "issues with", "issue with", "problems with",
     "problem with", "is there any", "are there any",
+    "impacted", "affected", "impact of", "who is impacted", "how bad",
 )
 _LOOKUP_HINTS = (
     "show", "list", "find", "how many", "count", "status of", "when did",
@@ -172,7 +173,15 @@ def route(query, context=""):
     if not (query or "").strip():
         return {"route": "chat", "reason": "empty query", "confidence": 1.0, "via": "heuristic"}
     substantive = _substantive_query(query)
-    ctx = f"Recent conversation:\n{context}\n\n" if context else ""
+    # When there's NO prior conversation the MEMORY RULE can't apply — say so explicitly,
+    # else the LLM intermittently routes a fresh workspace question that merely PHRASES like
+    # a follow-up ("who is impacted? / how many users?") to chat → returns no answer. This is
+    # the run-to-run investigation→chat flip the determinism harness caught.
+    ctx = (f"Recent conversation:\n{context}\n\n" if context else
+           "Recent conversation: (none — this is a STANDALONE question. The MEMORY RULE does "
+           "NOT apply: do not route a substantive workspace question to chat merely because it "
+           "is phrased like a follow-up such as 'who is impacted?' or 'how many users?'. Route "
+           "it on its own merits.)\n\n")
     user = (
         f"{ctx}Latest request (substantive): {substantive}\n"
         f"Original wording: {query}\nJSON:"

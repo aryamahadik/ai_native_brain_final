@@ -607,10 +607,53 @@ def _read_brain_status():
     BRAIN_DB=atmos_kg), so this MUST read via arcade_kg or the progress poll sees nothing.
     """
     try:
-        r = arcade_kg("SELECT state FROM brain_status WHERE id = 'current'")
-        return json.loads(r[0]["state"]) if r and r[0].get("state") else None
+        r = arcade_kg("SELECT state, updated_at FROM brain_status WHERE id = 'current'")
+        if not (r and r[0].get("state")):
+            return None
+        st = json.loads(r[0]["state"])
+        if isinstance(st, dict):
+            st["_updated_at"] = r[0].get("updated_at")
+        return st
     except Exception:
         return None
+
+
+def _pid_alive(pid):
+    """True if a process with this pid currently exists (crash detection for a stuck run)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False          # ESRCH — no such process (the run crashed)
+    except PermissionError:
+        return True           # EPERM — exists, owned by another user
+    except OSError:
+        return False
+    return True
+
+
+def _brain_marker_stale(status, grace_seconds=120):
+    """A running=true marker is STALE only if the run actually crashed.
+
+    Primary signal: the recorded pid is gone. Before run_all's first flush the marker has
+    no pid (server wrote it optimistically) — treat that as stale only if it is older than
+    grace_seconds (a real run flushes its pid within a second or two of starting)."""
+    pid = status.get("pid")
+    if pid is not None:
+        return not _pid_alive(pid)
+    ts = status.get("_updated_at")
+    if not ts:
+        return False
+    try:
+        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - dt).total_seconds() > grace_seconds
+    except Exception:
+        return False
 
 
 @app.post("/api/brain/run")
@@ -622,8 +665,12 @@ def brain_run():
     polled via GET /api/brain/status. Returns immediately."""
     status = _read_brain_status()
     if status and status.get("running"):
-        return {"ok": False, "status": "already_running",
-                "message": "A brain run is already in progress.", "state": status}
+        if _brain_marker_stale(status):
+            print(f"[brain_run] previous run marked running but appears crashed "
+                  f"(pid={status.get('pid')}) — clearing stale marker, starting fresh.", flush=True)
+        else:
+            return {"ok": False, "status": "already_running",
+                    "message": "A brain run is already in progress.", "state": status}
     # Count the data the pipeline actually processes — it lives in atmos_kg, NOT the live atmos db.
     try:
         raw = int(arcade_kg("SELECT count(*) as c FROM integration_raw")[0]["c"])
@@ -656,6 +703,13 @@ def brain_run():
             env={**os.environ, "BRAIN_DB": ARCADE_KG_DB},
         )
     except Exception as e:
+        # clear the optimistic running marker so a failed spawn doesn't brick future runs
+        try:
+            arcade_kg("UPDATE brain_status SET state=:s, updated_at=:t UPSERT WHERE id='current'",
+                      {"s": json.dumps({"running": False, "current": "spawn_failed",
+                                        "stages": [], "counts": {}}), "t": now_iso()})
+        except Exception:
+            pass
         return {"ok": False, "status": "spawn_failed",
                 "message": f"Could not start the pipeline ({e}). Check BRAIN_PYTHON={BRAIN_PYTHON}."}
     return {"ok": True, "status": "started",

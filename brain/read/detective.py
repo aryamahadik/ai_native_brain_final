@@ -563,26 +563,50 @@ def build_mandatory_anchors(pack, query):
     )
 
 
+def _telemetry_refs(scan):
+    """The E# refs telemetry facts get under events.evidence_lines() ordering:
+    E1 = totals, [E2 = failure-actor line IF present], then version_breakdown[:4], then
+    top_errors[:3]. Returns {actor, versions:[...], errors:[...]} so prose/chain compute
+    refs from the SAME ordering instead of hardcoding E2 / E3+i / E5+i — the old hardcode
+    pointed at the wrong (or a nonexistent) E# whenever there was no actor line or the
+    version count wasn't exactly 2."""
+    if not scan:
+        return {"actor": None, "versions": [], "errors": []}
+    n = 1  # E1 is the totals line
+    actor = None
+    if scan.get("failure_actor_count"):
+        n += 1
+        actor = f"E{n}"
+    versions = []
+    for _ in (scan.get("version_breakdown") or [])[:4]:
+        n += 1
+        versions.append(f"E{n}")
+    errors = []
+    for _ in (scan.get("top_errors") or [])[:3]:
+        n += 1
+        errors.append(f"E{n}")
+    return {"actor": actor, "versions": versions, "errors": errors}
+
+
 def _telemetry_prose(pack):
     """One readable impact paragraph from event scan."""
     scan = pack.get("event_scan")
     if not scan:
         return ""
+    refs = _telemetry_refs(scan)
     parts = []
-    if scan.get("failure_actor_count"):
+    if scan.get("failure_actor_count") and refs["actor"]:
         parts.append(
-            f"**{scan['failure_actor_count']} distinct users** hit a failed checkout event (E2)"
+            f"**{scan['failure_actor_count']} distinct users** hit a failed checkout event ({refs['actor']})"
         )
-    for i, v in enumerate(scan.get("version_breakdown") or []):
-        ref = f"E{3 + i}"
+    for v, ref in zip((scan.get("version_breakdown") or [])[:4], refs["versions"]):
         cls = v.get("classified_total", v["failure"] + v["success"])
         parts.append(
             f"version **{v['version']}** failed **{v['failure_pct']}%** of "
             f"{v['total']} version-tagged events ({v['failure']} failures, "
             f"{cls} with explicit pass/fail) ({ref})"
         )
-    for i, err in enumerate(scan.get("top_errors") or []):
-        ref = f"E{5 + i}"
+    for err, ref in zip((scan.get("top_errors") or [])[:3], refs["errors"]):
         parts.append(f"**{err['message']}** appeared {err['count']} times ({ref})")
     if not parts:
         return ""
@@ -680,22 +704,22 @@ def build_evidence_chain_from_pack(pack, query=""):
 
     scan = pack.get("event_scan")
     if scan:
-        if scan.get("failure_actor_count"):
+        refs = _telemetry_refs(scan)
+        have = {e["ref"] for e in (pack.get("event_facts") or [])}
+        if scan.get("failure_actor_count") and refs["actor"] and refs["actor"] in have:
             chain.append({
                 "claim": f"{scan['failure_actor_count']} distinct users experienced a failed event.",
-                "cite": "E2" if any(e["ref"] == "E2" for e in pack.get("event_facts") or []) else None,
+                "cite": refs["actor"],
             })
-        for i, v in enumerate(scan.get("version_breakdown") or []):
-            ref = f"E{3 + i}"
-            if any(e["ref"] == ref for e in pack.get("event_facts") or []):
+        for v, ref in zip((scan.get("version_breakdown") or [])[:4], refs["versions"]):
+            if ref in have:
                 chain.append({
                     "claim": (f"version {v['version']}: {v['failure']} failed "
                               f"({v['failure_pct']}%) of {v['total']} events."),
                     "cite": ref,
                 })
-        for i, err in enumerate(scan.get("top_errors") or []):
-            ref = f"E{5 + i}"
-            if any(e["ref"] == ref for e in pack.get("event_facts") or []):
+        for err, ref in zip((scan.get("top_errors") or [])[:3], refs["errors"]):
+            if ref in have:
                 chain.append({
                     "claim": f"error \"{err['message']}\" seen {err['count']} times.",
                     "cite": ref,

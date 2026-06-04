@@ -100,12 +100,12 @@ RELATION_TYPES = (
 # can't be a reporter). These are candidate-level guards; Stage 2.V (NLI) is the
 # real grounding check. None = no type constraint on that side.
 RELATION_TYPE_CONSTRAINTS = {
-    "fixes":       {"head": {"commit", "version", "person", "work_item"}, "tail": {"bug", "incident", "feature"}},
+    "fixes":       {"head": {"commit", "version", "person"},             "tail": {"bug", "incident", "feature"}},
     "affects":     {"head": {"bug", "incident", "version", "commit"},     "tail": {"feature", "service", "product", "metric", "customer"}},
     "caused_by":   {"head": {"bug", "incident", "metric"},                "tail": {"version", "commit", "bug", "feature"}},
-    "reported_by": {"head": {"bug", "incident", "work_item"},             "tail": {"person", "customer", "company"}},
+    "reported_by": {"head": {"bug", "incident"},                         "tail": {"person", "customer", "company"}},
     "part_of":     {"head": {"feature", "service", "commit"},             "tail": {"service", "product", "feature"}},
-    "has_status":  {"head": {"bug", "incident", "feature", "work_item"},  "tail": {"status"}},
+    "has_status":  {"head": {"bug", "incident", "feature"},               "tail": {"status"}},
     "impacts":     {"head": {"bug", "incident", "version", "commit"},     "tail": {"metric", "feature", "customer", "service"}},
     "relates_to":  {"head": None, "tail": None},
 }
@@ -342,7 +342,6 @@ TOPIC_LABEL_KEYWORDS = 6         # c-TF-IDF keywords per topic (free label)
 # FELL). The prompt forbids ever calling a problem a success. Mistral-Medium for accuracy
 # (naming is low-volume + one-time); batched. Falls back to the c-TF-IDF keyword label for
 # any topic the LLM doesn't name (missing key / parse error) — never crashes.
-TOPIC_LLM_NAME_UMBRELLAS = True       # back-compat flag (unused by the new content-aware namer)
 TOPIC_NAME_MODEL = os.environ.get("BRAIN_TOPIC_NAME_MODEL", "mistral-medium-2505")
 TOPIC_NAME_BATCH = int(os.environ.get("BRAIN_TOPIC_NAME_BATCH", "12"))
 TOPIC_MIN_TEXT_LEN = 10          # a signal needs ≥ this many chars of normalized_text to seed discovery

@@ -14,10 +14,11 @@ Must run in SYSTEM python3 (has torch + GLiNER2 + NLI + EmbeddingGemma). server.
 launches it as a detached subprocess; or run directly:  python3 -m brain.run_all
 """
 import json
+import os
 import traceback
 from datetime import datetime, timezone
 
-from . import (arcade, stage0_drift, stage1_exact, stage1_minhash_tight,
+from . import (arcade, schema, stage0_drift, stage1_exact, stage1_minhash_tight,
                stage1_minhash_loose, stage1_semantic, stage2_embed, stage_route,
                stage2_s, stage2_t, stage2_v, stage2_er, embed_nodes, stage3_kg,
                stage4_topics)
@@ -30,6 +31,7 @@ def now_iso():
 def _reset():
     """Wipe derived tables + clear cascade markers. Keeps integration_raw payloads
     and all connection/config tables."""
+    schema.ensure_schema()   # G1: guarantee all write-path types/indexes exist (no-op if present)
     arcade.command("DELETE FROM signal_dedup_index")
     arcade.command("DELETE FROM signal_clean")
     try:
@@ -108,7 +110,7 @@ def _flush(state):
 def run_all():
     _ensure_type()
     state = {
-        "running": True, "started_at": now_iso(), "finished_at": None,
+        "running": True, "pid": os.getpid(), "started_at": now_iso(), "finished_at": None,
         "current": None, "error": None,
         "stages": [{"id": sid, "label": lbl, "status": "pending", "stats": None} for sid, lbl, _ in PIPELINE],
         "counts": _counts(),
