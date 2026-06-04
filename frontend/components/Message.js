@@ -7,8 +7,10 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './Message.css';
 import Timeline from './Timeline';
-import { RjrThinking } from './Investigation';
+import { RjrThinking, LiveVizBuilding } from './Investigation';
 import { InvestigationViz } from './InvestigationViz';
+import InvestigationAnswer from './InvestigationAnswer';
+import { buildEvidenceCitations } from '@/lib/parseCaseFile';
 import '@/components/InvestigationViz.css';
 
 const CITATION_RE = /^\[(e?\d+)\]$/;
@@ -31,29 +33,48 @@ function isMeaningful(inv) {
   return !!(inv && (inv.cotText || inv.route));
 }
 
-// Client-side typewriter reveal — for answers that arrive complete (the investigation
-// path emits the final answer in one event), so the user SEES it write out like Claude
-// instead of it appearing instantly. Reveals by word for smoothness; ~the whole answer
-// in ≤ ~2.5s regardless of length. Runs once (only when `enabled`).
-function useTypewriter(text, enabled) {
-  const [shown, setShown] = useState(enabled ? '' : text);
-  const doneRef = useRef(!enabled);
+// Client-side typewriter — visible word-by-word reveal for investigation answers.
+const _answerTwDone = new Set();
+
+function useTypewriter(text, enabled, messageId) {
+  const alreadyDone = messageId ? _answerTwDone.has(messageId) : false;
+  const shouldAnimate = enabled && !alreadyDone;
+  const [shown, setShown] = useState(shouldAnimate ? '' : (text || ''));
+  const [typing, setTyping] = useState(!!shouldAnimate);
   useEffect(() => {
-    if (!enabled || doneRef.current) { setShown(text); return; }
-    const tokens = (text || '').split(/(\s+)/);   // keep whitespace tokens
+    if (!shouldAnimate) {
+      setShown(text || '');
+      setTyping(false);
+      if (messageId && text) _answerTwDone.add(messageId);
+      return undefined;
+    }
+    const src = text || '';
+    setShown('');
+    setTyping(true);
+    const tokens = src.split(/(\s+)/);
     const total = tokens.length;
-    if (total === 0) { setShown(text); doneRef.current = true; return; }
-    const step = Math.max(1, Math.ceil(total / 90));  // ~90 frames → snappy but visible
+    if (!total) {
+      setShown(src);
+      setTyping(false);
+      if (messageId) _answerTwDone.add(messageId);
+      return undefined;
+    }
+    const step = Math.max(1, Math.ceil(total / 200));
     let i = 0;
     const id = setInterval(() => {
       i += step;
-      if (i >= total) { setShown(text); doneRef.current = true; clearInterval(id); }
-      else setShown(tokens.slice(0, i).join(''));
-    }, 24);
+      if (i >= total) {
+        setShown(src);
+        setTyping(false);
+        if (messageId) _answerTwDone.add(messageId);
+        clearInterval(id);
+      } else {
+        setShown(tokens.slice(0, i).join(''));
+      }
+    }, 30);
     return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return { shown, typing: !doneRef.current && shown !== text };
+  }, [text, shouldAnimate, messageId]);
+  return { shown, typing };
 }
 
 function fmtSize(bytes) {
@@ -169,7 +190,16 @@ function InlineInvestigation({ investigation }) {
   );
 }
 
-export default function Message({ message, index = 0, isLast = false, isStreaming = false, onOpenCitation }) {
+export default function Message({
+  message,
+  index = 0,
+  isLast = false,
+  isStreaming = false,
+  onOpenCitation,
+  liveVizBuilding = null,
+  onVizTimelineComplete,
+  onAnswerTypingChange,
+}) {
   const isUser = message.role === 'user';
   const delay = Math.min(index * 30, 120);
 
@@ -202,10 +232,21 @@ export default function Message({ message, index = 0, isLast = false, isStreamin
 
   const isRjr = !isStreaming && message.investigation?.kind === 'rjr';
   const showInvestigation = !isStreaming && !isRjr && isMeaningful(message.investigation);
-  // typewriter-reveal a freshly-arrived assistant answer (investigation/chat path)
+  const rjrCitations = useMemo(
+    () => (isRjr ? buildEvidenceCitations(message.investigation?.result) : null),
+    [isRjr, message.investigation?.result],
+  );
   const animate = !isUser && !isStreaming && !!message.animate;
-  const { shown, typing } = useTypewriter(message.content || '', animate);
+  const { shown, typing } = useTypewriter(message.content || '', animate, message.id);
   const content = useMemo(() => preprocessCitations(shown), [shown]);
+  const vizGate = liveVizBuilding ? liveVizBuilding.complete : true;
+  const showGraphs = isRjr && !typing && vizGate
+    && message.investigation?.result?.visualizations?.length > 0;
+
+  useEffect(() => {
+    if (!onAnswerTypingChange || !isRjr) return;
+    onAnswerTypingChange(typing);
+  }, [typing, onAnswerTypingChange, isRjr]);
 
   return (
     <div className={`message-wrapper message-wrapper--${isUser ? 'user' : 'ai'}`} style={{ animationDelay: `${delay}ms` }}>
@@ -237,12 +278,29 @@ export default function Message({ message, index = 0, isLast = false, isStreamin
           ) : (
             <>
               {showInvestigation && <InlineInvestigation investigation={message.investigation} />}
-              {isRjr && <RjrThinking investigation={message.investigation} />}
+              {isRjr && !liveVizBuilding?.running && <RjrThinking investigation={message.investigation} />}
               <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
-                {(isStreaming || typing) && <span className="streaming-cursor" />}
+                {isRjr ? (
+                  <InvestigationAnswer
+                    content={shown}
+                    typing={typing}
+                    citations={rjrCitations}
+                    onOpenCitation={onOpenCitation}
+                  />
+                ) : (
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
+                )}
+                {(isStreaming || (typing && !isRjr)) && <span className="streaming-cursor" />}
               </div>
-              {isRjr && !typing && message.investigation?.result?.visualizations?.length > 0 && (
+              {isRjr && !typing && liveVizBuilding?.running && (
+                <LiveVizBuilding
+                  stages={liveVizBuilding.stages}
+                  startedAt={liveVizBuilding.startedAt}
+                  running={liveVizBuilding.running !== false}
+                  onComplete={onVizTimelineComplete}
+                />
+              )}
+              {showGraphs && (
                 <InvestigationViz visualizations={message.investigation.result.visualizations} />
               )}
             </>

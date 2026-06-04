@@ -117,6 +117,75 @@
 .inv-running { display: flex; align-items: center; gap: 8px; color: var(--muted, #999);
   font-size: 12.5px; padding: 4px 0 4px 42px; }
 
+/* graph-building tool steps (backend progress) */
+.inv-viz-plan {
+  margin: 8px 0 2px;
+  padding: 8px 10px;
+  background: var(--panel-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.inv-viz-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.inv-viz-step.active { color: var(--accent); font-weight: 500; }
+.inv-viz-step.done { color: var(--text); opacity: .85; }
+.inv-viz-step-mark {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 11px;
+}
+.inv-viz-step.active .inv-viz-step-mark { color: var(--accent); }
+
+/* post-answer graph-building timeline (Claude Code-style tools) */
+.inv-viz-build {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.inv-viz-build--saved {
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.inv-viz-build-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0 0 8px;
+  cursor: pointer;
+  color: var(--text);
+  text-align: left;
+}
+.inv-viz-build-label {
+  font-size: 13px;
+  font-weight: 600;
+  background: linear-gradient(90deg, var(--muted) 30%, var(--accent) 50%, var(--muted) 70%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: inv-shimmer 1.8s linear infinite;
+}
+.inv-viz-build-body { padding-left: 2px; }
+.inv-viz-build-body--collapsed { display: none; }
+.inv-viz-build-wait {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 4px 0 8px 20px;
+}
+
 /* ── stage detail ── */
 .inv-detail {
   margin-top: 6px; padding: 10px 12px; background: var(--panel-soft); border: 1px solid var(--border);

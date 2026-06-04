@@ -1,3 +1,6 @@
+import re
+from datetime import datetime, timezone
+
 """R8 — Hypothesize (abductive reasoning, Mistral-Medium).
 
 The strong model finally reasons — but only over the distilled, grounded evidence (the
@@ -14,14 +17,43 @@ from .. import config
 from . import llm, tools, events as events_mod, detective as detective_mod
 
 
+def _fact_fingerprint(kg, nid):
+    """Stable dedup key — strips repeated metric boilerplate shared across integrations."""
+    lbl = (kg.label(nid) or "").lower()
+    lbl = re.sub(
+        r"checkout success rate fell from \d+% to \d%[^.]*\.?\s*", "", lbl, flags=re.I)
+    lbl = re.sub(r"multiple customers report[^.]*\.?\s*", "", lbl, flags=re.I)
+    lbl = re.sub(r"after the v2\.2\.1v deploy[^.]*\.?\s*", "", lbl, flags=re.I)
+    t = re.sub(r"[^a-z0-9]+", " ", lbl).strip()
+    return " ".join(t.split()[:14]) or str(nid)
+
+
+def _stable_survivor_order(kg, survivors, top_k):
+    """Chronological + signal id — F# refs stay stable when the survivor set is unchanged."""
+    ranked = sorted(survivors, key=lambda s: (-s.get("ml_score", 0.0), s["id"]))
+    seen, ordered = set(), []
+    for s in ranked:
+        fp = _fact_fingerprint(kg, s["id"])
+        if fp in seen:
+            continue
+        seen.add(fp)
+        ordered.append(s)
+        if len(ordered) >= top_k:
+            break
+    ordered.sort(key=lambda s: (
+        (kg.signal_timestamp(s["id"]) or datetime.max.replace(tzinfo=timezone.utc)).isoformat(),
+        s["id"],
+    ))
+    return ordered
+
+
 def build_evidence_pack(kg, reduced, bound, top_k=None, event_scan=None):
     top_k = top_k or config.EVIDENCE_PACK_TOP_K
-    """Number the strongest distinct survivors F1..Fn and attach the timeline + prior.
-    If `event_scan` is given, append the quantified telemetry as E1..En grounded facts
-    (counts of real rows) the reasoner may cite for impact/numbers."""
+    """Number survivors F1..Fn in chronological order (stable across runs) and attach timeline.
+    If `event_scan` is given, append quantified telemetry as E1..En grounded facts."""
     facts = []
     ref_to_id = {}
-    for i, s in enumerate(reduced["survivors"][:top_k]):
+    for i, s in enumerate(_stable_survivor_order(kg, reduced["survivors"], top_k)):
         nid = s["id"]
         ref = f"F{i + 1}"
         ref_to_id[ref] = nid

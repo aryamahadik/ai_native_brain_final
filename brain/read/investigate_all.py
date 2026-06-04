@@ -53,6 +53,11 @@ class Emitter:
         self._send({"type": "final", "result": result,
                     "t": round(time.time() - self.t0, 2)})
 
+    def answer_ready(self, result):
+        """Answer is written — stream it before viz panels so the UI can typewrite first."""
+        self._send({"type": "answer_ready", "result": result,
+                    "t": round(time.time() - self.t0, 2)})
+
     def _send(self, ev):
         self.events.append(ev)
         if self.stream:
@@ -444,8 +449,7 @@ def run(query, context="", stream=True, emit=None):
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
         "events": event_scan,
     }
-    visualizations = viz_mod.plan_visualizations(kg, query, pack, viz_result)
-    result = {
+    partial = {
         "route": "investigation", "query": query,
         "sub_questions": subs,
         "topics": sc["topics"],
@@ -464,7 +468,7 @@ def run(query, context="", stream=True, emit=None):
         "grounding": case["grounding"],
         "events": event_scan,
         "integration_plan": int_plan,
-        "visualizations": visualizations,
+        "visualizations": [],
         "agent": {"summary": agent_out.get("summary", ""),
                   "findings": agent_out.get("findings", []),
                   "steps": [{"tool": s["tool"], "input": s["input"],
@@ -473,6 +477,26 @@ def run(query, context="", stream=True, emit=None):
         "stats": {"candidates": len(node_ids), "survivors": red["stats"]["survivors"],
                   "judged": red["stats"]["judged"], "scorer": score.scorer_kind()},
     }
+    em.answer_ready(partial)
+
+    _VIZ_META = {
+        "viz_plan": ("Planning visual summaries", "share-nodes"),
+        "viz_timeline": ("Building timeline view", "clock"),
+        "viz_flow": ("Building causal flow", "flow"),
+        "viz_impact": ("Charting impact metrics", "chart-bar"),
+        "viz_graph": ("Mapping evidence network", "network"),
+        "viz_theories": ("Laying out competing theories", "lightbulb"),
+        "viz_ready": ("Visual summaries ready", "share-nodes"),
+    }
+
+    def _on_viz_stage(stage_key, status, cot, detail=None):
+        title, icon = _VIZ_META.get(stage_key, (stage_key.replace("_", " ").title(), "share-nodes"))
+        em.stage(stage_key, title, icon, status=status, cot=cot, detail=detail or {})
+
+    visualizations = viz_mod.build_all_visualizations(
+        kg, query, pack, viz_result, on_stage=_on_viz_stage)
+
+    result = {**partial, "visualizations": visualizations}
     em.final(result)
     return result
 

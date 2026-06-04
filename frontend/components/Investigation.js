@@ -22,6 +22,9 @@ const ICON_PATHS = {
   'file-pen': <><path d="M9 2.2H4.6A1.5 1.5 0 0 0 3.1 3.7v8.6a1.5 1.5 0 0 0 1.5 1.5h6.8a1.5 1.5 0 0 0 1.5-1.5V6.2Z" /><path d="M8.9 2.2v3.9h3.9" /><path d="M5.4 9h4M5.4 11h2.6" /></>,
   'magnifying-glass': <><circle cx="6.8" cy="6.8" r="4" /><path d="M9.8 9.8 13.6 13.6" /></>,
   'compass-expand': <><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3" /></>,
+  clock: <><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.8" /></>,
+  flow: <><path d="M3.5 4h6M3.5 8h4M3.5 12h6" /><circle cx="12.5" cy="4" r="1.2" fill="currentColor" stroke="none" /><circle cx="10.5" cy="8" r="1.2" fill="currentColor" stroke="none" /><circle cx="12.5" cy="12" r="1.2" fill="currentColor" stroke="none" /></>,
+  'chart-bar': <><path d="M3 12V8M6 12V5M9 12V9M12 12V4" /></>,
   default: <circle cx="8" cy="8" r="1.6" />,
 };
 
@@ -37,6 +40,24 @@ function StageIcon({ name }) {
 const CONF_CLASS = { high: 'ok', medium: 'warn', low: 'bad' };
 const THINK_PLACEHOLDER = 'Thinking through how to investigate this…';
 
+/** Viz-building stages stream AFTER the cited answer (Claude Code-style tool timeline). */
+export function isVizStage(stage) {
+  const k = stage?.stage || '';
+  return k === 'visualize' || k.startsWith('viz_');
+}
+
+export function filterVizStages(stages) {
+  return (stages || []).filter(isVizStage);
+}
+
+export function filterMainStages(stages) {
+  return (stages || []).filter((s) => s.stage !== 'route' && !isVizStage(s));
+}
+
+const VIZ_STAGE_ORDER = [
+  'viz_plan', 'viz_timeline', 'viz_flow', 'viz_impact', 'viz_graph', 'viz_theories', 'viz_ready',
+];
+
 function isThinkWaiting(stage) {
   if (!stage) return true;
   const cot = stage.cot || '';
@@ -45,6 +66,11 @@ function isThinkWaiting(stage) {
 
 function shouldShowWaitMark(stages) {
   const visible = stages.filter((s) => s.stage !== 'route');
+  const hasThink = visible.some((s) => s.stage === 'think');
+  const isInvestigation = visible.some((s) => s.stage === 'decompose');
+  const routeKnown = visible.some((s) => ['decompose', 'retrieve', 'think'].includes(s.stage));
+  if (!routeKnown) return true;
+  if (isInvestigation && !hasThink) return true;
   if (visible.some((s) => s.stage !== 'think')) return false;
   return isThinkWaiting(visible.find((s) => s.stage === 'think'));
 }
@@ -52,8 +78,8 @@ function shouldShowWaitMark(stages) {
 const _twDone = new Set();
 
 // Word-by-word reveal — makes thinking text feel generated, not pasted in.
-function useTypewriter(text, enabled) {
-  const already = text && _twDone.has(text);
+function useTypewriter(text, enabled, fresh = false) {
+  const already = text && !fresh && _twDone.has(text);
   const shouldAnimate = enabled && !already;
   const [shown, setShown] = useState(shouldAnimate ? '' : (text || ''));
   const doneRef = useRef(!shouldAnimate);
@@ -82,8 +108,8 @@ function useTypewriter(text, enabled) {
 }
 
 /** True when a stage's cot + summary have finished typing (or there's nothing left to type). */
-function stageProseIdle(stage, live, cot, summary, cotTyping, cotShown, sumTyping, sumShown) {
-  if (!live) return true;
+function stageProseIdle(stage, live, isFrontier, cot, summary, cotTyping, cotShown, sumTyping, sumShown) {
+  if (!live || !isFrontier) return true;
   if (stage.status === 'running' && !cot && !summary) return false;
   if (cot && (cotTyping || cotShown !== cot)) return false;
   if (summary) {
@@ -356,6 +382,42 @@ function StageDetail({ stage }) {
       return <div className="inv-kv">confidence <b>{d.confidence}</b> · NLI grounding {g.entailed}/{g.checked}
         {g.pass_rate != null && ` (${Math.round(g.pass_rate * 100)}%)`}</div>;
     }
+    case 'visualize':
+    case 'viz_plan':
+    case 'viz_timeline':
+    case 'viz_flow':
+    case 'viz_impact':
+    case 'viz_graph':
+    case 'viz_theories':
+    case 'viz_ready':
+      return (
+        <div>
+          {d.tool && <div className="inv-kv">tool <b>{d.tool}</b></div>}
+          {(d.planned || []).length > 0 && (
+            <>
+              <div className="inv-sub">Planned views</div>
+              <ul className="inv-list">
+                {(d.planned || []).map((p, i) => (
+                  <li key={i}>{p.progress || p.label} <span className="inv-dim">({p.type})</span></li>
+                ))}
+              </ul>
+            </>
+          )}
+          {d.panel && (
+            <div className="inv-kv">built <b>{d.panel.type}</b>{d.panel.title ? ` — ${d.panel.title}` : ''}</div>
+          )}
+          {(d.visualizations || []).length > 0 && (
+            <>
+              <div className="inv-sub">Ready</div>
+              <div className="inv-chips">
+                {(d.visualizations || []).map((v, i) => (
+                  <span className="inv-chip" key={i}>{v.type || v.id}</span>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      );
     case 'retrieve':
       return (
         <div>{(d.hits || []).map((h, i) =>
@@ -393,26 +455,30 @@ function ThinkText({ stage, live, onThinkBusy }) {
   );
 }
 
-function StageCard({ stage, live = false, stageIndex = 0, onProseIdle }) {
+function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontier = false }) {
   const [open, setOpen] = useState(false);
-  const running = stage.status === 'running';
+  const animate = live && isFrontier;
+  const running = stage.status === 'running' || (live && isFrontier && stage.status !== 'done');
   const hasDetail = stage.detail && Object.keys(stage.detail).length > 0;
   const prog = stage.progress;
   const cot = stage.cot || '';
   const summary = stage.summary && stage.summary !== cot ? stage.summary : null;
 
-  const { shown: cotShown, typing: cotTyping } = useTypewriter(cot, live && !!cot);
+  const { shown: cotShown, typing: cotTyping } = useTypewriter(cot, animate && !!cot, live);
   const cotComplete = !cot || (!cotTyping && cotShown === cot);
   const { shown: sumShown, typing: sumTyping } = useTypewriter(
     summary || '',
-    live && !!summary && cotComplete,
+    animate && !!summary && cotComplete,
+    live,
   );
-  const proseIdle = stageProseIdle(stage, live, cot, summary, cotTyping, cotShown, sumTyping, sumShown);
+  const proseIdle = stageProseIdle(
+    stage, live, isFrontier, cot, summary, cotTyping, cotShown, sumTyping, sumShown,
+  );
 
   useEffect(() => {
-    if (!live || !onProseIdle) return;
+    if (!live || !onProseIdle || !isFrontier) return;
     onProseIdle(stageIndex, proseIdle);
-  }, [live, onProseIdle, stageIndex, proseIdle]);
+  }, [live, onProseIdle, stageIndex, proseIdle, isFrontier]);
 
   return (
     <div className={`inv-stage ${running ? 'running' : 'done'}`}>
@@ -430,15 +496,15 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle }) {
         </button>
         {cot && (
           <div className="inv-cot">
-            {live ? cotShown : cot}
-            {live && cotTyping && <span className="inv-stream-cursor" />}
+            {animate ? cotShown : cot}
+            {animate && cotTyping && <span className="inv-stream-cursor" />}
           </div>
         )}
         {summary && (!cot || cotComplete) && (
           <div className="inv-summary">
             <span className="inv-summary-mark">✓</span>
-            {live ? sumShown : summary}
-            {live && sumTyping && <span className="inv-stream-cursor" />}
+            {animate ? sumShown : summary}
+            {animate && sumTyping && <span className="inv-stream-cursor" />}
           </div>
         )}
         {open && hasDetail && <div className="inv-detail"><StageDetail stage={stage} /></div>}
@@ -613,20 +679,25 @@ function nextStepTitle(stages) {
 }
 
 // ── the plan timeline (used live while streaming AND inside the Thought dropdown) ──
-function RjrTimeline({ stages = [], live = false, hidePending = false }) {
-  const visible = stages.filter((s) => s.stage !== 'route');
+// Minimum time each stage stays visible before the next one appears (flow, not burst).
+const MIN_STAGE_MS = 850;
+
+function RjrTimeline({ stages = [], live = false, hidePending = false, onFlowComplete }) {
+  const visible = filterMainStages(stages);
   const thinkStage = visible.find((s) => s.stage === 'think');
   const pipelineStages = visible.filter((s) => s.stage !== 'think');
   const pipelineLen = pipelineStages.length;
-  const [thinkBusy, setThinkBusy] = useState(live);
+  const [thinkBusy, setThinkBusy] = useState(false);
   const [revealed, setRevealed] = useState(live ? 0 : pipelineLen);
   const [frontierIdle, setFrontierIdle] = useState(!live);
+  const revealedAtRef = useRef(0);
+  const advanceTimerRef = useRef(null);
+  const flowDoneRef = useRef(false);
   const hasThink = !!thinkStage;
-  const holdThink = live && hasThink && thinkBusy;
-
-  useEffect(() => {
-    if (live && visible.length > 0 && !hasThink) setThinkBusy(false);
-  }, [live, visible.length, hasThink]);
+  const routeKnown = visible.some((s) => ['decompose', 'retrieve', 'think'].includes(s.stage));
+  const isInvestigation = visible.some((s) => s.stage === 'decompose');
+  const waitingForThink = live && isInvestigation && (!hasThink || thinkBusy);
+  const blockReveal = !routeKnown || waitingForThink;
 
   // Non-live: show every stage immediately (collapsed Thought dropdown).
   useEffect(() => {
@@ -635,32 +706,60 @@ function RjrTimeline({ stages = [], live = false, hidePending = false }) {
 
   // Live: reveal the first pipeline stage once think prose finishes.
   useEffect(() => {
-    if (!live || holdThink) return;
+    if (!live || blockReveal) return;
     if (pipelineLen > 0 && revealed === 0) {
       setRevealed(1);
       setFrontierIdle(false);
+      revealedAtRef.current = Date.now();
     }
-  }, [live, holdThink, pipelineLen, revealed]);
+  }, [live, blockReveal, pipelineLen, revealed]);
 
-  // Live: when the visible frontier finishes typing, show the next buffered stage.
-  useEffect(() => {
-    if (!live || !frontierIdle || revealed === 0) return;
-    if (revealed < pipelineLen) {
+  // Live: advance one stage at a time — frontier prose done + backend done + minimum dwell.
+  const tryAdvance = useCallback(() => {
+    if (!live || blockReveal || !frontierIdle || revealed === 0 || revealed >= pipelineLen) return;
+    const current = pipelineStages[revealed - 1];
+    if (current?.status === 'running') return;
+    const elapsed = Date.now() - revealedAtRef.current;
+    const go = () => {
       setRevealed((r) => r + 1);
       setFrontierIdle(false);
+      revealedAtRef.current = Date.now();
+    };
+    if (elapsed >= MIN_STAGE_MS) go();
+    else {
+      clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = setTimeout(go, MIN_STAGE_MS - elapsed);
     }
-  }, [live, frontierIdle, revealed, pipelineLen]);
+  }, [live, blockReveal, frontierIdle, revealed, pipelineLen, pipelineStages]);
+
+  useEffect(() => {
+    tryAdvance();
+    return () => clearTimeout(advanceTimerRef.current);
+  }, [tryAdvance]);
+
+  // Wait until investigation pipeline (through synthesize) finishes before showing answer.
+  useEffect(() => {
+    flowDoneRef.current = false;
+  }, [pipelineLen, onFlowComplete]);
+
+  useEffect(() => {
+    if (!live || !onFlowComplete || flowDoneRef.current || blockReveal) return;
+    const pipelineReady = pipelineLen === 0 || (revealed >= pipelineLen && frontierIdle);
+    const synth = pipelineStages[pipelineLen - 1];
+    const synthReady = !synth || synth.stage !== 'synthesize' || synth.status === 'done';
+    if (!pipelineReady || !synthReady) return;
+    flowDoneRef.current = true;
+    onFlowComplete();
+  }, [live, onFlowComplete, blockReveal, revealed, pipelineLen, frontierIdle, pipelineStages]);
 
   const onProseIdle = useCallback((index, idle) => {
     if (!live) return;
     if (index === revealed - 1) setFrontierIdle(idle);
   }, [live, revealed]);
 
-  const shownPipeline = holdThink
-    ? []
-    : (live ? pipelineStages.slice(0, revealed) : pipelineStages);
+  const shownPipeline = live ? pipelineStages.slice(0, revealed) : pipelineStages;
 
-  const upNext = live && !holdThink && !hidePending && frontierIdle && revealed >= pipelineLen
+  const upNext = live && !blockReveal && !hidePending && frontierIdle && revealed >= pipelineLen
     ? nextStepTitle(visible)
     : null;
 
@@ -669,7 +768,14 @@ function RjrTimeline({ stages = [], live = false, hidePending = false }) {
       {thinkStage && <ThinkText stage={thinkStage} live={live} onThinkBusy={setThinkBusy} />}
       <div className={`inv-timeline${live ? ' inv-timeline--live' : ''}`}>
         {shownPipeline.map((s, i) => (
-          <StageCard key={`${s.stage}-${i}`} stage={s} live={live} stageIndex={i} onProseIdle={onProseIdle} />
+          <StageCard
+            key={`${s.stage}-${i}`}
+            stage={s}
+            live={live}
+            stageIndex={i}
+            onProseIdle={onProseIdle}
+            isFrontier={live && i === shownPipeline.length - 1}
+          />
         ))}
         {live && upNext && (
           <div className="inv-stage running inv-stage--pending">
@@ -683,6 +789,128 @@ function RjrTimeline({ stages = [], live = false, hidePending = false }) {
         )}
       </div>
     </>
+  );
+}
+
+const VIZ_MIN_STAGE_MS = 850;
+
+/** Live tool timeline for graph building — starts only after the cited answer typewriter finishes. */
+export function LiveVizBuilding({ stages = [], startedAt, onComplete, running = true }) {
+  const [open, setOpen] = useState(true);
+  const startMs = startedAt || Date.now();
+  const [elapsed, setElapsed] = useState(() => (Date.now() - startMs) / 1000);
+  const raw = filterVizStages(stages);
+  const ordered = [...raw].sort(
+    (a, b) => VIZ_STAGE_ORDER.indexOf(a.stage) - VIZ_STAGE_ORDER.indexOf(b.stage),
+  );
+  const pipelineLen = ordered.length;
+  const [revealed, setRevealed] = useState(0);
+  const [frontierIdle, setFrontierIdle] = useState(false);
+  const revealedAtRef = useRef(0);
+  const advanceTimerRef = useRef(null);
+  const doneRef = useRef(false);
+
+  useEffect(() => {
+    if (pipelineLen > 0 && revealed === 0) {
+      setRevealed(1);
+      setFrontierIdle(false);
+      revealedAtRef.current = Date.now();
+    }
+  }, [pipelineLen, revealed]);
+
+  const tryAdvance = useCallback(() => {
+    if (!frontierIdle || revealed === 0 || revealed >= pipelineLen) return;
+    const current = ordered[revealed - 1];
+    if (current?.status === 'running') return;
+    const elapsed = Date.now() - revealedAtRef.current;
+    const go = () => {
+      setRevealed((r) => r + 1);
+      setFrontierIdle(false);
+      revealedAtRef.current = Date.now();
+    };
+    if (elapsed >= VIZ_MIN_STAGE_MS) go();
+    else {
+      clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = setTimeout(go, VIZ_MIN_STAGE_MS - elapsed);
+    }
+  }, [frontierIdle, revealed, pipelineLen, ordered]);
+
+  useEffect(() => {
+    tryAdvance();
+    return () => clearTimeout(advanceTimerRef.current);
+  }, [tryAdvance]);
+
+  useEffect(() => {
+    doneRef.current = false;
+  }, [pipelineLen, onComplete]);
+
+  useEffect(() => {
+    if (!onComplete || doneRef.current || !pipelineLen) return;
+    const last = ordered[pipelineLen - 1];
+    const backendDone = last?.stage === 'viz_ready' && last?.status === 'done';
+    if (!backendDone || revealed < pipelineLen || !frontierIdle) return;
+    doneRef.current = true;
+    onComplete();
+  }, [onComplete, ordered, pipelineLen, revealed, frontierIdle]);
+
+  const onProseIdle = useCallback((index, idle) => {
+    if (index === revealed - 1) setFrontierIdle(idle);
+  }, [revealed]);
+
+  useEffect(() => {
+    const base = startedAt || Date.now();
+    setElapsed((Date.now() - base) / 1000);
+    const id = setInterval(() => setElapsed((Date.now() - base) / 1000), 200);
+    return () => clearInterval(id);
+  }, [startedAt]);
+
+  if (!running && !pipelineLen) return null;
+
+  const shown = ordered.slice(0, revealed);
+
+  if (!pipelineLen) {
+    return (
+      <div className="inv-viz-build">
+        <div className="inv-viz-build-wait"><InvSpinner size={12} /> Assembling visual summaries…</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="inv-viz-build">
+      <button type="button" className={`inv-viz-build-toggle${open ? ' inv-viz-build-toggle--open' : ''}`}
+        onClick={() => setOpen((o) => !o)}>
+        <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
+          <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span className="inv-viz-build-label">Building visual summaries…</span>
+        <span className="inv-thinking-time">{fmtSecs(elapsed)}</span>
+      </button>
+      <div className={`inv-viz-build-body${open ? '' : ' inv-viz-build-body--collapsed'}`}>
+        <div className="inv-timeline inv-timeline--live">
+          {shown.map((s, i) => (
+            <StageCard
+              key={`${s.stage}-${i}`}
+              stage={s}
+              live
+              stageIndex={i}
+              onProseIdle={onProseIdle}
+              isFrontier={i === shown.length - 1}
+            />
+          ))}
+          {revealed >= pipelineLen && frontierIdle && ordered[pipelineLen - 1]?.status !== 'done' && (
+              <div className="inv-stage running inv-stage--pending">
+                <div className="inv-rail"><span className="inv-icon"><InvSpinner size={13} /></span></div>
+                <div className="inv-body">
+                  <div className="inv-head">
+                    <span className="inv-title inv-title--pending">Next view…</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+      </div>
+    </div>
   );
 }
 
@@ -712,7 +940,15 @@ export function RjrThinking({ investigation, defaultOpen = false }) {
         <span>{label}</span>
       </button>
       <div className={`investigation-expanded${open ? '' : ' investigation-expanded--collapsed'}`}>
-          <RjrTimeline stages={stages} />
+          <RjrTimeline
+            stages={stages}
+          />
+          {filterVizStages(stages).length > 0 && (
+            <div className="inv-viz-build inv-viz-build--saved">
+              <div className="inv-viz-build-label">Visual summaries</div>
+              <RjrTimeline stages={filterVizStages(stages)} />
+            </div>
+          )}
           <RjrDetails result={investigation?.result} />
         </div>
     </div>
@@ -722,11 +958,12 @@ export function RjrThinking({ investigation, defaultOpen = false }) {
 // LIVE state — a "Thinking… {elapsed} ▾" dropdown (open by default) with the streaming
 // timeline inside it and a ticking elapsed timer. Collapses into "Thought for Xs" (the
 // RjrThinking above) once the investigation finishes.
-export function LiveThinking({ stages = [], startedAt }) {
+export function LiveThinking({ stages = [], startedAt, onFlowComplete }) {
   const [open, setOpen] = useState(true);
   const startMs = startedAt || Date.now();
   const [elapsed, setElapsed] = useState(() => (Date.now() - startMs) / 1000);
-  const showWaitMark = shouldShowWaitMark(stages);
+  const timelineStages = filterMainStages(stages);
+  const showWaitMark = shouldShowWaitMark(timelineStages);
   useEffect(() => {
     const base = startedAt || Date.now();
     setElapsed((Date.now() - base) / 1000);
@@ -749,7 +986,12 @@ export function LiveThinking({ stages = [], startedAt }) {
         </div>
       )}
       <div className={`investigation-expanded${open ? '' : ' investigation-expanded--collapsed'}`}>
-        <RjrTimeline stages={stages} live hidePending={showWaitMark} />
+        <RjrTimeline
+          stages={timelineStages}
+          live
+          hidePending={showWaitMark}
+          onFlowComplete={onFlowComplete}
+        />
       </div>
     </div>
   );

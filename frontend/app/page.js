@@ -8,7 +8,7 @@ import WelcomeScreen from '@/components/WelcomeScreen';
 import Message from '@/components/Message';
 import ChatInput from '@/components/ChatInput';
 import Timeline from '@/components/Timeline';
-import { LiveThinking } from '@/components/Investigation';
+import { LiveThinking, LiveVizBuilding, isVizStage, filterVizStages } from '@/components/Investigation';
 import CitationDetailPanel from '@/components/CitationDetailPanel';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import GraphPage from '@/components/GraphPage';
@@ -53,6 +53,8 @@ function normalizeLoadedMessage(m, i, threadId) {
     content: m.text || '',
     investigation,
     attachments,
+    animate: false,
+    vizComplete: !!(investigation?.result?.visualizations?.length),
   };
 }
 
@@ -148,12 +150,22 @@ export default function App() {
   const [tokenBudget, setTokenBudget] = useState(MOCK_TOKEN_BUDGET);
   const [openCitation, setOpenCitation] = useState(null);
   const [liveInv, setLiveInv] = useState(null);   // live read-path investigation
+  const [liveViz, setLiveViz] = useState(null);   // post-answer graph-building timeline
+  const [answerTyping, setAnswerTyping] = useState(false);
 
   // Per-thread investigation state — survives thread switches while SSE keeps running.
   const viewingThreadRef = useRef(null);
   const threadLoadRef = useRef(0);
   const invCacheRef = useRef({});   // threadId -> { running, stages, query, messages, pendingAssistant }
   const invRunsRef = useRef({});    // runId -> { originViewId, threadId, stages, query, messages, running, t0 }
+  const threadUIRef = useRef({});     // threadId -> frozen UI snapshot (survives thread switches)
+  const pendingAssistantRef = useRef(null);
+  const answerPayloadRef = useRef(null);
+  const mainTimelineDoneRef = useRef(false);
+  const answerShownRef = useRef(false);
+  const vizStagesRef = useRef([]);
+  const vizPhaseStartedRef = useRef(false);
+  const answerTypingRef = useRef(false);
 
   useEffect(() => { viewingThreadRef.current = currentConvId; }, [currentConvId]);
 
@@ -171,28 +183,167 @@ export default function App() {
   const [showScrollBtn, setShowScrollBtn] = useState(false);
   const messagesAreaRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const stickToBottomRef = useRef(true);
 
-  const hasContent = messages.length > 0 || isThinking || isStreaming || isPaused || !!liveInv;
+  const hasContent = messages.length > 0 || isThinking || isStreaming || isPaused || !!liveInv || !!liveViz;
 
-  const scrollToBottom = useCallback((force = false) => {
+  const scrollToBottom = useCallback((force = false, instant = false) => {
     const area = messagesAreaRef.current;
     if (!area) return;
     const dist = area.scrollHeight - area.scrollTop - area.clientHeight;
-    if (force || dist < 120) messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, []);
+    const shouldStick = force || stickToBottomRef.current || dist < 120;
+    if (!shouldStick) return;
+    if (instant || liveInv?.running || isStreaming) {
+      area.scrollTop = area.scrollHeight;
+    } else {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [liveInv?.running, isStreaming]);
 
-  useEffect(() => { scrollToBottom(); }, [messages, streamContent, cotText, isThinking, scrollToBottom]);
+  useEffect(() => {
+    scrollToBottom(false, !!(liveInv?.running || isStreaming));
+  }, [messages, streamContent, cotText, isThinking, liveInv, liveViz, scrollToBottom]);
+
+  // Stick while investigation / viz timelines grow.
+  useEffect(() => {
+    if (!liveInv?.running && !liveViz?.running && !isStreaming) return undefined;
+    const area = messagesAreaRef.current;
+    if (!area) return undefined;
+    const bump = () => {
+      if (stickToBottomRef.current) scrollToBottom(true, true);
+    };
+    const mo = new MutationObserver(bump);
+    mo.observe(area, { childList: true, subtree: true, characterData: true });
+    bump();
+    return () => mo.disconnect();
+  }, [liveInv?.running, liveViz?.running, liveInv?.startedAt, liveViz?.startedAt, isStreaming, scrollToBottom]);
 
   const handleScroll = () => {
     const area = messagesAreaRef.current;
     if (!area) return;
     const dist = area.scrollHeight - area.scrollTop - area.clientHeight;
     setShowScrollBtn(dist > 160);
+    stickToBottomRef.current = dist < 80;
   };
 
   const detachInvestigationUI = useCallback(() => {
     setLiveInv(null);
     setIsThinking(false);
+  }, []);
+
+  const tryStartVizPhase = useCallback(() => {
+    if (!answerShownRef.current || answerTypingRef.current) return;
+    if (!vizStagesRef.current.length || vizPhaseStartedRef.current) return;
+    vizPhaseStartedRef.current = true;
+    setLiveViz({
+      running: true,
+      complete: false,
+      stages: [...vizStagesRef.current],
+      startedAt: Date.now(),
+    });
+  }, []);
+
+  const finishPendingInvestigation = useCallback(() => {
+    mainTimelineDoneRef.current = true;
+    const assistant = answerPayloadRef.current;
+    if (!assistant || answerShownRef.current) return;
+    answerShownRef.current = true;
+    pendingAssistantRef.current = null;
+    setMessages((m) => [...m, { ...assistant, animate: true }]);
+    setLiveInv(null);
+    setIsThinking(false);
+    answerTypingRef.current = true;
+    setAnswerTyping(true);
+  }, []);
+
+  const handleAnswerTypingChange = useCallback((typing) => {
+    answerTypingRef.current = typing;
+    setAnswerTyping(typing);
+    if (!typing) {
+      setMessages((m) => {
+        const last = m.length - 1;
+        if (last < 0 || m[last].role !== 'assistant') return m;
+        return m.map((msg, i) => (i === last ? { ...msg, animate: false } : msg));
+      });
+      tryStartVizPhase();
+    }
+  }, [tryStartVizPhase]);
+
+  const snapshotThreadUI = useCallback((threadId) => {
+    if (!threadId) return;
+    const msgs = messagesRef.current;
+    threadUIRef.current[threadId] = {
+      messages: msgs.map((m, i) => {
+        const isLastAssistant = m.role === 'assistant'
+          && !msgs.slice(i + 1).some((x) => x.role === 'assistant');
+        return {
+          ...m,
+          animate: false,
+          vizComplete: m.vizComplete || (isLastAssistant && !!liveViz?.complete),
+        };
+      }),
+      liveInv: liveInv?.running ? { ...liveInv, stages: [...(liveInv.stages || [])] } : null,
+      liveViz: liveViz ? { ...liveViz, stages: [...(liveViz.stages || [])] } : null,
+      answerTyping: answerTypingRef.current,
+      answerShown: answerShownRef.current,
+      mainTimelineDone: mainTimelineDoneRef.current,
+      vizPhaseStarted: vizPhaseStartedRef.current,
+      vizStages: [...vizStagesRef.current],
+      answerPayload: answerPayloadRef.current,
+      pendingAssistant: pendingAssistantRef.current,
+    };
+  }, [liveInv, liveViz]);
+
+  const resetTransientUI = useCallback(() => {
+    setLiveInv(null);
+    setLiveViz(null);
+    setAnswerTyping(false);
+    answerPayloadRef.current = null;
+    answerShownRef.current = false;
+    mainTimelineDoneRef.current = false;
+    pendingAssistantRef.current = null;
+    vizStagesRef.current = [];
+    vizPhaseStartedRef.current = false;
+    answerTypingRef.current = false;
+    setCotText('');
+    setRouteInfo(null);
+    setStreamContent('');
+    setIsThinking(false);
+    setIsStreaming(false);
+    setIsPaused(false);
+  }, []);
+
+  const patchShownAnswer = useCallback((assistant) => {
+    setMessages((m) => {
+      const idx = m.findIndex((msg) => msg.id === assistant.id);
+      if (idx >= 0) {
+        const prev = m[idx];
+        return m.map((msg, i) => (i === idx ? {
+          ...prev,
+          content: assistant.content || prev.content,
+          animate: prev.animate,
+          investigation: assistant.investigation,
+        } : msg));
+      }
+      const last = m.length - 1;
+      if (last >= 0 && m[last].role === 'assistant' && m[last].investigation?.kind === 'rjr') {
+        return m.map((msg, i) => (i === last ? {
+          ...msg,
+          content: assistant.content || msg.content,
+          investigation: assistant.investigation,
+        } : msg));
+      }
+      return [...m, { ...assistant, animate: false }];
+    });
+  }, []);
+
+  const finishVizTimeline = useCallback(() => {
+    setLiveViz((prev) => (prev ? { ...prev, running: false, complete: true } : null));
+    setMessages((m) => {
+      const last = m.length - 1;
+      if (last < 0 || m[last].role !== 'assistant') return m;
+      return m.map((msg, i) => (i === last ? { ...msg, vizComplete: true, animate: false } : msg));
+    });
   }, []);
 
   const persistActiveInvestigation = useCallback((threadId) => {
@@ -211,29 +362,73 @@ export default function App() {
     invCacheRef.current[key] = { ...(invCacheRef.current[key] || {}), ...snapshot };
   }, [liveInv, isThinking]);
 
-  const restoreLiveInvForThread = useCallback((threadId, loadedMessages = []) => {
+  const restoreThreadUI = useCallback((threadId, loadedMessages = []) => {
+    resetTransientUI();
+    const snap = threadId ? threadUIRef.current[threadId] : null;
     const cached = threadId ? invCacheRef.current[threadId] : null;
-    const hasAssistant = loadedMessages.some(
+    const hasAssistant = (msgs) => msgs.some(
       (m) => m.role === 'assistant' && (m.content || m.investigation),
     );
-    if (hasAssistant) {
+
+    if (snap?.messages?.length) {
+      const restored = snap.messages.map((m) => ({ ...m, animate: false }));
+      const last = restored[restored.length - 1];
+      const hasViz = last?.investigation?.result?.visualizations?.length > 0;
+      if (hasViz && !snap.liveInv?.running && !snap.liveViz?.running && !snap.answerTyping) {
+        restored[restored.length - 1] = { ...last, vizComplete: true };
+      }
+      setMessages(restored);
+      answerShownRef.current = snap.answerShown;
+      mainTimelineDoneRef.current = snap.mainTimelineDone;
+      vizPhaseStartedRef.current = snap.vizPhaseStarted;
+      vizStagesRef.current = snap.vizStages || [];
+      answerPayloadRef.current = snap.answerPayload;
+      pendingAssistantRef.current = snap.pendingAssistant;
+      answerTypingRef.current = snap.answerTyping;
+      setAnswerTyping(!!snap.answerTyping);
+      if (snap.liveInv?.running) {
+        setLiveInv(snap.liveInv);
+        setIsThinking(true);
+      } else if (snap.liveViz?.running && !snap.answerTyping) {
+        setLiveViz(snap.liveViz);
+      } else if (snap.vizPhaseStarted && snap.vizStages?.length) {
+        setLiveViz({
+          running: false,
+          complete: true,
+          stages: snap.vizStages,
+          startedAt: snap.liveViz?.startedAt || Date.now(),
+        });
+      }
+      return;
+    }
+
+    const msgs = loadedMessages.map((m) => ({
+      ...m,
+      animate: false,
+      vizComplete: m.vizComplete ?? !!(m.investigation?.result?.visualizations?.length),
+    }));
+    setMessages(msgs);
+
+    if (hasAssistant(msgs)) {
       if (threadId) delete invCacheRef.current[threadId];
-      detachInvestigationUI();
       return;
     }
     if (cached?.pendingAssistant) {
-      const merged = [...loadedMessages];
-      if (!merged.some((m) => m.role === 'assistant')) merged.push(cached.pendingAssistant);
+      const merged = [...msgs];
+      if (!merged.some((m) => m.role === 'assistant')) {
+        merged.push({ ...cached.pendingAssistant, animate: false });
+      }
       setMessages(merged);
       delete invCacheRef.current[threadId];
-      detachInvestigationUI();
       return;
     }
     if (cached?.running) {
-      let merged = loadedMessages;
+      let merged = msgs;
       if (cached.messages?.length) {
-        const dbHasUser = loadedMessages.some((m) => m.role === 'user');
-        if (!dbHasUser || loadedMessages.length < cached.messages.length) merged = cached.messages;
+        const dbHasUser = msgs.some((m) => m.role === 'user');
+        if (!dbHasUser || msgs.length < cached.messages.length) {
+          merged = cached.messages.map((m) => ({ ...m, animate: false }));
+        }
       }
       setMessages(merged);
       setLiveInv({
@@ -243,24 +438,17 @@ export default function App() {
         startedAt: cached.startedAt,
       });
       setIsThinking(true);
-      return;
     }
-    detachInvestigationUI();
-  }, [detachInvestigationUI]);
+  }, [resetTransientUI]);
 
   const clearChat = () => {
+    resetTransientUI();
     setMessages([]);
-    setLiveInv(null);
-    setCotText('');
-    setRouteInfo(null);
-    setStreamContent('');
-    setIsThinking(false);
-    setIsStreaming(false);
-    setIsPaused(false);
   };
 
   const handleNewChat = () => {
     persistActiveInvestigation(currentConvId);
+    snapshotThreadUI(currentConvId);
     clearChat();
     setCurrentConvId(null);
     loadBudget(null);
@@ -269,16 +457,17 @@ export default function App() {
   const handleSelectConversation = useCallback(async (id) => {
     if (id === currentConvId) return;
     persistActiveInvestigation(currentConvId);
-    clearChat();
+    snapshotThreadUI(currentConvId);
+    resetTransientUI();
+    setMessages([]);
     setCurrentConvId(id);
     const loadId = ++threadLoadRef.current;
     const rows = await getThreadMessages(id);
     if (loadId !== threadLoadRef.current) return;
     const msgs = rowsToMessages(rows, id);
-    setMessages(msgs);
-    restoreLiveInvForThread(id, msgs);
+    restoreThreadUI(id, msgs);
     loadBudget(id);
-  }, [currentConvId, loadBudget, persistActiveInvestigation, restoreLiveInvForThread]);
+  }, [currentConvId, loadBudget, persistActiveInvestigation, restoreThreadUI, snapshotThreadUI, resetTransientUI]);
 
   const handleDeleteConversation = useCallback(async (id) => {
     await deleteThread(id);
@@ -313,7 +502,17 @@ export default function App() {
 
     setMessages(baseMessages);
     setIsThinking(true);
+    stickToBottomRef.current = true;
     setLiveInv({ stages: [], running: true, query: text, startedAt: t0 });
+    mainTimelineDoneRef.current = false;
+    answerShownRef.current = false;
+    answerPayloadRef.current = null;
+    pendingAssistantRef.current = null;
+    vizStagesRef.current = [];
+    vizPhaseStartedRef.current = false;
+    answerTypingRef.current = false;
+    setLiveViz(null);
+    setAnswerTyping(false);
 
     const cacheKey = () => {
       const run = invRunsRef.current[runId];
@@ -341,7 +540,29 @@ export default function App() {
     };
     const flush = () => {
       syncCache();
-      if (isViewingRun()) setLiveInv({ stages: [...stages], running: true, query: text, startedAt: t0 });
+      if (isViewingRun()) {
+        setLiveInv((prev) => ({
+          ...(prev || {}),
+          stages: [...stages],
+          running: true,
+          query: text,
+          startedAt: t0,
+          pendingAssistant: prev?.pendingAssistant,
+        }));
+      }
+    };
+    const syncVizStages = () => {
+      vizStagesRef.current = filterVizStages(stages);
+    };
+    const flushViz = () => {
+      syncCache();
+      syncVizStages();
+      if (!isViewingRun()) return;
+      if (vizPhaseStartedRef.current) {
+        setLiveViz((prev) => (prev ? { ...prev, stages: [...vizStagesRef.current] } : prev));
+      } else if (answerShownRef.current && !answerTypingRef.current) {
+        tryStartVizPhase();
+      }
     };
     const upsert = (evt) => {
       const i = stages.findIndex((s) => s.stage === evt.stage);
@@ -379,31 +600,91 @@ export default function App() {
           upsertConversation(evt.thread_id, evt.title);
           refreshThreads();
         }
-        else if (evt.type === 'stage') { upsert(evt); flush(); }
+        else if (evt.type === 'stage') {
+          upsert(evt);
+          if (isVizStage(evt)) flushViz();
+          else flush();
+        }
         else if (evt.type === 'progress') {
           const i = stages.findIndex((s) => s.stage === evt.stage);
           if (i >= 0) {
             stages[i] = { ...stages[i], progress: { done: evt.done, total: evt.total } };
             run.stages = stages;
           }
-          flush();
+          if (isVizStage({ stage: evt.stage })) flushViz();
+          else flush();
+        }
+        else if (evt.type === 'answer_ready') {
+          const result = evt.result || {};
+          const thinkingSeconds = (Date.now() - t0) / 1000;
+          const assistant = {
+            id: pendingAssistantRef.current?.id || `a-${Date.now()}`,
+            role: 'assistant',
+            content: result.answer || '',
+            animate: true,
+            investigation: { kind: 'rjr', stages: [...stages], result, thinkingSeconds },
+          };
+          answerPayloadRef.current = assistant;
+          pendingAssistantRef.current = assistant;
+          run.answerReady = true;
+          syncCache({ pendingAssistant: assistant });
+          if (isViewingRun()) {
+            setLiveInv((prev) => ({
+              ...(prev || {}),
+              stages: [...stages],
+              running: true,
+              query: text,
+              startedAt: t0,
+              pendingAssistant: true,
+            }));
+            if (mainTimelineDoneRef.current) finishPendingInvestigation();
+          }
         }
         else if (evt.type === 'final') {
           const result = evt.result || {};
           const isChat = result.route === 'chat';
           const thinkingSeconds = (Date.now() - t0) / 1000;
-          const assistant = isChat
-            ? { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '', animate: true }
-            : {
-                id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '', animate: true,
-                investigation: { kind: 'rjr', stages: [...stages], result, thinkingSeconds },
-              };
-          run.messages = [...run.messages, assistant];
-          run.running = false;
-          syncCache({ running: false, pendingAssistant: assistant, messages: run.messages });
-          if (isViewingRun()) {
-            setMessages((m) => [...m, assistant]);
-            detachInvestigationUI();
+          if (isChat) {
+            const assistant = { id: `a-${Date.now()}`, role: 'assistant', content: result.answer || '', animate: true };
+            run.messages = [...run.messages, assistant];
+            run.running = false;
+            syncCache({ running: false, messages: run.messages });
+            if (isViewingRun()) {
+              setMessages((m) => [...m, assistant]);
+              detachInvestigationUI();
+              setLiveViz(null);
+            }
+          } else {
+            const assistant = {
+              id: answerPayloadRef.current?.id || pendingAssistantRef.current?.id || `a-${Date.now()}`,
+              role: 'assistant',
+              content: result.answer || '',
+              animate: answerPayloadRef.current?.animate ?? true,
+              investigation: { kind: 'rjr', stages: [...stages], result, thinkingSeconds },
+            };
+            answerPayloadRef.current = assistant;
+            pendingAssistantRef.current = assistant;
+            run.messages = [...run.messages.filter((m) => m.role !== 'assistant'), assistant];
+            run.running = false;
+            syncCache({ running: false, messages: run.messages });
+            if (isViewingRun()) {
+              if (answerShownRef.current) {
+                patchShownAnswer(assistant);
+                setLiveInv(null);
+                setIsThinking(false);
+                syncVizStages();
+                if (!answerTypingRef.current) tryStartVizPhase();
+                else if (vizPhaseStartedRef.current) {
+                  setLiveViz((prev) => (prev ? { ...prev, stages: [...vizStagesRef.current] } : prev));
+                }
+              } else if (mainTimelineDoneRef.current) {
+                finishPendingInvestigation();
+                patchShownAnswer(assistant);
+                syncVizStages();
+              } else {
+                syncVizStages();
+              }
+            }
           }
           refreshThreads();
         }
@@ -415,13 +696,8 @@ export default function App() {
           }
           if (isViewingRun()) {
             loadBudget(tid);
-            if (tid) {
-              getThreadMessages(tid).then((rows) => {
-                if (viewingThreadRef.current !== tid) return;
-                setMessages(rowsToMessages(rows, tid));
-                detachInvestigationUI();
-              });
-            }
+            // Keep the local animated answer — DB reload would flash the full text instantly.
+            if (pendingAssistantRef.current) return;
           }
         }
         else if (evt.type === 'error') {
@@ -449,7 +725,7 @@ export default function App() {
         }
       },
     });
-  }, [isThinking, isStreaming, liveInv, refreshThreads, loadBudget, detachInvestigationUI, upsertConversation]);
+  }, [isThinking, isStreaming, liveInv, refreshThreads, loadBudget, detachInvestigationUI, upsertConversation, finishPendingInvestigation, finishVizTimeline, patchShownAnswer, tryStartVizPhase, handleAnswerTypingChange]);
 
   if (activeSection === 'integrations') {
     return (
@@ -528,11 +804,16 @@ export default function App() {
               <div className="messages-area" ref={messagesAreaRef} onScroll={handleScroll}>
                 {messages.map((msg, i) => (
                   <Message
-                    key={`${currentConvId}-${i}`}
+                    key={msg.id || `${currentConvId}-${i}`}
                     message={msg}
                     index={i}
                     isLast={i === messages.length - 1 && !isThinking && !isStreaming && !liveInv}
                     onOpenCitation={setOpenCitation}
+                    liveVizBuilding={
+                      i === messages.length - 1 && !answerTyping && !msg.vizComplete ? liveViz : null
+                    }
+                    onVizTimelineComplete={finishVizTimeline}
+                    onAnswerTypingChange={i === messages.length - 1 ? handleAnswerTypingChange : undefined}
                   />
                 ))}
 
@@ -540,7 +821,11 @@ export default function App() {
                   <div className="message-wrapper message-wrapper--ai">
                     <div className="message-row">
                       <div className="message-bubble message-bubble--ai">
-                        <LiveThinking stages={liveInv.stages} startedAt={liveInv.startedAt} />
+                        <LiveThinking
+                          stages={liveInv.stages}
+                          startedAt={liveInv.startedAt}
+                          onFlowComplete={liveInv.pendingAssistant ? finishPendingInvestigation : undefined}
+                        />
                       </div>
                     </div>
                   </div>
@@ -564,7 +849,10 @@ export default function App() {
           {showScrollBtn && hasContent && (
             <div className="scroll-bottom-anchor">
               <div className="scroll-bottom-rail">
-                <button className="scroll-bottom-btn" onClick={() => scrollToBottom(true)}>
+                <button className="scroll-bottom-btn" onClick={() => {
+                  stickToBottomRef.current = true;
+                  scrollToBottom(true, true);
+                }}>
                   <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
                     <path d="M3 5l3.5 3.5L10 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
@@ -575,7 +863,7 @@ export default function App() {
           )}
         </div>
 
-        <ChatInput onSend={sendMessage} disabled={isThinking || isStreaming || !!liveInv} model={model} tokenBudget={tokenBudget} effort={effort} onEffortChange={setEffort} />
+        <ChatInput onSend={sendMessage} disabled={isThinking || isStreaming || !!liveInv || !!liveViz?.running} model={model} tokenBudget={tokenBudget} effort={effort} onEffortChange={setEffort} />
       </main>
     </div>
   );

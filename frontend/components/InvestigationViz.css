@@ -1,7 +1,7 @@
 /* Investigation diagrams — borderless, full-bleed, sits in the answer flow. */
 
 .iviz {
-  margin-top: 28px;
+  margin-top: 20px;
   padding: 0;
   border: none;
   background: transparent;
@@ -9,6 +9,15 @@
   color: var(--text, #f4f3ee);
   width: 100%;
   max-width: none;
+}
+
+.iviz-gen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: var(--muted, #b3afa6);
 }
 
 .iviz-tabs {

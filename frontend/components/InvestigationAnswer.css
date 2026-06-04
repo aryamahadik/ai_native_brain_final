@@ -1,0 +1,114 @@
+/* RJR answer — reads like premium chat prose; inline timestamps + cite chips only */
+.case-file {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text);
+}
+
+.case-lead {
+  margin: 0 0 12px;
+  padding: 0;
+  background: none;
+  border: none;
+}
+.case-lead .case-p {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.case-section { margin-bottom: 4px; }
+
+.case-heading {
+  margin: 18px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-transform: none;
+  color: var(--text);
+}
+.case-section:first-of-type .case-heading { margin-top: 14px; }
+
+.case-section-body { padding: 0; }
+.case-section-body--impact { padding: 0; background: none; border: none; }
+
+.case-p {
+  margin: 0 0 10px;
+  color: var(--text);
+}
+.case-p:last-child { margin-bottom: 0; }
+
+.case-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 2px;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.case-when {
+  display: inline-block;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  font-feature-settings: 'tnum';
+  color: var(--muted);
+  background: var(--panel-soft);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0 7px;
+  line-height: 1.5;
+}
+
+.case-cite {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.6em;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 0 5px;
+  vertical-align: middle;
+  line-height: 1.45;
+}
+
+.case-cite--fact {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid rgba(204, 120, 92, 0.2);
+}
+
+.case-cite--telemetry {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border: 1px solid rgba(212, 160, 74, 0.2);
+}
+
+.case-cite--click { cursor: pointer; }
+.case-cite--click:hover { filter: brightness(1.08); }
+
+.case-verdict {
+  margin-top: 8px;
+  padding: 0;
+  background: none;
+  border: none;
+}
+.case-verdict .case-heading { margin-top: 18px; }
+.case-verdict-body .case-p { margin: 0; }
+
+.case-file--streaming { min-height: 1.75em; }
+.case-stream-text {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inv-viz-live {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}

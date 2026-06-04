@@ -84,17 +84,30 @@ function VizPanel({ viz, selectedId, onSelect }) {
   }
 }
 
-/** Investigation diagrams — borderless, full-width, sits directly in the answer. */
+/** Investigation diagrams — plain label + tabs, sits below the text answer. */
 export function InvestigationViz({ visualizations }) {
   const panels = visualizations || [];
   const [active, setActive] = useState(0);
   const [selectedId, setSelectedId] = useState(null);
+  const [rendering, setRendering] = useState(true);
+
+  useEffect(() => {
+    setRendering(true);
+    const id = requestAnimationFrame(() => setRendering(false));
+    return () => cancelAnimationFrame(id);
+  }, [panels]);
 
   if (!panels.length) return null;
   const cur = panels[Math.min(active, panels.length - 1)];
 
   return (
     <div className="iviz">
+      {rendering && (
+        <div className="iviz-gen" role="status">
+          <InvSpinner size={13} />
+          <span>Rendering graphs…</span>
+        </div>
+      )}
       <div className="iviz-tabs" role="tablist">
         {panels.map((v, i) => (
           <button

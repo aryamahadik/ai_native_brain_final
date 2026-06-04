@@ -6,8 +6,11 @@ paths between terminals (deploy → failure), sample telemetry rows, and agent f
 Fed to Mistral-Medium at synthesis so the answer connects dots (when → what → who →
 how linked) instead of vague summary prose. Causality stays derived + NLI-gated.
 """
+from datetime import datetime, timezone
+
 from .. import config
 from . import tools
+import re
 
 
 def _fmt_fact(f):
@@ -265,6 +268,12 @@ def _fact_body(f):
 def _beat_kind(f):
     src = (f.get("source") or "").lower()
     lbl = (f.get("label") or "").lower()
+    # Commits whose title is a customer symptom — not a deploy artifact.
+    if "/commits" in src and any(x in lbl for x in (
+        "customers report", "button unresponsive", "cannot complete", "discount code",
+        "promovalidation", "success rate", "abandoning cart",
+    )):
+        return "confirm"
     if "pull_request" in src or "merge_request" in src:
         return "pr"
     if "commit" in src or "deploy" in lbl or "release" in lbl or "v2." in lbl:
@@ -304,11 +313,50 @@ def _ordered_fact_beats(pack):
     return beats
 
 
+_METRIC_BOILER = re.compile(
+    r"checkout success rate fell from \d+% to \d%[^.]*\.?\s*", re.I)
+_SHARED_BOILER = (
+    re.compile(r"multiple customers report[^.]*\.?\s*", re.I),
+    re.compile(r"after the v2\.2\.1v deploy[^.]*\.?\s*", re.I),
+    re.compile(r"the common factor is[^.]*\.?\s*", re.I),
+)
+
+
 def _body_key(text):
-    """Normalize for near-duplicate detection."""
-    import re
-    t = re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
-    return " ".join(t.split()[:8])
+    """Normalize for near-duplicate detection — strip shared incident boilerplate."""
+    t = text or ""
+    t = _METRIC_BOILER.sub("", t)
+    for pat in _SHARED_BOILER:
+        t = pat.sub("", t)
+    t = re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+    return " ".join(t.split()[:14]) or "empty"
+
+
+def _metric_key(f):
+    """One metric beat per success-rate drop — not 30 copies across tools."""
+    blob = f"{_fact_body(f)} {f.get('label', '')}"
+    m = re.search(r"(\d+%).*?(\d+%)", blob)
+    if m and "success rate" in blob.lower():
+        return f"metric:{m.group(1)}->{m.group(2)}"
+    if "conversion dropped" in blob.lower() or "success rate fell" in blob.lower():
+        return "metric:conversion_drop"
+    return None
+
+
+def _source_tier(f):
+    """Higher = prefer for narrative cites (customer-facing over code metadata)."""
+    src = (f.get("source") or "").lower()
+    kind = _beat_kind(f)
+    if kind == "confirm" and "/commits" in src:
+        return 1
+    if "/commits" in src:
+        return 3 if kind == "deploy" else 2
+    if any(x in src for x in ("/events", "incidents", "tickets", "conversations",
+                              "messages", "slack", "zendesk", "intercom", "sentry")):
+        return 5
+    if any(x in src for x in ("pull_request", "merge_request")):
+        return 4
+    return 3
 
 
 def _query_tokens(query):
@@ -321,7 +369,11 @@ def _relevance_score(f, query_tokens):
     blob = f"{_fact_body(f)} {f.get('label', '')}".lower()
     score = sum(1 for t in query_tokens if t in blob)
     kind = _beat_kind(f)
-    score += {"pr": 4, "deploy": 3, "error": 3, "metric": 3, "incident": 2, "confirm": 2}.get(kind, 0)
+    score += {"pr": 4, "deploy": 3, "error": 3, "metric": 3, "incident": 2, "confirm": 1}.get(kind, 0)
+    score += _source_tier(f) * 0.4
+    src = (f.get("source") or "").lower()
+    if "/commits" in src and kind in ("confirm", "default", "incident"):
+        score -= 6
     # drop unrelated fulfilment/stock noise on checkout-style questions
     checkout_q = query_tokens & {"checkout", "promo", "conversion", "cart", "drop", "dropping"}
     checkout_blob = any(t in blob for t in ("checkout", "promo", "promovalidation", "cart", "conversion"))
@@ -341,17 +393,26 @@ def _pick_key_beats(beats, query, max_beats=None):
     """Select diverse, high-signal facts — one per kind where possible, no near-dupes."""
     max_beats = max_beats or config.SYNTH_NARRATIVE_MAX_BEATS
     tokens = _query_tokens(query)
-    ranked = sorted(beats, key=lambda f: (_relevance_score(f, tokens), f.get("time") or ""), reverse=True)
+    ranked = sorted(
+        beats,
+        key=lambda f: (_relevance_score(f, tokens), _source_tier(f), f.get("time") or ""),
+        reverse=True,
+    )
 
-    picked, seen_keys, kinds_used = [], set(), set()
+    picked, seen_keys, kinds_used, seen_metrics = [], set(), set(), set()
     priority_kinds = ("pr", "deploy", "incident", "error", "metric", "confirm", "default")
 
     def try_add(f):
         key = _body_key(_fact_body(f))
         if key in seen_keys:
             return False
+        mk = _metric_key(f)
+        if mk and mk in seen_metrics:
+            return False
         picked.append(f)
         seen_keys.add(key)
+        if mk:
+            seen_metrics.add(mk)
         kinds_used.add(_beat_kind(f))
         return True
 
@@ -421,9 +482,10 @@ def _compact_telemetry_block(pack):
         )
     for i, v in enumerate(scan.get("version_breakdown") or []):
         ref = f"E{3 + i}" if i < 4 else "E?"
+        cls = v.get("classified_total", v["failure"] + v["success"])
         lines.append(
             f"- **{v['version']}**: {v['failure_pct']}% failure "
-            f"({v['failure']}/{v['total']} events) ({ref})"
+            f"({v['failure']}/{v['total']} version-tagged, {cls} classified) ({ref})"
         )
     for i, err in enumerate(scan.get("top_errors") or []):
         ref = f"E{5 + i}" if i < 3 else "E?"
@@ -435,12 +497,68 @@ def _compact_telemetry_block(pack):
     return "\n".join(lines[:5])
 
 
+def format_readable_time(iso_or_dt):
+    """Grounded ISO → prose the synthesis LLM should copy, e.g. April 19, 2026 at 11:53 PM UTC."""
+    if not iso_or_dt:
+        return None
+    try:
+        if isinstance(iso_or_dt, str):
+            s = iso_or_dt.strip()
+            if s.endswith("Z") or re.search(r"[+-]\d{2}:?\d{2}$", s):
+                dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            else:
+                dt = datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
+        else:
+            dt = iso_or_dt
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone(timezone.utc)
+        hour = dt.strftime("%I").lstrip("0") or "12"
+        return f"{dt.strftime('%B')} {dt.day}, {dt.year} at {hour}:{dt.strftime('%M')} {dt.strftime('%p')} UTC"
+    except (TypeError, ValueError):
+        return str(iso_or_dt)[:19] if iso_or_dt else None
+
+
+def build_ref_time_map(pack):
+    """F#/E# → ISO event time (from facts + timeline rows)."""
+    out = {}
+    for f in pack.get("facts") or []:
+        ref, t = f.get("ref"), f.get("time")
+        if ref and t:
+            out[ref] = t[:19] if len(t) > 19 else t
+    for row in pack.get("timeline") or []:
+        ref, t = row.get("ref"), row.get("time")
+        if ref and t and ref not in out:
+            out[ref] = t[:19] if len(t) > 19 else t
+    return out
+
+
+_ISO_CITE_RE = re.compile(r"@(\d{4}-\d{2}-\d{2}T[\d:.]+)\s*\(([FE]\d+)\)")
+_BARE_REF_RE = re.compile(r"(?<!\()(?<![@.\d])([FE]\d+)\b(?!\))")
+
+
+def polish_narrative_cites(narrative, pack):
+    """Normalize cites; convert legacy @ISO (F#) stamps to readable dates for display."""
+    text = (narrative or "").strip()
+    ref_times = build_ref_time_map(pack)
+    if not text:
+        return text
+
+    def _iso_repl(m):
+        iso, ref = m.group(1), m.group(2)
+        readable = format_readable_time(iso) or format_readable_time(ref_times.get(ref)) or iso
+        return f"{readable} ({ref})"
+
+    text = _ISO_CITE_RE.sub(_iso_repl, text)
+    return _BARE_REF_RE.sub(r"(\1)", text)
+
+
 def build_mandatory_anchors(pack, query):
     """Key facts the narrative MUST cite — passed to the synthesis LLM."""
     beats = _pick_key_beats(_ordered_fact_beats(pack), query)
     return "\n".join(
-        f"  • @{f.get('time') or 'time-unknown'} [{f.get('source', '?')}] "
-        f"{_fact_body(f)} ({f['ref']})"
+        f"  • {format_readable_time(f.get('time')) or 'time unknown'} "
+        f"[{f.get('source', '?')}] {_fact_body(f)} ({f['ref']})"
         for f in beats
     )
 
@@ -457,9 +575,11 @@ def _telemetry_prose(pack):
         )
     for i, v in enumerate(scan.get("version_breakdown") or []):
         ref = f"E{3 + i}"
+        cls = v.get("classified_total", v["failure"] + v["success"])
         parts.append(
             f"version **{v['version']}** failed **{v['failure_pct']}%** of "
-            f"{v['total']} events ({v['failure']} failures) ({ref})"
+            f"{v['total']} version-tagged events ({v['failure']} failures, "
+            f"{cls} with explicit pass/fail) ({ref})"
         )
     for i, err in enumerate(scan.get("top_errors") or []):
         ref = f"E{5 + i}"
@@ -504,8 +624,9 @@ def build_expanded_narrative(pack, query, root_cause):
         sents = []
         for f in fs[:max_n]:
             t, ref, body = f.get("time"), f["ref"], _fact_body(f)
-            if t:
-                sents.append(f"On @{t}, {body} ({ref}).")
+            readable = format_readable_time(t)
+            if readable:
+                sents.append(f"On {readable}, {body} ({ref}).")
             else:
                 sents.append(f"{body} ({ref}).")
         return " ".join(sents)

@@ -18,8 +18,9 @@ _SYSTEM = (
     "1) Opening paragraph — direct answer to the user's question.\n"
     "2) ## What happened — 3-5 flowing PROSE paragraphs (NOT bullet lists). Walk "
     "oldest→newest. Each paragraph connects the dots: early signal → code change/deploy "
-    "→ failure mode → customer impact. Use inline @timestamps and (F#) citations on "
-    "every factual claim.\n"
+    "→ failure mode → customer impact. Open each beat with the READABLE event time "
+    "from MANDATORY ANCHORS (copy exactly, e.g. \"On April 19, 2026 at 11:53 PM UTC, "
+    "customers reported…\") and end the claim with (F#). Walk oldest→newest.\n"
     "3) ## Measured impact — 1-2 prose paragraphs quantifying users affected, version "
     "split, top errors. Cite (E#) telemetry facts.\n"
     "4) ## Verdict — one crisp root-cause sentence.\n\n"
@@ -28,7 +29,8 @@ _SYSTEM = (
     "• Minimum 14 sentences total. Write like a clear analyst, not a novelist — no "
     "\"plot thickened\", no vague summaries.\n"
     "• Use ONLY provided facts — never invent versions, numbers, or user ids.\n"
-    "• If a timestamp is missing, write \"time unknown\".\n"
+    "• Use readable UTC datetimes from the anchors — never raw ISO like 2026-04-19T11:53:00.\n"
+    "• If a timestamp is missing, write \"time unknown\" and still cite (F#).\n"
     "• evidence_chain: one row per major claim, chronological, each with cite F# or E#.\n\n"
     "Reply ONLY JSON:\n"
     '{"root_cause":"...", "narrative":"...", "evidence_chain":[{"claim":"...","cite":"F1"}], '
@@ -86,7 +88,8 @@ def _nli_gate_chain(chain, pack, kg):
             ok = score >= config.ANSWER_NLI_ENTAIL_MIN
             entailed += int(ok)
         out.append({"claim": claim, "cite": ref if ref in valid else None,
-                    "node_id": pack["ref_to_id"].get(ref), "entailed": ok, "nli_score": score})
+                    "node_id": pack["ref_to_id"].get(ref), "entailed": ok, "nli_score": score,
+                    "timestamp": detective_mod.build_ref_time_map(pack).get(ref)})
     pass_rate = round(entailed / checked, 2) if checked else None
     return out, checked, entailed, pass_rate
 
@@ -179,6 +182,8 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                 raw_chain = out["evidence_chain"]
             if out.get("ruled_out"):
                 ruled_out = out["ruled_out"]
+
+    narrative = detective_mod.polish_narrative_cites(narrative, pack)
 
     chain, checked, entailed, pass_rate = _nli_gate_chain(raw_chain, pack, kg)
 

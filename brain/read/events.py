@@ -302,11 +302,16 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
     version_breakdown = []
     for ver, cnt in sorted(ver_split.items(), key=lambda x: -sum(x[1].values())):
         tot = sum(cnt.values())
+        classified = cnt.get("failure", 0) + cnt.get("success", 0)
         version_breakdown.append({
             "version": ver, "total": tot,
+            "classified_total": classified,
             "failure": cnt.get("failure", 0), "success": cnt.get("success", 0),
             "neutral": cnt.get("neutral", 0),
             "failure_pct": round(100.0 * cnt.get("failure", 0) / tot, 1) if tot else 0.0,
+            "failure_pct_classified": (
+                round(100.0 * cnt.get("failure", 0) / classified, 1) if classified else 0.0
+            ),
         })
 
     fail_actor_counts = Counter(r["actor"] for r in recs
@@ -365,8 +370,13 @@ def evidence_lines(scan_result):
         lines.append(f"{s['failure_actor_count']} distinct users/customers experienced a "
                      f"FAILED event.")
     for v in s["version_breakdown"][:4]:
-        lines.append(f"version {v['version']}: {v['total']} events, {v['failure']} failed "
-                     f"({v['failure_pct']}%), {v['success']} succeeded.")
+        cls = v.get("classified_total", v["failure"] + v["success"])
+        lines.append(
+            f"version {v['version']}: {v['total']} version-tagged events "
+            f"({cls} with explicit pass/fail outcome), {v['failure']} failed "
+            f"({v['failure_pct']}% of all tagged, "
+            f"{v.get('failure_pct_classified', v['failure_pct'])}% of classified)."
+        )
     for e in s["top_errors"][:3]:
         lines.append(f"error \"{e['message']}\" seen {e['count']}×.")
     for row in s["by_event_name"][:4]:
