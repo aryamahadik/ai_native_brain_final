@@ -29,8 +29,10 @@ _HAS_ALNUM = re.compile(r"[a-z0-9]")   # a real entity name must contain a lette
 
 
 def normalize(name):
-    """Lowercase, strip stray punctuation, collapse whitespace."""
-    s = _PUNCT.sub(" ", (name or "").lower())
+    """Lowercase, split underscores, strip stray punctuation, collapse whitespace. Splitting
+    '_' collapses telemetry-vocabulary fragmentation ('checkout_failed' == 'Checkout Failed'),
+    so snake_case (posthog) and Title Case (mixpanel/amplitude) events resolve to one node."""
+    s = _PUNCT.sub(" ", (name or "").lower().replace("_", " "))
     return _WS.sub(" ", s).strip()
 
 

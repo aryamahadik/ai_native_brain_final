@@ -10,7 +10,11 @@ Output mirrors the T-lane extractor: {'entities': {type:[names]}, 'triples':[...
 Here triples carry an extra 'evidence' = the source field name (deterministic
 provenance), and head is the signal id placeholder 'signal' (resolved by the stage).
 """
+import re
+
 from . import config
+
+_TOK = re.compile(r"[^a-z0-9]+")
 
 
 def _scalar(v):
@@ -50,15 +54,34 @@ def _field_value(v):
 
 
 def _unwrap(integration, fields):
-    """jira keeps the real fields under `fields`; flatten one level so the generic
-    rules apply. Other integrations pass through unchanged."""
-    if integration == "jira" and isinstance(fields, dict) and isinstance(fields.get("fields"), dict):
+    """Flatten one level so the generic field rules apply, then surface nested bridge fields.
+    - jira keeps the real fields under `fields.*`.
+    - stripe events wrap the charge/object under `data.object.*`.
+    - analytics (mixpanel/amplitude/posthog) + stripe nest the cross-integration bridge fields
+      (checkout_version, promo_code, $current_url) under properties/event_properties/metadata —
+      invisible to Lane S before, which is why telemetry never mentioned the shared concept/version
+      nodes and showed up as an isolated starburst. Top-level keys always win (setdefault)."""
+    if not isinstance(fields, dict):
+        return {}
+    if integration == "jira" and isinstance(fields.get("fields"), dict):
         merged = dict(fields["fields"])
         for k in ("key", "id"):           # keep the top-level jira key/id as ids
             if k in fields:
                 merged.setdefault(k, fields[k])
-        return merged
-    return fields if isinstance(fields, dict) else {}
+        fields = merged
+    if isinstance(fields.get("data"), dict) and isinstance(fields["data"].get("object"), dict):
+        merged = dict(fields)             # stripe event → unwrap the real object
+        for k, v in fields["data"]["object"].items():
+            merged.setdefault(k, v)
+        fields = merged
+    out = dict(fields)                    # surface nested telemetry bridge fields
+    for nest in getattr(config, "S_NESTED_FLATTEN", ()):
+        sub = fields.get(nest)
+        if isinstance(sub, dict):
+            for k, v in sub.items():
+                # strip a leading '$' so mixpanel's '$current_url' matches 'current_url'
+                out.setdefault(k.lstrip("$") if isinstance(k, str) else k, v)
+    return out
 
 
 def map_fields(integration, stream, structured_fields):
@@ -107,13 +130,40 @@ def map_fields(integration, stream, structured_fields):
             if fl in lower:
                 add(_nested_name(fields[lower[fl]], inner), ent_type, predicate, lower[fl])
 
-    # 4) tag/label lists → label entities
+    # 4) tag/label lists → label entities. 'key:value' tags (datadog 'service:checkout-svc')
+    #    are split so the value can resolve to a real service/concept node, not a status blob.
     for tf in config.S_TAG_FIELDS:
         if tf in lower:
             val = fields[lower[tf]]
             if isinstance(val, list):
                 for item in val[:config.S_MAX_TAGS]:
-                    name = _scalar(item) or _nested_name(item, ("name", "title"))
-                    add(name, "status", "has_status", lower[tf])
+                    raw = _scalar(item) or _nested_name(item, ("name", "title"))
+                    if raw and ":" in raw:
+                        pfx, _, v = raw.partition(":")
+                        if pfx.strip().lower() in ("service", "team", "feature") and v.strip():
+                            add(v.strip(), "service" if pfx.strip().lower() != "team" else "status",
+                                "relates_to", lower[tf])
+                            continue
+                    add(raw, "status", "has_status", lower[tf])
+
+    # 5) GROUNDED concept extraction: a sanctioned concept token literally present in an event
+    #    name / description / url → MENTIONS the SHARED concept node text tools also use, so the
+    #    signal bridges cross-integration instead of forming an event-only starburst. Generic
+    #    events with no concept token stay honestly unlinked.
+    for ff in getattr(config, "S_CONCEPT_TEXT_FIELDS", ()):
+        if ff in lower:
+            txt = _scalar(fields[lower[ff]])
+            if not txt:
+                continue
+            toks = set(_TOK.split(txt.lower()))
+            for tok, (concept, ctype) in config.S_CONCEPT_TOKENS.items():
+                if tok in toks:
+                    add(concept, ctype, "mentions", lower[ff])
+
+    # 6) presence-concept: a field's presence (non-empty) grounds a FIXED concept — promo_code
+    #    present means this signal is about the promo-code feature (emit the concept, not 'SAVE20').
+    for pf, (concept, ctype) in getattr(config, "S_PRESENCE_CONCEPTS", {}).items():
+        if pf in lower and _scalar(fields[lower[pf]]):
+            add(concept, ctype, "mentions", lower[pf])
 
     return {"entities": entities, "triples": triples}

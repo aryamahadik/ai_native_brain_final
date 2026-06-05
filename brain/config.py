@@ -138,9 +138,12 @@ S_FIELD_MAP = {
     "overall_state": ("status", "has_status"), "ticket_state": ("status", "has_status"),
     "level": ("status", "has_status"), "priority": ("status", "has_status"),
     "prioritylabel": ("status", "has_status"),
-    # version / release
+    # version / release  (checkout_version/app_version are nested in telemetry properties —
+    # flattened by _unwrap — and their value 'v2.2.1V' canonicalizes to the v2.2.1v hub node,
+    # wiring every telemetry event carrying it into the 13-integration version cluster)
     "version": ("version", "has_version"), "shortversion": ("version", "has_version"),
-    "ref": ("version", "has_version"),
+    "ref": ("version", "has_version"), "checkout_version": ("version", "has_version"),
+    "app_version": ("version", "has_version"), "release": ("version", "has_version"),
     # money
     "amount": ("money", "has_amount"), "amount_captured": ("money", "has_amount"),
     "amount_due": ("money", "has_amount"), "amount_paid": ("money", "has_amount"),
@@ -181,6 +184,36 @@ S_NESTED_PERSON = {
 S_TAG_FIELDS = ("tags", "labels")
 S_MAX_TAGS = 10               # cap tag explosion per signal
 S_MAX_STR_LEN = 200           # ignore absurdly long "scalar" values (not real ids/statuses)
+
+# ── GROUNDED concept extraction for structured/telemetry signals (the cross-integration fix) ──
+# Telemetry (mixpanel/amplitude/posthog/stripe/datadog) nests the bridge fields
+# (checkout_version, promo_code, $current_url) under properties/event_properties/metadata, and
+# its event NAMES literally contain the business concept the TEXT tools discuss ("Checkout
+# Failed" → checkout). Without this, telemetry mentions only opaque event-type nodes no other
+# tool shares → isolated starburst. We FLATTEN those nests (s_mapper._unwrap) so the field rules
+# see them, and emit a MENTIONS to the SHARED concept node when a sanctioned concept token
+# LITERALLY appears. Grounded → generic events ("Purchase","Sign Up") with no concept token stay
+# honestly unlinked. The concept (name,type) is chosen to match the existing text-side hub node
+# so ER's exact_norm merges them (verified hubs: checkout=service, promo-code=feature,
+# promovalidationerror=bug, cart=product).
+S_NESTED_FLATTEN = ("properties", "event_properties", "metadata")
+S_CONCEPT_TEXT_FIELDS = ("event", "event_type", "name", "description", "failure_message",
+                         "failure_reason", "query", "current_url", "url", "title", "subject",
+                         "slug", "topic", "reason")
+S_CONCEPT_TOKENS = {   # literal word-token (segment of a field above) -> (shared concept node, entity_type)
+    "checkout": ("checkout", "service"),
+    "cart": ("cart", "product"),
+    "promo": ("promo-code", "feature"), "promocode": ("promo-code", "feature"),
+    "discount": ("promo-code", "feature"), "validatepromocode": ("promo-code", "feature"),
+    "promovalidationerror": ("promovalidationerror", "bug"),
+    "shipping": ("shipping", "service"), "refund": ("refund", "service"),
+    "inventory": ("inventory", "service"), "payment": ("payment", "service"),
+    "login": ("login", "feature"), "signup": ("signup", "feature"), "search": ("search", "feature"),
+}
+S_PRESENCE_CONCEPTS = {   # a field's PRESENCE (non-empty) grounds a fixed concept (the field IS about it)
+    "promo_code": ("promo-code", "feature"), "promocode": ("promo-code", "feature"),
+    "coupon": ("promo-code", "feature"),
+}
 
 # ── Node vs property (for Stage 3 KG write) ───────────────────────────────────
 # Only these entity types become SHARED KG nodes — things that genuinely recur and
@@ -306,8 +339,16 @@ KG_SHARED_ENTITY_MAX_PER_ENTITY = 200   # cap edges materialized per entity
 # GROUNDED — via a shared ENTITY's topic (hard) or a measured nearest-centroid
 # cosine ≥ floor (geometry). Nothing attaches below the floor → no hallucinated
 # membership. Every HAS_TOPIC edge stores its method + score (a receipt).
-TOPIC_MIN_CLUSTER_SIZE = 5       # HDBSCAN min_cluster_size — granular leaf topics → more grounded
-                                 # geometry targets (every attachment still ≥ the cosine floor below).
+TOPIC_MIN_CLUSTER_SIZE = int(os.environ.get("BRAIN_TOPIC_MIN_CLUSTER_SIZE", "8"))
+                                 # HDBSCAN min_cluster_size. Scaled up from 5 (tuned on 2,182
+                                 # signals) to 8 for the 3,555-signal set: smaller values shattered
+                                 # each theme into ~20 micro-leaves (so cross-integration signals
+                                 # never shared a leaf, and structured telemetry couldn't reach the
+                                 # geometry floor to any one of them → self-clustered apart). Coarser
+                                 # leaves give one broad theme centroid that spans tools + signal types.
+TOPIC_CLUSTER_EPSILON = float(os.environ.get("BRAIN_TOPIC_CLUSTER_EPSILON", "0.18"))
+                                 # HDBSCAN cluster_selection_epsilon — merge leaves whose density gap
+                                 # is below this so near-duplicate micro-themes collapse into one.
 TOPIC_MIN_SAMPLES = 2            # smaller → fewer points dumped to noise (we rescue noise anyway)
 TOPIC_UMBRELLA_COSINE = 0.55     # leaf-centroid cosine ≥ this → merge under one umbrella (spec band)
 TOPIC_ENTITY_PROPAGATE = True    # structured signals inherit a topic via their mentioned entities
@@ -339,7 +380,11 @@ TOPIC_POPULATE_MIN_TEXT_LEN = 12 # …AND ≥ this many chars of normalized_text
 TOPIC_STRUCT_GEOMETRY_COSINE = 0.60   # route-S → existing TEXT topic if embed-cosine ≥ this. MEASURED:
                                       # checkout_failed/Checkout Failed events score 0.63–0.65 to the
                                       # checkout topic (join), routine View Product/pageview 0.40–0.48 (out).
-TOPIC_STRUCT_MIN_CLUSTER_SIZE = 12    # route-S self-clustering: dense/repetitive → larger to avoid fragmentation
+TOPIC_STRUCT_MIN_CLUSTER_SIZE = int(os.environ.get("BRAIN_TOPIC_STRUCT_MIN_CLUSTER_SIZE", "20"))
+                                      # route-S self-clustering: raised 12→20 so telemetry forms FEWER
+                                      # standalone clusters and instead joins the (now broader) text
+                                      # theme topics via geometry — keeping mixpanel/amplitude events
+                                      # in the SAME topic as the jira/github discussion of that theme.
 TOPIC_STRUCT_MIN_WORDS = 3            # ≥ this many words of embed_text to be eligible. 3 admits the real
                                       # event names ("posthog events. checkout_failed" = 3 words) while the
                                       # old 1-2 word contentless stubs ("engineer","users") stay blocked.

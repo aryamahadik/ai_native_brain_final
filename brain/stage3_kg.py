@@ -92,6 +92,27 @@ def _fact_stmt(node_id, predicate, value, value_type, sig_id, evidence, conf, ch
          "sid": sig_id, "ev": (evidence or "")[:300], "c": conf, "chk": check, "t": now_iso()})
 
 
+def _hub_pairs(sigs, sig_integ):
+    """Cross-integration backbone for a HUB entity (too many mentions to fully connect): one
+    representative signal per integration, interconnected, so EVERY tool that mentions the entity
+    is linked to the rest — bounded (≤ #integrations choose 2) and cross-integration by
+    construction. A few same-integration extras hang off the first rep so a dense single-tool
+    cluster isn't an isolated singleton. The bulk still co-connects via the shared entity node."""
+    rep, extra = {}, []
+    for s in sigs:
+        ig = sig_integ.get(s) or "?"
+        if ig not in rep:
+            rep[ig] = s
+        else:
+            extra.append(s)
+    reps = sorted(rep.values())
+    pairs = [(reps[i], reps[j]) for i in range(len(reps)) for j in range(i + 1, len(reps))]
+    if reps:
+        anchor = reps[0]
+        pairs.extend((anchor, s) for s in extra[:config.KG_SHARED_ENTITY_MAX_FANOUT])
+    return pairs
+
+
 def run(dry_run=False, do_reset=False, limit=None):
     if do_reset and not dry_run:
         reset()
@@ -107,8 +128,10 @@ def run(dry_run=False, do_reset=False, limit=None):
     if limit:
         sig_rows = sig_rows[:int(limit)]
     valid_signals = set()
+    sig_integ = {}
     for r in sig_rows:
         valid_signals.add(r["signal_id"])
+        sig_integ[r["signal_id"]] = r.get("integration")
         stats["signal_nodes"] += 1
         if not dry_run:
             bw.add(*_signal_upsert_stmt(r))
@@ -197,25 +220,34 @@ def run(dry_run=False, do_reset=False, limit=None):
         else:
             stats["skipped_half"] += 1   # one entity side unresolved → no dangling edge
 
-    # 3) SHARED_ENTITY: signals co-mentioning the same entity (capped fan-out)
+    # 3) SHARED_ENTITY: signals co-mentioning the same entity. A SMALL entity → full pairwise
+    #    (capped). A HUB entity (mentioned by many signals — exactly the common cross-integration
+    #    themes, e.g. a checkout/promo bug) is NO LONGER skipped: skipping dropped precisely the
+    #    cross-tool links the graph needs most. Instead we connect ONE representative signal per
+    #    integration to every other (the cross-integration backbone), bounded by definition; the
+    #    remaining same-entity signals still co-connect through the shared entity node (MENTIONS).
+    cap = config.KG_SHARED_ENTITY_MAX_PER_ENTITY
     for ent_id, sigs in ent_mentions.items():
         sl = sorted(sigs)
-        if len(sl) < 2 or len(sl) > config.KG_SHARED_ENTITY_MAX_FANOUT:
+        if len(sl) < 2:
             continue
+        if len(sl) <= config.KG_SHARED_ENTITY_MAX_FANOUT:
+            pairs = [(sl[i], sl[j]) for i in range(len(sl)) for j in range(i + 1, len(sl))]
+        else:
+            pairs = _hub_pairs(sl, sig_integ)
+            stats["hub_entities"] = stats.get("hub_entities", 0) + 1
         made = 0
-        for i in range(len(sl)):
-            for j in range(i + 1, len(sl)):
-                if made >= config.KG_SHARED_ENTITY_MAX_PER_ENTITY:
-                    break
-                a, b = sl[i], sl[j]
-                key = (a, b, "shared_entity")
-                if key in edge_seen:
-                    continue
-                edge_seen.add(key)
-                if not dry_run:
-                    bw.add(*_edge_stmt(a, b, "SHARED_ENTITY", "shared_entity", ent_id, 1.0, None, None, None))
-                stats["shared_entity_edges"] += 1
-                made += 1
+        for a, b in pairs:
+            if made >= cap:
+                break
+            key = (a, b, "shared_entity")
+            if key in edge_seen:
+                continue
+            edge_seen.add(key)
+            if not dry_run:
+                bw.add(*_edge_stmt(a, b, "SHARED_ENTITY", "shared_entity", ent_id, 1.0, None, None, None))
+            stats["shared_entity_edges"] += 1
+            made += 1
 
     if not dry_run:
         bw.flush()

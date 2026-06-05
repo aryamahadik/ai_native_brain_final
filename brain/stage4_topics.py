@@ -141,6 +141,7 @@ def _cluster_structured(Xn):
     import hdbscan
     cl = hdbscan.HDBSCAN(min_cluster_size=config.TOPIC_STRUCT_MIN_CLUSTER_SIZE,
                          min_samples=config.TOPIC_MIN_SAMPLES,
+                         cluster_selection_epsilon=config.TOPIC_CLUSTER_EPSILON,
                          metric="euclidean", cluster_selection_method="eom")
     return cl.fit_predict(Xn)
 
@@ -152,6 +153,7 @@ def _cluster(Xn):
     # re-runs over the same signals produce the same clusters; run() always resets.
     cl = hdbscan.HDBSCAN(min_cluster_size=config.TOPIC_MIN_CLUSTER_SIZE,
                          min_samples=config.TOPIC_MIN_SAMPLES,
+                         cluster_selection_epsilon=config.TOPIC_CLUSTER_EPSILON,
                          metric="euclidean", cluster_selection_method="eom")
     return cl.fit_predict(Xn)
 
