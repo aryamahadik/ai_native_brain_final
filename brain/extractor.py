@@ -19,6 +19,21 @@ _model = None
 _lock = threading.Lock()
 
 
+def _device():
+    dev = getattr(config, "GLINER_DEVICE", "auto")
+    if dev and dev != "auto":
+        return dev
+    try:
+        import torch
+        if torch.backends.mps.is_available():
+            return "mps"
+        if torch.cuda.is_available():
+            return "cuda"
+    except Exception:
+        pass
+    return "cpu"
+
+
 def get_model():
     global _model
     if _model is None:
@@ -28,7 +43,11 @@ def get_model():
                     from gliner2 import GLiNER2
                 except ImportError as e:  # pragma: no cover
                     raise RuntimeError("gliner2 is required for Lane T — pip install gliner2") from e
-                _model = GLiNER2.from_pretrained(config.GLINER_MODEL)
+                dev = _device()
+                try:                              # GPU (MPS/CUDA) ~2× CPU; fall back if unsupported
+                    _model = GLiNER2.from_pretrained(config.GLINER_MODEL, map_location=dev)
+                except Exception:
+                    _model = GLiNER2.from_pretrained(config.GLINER_MODEL)
     return _model
 
 
@@ -50,12 +69,47 @@ def extract(text):
         return {"entities": {}, "triples": []}
     text = text[:config.GLINER_MAX_CHARS]
     m = get_model()
-
-    # ── NER: {"entities": {type: [names]}} ──
     ner = m.extract_entities(text, list(config.ENTITY_TYPES), threshold=config.NER_THRESHOLD)
     ner = (ner or {}).get("entities", {}) if isinstance(ner, dict) else {}
+    rel = m.extract_relations(text, list(config.RELATION_TYPES), threshold=config.RE_THRESHOLD)
+    rel = (rel or {}).get("relation_extraction", {}) if isinstance(rel, dict) else {}
+    return _postprocess(ner, rel)
+
+
+def extract_many(texts, batch_size=None):
+    """Batched NER+RE over many texts (GLiNER2's batch API — same per-text result as extract(),
+    just ~2× faster by amortizing the encoder). Returns a list aligned 1:1 with `texts`. Empty
+    texts map to empty results; a batch-API hiccup falls back to per-text for that chunk."""
+    bs = int(batch_size or getattr(config, "GLINER_BATCH", 32) or 32)
+    prepped = [(t or "").strip()[:config.GLINER_MAX_CHARS] for t in texts]
+    results = [{"entities": {}, "triples": []} for _ in prepped]
+    nonempty = [(i, t) for i, t in enumerate(prepped) if t]
+    if not nonempty:
+        return results
+    m = get_model()
+    ET, RT = list(config.ENTITY_TYPES), list(config.RELATION_TYPES)
+    for k in range(0, len(nonempty), bs):
+        chunk = nonempty[k:k + bs]
+        sub = [t for _, t in chunk]
+        try:
+            ners = m.batch_extract_entities(sub, ET, threshold=config.NER_THRESHOLD)
+            rels = m.batch_extract_relations(sub, RT, threshold=config.RE_THRESHOLD)
+        except Exception:                          # batch API hiccup -> per-text fallback
+            ners = [m.extract_entities(t, ET, threshold=config.NER_THRESHOLD) for t in sub]
+            rels = [m.extract_relations(t, RT, threshold=config.RE_THRESHOLD) for t in sub]
+        for (i, _), nr, rr in zip(chunk, ners, rels):
+            ner = (nr or {}).get("entities", {}) if isinstance(nr, dict) else {}
+            rel = (rr or {}).get("relation_extraction", {}) if isinstance(rr, dict) else {}
+            results[i] = _postprocess(ner, rel)
+    return results
+
+
+def _postprocess(ner, rel):
+    """Shared NER/RE cleanup — entity dedup + type map, then triple filtering (self-loops,
+    type-constraint guard, dedup). Used by BOTH extract() and extract_many() so the single and
+    batched paths produce byte-identical results."""
     entities, etype = {}, {}
-    for etyp, names in ner.items():
+    for etyp, names in (ner or {}).items():
         kept = []
         for n in names or []:
             if n and n not in etype:
@@ -63,12 +117,8 @@ def extract(text):
                 kept.append(n)
         if kept:
             entities[etyp] = kept
-
-    # ── RE: {"relation_extraction": {predicate: [[head, tail], ...]}} ──
-    rel = m.extract_relations(text, list(config.RELATION_TYPES), threshold=config.RE_THRESHOLD)
-    rel = (rel or {}).get("relation_extraction", {}) if isinstance(rel, dict) else {}
     triples, seen = [], set()
-    for pred, items in rel.items():
+    for pred, items in (rel or {}).items():
         for item in items or []:
             head, tail = _pair(item)
             if not head or not tail:

@@ -159,6 +159,7 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
         "near_dups": 0, "no_text_passthrough": 0, "kept_existing": 0,
     }
 
+    bw = arcade.BatchWriter() if not dry_run else None
     for members in scopes.values():
         items = []
         for order, r in members:
@@ -178,7 +179,7 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
             if verdict == "dup":
                 stats["near_dups"] += 1
                 if not dry_run:
-                    arcade.command(
+                    bw.add(
                         "UPDATE integration_raw SET pipeline_status = 'duplicate', "
                         "dedup_stage = :ds, duplicate_of_raw_id = :dof WHERE raw_id = :r",
                         {"ds": dedup_stage, "dof": dup_of, "r": raw_id},
@@ -189,13 +190,15 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
             if not it["has_text"]:
                 stats["no_text_passthrough"] += 1
             if not dry_run:
-                arcade.command("UPDATE integration_raw SET pipeline_status = :s WHERE raw_id = :r",
-                               {"s": status_out, "r": raw_id})
+                bw.add("UPDATE integration_raw SET pipeline_status = :s WHERE raw_id = :r",
+                       {"s": status_out, "r": raw_id})
                 if it["minhash"] is not None:
-                    arcade.command(
+                    bw.add(
                         f"UPDATE signal_dedup_index SET {sig_column} = :sig, updated_at = :t "
                         "WHERE first_seen_raw_id = :r",
                         {"sig": json.dumps(sig_to_list(it["minhash"])), "t": now_iso(), "r": raw_id},
                     )
 
+    if not dry_run:
+        bw.flush()
     return stats

@@ -114,12 +114,12 @@ def run(dry_run=False, do_reset=False, limit=None):
         stats["embedded_fresh"] = len(fresh_rows)
 
     if not dry_run:
+        bw = arcade.BatchWriter()
         for sid, vec in final.items():
-            arcade.command(
-                "UPDATE signal_clean SET embedding = :emb, embed_text = :t WHERE signal_id = :sid",
-                {"emb": json.dumps(vec), "t": final_text.get(sid, ""), "sid": sid},
-            )
+            bw.add("UPDATE signal_clean SET embedding = :emb, embed_text = :t WHERE signal_id = :sid",
+                   {"emb": json.dumps(vec), "t": final_text.get(sid, ""), "sid": sid})
             stats["written"] += 1
+        bw.flush()
 
     return stats
 

@@ -49,12 +49,12 @@ def run(dry_run=False, do_reset=False, limit=None):
     labels = [er_matcher.normalize(r["label"]) or r["label"].strip() for r in todo]
     vecs = emb.embed(labels)   # batched, MPS, L2-normalized 768-d
 
+    bw = arcade.BatchWriter()
     for r, v in zip(todo, vecs):
-        arcade.command(
-            "UPDATE kg_nodes SET embedding = :emb WHERE node_id = :nid",
-            {"emb": json.dumps([round(float(x), 6) for x in v]), "nid": r["node_id"]},
-        )
+        bw.add("UPDATE kg_nodes SET embedding = :emb WHERE node_id = :nid",
+               {"emb": json.dumps([round(float(x), 6) for x in v]), "nid": r["node_id"]})
         stats["written"] += 1
+    bw.flush()
 
     stats["entity_nodes_total"] = arcade.count("SELECT count(*) as c FROM kg_nodes WHERE node_type='entity'")
     stats["entity_nodes_with_embedding"] = arcade.count(

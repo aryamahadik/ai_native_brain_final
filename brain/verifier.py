@@ -15,6 +15,20 @@ _pipe = None
 _lock = threading.Lock()
 
 
+def _device():
+    """transformers pipeline device: torch.device('mps') / 0 (cuda) / -1 (cpu)."""
+    dev = getattr(config, "NLI_DEVICE", "auto")
+    try:
+        import torch
+        if dev == "mps" or (dev == "auto" and torch.backends.mps.is_available()):
+            return torch.device("mps")
+        if dev == "cuda" or (dev == "auto" and torch.cuda.is_available()):
+            return 0
+    except Exception:
+        pass
+    return -1
+
+
 def get_pipe():
     global _pipe
     if _pipe is None:
@@ -24,8 +38,12 @@ def get_pipe():
                     from transformers import pipeline
                 except ImportError as e:  # pragma: no cover
                     raise RuntimeError("transformers required for Stage 2.V — pip install transformers") from e
-                _pipe = pipeline("text-classification", model=config.NLI_MODEL,
-                                 top_k=None, device=-1)
+                try:                              # GPU (MPS/CUDA) ~2-4× the old pinned CPU
+                    _pipe = pipeline("text-classification", model=config.NLI_MODEL,
+                                     top_k=None, device=_device())
+                except Exception:
+                    _pipe = pipeline("text-classification", model=config.NLI_MODEL,
+                                     top_k=None, device=-1)
     return _pipe
 
 

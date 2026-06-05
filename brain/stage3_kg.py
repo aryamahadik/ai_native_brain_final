@@ -61,38 +61,35 @@ def _signal_rows():
     )
 
 
-def _create_signal_node(r):
+def _signal_upsert_stmt(r):
     label = (r.get("normalized_text") or r.get("stream") or "signal")[:config.KG_SIGNAL_LABEL_LEN]
-    arcade.command(
+    return (
         "UPDATE kg_nodes SET node_id=:nid, node_type='signal', label=:lbl, integration=:i, "
         "stream=:s, route=:rt, embedding=:emb, provenance='stage3_kg', created_at=:t, updated_at=:t "
         "UPSERT WHERE node_id=:nid",
         {"nid": r["signal_id"], "lbl": label, "i": r.get("integration"), "s": r.get("stream"),
-         "rt": r.get("route"), "emb": r.get("embedding"), "t": now_iso()},
-    )
+         "rt": r.get("route"), "emb": r.get("embedding"), "t": now_iso()})
 
 
 # ── edges ─────────────────────────────────────────────────────────────────────
-def _create_edge(from_id, to_id, edge_type, predicate, evidence, conf, sig_id, raw_id, tid):
-    arcade.command(
+def _edge_stmt(from_id, to_id, edge_type, predicate, evidence, conf, sig_id, raw_id, tid):
+    return (
         "CREATE EDGE kg_edges FROM (SELECT FROM kg_nodes WHERE node_id=:f) "
         "TO (SELECT FROM kg_nodes WHERE node_id=:t) SET edge_id=:eid, edge_type=:et, "
         "predicate=:p, evidence_span=:ev, confidence=:c, source_signal_id=:sid, "
         "source_raw_id=:rid, triple_id=:tid, status='active', valid_from=:vf",
         {"f": from_id, "t": to_id, "eid": str(uuid.uuid4()), "et": edge_type, "p": predicate,
          "ev": (evidence or "")[:300], "c": conf, "sid": sig_id, "rid": raw_id, "tid": tid,
-         "vf": now_iso()},
-    )
+         "vf": now_iso()})
 
 
-def _create_fact(node_id, predicate, value, value_type, sig_id, evidence, conf, check):
-    arcade.command(
+def _fact_stmt(node_id, predicate, value, value_type, sig_id, evidence, conf, check):
+    return (
         "INSERT INTO kg_node_facts SET fact_id=:fid, node_id=:nid, predicate=:p, value=:v, "
         "value_type=:vt, source_signal_id=:sid, evidence_span=:ev, confidence=:c, "
         "check_passed=:chk, created_at=:t",
         {"fid": str(uuid.uuid4()), "nid": node_id, "p": predicate, "v": value, "vt": value_type,
-         "sid": sig_id, "ev": (evidence or "")[:300], "c": conf, "chk": check, "t": now_iso()},
-    )
+         "sid": sig_id, "ev": (evidence or "")[:300], "c": conf, "chk": check, "t": now_iso()})
 
 
 def run(dry_run=False, do_reset=False, limit=None):
@@ -103,6 +100,7 @@ def run(dry_run=False, do_reset=False, limit=None):
              "signal_nodes": 0, "mentions_edges": 0, "entity_edges": 0,
              "shared_entity_edges": 0, "signal_facts": 0, "entity_facts": 0,
              "skipped_half": 0, "skipped_self": 0, "skipped_dup": 0}
+    bw = None if dry_run else arcade.BatchWriter()
 
     # 1) signal nodes (only signals that produced content)
     sig_rows = _signal_rows()
@@ -113,7 +111,9 @@ def run(dry_run=False, do_reset=False, limit=None):
         valid_signals.add(r["signal_id"])
         stats["signal_nodes"] += 1
         if not dry_run:
-            _create_signal_node(r)
+            bw.add(*_signal_upsert_stmt(r))
+    if not dry_run:
+        bw.flush()    # flush signal nodes so the edge sub-SELECTs below resolve them
 
     # 2) pull resolved/verified triples once
     triples = arcade.query(
@@ -138,7 +138,7 @@ def run(dry_run=False, do_reset=False, limit=None):
             return False
         edge_seen.add(key)
         if not dry_run:
-            _create_edge(f, t, etype, pred, ev, conf, sid, rid, tid)
+            bw.add(*_edge_stmt(f, t, etype, pred, ev, conf, sid, rid, tid))
         return True
 
     for tr in triples:
@@ -175,8 +175,8 @@ def run(dry_run=False, do_reset=False, limit=None):
             # signal-subject relation = a FACT on the signal node (has_status/has_amount/…)
             # + if the object resolved to an entity, also a typed signal→entity edge.
             if not dry_run:
-                _create_fact(sid, pred, tr.get("object_text"), otype, sid, ev,
-                             conf, tr.get("check_passed") or "field_grounded")
+                bw.add(*_fact_stmt(sid, pred, tr.get("object_text"), otype, sid, ev,
+                                   conf, tr.get("check_passed") or "field_grounded"))
             stats["signal_facts"] += 1
             if onid:
                 if edge_once(sid, onid, "REL_" + pred, pred, ev, conf, sid, rid, tid):
@@ -191,8 +191,8 @@ def run(dry_run=False, do_reset=False, limit=None):
             # fact is recorded independent of edge-dedup (provenance must not be lost
             # when a parallel triple already made the edge)
             if not dry_run:
-                _create_fact(snid, pred, tr.get("object_text"), otype, sid, ev, conf,
-                             tr.get("check_passed") or "nli_entailment")
+                bw.add(*_fact_stmt(snid, pred, tr.get("object_text"), otype, sid, ev, conf,
+                                   tr.get("check_passed") or "nli_entailment"))
             stats["entity_facts"] += 1
         else:
             stats["skipped_half"] += 1   # one entity side unresolved → no dangling edge
@@ -213,11 +213,12 @@ def run(dry_run=False, do_reset=False, limit=None):
                     continue
                 edge_seen.add(key)
                 if not dry_run:
-                    _create_edge(a, b, "SHARED_ENTITY", "shared_entity", ent_id, 1.0, None, None, None)
+                    bw.add(*_edge_stmt(a, b, "SHARED_ENTITY", "shared_entity", ent_id, 1.0, None, None, None))
                 stats["shared_entity_edges"] += 1
                 made += 1
 
     if not dry_run:
+        bw.flush()
         arcade.command("UPDATE candidate_triples SET status='written' WHERE status='resolved'")
         stats["kg_nodes_total"] = arcade.count("SELECT count(*) as c FROM kg_nodes")
         stats["kg_edges_total"] = arcade.count("SELECT count(*) as c FROM kg_edges")

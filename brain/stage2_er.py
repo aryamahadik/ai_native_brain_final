@@ -102,9 +102,9 @@ def _collect_mentions():
     return out
 
 
-def _new_node(entity_type, name, key, aliases, embedding):
+def _new_node(bw, entity_type, name, key, aliases, embedding):
     nid = str(uuid.uuid4())
-    arcade.command(
+    bw.add(
         "INSERT INTO kg_nodes SET node_id=:nid, node_type='entity', entity_type=:et, "
         "label=:lbl, canonical_key=:ck, aliases=:al, embedding=:emb, source_count=1, "
         "first_seen=:t, provenance='stage2_er'",
@@ -115,14 +115,16 @@ def _new_node(entity_type, name, key, aliases, embedding):
     return nid
 
 
-def _bump(nid, rec):
+def _bump(bw, nid, rec):
+    # buffered in order AFTER the node's INSERT, so its WHERE finds the row (sqlscript runs
+    # statements sequentially); a node's final source_count is the last bump's value.
     rec["source_count"] = int(rec.get("source_count") or 1) + 1
-    arcade.command("UPDATE kg_nodes SET source_count=:c WHERE node_id=:nid",
-                   {"c": rec["source_count"], "nid": nid})
+    bw.add("UPDATE kg_nodes SET source_count=:c WHERE node_id=:nid",
+           {"c": rec["source_count"], "nid": nid})
 
 
-def _map(mention, etype, nid, method, conf, sid):
-    arcade.command(
+def _map(bw, mention, etype, nid, method, conf, sid):
+    bw.add(
         "INSERT INTO entity_resolution_map SET map_id=:mid, mention_text=:m, mention_type=:t, "
         "node_id=:nid, method=:meth, confidence=:c, source_signal_id=:sid, created_at=:ts",
         {"mid": str(uuid.uuid4()), "m": mention, "t": etype, "nid": nid,
@@ -130,10 +132,10 @@ def _map(mention, etype, nid, method, conf, sid):
     )
 
 
-def _backfill(tid, role, nid):
+def _backfill(bw, tid, role, nid):
     col = "subject_node_id" if role == "subject" else "object_node_id"
-    arcade.command(f"UPDATE candidate_triples SET {col}=:nid, status='resolved' WHERE triple_id=:tid",
-                   {"nid": nid, "tid": tid})
+    bw.add(f"UPDATE candidate_triples SET {col}=:nid, status='resolved' WHERE triple_id=:tid",
+           {"nid": nid, "tid": tid})
 
 
 def run(dry_run=False, do_reset=False, limit=None):
@@ -196,6 +198,8 @@ def run(dry_run=False, do_reset=False, limit=None):
         for (t, n), v in zip(embed_names, vecs):
             name_vec[(t, n)] = np.asarray(v, dtype="float32")
 
+    bw = arcade.BatchWriter(tolerant=True) if not dry_run else None
+
     def resolve_one(m):
         etype, name = m["type"], m["name"]
         if etype not in ENTITY_NODE_TYPES or er_matcher.is_droppable(etype, name):
@@ -214,7 +218,7 @@ def run(dry_run=False, do_reset=False, limit=None):
         if hit:
             stats["exact_merged"] += 1
             if hit in nodes:
-                _bump(hit, nodes[hit]) if not dry_run else None
+                _bump(bw, hit, nodes[hit]) if not dry_run else None
             return hit
 
         strat = er_matcher.strategy_for(etype)
@@ -232,14 +236,14 @@ def run(dry_run=False, do_reset=False, limit=None):
                 if best >= config.ER_EMBED_THRESHOLD:
                     stats["embed_merged"] += 1
                     if best_nid in nodes:
-                        _bump(best_nid, nodes[best_nid])
+                        _bump(bw, best_nid, nodes[best_nid])
                     return best_nid
                 if best >= config.ER_REVIEW_LOW:
                     stats["ambiguous"] += 1
                     _queue_review(m, best)
                     # still mint a node (don't lose the entity) but flag it
             # mint new + add to embed index
-            nid = _new_node(etype, name, ck, er_matcher.alias_keys(etype, name) | {ck}, v.tolist() if v is not None else None)
+            nid = _new_node(bw, etype, name, ck, er_matcher.alias_keys(etype, name) | {ck}, v.tolist() if v is not None else None)
             key_index[ck] = nid
             nodes[nid] = {"entity_type": etype, "source_count": 1}
             if v is not None:
@@ -253,7 +257,7 @@ def run(dry_run=False, do_reset=False, limit=None):
             key_index[ck] = "dry"
             return "dry"
         aliases = (er_matcher.alias_keys(etype, name) | {ck}) if strat == "alias" else {ck}
-        nid = _new_node(etype, name, ck, aliases, None)
+        nid = _new_node(bw, etype, name, ck, aliases, None)
         key_index[ck] = nid
         for a in aliases:
             key_index.setdefault(a, nid)
@@ -284,12 +288,15 @@ def run(dry_run=False, do_reset=False, limit=None):
             stats["by_type"][m["type"]] += 1
             if not dry_run:
                 try:
-                    _map(m["name"], m["type"], nid, er_matcher.strategy_for(m["type"]) or "exact", 1.0, m.get("sid"))
-                    _backfill(m["tid"], m["role"], nid)
+                    _map(bw, m["name"], m["type"], nid, er_matcher.strategy_for(m["type"]) or "exact", 1.0, m.get("sid"))
+                    _backfill(bw, m["tid"], m["role"], nid)
                     stats["backfilled"] += 1
                 except arcade.ArcadeError:
                     stats["errors"] = stats.get("errors", 0) + 1
 
+    if not dry_run:
+        bw.flush()
+        stats["errors"] = stats.get("errors", 0) + bw.errors
     stats["by_type"] = dict(stats["by_type"])
     stats["distinct_entity_nodes"] = arcade.count("SELECT count(*) as c FROM kg_nodes WHERE node_type='entity'") if not dry_run else None
     return stats

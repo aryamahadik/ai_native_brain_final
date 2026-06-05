@@ -35,14 +35,18 @@ def reset():
     arcade.command("UPDATE signal_clean REMOVE s_fields_extracted WHERE route = 'S' OR route = 'H'")
 
 
-def _insert(p):
-    arcade.command(
-        "INSERT INTO candidate_triples SET triple_id = :tid, source_signal_id = :sid, raw_id = :rid, "
-        "integration = :i, stream = :s, lane = :lane, subject_text = :subt, subject_type = :subty, "
-        "predicate = :pred, object_text = :objt, object_type = :objty, evidence_span = :ev, "
-        "status = :st, created_at = :t",
-        p,
-    )
+_INSERT_SQL = (
+    "INSERT INTO candidate_triples SET triple_id = :tid, source_signal_id = :sid, raw_id = :rid, "
+    "integration = :i, stream = :s, lane = :lane, subject_text = :subt, subject_type = :subty, "
+    "predicate = :pred, object_text = :objt, object_type = :objty, evidence_span = :ev, "
+    "status = :st, created_at = :t")
+
+
+def _mark_extracted(ids):
+    """Collapse the per-signal idempotency markers into a few set-based UPDATEs."""
+    for i in range(0, len(ids), 500):
+        arcade.command("UPDATE signal_clean SET s_fields_extracted = true WHERE signal_id IN :ids",
+                       {"ids": ids[i:i + 500]})
 
 
 def _row(sid, rid, integ, strm, lane, subt, subty, pred, objt, objty, ev, status):
@@ -76,6 +80,8 @@ def run(dry_run=False, do_reset=False, limit=None):
     stats = {"dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
              "processed": 0, "entities": 0, "relations": 0, "empty_signals": 0}
 
+    bw = None if dry_run else arcade.BatchWriter()
+    marks = []
     for r in rows:
         sid = r["signal_id"]
         lane = "H-header" if r.get("route") == "H" else "S"
@@ -87,18 +93,21 @@ def run(dry_run=False, do_reset=False, limit=None):
         stats["relations"] += n_rel
         if n_ent == 0 and n_rel == 0:
             stats["empty_signals"] += 1
+        if dry_run:
+            continue
+        for etype, names in res["entities"].items():
+            for name in names:
+                bw.add(_INSERT_SQL, _row(sid, r.get("raw_id"), r.get("integration"), r.get("stream"),
+                       lane, sid, "signal", "mentions", name, etype, etype, STATUS_ENTITY))
+        for tr in res["triples"]:
+            bw.add(_INSERT_SQL, _row(sid, r.get("raw_id"), r.get("integration"), r.get("stream"),
+                   lane, sid, "signal", tr["predicate"], tr["tail"], tr["tail_type"],
+                   tr.get("evidence", ""), STATUS_RELATION))
+        marks.append(sid)
 
-        if not dry_run:
-            for etype, names in res["entities"].items():
-                for name in names:
-                    _insert(_row(sid, r.get("raw_id"), r.get("integration"), r.get("stream"),
-                                 lane, sid, "signal", "mentions", name, etype, etype, STATUS_ENTITY))
-            for tr in res["triples"]:
-                _insert(_row(sid, r.get("raw_id"), r.get("integration"), r.get("stream"),
-                             lane, sid, "signal", tr["predicate"], tr["tail"], tr["tail_type"],
-                             tr.get("evidence", ""), STATUS_RELATION))
-            arcade.command("UPDATE signal_clean SET s_fields_extracted = true WHERE signal_id = :sid", {"sid": sid})
-
+    if not dry_run:
+        bw.flush()
+        _mark_extracted(marks)
     return stats
 
 

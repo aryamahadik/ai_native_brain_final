@@ -80,6 +80,8 @@ DEDUP_EXTERNAL_ID_IDENTITY = os.environ.get("BRAIN_DEDUP_EXTERNAL_ID_IDENTITY", 
 
 # ── Stage 2.T · Lane T extraction (GLiNER2 NER + schema-guided RE) ─────────────
 GLINER_MODEL = os.environ.get("BRAIN_GLINER_MODEL", "fastino/gliner2-base-v1")
+GLINER_DEVICE = os.environ.get("BRAIN_GLINER_DEVICE", "auto")  # auto -> MPS/CUDA/CPU (~2× CPU)
+GLINER_BATCH = int(os.environ.get("BRAIN_GLINER_BATCH", "32"))  # batched NER+RE inference
 GLINER_MAX_CHARS = 2000      # truncate very long text before extraction
 NER_THRESHOLD = 0.5
 RE_THRESHOLD = 0.5
@@ -201,6 +203,7 @@ PROPERTY_TYPES = frozenset({"status", "money", "datetime", "external_id"})
 # the field literally said it) → they auto-verify with a light pass, no NLI
 # (don't waste compute NLI-ing a stripe amount). mentions rows pass through.
 NLI_MODEL = os.environ.get("BRAIN_NLI_MODEL", "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli")
+NLI_DEVICE = os.environ.get("BRAIN_NLI_DEVICE", "auto")  # auto -> MPS/CUDA/CPU (was pinned to CPU)
 NLI_MAX_CHARS = 400          # premise (source text) truncation for NLI
 # Calibrated on real load-test: good triples entail 0.93-0.99, hallucinated/unrelated
 # go to contradiction ~1.0. 0.55 keeps grounded triples, rejects ungrounded noise.

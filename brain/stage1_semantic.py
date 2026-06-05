@@ -96,7 +96,7 @@ def _hnsw_dedup(items, threshold):
     return result
 
 
-def _insert_signal_clean(rec):
+def _insert_signal_clean(bw, rec):
     params = {
         "sid": str(uuid.uuid4()), "rid": rec["raw_id"],
         "i": rec.get("integration"), "s": rec.get("stream"),
@@ -110,7 +110,7 @@ def _insert_signal_clean(rec):
     if ext is not None:
         params["e"] = ext
         cols += ", external_id=:e"
-    arcade.command(f"INSERT INTO signal_clean SET {cols}", params)
+    bw.add(f"INSERT INTO signal_clean SET {cols}", params)
 
 
 def run(dry_run=False, do_reset=False, limit=None):
@@ -144,6 +144,7 @@ def run(dry_run=False, do_reset=False, limit=None):
         "semantic_dups": 0, "no_text_passthrough": 0,
     }
 
+    bw = arcade.BatchWriter() if not dry_run else None
     for members in scopes.values():
         items = [{"key": r["raw_id"], "order": order, "vec": r["_vec"],
                   "ext": (str(r.get("external_id")) if r.get("external_id") not in (None, "") else None)}
@@ -156,7 +157,7 @@ def run(dry_run=False, do_reset=False, limit=None):
             if verdict == "dup":
                 stats["semantic_dups"] += 1
                 if not dry_run:
-                    arcade.command(
+                    bw.add(
                         "UPDATE integration_raw SET pipeline_status = 'duplicate', "
                         "dedup_stage = :ds, duplicate_of_raw_id = :dof WHERE raw_id = :r",
                         {"ds": DEDUP_STAGE, "dof": dup_of, "r": key},
@@ -168,16 +169,18 @@ def run(dry_run=False, do_reset=False, limit=None):
                 stats["no_text_passthrough"] += 1
             if not dry_run:
                 if rec["_vec"] is not None:
-                    arcade.command(
+                    bw.add(
                         "UPDATE signal_dedup_index SET semantic_embedding = :emb, updated_at = :t "
                         "WHERE first_seen_raw_id = :r",
                         {"emb": json.dumps([round(float(x), 6) for x in rec["_vec"]]),
                          "t": now_iso(), "r": key},
                     )
-                _insert_signal_clean(rec)
-                arcade.command("UPDATE integration_raw SET pipeline_status = :s WHERE raw_id = :r",
-                               {"s": STATUS_CLEAN, "r": key})
+                _insert_signal_clean(bw, rec)
+                bw.add("UPDATE integration_raw SET pipeline_status = :s WHERE raw_id = :r",
+                       {"s": STATUS_CLEAN, "r": key})
 
+    if not dry_run:
+        bw.flush()
     return stats
 
 

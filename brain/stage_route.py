@@ -130,6 +130,7 @@ def run(dry_run=False, do_reset=False, limit=None):
 
     stats = {"dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
              "routed": 0, "by_route": Counter(), "by_layer": Counter()}
+    bw = None if dry_run else arcade.BatchWriter()
 
     for r in rows:
         rid = r.get("raw_id")
@@ -143,17 +144,19 @@ def run(dry_run=False, do_reset=False, limit=None):
         stats["by_route"][route] += 1
         stats["by_layer"][layer] += 1
         if not dry_run:
-            arcade.command(
+            bw.add(
                 "UPDATE signal_clean SET route = :rt, route_confidence = :c, route_reason = :rs "
                 "WHERE signal_id = :sid",
                 {"rt": route, "c": conf, "rs": reason, "sid": r["signal_id"]},
             )
             if rid not in cache:  # populate L4 cache for future re-syncs of this content
-                arcade.command(
+                bw.add(
                     "UPDATE signal_dedup_index SET route = :rt WHERE first_seen_raw_id = :r",
                     {"rt": route, "r": rid},
                 )
 
+    if not dry_run:
+        bw.flush()
     stats["by_route"] = dict(stats["by_route"])
     stats["by_layer"] = dict(stats["by_layer"])
     total = max(stats["routed"], 1)

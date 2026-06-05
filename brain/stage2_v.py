@@ -46,13 +46,14 @@ def reset():
         pass
 
 
-def _update(tid, status, conf, check, nli=None):
+def _update_stmt(tid, status, conf, check, nli=None):
+    """Build the (sql, params) for a verdict write (buffered by a BatchWriter)."""
     sets = "status=:st, confidence=:c, check_passed=:chk, verified_at=:t"
     p = {"st": status, "c": conf, "chk": check, "t": now_iso(), "tid": tid}
     if nli is not None:
         sets += ", nli_score=:nli"
         p["nli"] = round(float(nli), 4)
-    arcade.command(f"UPDATE candidate_triples SET {sets} WHERE triple_id=:tid", p)
+    return f"UPDATE candidate_triples SET {sets} WHERE triple_id=:tid", p
 
 
 def _queue_review(tid, sid, nli):
@@ -76,19 +77,22 @@ def run(dry_run=False, do_reset=False, limit=None):
         f"FROM candidate_triples WHERE status='relation_extracted' ORDER BY source_signal_id ASC LIMIT {cap}"
     )
 
-    # cache source text per signal (avoid re-querying for every triple of a signal)
+    # bulk-prefetch source text for every text-lane signal in a few IN-list reads (was a
+    # lazy per-signal SELECT; one read per ~500 signals now)
     text_cache = {}
-
-    def src_text(sid):
-        if sid not in text_cache:
-            r = arcade.query("SELECT normalized_text FROM signal_clean WHERE signal_id=:s", {"s": sid})
-            text_cache[sid] = (r[0].get("normalized_text") if r else "") or ""
-        return text_cache[sid]
+    sids = sorted({r.get("source_signal_id") for r in rows
+                   if r.get("lane") in TEXT_LANES and r.get("source_signal_id")})
+    for i in range(0, len(sids), 500):
+        for rr in arcade.query(
+                "SELECT signal_id, normalized_text FROM signal_clean WHERE signal_id IN :ids",
+                {"ids": sids[i:i + 500]}):
+            text_cache[rr.get("signal_id")] = (rr.get("normalized_text") or "")
 
     stats = {"dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
              "field_grounded": 0, "nli_checked": 0,
              "verified": 0, "needs_review": 0, "rejected": 0}
 
+    bw = None if dry_run else arcade.BatchWriter()
     for r in rows:
         tid, sid, lane = r["triple_id"], r.get("source_signal_id"), r.get("lane")
 
@@ -97,27 +101,29 @@ def run(dry_run=False, do_reset=False, limit=None):
             stats["field_grounded"] += 1
             stats["verified"] += 1
             if not dry_run:
-                _update(tid, "verified", config.S_FACT_CONFIDENCE, "field_grounded")
+                bw.add(*_update_stmt(tid, "verified", config.S_FACT_CONFIDENCE, "field_grounded"))
             continue
 
-        # text-lane relations: real NLI grounding
+        # text-lane relations: real NLI grounding (NLI now on MPS)
         stats["nli_checked"] += 1
         verdict, score = verifier.verify_triple(
-            src_text(sid), r.get("subject_text"), r.get("predicate"), r.get("object_text"))
+            text_cache.get(sid, ""), r.get("subject_text"), r.get("predicate"), r.get("object_text"))
         if verdict == "verified":
             stats["verified"] += 1
             if not dry_run:
-                _update(tid, "verified", round(score, 4), "nli_entailment", nli=score)
+                bw.add(*_update_stmt(tid, "verified", round(score, 4), "nli_entailment", nli=score))
         elif verdict == "review":
             stats["needs_review"] += 1
             if not dry_run:
-                _update(tid, "needs_review", round(score, 4), "nli_borderline", nli=score)
+                bw.add(*_update_stmt(tid, "needs_review", round(score, 4), "nli_borderline", nli=score))
                 _queue_review(tid, sid, score)
         else:
             stats["rejected"] += 1
             if not dry_run:
-                _update(tid, "rejected", round(score, 4), "nli_not_entailed", nli=score)
+                bw.add(*_update_stmt(tid, "rejected", round(score, 4), "nli_not_entailed", nli=score))
 
+    if not dry_run:
+        bw.flush()
     return stats
 
 
