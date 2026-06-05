@@ -65,6 +65,13 @@ def ppr_recall(kg, scope, top_n=None):
         if nid in kg.g and nid not in agg:
             agg[nid] = 0.0
     pool = sorted(agg.items(), key=lambda x: -x[1])[:top_n]
+    # WIDE recall (Phases 2-3): also make the lens-universe signals eligible jury candidates,
+    # at score 0.0 (rank-neutral — the cosine prefilter + reduce gate decide). Strict ADD:
+    # flag-off skips this, so the pool is the exact [:top_n] slice as today.
+    if config.RECALL_WIDE:
+        univ = (scope or {}).get("recall_universe") or set()
+        have = {nid for nid, _ in pool}
+        pool = pool + [(nid, 0.0) for nid in univ if nid in kg.g and nid not in have]
     return pool, per_preview
 
 

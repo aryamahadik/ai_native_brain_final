@@ -26,7 +26,12 @@ import numpy as np
 from .. import arcade, config
 
 # ── graph scope for PPR: the DATA graph only (topics scope, they don't traverse) ─
-_PPR_EDGE_OK = lambda et: et in ("MENTIONS", "SHARED_ENTITY") or et.startswith("REL_")
+def _PPR_EDGE_OK(et):
+    if et in ("MENTIONS", "SHARED_ENTITY") or et.startswith("REL_"):
+        return True
+    # §3b weak edges join PPR only when admitted (separate flag, default off → the frozen
+    # read path is identical even with the edges present in kg_edges).
+    return bool(config.PPR_ADMIT_WEAK_EDGES) and et in ("REFERENCES", "SIMILAR_TO", "TEMPORAL_NEAR")
 
 # ── timestamp field knowledge (creation/event time preferred over modified) ──────
 # Keys are matched SEPARATOR-INSENSITIVELY: "created_at" / "createdAt" / "createdat"

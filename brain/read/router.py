@@ -168,6 +168,32 @@ def _safeguard_chat_override(query, llm_route, llm_reason):
     }
 
 
+_CAUSAL_HINTS = ("why", "cause", "caused", "root cause", "reason", "diagnos", "what's wrong",
+                 "what is wrong", "going wrong", "what happened", "behind", "broke", "broken",
+                 "failing", "drop", "dropping", "spike", "regress", "impact of")
+_STRONG_LOOKUP = ("show me", "show ", "list ", "give me", "get me", "fetch", "pull up",
+                  "find me", "find ", "search for", "display", "what are the", "latest ",
+                  "recent ", "all the ", "all my", "how many", "which ")
+
+
+def _safeguard_lookup_override(query, llm_route):
+    """A retrieval-phrased ask ('give me / show / list / latest … tickets/issues/PRs') is a
+    LOOKUP — a fast list fetch — even when it mentions 'issues/tickets', which the LLM tends to
+    read as a diagnostic 'issues with X' and over-route to the slow investigation path (the
+    cause of a 'data lookup' sitting minutes on 'Breaking down the question'). Override to
+    lookup ONLY when there is NO causal/diagnostic word in the query."""
+    if llm_route != "investigation":
+        return None
+    q = (_substantive_query(query) or query or "").lower()
+    if any(h in q for h in _CAUSAL_HINTS):
+        return None
+    if any(h in q for h in _STRONG_LOOKUP):
+        return {"route": "lookup",
+                "reason": "retrieval-phrased list request (override investigation → lookup)",
+                "confidence": 0.8, "via": "safeguard"}
+    return None
+
+
 def route(query, context=""):
     """Return {route, reason, confidence, via} for the query. Never raises."""
     if not (query or "").strip():
@@ -193,6 +219,9 @@ def route(query, context=""):
         reason = str(out.get("reason", ""))[:200]
         if r in ("investigation", "lookup", "chat"):
             override = _safeguard_chat_override(query, r, reason)
+            if override:
+                return override
+            override = _safeguard_lookup_override(query, r)
             if override:
                 return override
             return {"route": r, "reason": reason,

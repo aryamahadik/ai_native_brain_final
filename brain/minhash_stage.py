@@ -50,7 +50,7 @@ def sig_to_list(m):
     return [int(x) for x in m.hashvalues]
 
 
-def make_item(key, order, text, preexisting_survivor=False):
+def make_item(key, order, text, preexisting_survivor=False, external_id=None):
     """Build the per-record item assign_near_dups expects."""
     sh = shingles(text)
     has_text = len(sh) >= 1
@@ -60,6 +60,7 @@ def make_item(key, order, text, preexisting_survivor=False):
         "minhash": build_minhash(sh) if has_text else None,
         "has_text": has_text,
         "preexisting_survivor": preexisting_survivor,
+        "ext": str(external_id) if external_id not in (None, "") else None,
     }
 
 
@@ -74,26 +75,30 @@ def assign_near_dups(items, threshold):
         if it["has_text"]:
             lsh.insert(it["key"], it["minhash"])
 
-    survivors = {}   # key -> (order, minhash)
+    guard = config.DEDUP_EXTERNAL_ID_IDENTITY
+    survivors = {}   # key -> (order, minhash, ext)
     result = {}
     for it in sorted(items, key=lambda x: (x["order"], x["key"])):
         key = it["key"]
 
         if it.get("preexisting_survivor"):
-            survivors[key] = (it["order"], it["minhash"])
+            survivors[key] = (it["order"], it["minhash"], it.get("ext"))
             result[key] = ("keep", None)
             continue
 
         if not it["has_text"]:
             result[key] = ("survivor", None)
-            survivors[key] = (it["order"], it["minhash"])
+            survivors[key] = (it["order"], it["minhash"], it.get("ext"))
             continue
 
         best = None  # (order, key) of the earliest confirmed survivor match
         for cand in lsh.query(it["minhash"]):
             if cand == key or cand not in survivors:
                 continue
-            s_order, s_mh = survivors[cand]
+            s_order, s_mh, s_ext = survivors[cand]
+            # external_id is identity: never collapse two DISTINCT non-empty external_ids
+            if guard and it.get("ext") and s_ext and it["ext"] != s_ext:
+                continue
             if s_mh is not None and it["minhash"].jaccard(s_mh) >= threshold:
                 if best is None or s_order < best[0]:
                     best = (s_order, cand)
@@ -102,7 +107,7 @@ def assign_near_dups(items, threshold):
             result[key] = ("dup", best[1])
         else:
             result[key] = ("survivor", None)
-            survivors[key] = (it["order"], it["minhash"])
+            survivors[key] = (it["order"], it["minhash"], it.get("ext"))
 
     return result
 
@@ -138,7 +143,7 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
 
     cap = int(limit or config.SAMPLE_CAP)
     rows = arcade.query(
-        "SELECT raw_id, integration, stream, payload, pipeline_status FROM integration_raw "
+        "SELECT raw_id, integration, stream, external_id, payload, pipeline_status FROM integration_raw "
         "WHERE pipeline_status = :si OR pipeline_status = :so "
         f"ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}",
         {"si": status_in, "so": status_out},
@@ -159,7 +164,8 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
         for order, r in members:
             text = normalize.normalized_text(r.get("payload"))
             pre = (r.get("pipeline_status") == status_out)
-            items.append(make_item(r["raw_id"], order, text, preexisting_survivor=pre))
+            items.append(make_item(r["raw_id"], order, text, preexisting_survivor=pre,
+                                    external_id=r.get("external_id")))
 
         verdicts = assign_near_dups(items, threshold)
 

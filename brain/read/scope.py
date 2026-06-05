@@ -20,7 +20,7 @@ import numpy as np
 import re
 
 from .. import config, embedder
-from . import llm
+from . import llm, recall_universe
 
 # the 18 integrations (+ a few aliases) — used to detect when the user names a tool, so
 # we can seed the investigation from THAT tool's records rather than a meaning-only topic
@@ -132,6 +132,11 @@ def scope(kg, query, sub_questions=None):
         "signals": [{"id": s, "label": kg.label(s), "cosine": round(c, 3)} for s, c in o_sigs],
     }
 
+    # Recall universe (Phases 2-3) — flag-OFF returns the topic set unchanged (byte-identical);
+    # flag-ON unions the 5 grounded lenses so untopiced/cross-topic signals can reach the jury.
+    universe, lens_stats = recall_universe.build(
+        kg, query, qvec, scope_signals, named, anchors=anchors, per_subq=per_subq)
+
     return {
         "query_emb": qvec,
         "topics": topics,
@@ -140,6 +145,8 @@ def scope(kg, query, sub_questions=None):
         "anchors": anchors,
         "seeds": _seed_dict(o_ents, o_sigs),
         "per_subq": per_subq,
+        "recall_universe": universe,
+        "lens_stats": lens_stats,
     }
 
 

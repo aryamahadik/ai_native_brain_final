@@ -217,6 +217,13 @@ def run(query, context="", stream=True, emit=None):
     # candidate below the floor can NEVER survive — don't spend jury calls on it.
     jury_ids = ([nid for nid in node_ids if ml.get(nid, 0.0) >= config.JURY_SCORE_FLOOR]
                 if config.JURY_PREFILTER else list(node_ids))
+    # WIDE recall: rank-then-jury — ADD the top-K-by-cosine candidates on top of the
+    # floor-clearers (a strict superset; the reduce gate still decides survivors). Flag-off
+    # skips this, so jury_ids is identical to today.
+    if config.RECALL_WIDE:
+        base = set(jury_ids)
+        base.update(sorted(node_ids, key=lambda n: -ml.get(n, 0.0))[:config.RECALL_PREFILTER_TOPK])
+        jury_ids = [nid for nid in node_ids if nid in base]
     em.stage("score", "Scoring relevance (deterministic)", "ruler", cot=(
         f"A reproducible ML scorer ({score.scorer_kind()}) rated all {len(node_ids)} candidates; "
         f"{len(jury_ids)} clear the relevance floor and go to the jury — the rest can't pass the "
@@ -226,15 +233,26 @@ def run(query, context="", stream=True, emit=None):
     em.stage("jury", "Convening the node jury", "gavel", status="running", cot=(
         f"{len(jury_ids)} cheap jurors read one record each (×{config.JURY_VOTES} votes, "
         f"temp 0) — categorical stance + a quoted span. Drift-free, grounded."))
+    # drop-trace (gap G9, flag-gated): seed prefiltered nodes; reduce records the judged rest.
+    drop_trace = {} if config.READ_DROP_TRACE else None
+    if drop_trace is not None:
+        jset = set(jury_ids)
+        for nid in node_ids:
+            if nid not in jset:
+                drop_trace[nid] = {"recalled": True, "judged": False, "survived": False,
+                                   "ml_score": round(ml.get(nid, 0.0), 4), "passed_ml": False,
+                                   "stage_dropped": "prefilter_ml"}
     jr = jury.judge(kg, jury_ids, query, hyps,
                     on_progress=lambda d, tot: em.progress("jury", d, tot))
-    red = reduce_mod.reduce(jr, ml, kg, hyps)
+    red = reduce_mod.reduce(jr, ml, kg, hyps, trace=drop_trace)
     st = red["stats"]
     em.stage("jury", "Jury verdict in", "gavel", status="done", cot=(
         f"From {st['judged']} judged: {st['passed_ml']} cleared the ML bar, "
         f"{st['passed_consensus']} won juror consensus → {st['survivors']} distinct grounded "
         f"survivors after dedup. The swarm's job is to DELETE, and it did."),
         detail={"stats": st, "hyp_tally": red["hyp_tally"],
+                "drop_trace": ([{"id": k, **v} for k, v in list(drop_trace.items())[:config.DROP_TRACE_MAX_ROWS]]
+                               if drop_trace else None),
                 "survivors": [{"label": kg.label(s["id"]), "ml": s["ml_score"],
                                "consensus": s["consensus"], "span": s["evidence_span"],
                                "verdict": s.get("verdict", {})} for s in red["survivors"][:20]]},
@@ -245,9 +263,14 @@ def run(query, context="", stream=True, emit=None):
     # (frontier fidelity) so a thin-telemetry query can't drift into an unrelated narrative
     # and then report it as grounded.
     wave = 1
-    allowed = sc["scope_signal_ids"] if config.FRONTIER_STAY_IN_SCOPE else None
+    # WIDE-recall loosening: expand over the anchor NEIGHBORHOOD (recall_universe) instead of
+    # only the entered topics, and run at least one wave even when survivors aren't thin.
+    _loosen = config.RECALL_WIDE and config.RECALL_FRONTIER_LOOSEN
+    allowed = (sc.get("recall_universe") if _loosen
+               else (sc["scope_signal_ids"] if config.FRONTIER_STAY_IN_SCOPE else None))
     seen = set(node_ids)
-    while len(red["survivors"]) < FRONTIER_MIN_SURVIVORS and wave < config.FRONTIER_WAVES:
+    while ((len(red["survivors"]) < FRONTIER_MIN_SURVIVORS or (_loosen and wave == 1))
+           and wave < config.FRONTIER_WAVES):
         seeds = ppr.frontier(kg, red["survivors"], red["suggest_next"], exclude=seen,
                              allowed_signals=allowed)
         if not seeds:
@@ -267,7 +290,7 @@ def run(query, context="", stream=True, emit=None):
                  detail={"new_candidates": len(new_ids)})
         jr2 = jury.judge(kg, new_ids, query, hyps,
                          on_progress=lambda d, tot: em.progress("jury", d, tot))
-        red = reduce_mod.reduce(jr + jr2, ml, kg, hyps)
+        red = reduce_mod.reduce(jr + jr2, ml, kg, hyps, trace=drop_trace)
         seen |= set(new_ids)
         node_ids = node_ids + new_ids
         wave += 1
@@ -307,6 +330,10 @@ def run(query, context="", stream=True, emit=None):
             kg, sc["query_emb"], focus_terms=focus, query_text=query,
             survivor_ids=survivor_ids, sub_questions=subs,
             priority_integrations=priority_ix,
+            anchor_entities=(sc.get("anchors", {}).get("entities")
+                             if config.RECALL_EVENT_REANCHOR else None),
+            anchor_window=(sc.get("lens_stats", {}).get("time_window")
+                           if config.RECALL_EVENT_REANCHOR else None),
         )
         if event_scan:
             es = event_scan
@@ -337,6 +364,23 @@ def run(query, context="", stream=True, emit=None):
         f"Stitched the survivors into a connected {bd['stats']['nodes']}-node subgraph "
         f"({bd['stats']['steiner_added']} bridging nodes) — a chain I can walk."),
         detail={"stats": bd["stats"]})
+
+    # Completeness critic (Phase 6, flag-gated) — pull grounded evidence for any anchor entity
+    # or priority integration with zero survivor coverage; loop-until-dry. Purely additive
+    # (each pull goes through the same jury→reduce gate), so it only ever adds grounded records.
+    if config.READ_CRITIC:
+        from . import critic
+        crit = critic.fill_gaps(kg, query, red["survivors"], hyps, ml, sc, int_plan,
+                                on_round=lambda r: em.progress("critic", r, config.CRITIC_MAX_ROUNDS))
+        if crit["added"]:
+            red["survivors"] = red["survivors"] + crit["added"]
+            red["stats"]["survivors"] = len(red["survivors"])
+            bd = bound_mod.bound(kg, red["survivors"])
+        em.stage("critic", "Checking coverage", "magnifying-glass", cot=(
+            f"Checked for uncovered anchors/tools over {crit['rounds']} round(s); folded "
+            f"{len(crit['added'])} additional grounded record(s) into the evidence."),
+            detail={"added": len(crit["added"]), "rounds": crit["rounds"],
+                    "gaps_remaining": crit["gaps_remaining"]})
 
     # R8 hypothesize (abductive, Mistral-Medium, reasons from the timeline + telemetry)
     r8 = inv.investigate(kg, query, subs, red, bd, event_scan=event_scan)
@@ -502,7 +546,15 @@ def run(query, context="", stream=True, emit=None):
 
 
 def _lookup(kg, query, em, context=""):
-    """Light retrieval path — semantic match + a short cited summary (no hypotheses)."""
+    """Light retrieval path — semantic match + a short cited summary (no hypotheses).
+
+    With config.LOOKUP_AGENT (default on) this delegates to the data-lookup agent, which
+    gives the AI tools to fetch ANY data across the 18 integrations (keyword + semantic +
+    structured-field filters + time-sort, single- or multi-integration fan-out). The legacy
+    light path below is kept behind LOOKUP_AGENT=0."""
+    if config.LOOKUP_AGENT:
+        from . import lookup_agent
+        return lookup_agent.run(kg, query, em, context)
     from .. import embedder
     qv = embedder.embed([query])[0]
     sigs = kg.topk_signals(qv, k=12)

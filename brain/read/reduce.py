@@ -63,8 +63,10 @@ def _tally(survivors, hypotheses):
     return t
 
 
-def reduce(jury_results, ml_scores, kg, hypotheses):
-    """Apply the two-filter gate, dedup, tally. Returns survivors + scoreboard + stats."""
+def reduce(jury_results, ml_scores, kg, hypotheses, trace=None):
+    """Apply the two-filter gate, dedup, tally. Returns survivors + scoreboard + stats.
+    If `trace` (a dict) is given, record each node's per-gate decision for the drop-trace
+    diagnostic (gap G9) — flag-gated by the caller, zero cost when None."""
     floor = config.JURY_SCORE_FLOOR
     need = config.JURY_CONSENSUS
     stats = Counter()
@@ -79,11 +81,26 @@ def reduce(jury_results, ml_scores, kg, hypotheses):
         stats["passed_ml"] += int(pass_ml)
         stats["passed_consensus"] += int(pass_cons)
         stats["passed_span"] += int(pass_span)
-        if pass_ml and pass_cons and pass_span:
+        survived = pass_ml and pass_cons and pass_span
+        if survived:
             kept.append(r)
+        if trace is not None:
+            trace[r["id"]] = {
+                "judged": True, "recalled": True, "ml_score": round(ml, 4), "passed_ml": pass_ml,
+                "consensus": round(float(r.get("consensus", 0.0)), 3),
+                "passed_consensus": pass_cons, "passed_span": pass_span, "survived": survived,
+                "stage_dropped": ("survived" if survived else "jury_ml" if not pass_ml
+                                  else "jury_consensus" if not pass_cons else "jury_span"),
+            }
     stats["survivors_pre_dedup"] = len(kept)
     survivors = _dedup(kept, kg)
     stats["survivors"] = len(survivors)
+    if trace is not None:                       # near-dups folded away after the gate
+        for s in survivors:
+            for d in s.get("dup_ids", []):
+                if d in trace:
+                    trace[d]["survived"] = False
+                    trace[d]["stage_dropped"] = "dedup"
 
     # attach a citation-friendly brief + the winning stance to each survivor
     for s in survivors:

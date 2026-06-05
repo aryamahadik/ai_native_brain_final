@@ -72,6 +72,11 @@ ENRICH_TEXT_MIN_WORDS = int(os.environ.get("BRAIN_ENRICH_MIN_WORDS", "5"))
 SEMANTIC_THRESHOLD = 0.85   # cosine ≥ this -> semantic duplicate
 HNSW_M = 16
 HNSW_EF_CONSTRUCTION = 200
+# external_id is BUSINESS IDENTITY: two records with distinct non-empty external_ids in the same
+# integration are distinct objects (two jira keys = two tickets) and must NEVER be collapsed by
+# text/meaning similarity — only same-id re-syncs and no-external_id records dedup by content. ON
+# by default; the old text-only behavior (which deleted ~1,407 distinct records here) is flag-off.
+DEDUP_EXTERNAL_ID_IDENTITY = os.environ.get("BRAIN_DEDUP_EXTERNAL_ID_IDENTITY", "1") not in ("0", "false", "")
 
 # ── Stage 2.T · Lane T extraction (GLiNER2 NER + schema-guided RE) ─────────────
 GLINER_MODEL = os.environ.get("BRAIN_GLINER_MODEL", "fastino/gliner2-base-v1")
@@ -378,8 +383,8 @@ SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  "mistral-medium-2505") #
 # floats, and the jury takes a 3-vote majority — three layers against LLM jitter.
 LLM_TEMPERATURE = float(os.environ.get("READ_LLM_TEMPERATURE", "0.0"))
 LLM_SEED        = int(os.environ.get("READ_LLM_SEED", "0"))
-LLM_MAX_RETRIES = int(os.environ.get("READ_LLM_MAX_RETRIES", "4"))   # 429/5xx/parse retries
-LLM_TIMEOUT     = float(os.environ.get("READ_LLM_TIMEOUT", "60.0"))
+LLM_MAX_RETRIES = int(os.environ.get("READ_LLM_MAX_RETRIES", "3"))   # 429/5xx/parse retries
+LLM_TIMEOUT     = float(os.environ.get("READ_LLM_TIMEOUT", "30.0"))  # per-call cap (was 60 → up to 4min hang)
 LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
 
 # ── R5 Node-Jury ───────────────────────────────────────────────────────────────
@@ -507,12 +512,14 @@ AGENT_PREFLIGHT = os.environ.get("READ_AGENT_PREFLIGHT", "1") not in ("0", "fals
 INTEGRATION_PLAN_TOP = int(os.environ.get("READ_INTEGRATION_PLAN_TOP", "8"))  # integrations ranked for agent
 
 # ── R0.5 opening CHAIN OF THOUGHT (Claude-style initial thinking) ──────────────
-# A short Mistral-Medium monologue PLANNING the investigation (what's asked, candidate
+# A short Mistral-SMALL monologue PLANNING the investigation (what's asked, candidate
 # causes, which tools to check, the plan) — shown first, before the stage timeline.
-# Planning only: forbidden from stating findings/numbers (it hasn't looked yet).
+# Planning only: forbidden from stating findings/numbers (it hasn't looked yet). Uses the
+# small/fast model (was Mistral-Medium — the slowest single front-of-pipeline call) with a
+# tighter token budget so the opening doesn't stall the question-breakdown phase.
 READ_THINK = os.environ.get("READ_THINK", "1") not in ("0", "false", "")
-THINK_MODEL = os.environ.get("READ_THINK_MODEL", "mistral-medium-2505")
-THINK_MAX_TOKENS = int(os.environ.get("READ_THINK_MAX_TOKENS", "420"))
+THINK_MODEL = os.environ.get("READ_THINK_MODEL", "mistral-small-2506")
+THINK_MAX_TOKENS = int(os.environ.get("READ_THINK_MAX_TOKENS", "300"))
 
 # ── Inter-stage DIGEST — the per-stage cross-check ledger (anti-hallucination) ──
 # After each major stage, one tiny temp-0 Mistral-Small call distills that stage's
@@ -533,3 +540,107 @@ SYNTH_DOSSIER_MAX_CHARS = int(os.environ.get("READ_SYNTH_DOSSIER_MAX_CHARS", "90
 DETECTIVE_PATH_PAIRS = int(os.environ.get("READ_DETECTIVE_PATH_PAIRS", "3"))
 DETECTIVE_SAMPLE_EVENTS = int(os.environ.get("READ_DETECTIVE_SAMPLE_EVENTS", "15"))
 VIZ_MAX_PANELS = int(os.environ.get("READ_VIZ_MAX_PANELS", "5"))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# INTEGRATION DATA-LOOKUP ROUTE (the "Finder") — give the AI tools to fetch ANY data
+# from the 18 connected integrations: semantic + keyword + structured-field filters +
+# time-sort, single- or multi-integration fan-out. Enhances the 'lookup' route; the
+# legacy light _lookup stays behind LOOKUP_AGENT=0.
+# ══════════════════════════════════════════════════════════════════════════════
+LOOKUP_AGENT           = os.environ.get("READ_LOOKUP_AGENT", "1") not in ("0", "false", "")
+LOOKUP_MAX_LIMIT       = int(os.environ.get("READ_LOOKUP_MAX_LIMIT", "50"))
+LOOKUP_DEFAULT_LIMIT   = int(os.environ.get("READ_LOOKUP_DEFAULT_LIMIT", "20"))
+LOOKUP_PER_INTEGRATION = int(os.environ.get("READ_LOOKUP_PER_INTEGRATION", "5"))
+LOOKUP_FANOUT_TOTAL    = int(os.environ.get("READ_LOOKUP_FANOUT_TOTAL", "40"))
+LOOKUP_SEMANTIC_RECALL = int(os.environ.get("READ_LOOKUP_SEMANTIC_RECALL", "120"))
+LOOKUP_AGENT_MAX_STEPS = int(os.environ.get("READ_LOOKUP_AGENT_MAX_STEPS", "4"))
+LOOKUP_SUMMARIZE       = os.environ.get("READ_LOOKUP_SUMMARIZE", "1") not in ("0", "false", "")
+LOOKUP_PLAN_MODEL      = os.environ.get("READ_LOOKUP_PLAN_MODEL", READ_ROUTER_MODEL)
+LOOKUP_TEXT_PREVIEW    = int(os.environ.get("READ_LOOKUP_TEXT_PREVIEW", "600"))
+LOOKUP_ISSUE_INTEGRATIONS = tuple(os.environ.get(
+    "READ_LOOKUP_ISSUE_INTEGRATIONS",
+    "jira,linear,github,gitlab,zendesk,intercom,slack,teams,notion,confluence,sentry,datadog"
+).split(","))
+LOOKUP_INTEGRATION_SYNONYMS = {
+    "tickets": ("zendesk", "intercom", "jira"), "ticket": ("zendesk", "intercom", "jira"),
+    "pr": ("github", "gitlab"), "prs": ("github", "gitlab"),
+    "pull request": ("github", "gitlab"), "pull requests": ("github", "gitlab"),
+    "errors": ("sentry", "datadog"), "error": ("sentry", "datadog"), "exceptions": ("sentry",),
+    "docs": ("notion", "confluence", "gdrive"), "doc": ("notion", "confluence", "gdrive"),
+    "payments": ("stripe",), "charges": ("stripe",), "charge": ("stripe",),
+    "analytics": ("amplitude", "mixpanel", "posthog"),
+    "messages": ("slack", "teams"), "message": ("slack", "teams"),
+    "designs": ("figma",), "design": ("figma",),
+}
+# per-integration JSON dot-paths for filter fields s_mapper maps generically (grounded in
+# real structured_fields). _filterable_fields reads s_mapper first, then these for the
+# field names the user types (status/priority/assignee/labels/title/...).
+LOOKUP_FIELD_PATHS = {
+    "jira": {"status": ["fields.status.name"], "priority": ["fields.priority.name"],
+             "assignee": ["fields.assignee.displayName"], "title": ["fields.summary"],
+             "labels": ["fields.labels"], "type": ["fields.issuetype.name"]},
+    "linear": {"status": ["state.name"], "priority": ["priorityLabel"],
+               "assignee": ["assignee.name"], "title": ["title"], "team": ["team.name"]},
+    "github": {"status": ["state"], "title": ["title"], "labels": ["labels.name"],
+               "author": ["user.login", "author.login"]},
+    "gitlab": {"status": ["state"], "title": ["title"], "labels": ["labels"],
+               "author": ["author.name"], "assignee": ["assignees.name"]},
+    "zendesk": {"status": ["status"], "priority": ["priority"], "type": ["type"],
+                "title": ["subject"], "tags": ["tags"]},
+    "intercom": {"status": ["ticket_state", "state"], "category": ["category"],
+                 "title": ["ticket_attributes._default_title_", "title"]},
+    "sentry": {"status": ["status"], "severity": ["level"], "title": ["title"],
+               "type": ["metadata.type"]},
+    "datadog": {"status": ["attributes.state", "overall_state"],
+                "severity": ["attributes.severity"],
+                "title": ["attributes.title", "name"], "tags": ["tags"]},
+    "notion": {"status": ["properties.Status.select.name"],
+               "title": ["properties.title.title.plain_text"]},
+    "confluence": {"status": ["status"], "title": ["title"], "space": ["spaceId"]},
+    "stripe": {"status": ["status"], "title": ["description"]},
+    "slack": {"channel": ["channel"], "author": ["user"], "title": ["text"]},
+    "teams": {"author": ["from.user.displayName"], "title": ["body.content", "subject"]},
+    "figma": {"role": ["role"], "title": ["name"]},
+    "gdrive": {"owner": ["owners.displayName"], "title": ["name"], "type": ["mimeType"]},
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# RECALL UNIVERSE (Phases 2-3) — wide multi-lens recall. DEFAULT-OFF: every flag below
+# reproduces today's topic-bounded path byte-for-byte. RECALL_WIDE on unions 5 grounded
+# lenses (no LLM) and STRICTLY ADDS jury candidates (never removes), so flag-off is a
+# strict subset (provable via eval_harness --check with flags off).
+# ══════════════════════════════════════════════════════════════════════════════
+RECALL_WIDE            = os.environ.get("READ_RECALL_WIDE", "0") not in ("0", "false", "")
+RECALL_ENTITY_HOPS     = int(os.environ.get("READ_RECALL_ENTITY_HOPS", "2"))
+RECALL_ENTITY_MAX      = int(os.environ.get("READ_RECALL_ENTITY_MAX", "1500"))
+RECALL_TIME_WINDOW_H   = float(os.environ.get("READ_RECALL_TIME_WINDOW_H", "72"))
+RECALL_TIME_MAX        = int(os.environ.get("READ_RECALL_TIME_MAX", "800"))
+RECALL_TEXT_K          = int(os.environ.get("READ_RECALL_TEXT_K", "200"))
+RECALL_TEXT_MIN_COSINE = float(os.environ.get("READ_RECALL_TEXT_MIN_COSINE", "0.45"))
+RECALL_REF_MAX         = int(os.environ.get("READ_RECALL_REF_MAX", "400"))
+RECALL_UNIVERSE_MAX    = int(os.environ.get("READ_RECALL_UNIVERSE_MAX", "5000"))
+RECALL_PREFILTER_TOPK  = int(os.environ.get("READ_RECALL_PREFILTER_TOPK", "200"))
+RECALL_SAFETY_NET      = os.environ.get("READ_RECALL_SAFETY_NET", "1") not in ("0", "false", "")
+RECALL_FRONTIER_LOOSEN = os.environ.get("READ_RECALL_FRONTIER_LOOSEN", "0") not in ("0", "false", "")
+RECALL_EVENT_REANCHOR  = os.environ.get("READ_RECALL_EVENT_REANCHOR", "0") not in ("0", "false", "")
+
+# ── §3b DEFERRED EDGES (Phase 4) — weak rank-not-assert edges. DEFAULT-OFF on BOTH sides. ──
+WRITE_DEFERRED_EDGES       = os.environ.get("BRAIN_WRITE_DEFERRED_EDGES", "0") not in ("0", "false", "")
+DEFERRED_TEMPORAL_WINDOW_H = float(os.environ.get("BRAIN_DEFERRED_TEMPORAL_WINDOW_H", "24"))
+DEFERRED_TEMPORAL_MAX_PER  = int(os.environ.get("BRAIN_DEFERRED_TEMPORAL_MAX_PER", "20"))
+DEFERRED_SIMILAR_COSINE    = float(os.environ.get("BRAIN_DEFERRED_SIMILAR_COSINE", "0.85"))
+DEFERRED_SIMILAR_MAX_PER   = int(os.environ.get("BRAIN_DEFERRED_SIMILAR_MAX_PER", "10"))
+DEFERRED_REF_MAX_PER       = int(os.environ.get("BRAIN_DEFERRED_REF_MAX_PER", "20"))
+# read side — admit weak edges into PPR (separate flag so §3b can be written + inspected
+# in the Graph Explorer WITHOUT changing read behavior; frozen read path stays identical
+# until this flips). graph._PPR_EDGE_OK consults this.
+PPR_ADMIT_WEAK_EDGES = os.environ.get("READ_PPR_ADMIT_WEAK", "0") not in ("0", "false", "")
+
+# ── Completeness critic + per-node drop-trace (Phase 6) — DEFAULT-OFF, additive/diagnostic. ──
+READ_DROP_TRACE        = os.environ.get("READ_DROP_TRACE", "0") not in ("0", "false", "")
+DROP_TRACE_MAX_ROWS    = int(os.environ.get("READ_DROP_TRACE_MAX", "400"))
+READ_CRITIC            = os.environ.get("READ_CRITIC", "0") not in ("0", "false", "")
+CRITIC_MAX_ROUNDS      = int(os.environ.get("READ_CRITIC_MAX_ROUNDS", "3"))
+CRITIC_STOP_DRY_ROUNDS = int(os.environ.get("READ_CRITIC_STOP_DRY_ROUNDS", "2"))
+CRITIC_GAP_PULL_K      = int(os.environ.get("READ_CRITIC_GAP_PULL_K", "12"))

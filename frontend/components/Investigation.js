@@ -669,6 +669,11 @@ function nextStepTitle(stages) {
   const visible = stages.filter((s) => s.stage !== 'route');
   if (!visible.length) return null;
   const seen = new Set(visible.map((s) => s.stage));
+  // The lookup route has its own short pipeline (plan → retrieve) — never suggest the
+  // investigation stages, which made a lookup look stuck on "Breaking down the question".
+  if (seen.has('plan') || seen.has('retrieve')) {
+    return seen.has('retrieve') ? null : 'Retrieving matching records';
+  }
   const last = visible[visible.length - 1];
   if (last && last.status === 'running') return null;
   for (const [key, title] of PIPELINE) {

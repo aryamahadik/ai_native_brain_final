@@ -58,10 +58,12 @@ def _hnsw_dedup(items, threshold):
     onto its nearest survivor when cosine >= threshold, else becomes a survivor."""
     import hnswlib
 
+    guard = config.DEDUP_EXTERNAL_ID_IDENTITY
     text_items = [it for it in items if it["vec"] is not None]
     result = {}
     index = None
     label_to_key = {}
+    label_to_ext = {}
     next_label = 0
     if text_items:
         index = hnswlib.Index(space="cosine", dim=config.EMBED_DIM)
@@ -74,17 +76,22 @@ def _hnsw_dedup(items, threshold):
             result[it["key"]] = ("survivor", None)
             continue
         vec = it["vec"].reshape(1, -1)
+        ext = it.get("ext")
         if next_label == 0:
-            index.add_items(vec, [0]); label_to_key[0] = it["key"]; next_label = 1
+            index.add_items(vec, [0]); label_to_key[0] = it["key"]; label_to_ext[0] = ext; next_label = 1
             result[it["key"]] = ("survivor", None)
             continue
         index.set_ef(max(64, next_label))
         labels, dists = index.knn_query(vec, k=1)
         sim = 1.0 - float(dists[0][0])
-        if sim >= threshold:
-            result[it["key"]] = ("dup", label_to_key[int(labels[0][0])])
+        nlab = int(labels[0][0])
+        # external_id is identity: never collapse two DISTINCT non-empty external_ids
+        blocked = guard and ext and label_to_ext.get(nlab) and ext != label_to_ext.get(nlab)
+        if sim >= threshold and not blocked:
+            result[it["key"]] = ("dup", label_to_key[nlab])
         else:
-            index.add_items(vec, [next_label]); label_to_key[next_label] = it["key"]; next_label += 1
+            index.add_items(vec, [next_label]); label_to_key[next_label] = it["key"]
+            label_to_ext[next_label] = ext; next_label += 1
             result[it["key"]] = ("survivor", None)
     return result
 
@@ -138,7 +145,9 @@ def run(dry_run=False, do_reset=False, limit=None):
     }
 
     for members in scopes.values():
-        items = [{"key": r["raw_id"], "order": order, "vec": r["_vec"]} for order, r in members]
+        items = [{"key": r["raw_id"], "order": order, "vec": r["_vec"],
+                  "ext": (str(r.get("external_id")) if r.get("external_id") not in (None, "") else None)}
+                 for order, r in members]
         verdicts = _hnsw_dedup(items, config.SEMANTIC_THRESHOLD)
         by_id = {r["raw_id"]: r for _, r in members}
 

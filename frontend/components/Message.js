@@ -10,6 +10,7 @@ import Timeline from './Timeline';
 import { RjrThinking, LiveVizBuilding } from './Investigation';
 import { InvestigationViz } from './InvestigationViz';
 import InvestigationAnswer from './InvestigationAnswer';
+import LookupResults from './LookupResults';
 import { buildEvidenceCitations } from '@/lib/parseCaseFile';
 import '@/components/InvestigationViz.css';
 
@@ -279,6 +280,14 @@ export default function Message({
             <>
               {showInvestigation && <InlineInvestigation investigation={message.investigation} />}
               {isRjr && !liveVizBuilding?.running && <RjrThinking investigation={message.investigation} />}
+              {isRjr && message.investigation?.result?.route === 'lookup' && (
+                <LookupResults
+                  result={message.investigation.result}
+                  onOpenRecord={(r) => onOpenCitation?.({
+                    id: r.external_id || r.id, claim: r.label, node_id: r.id, timestamp: r.timestamp,
+                  })}
+                />
+              )}
               <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
                 {isRjr ? (
                   <InvestigationAnswer

@@ -26,21 +26,49 @@ _SYSTEM = (
 )
 
 
+def _join(xs, n=3):
+    xs = [str(x) for x in (xs or []) if x not in (None, "", [])][:n]
+    return ", ".join(xs)
+
+
+def _template(stage, p):
+    """Build the one-sentence ledger digest deterministically from the stage's compact stats."""
+    p = p if isinstance(p, dict) else {}
+    if stage == "decompose":
+        return f"Broke the question into {len(p.get('sub_questions', []))} sub-questions."
+    if stage == "scope":
+        parts = [f"Entered topics: {_join(p.get('topics')) or '—'}",
+                 f"{p.get('scope_size', 0)} records in scope"]
+        if p.get("named_integration"):
+            parts.append(f"named tool {p['named_integration']}")
+        if p.get("search_priority"):
+            parts.append(f"search priority {_join(p['search_priority'])}")
+        return "; ".join(parts) + "."
+    if stage == "jury":
+        st = p.get("stats") if isinstance(p.get("stats"), dict) else {}
+        tail = f" (e.g. {_join(p.get('top_survivors'))})" if p.get("top_survivors") else ""
+        return f"From {st.get('judged', 0)} judged records, {st.get('survivors', 0)} grounded survivors{tail}."
+    if stage == "events":
+        return (f"{p.get('total_events', 0)} scoped telemetry events — {p.get('failure_events', 0)} "
+                f"failures across {p.get('distinct_actors', 0)} distinct users.")
+    facts = [f"{k} {v}" for k, v in p.items()
+             if isinstance(v, (str, int, float, bool)) and v not in (None, "", False)]
+    return (f"{stage}: " + "; ".join(facts[:4]) + ".") if facts else ""
+
+
 def summarize(stage_name, payload, default=""):
-    """Return a one-sentence factual digest of one stage, or `default` on failure.
-    `payload` MUST already be compact (no full node data)."""
-    if not config.READ_STAGE_DIGEST or not llm.have_keys():
+    """ONE factual sentence per stage for the anti-hallucination ledger — DETERMINISTIC
+    (templated from the compact payload, NO LLM call). This previously made a per-stage
+    Mistral-Small call, adding a serial round-trip to EVERY stage — the dominant cause of
+    the slow "breaking down the question" / front-of-pipeline latency. The templated
+    sentence is purely factual (from the stage's own stats), so the synthesis ledger is as
+    reliable, with zero added latency."""
+    if not config.READ_STAGE_DIGEST:
         return default
     try:
-        compact = json.dumps(payload, default=str)[:1600]
+        return _template(stage_name, payload) or default
     except Exception:
-        compact = str(payload)[:1600]
-    user = f"STAGE: {stage_name}\nOUTPUT:\n{compact}\n\nOne-sentence summary:"
-    out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
-                            max_tokens=config.STAGE_DIGEST_MAX_TOKENS, default=default)
-    if not isinstance(out, str):
         return default
-    return out.strip().strip('"').replace("\n", " ")[:400]
 
 
 def format_log(digests):

@@ -224,9 +224,10 @@ def _max_survivor_cosine(kg, sid, survivor_ids):
 
 
 def _passes_coherence_gate(kg, sid, survivor_ids, survivor_entities, tokens, survivor_integrations,
-                           priority_integrations=None):
-    """Telemetry must connect to the jury's grounded story — not random global events."""
-    if not survivor_ids:
+                           priority_integrations=None, anchor_entities=None, anchor_window=None):
+    """Telemetry must connect to the jury's grounded story — not random global events.
+    WIDE re-anchor (flag): also admit events tied to an ANCHOR entity / time window."""
+    if not survivor_ids and not anchor_entities and not anchor_window:
         return True
     reasons = []
     if _max_survivor_cosine(kg, sid, survivor_ids) >= config.READ_EVENT_SURVIVOR_COSINE:
@@ -241,11 +242,21 @@ def _passes_coherence_gate(kg, sid, survivor_ids, survivor_entities, tokens, sur
     pri = set(priority_integrations or [])
     if evt_int and evt_int in pri and tokens and _lexical_overlap(kg, sid, tokens):
         reasons.append("priority_integration")
+    # WIDE re-anchor — admit an event tied to an anchor entity or in the anchor time window
+    # (strict superset; flag-off both are None so this changes nothing).
+    if anchor_entities:
+        anchor_ids = {a.get("id") for a in anchor_entities if isinstance(a, dict) and a.get("id")}
+        if anchor_ids and any(nbr in anchor_ids for nbr, _e in kg.neighbors(sid)):
+            reasons.append("anchor_entity")
+    if anchor_window:
+        ts = kg.signal_timestamp(sid)
+        if ts is not None and anchor_window[0] <= ts <= anchor_window[1]:
+            reasons.append("anchor_window")
     return bool(reasons)
 
 
 def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
-         sub_questions=None, priority_integrations=None):
+         sub_questions=None, priority_integrations=None, anchor_entities=None, anchor_window=None):
     """Scan telemetry relevant to THIS investigation.
 
     Two gates: (1) cosine to scoped query+topics ≥ floor; (2) coherence with jury
@@ -276,7 +287,8 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
         if c < floor:
             break
         if not _passes_coherence_gate(kg, sid, survivor_ids, survivor_entities,
-                                      tokens, survivor_integrations, priority_integrations):
+                                      tokens, survivor_integrations, priority_integrations,
+                                      anchor_entities, anchor_window):
             rejected += 1
             continue
         relevant.append((sid, c))

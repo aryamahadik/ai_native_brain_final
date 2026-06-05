@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from . import (arcade, schema, stage0_drift, stage1_exact, stage1_minhash_tight,
                stage1_minhash_loose, stage1_semantic, stage2_embed, stage_route,
                stage2_s, stage2_t, stage2_v, stage2_er, embed_nodes, stage3_kg,
-               stage4_topics)
+               stage4_topics, stage3b_edges)
 
 
 def now_iso():
@@ -64,6 +64,7 @@ PIPELINE = [
     ("2.ER_resolve", "§2.ER · Entity resolution — matchmaker", lambda: stage2_er.run(do_reset=True)),
     ("2.ERb_embed_nodes", "§2.ERb · Embed entity nodes — EmbeddingGemma 768-d", lambda: embed_nodes.run(do_reset=False)),
     ("3_kg_write", "§3 · KG write — signal nodes + grounded edges + facts", lambda: stage3_kg.run(do_reset=True)),
+    ("3b_deferred", "§3b · Deferred weak edges — TEMPORAL_NEAR / REFERENCES / SIMILAR_TO (flag-gated)", lambda: stage3b_edges.run(do_reset=True)),
     ("4_topics", "§4 · Topics + umbrella hierarchy (discover → populate)", lambda: stage4_topics.run()),
 ]
 
