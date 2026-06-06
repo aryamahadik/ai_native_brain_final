@@ -32,6 +32,15 @@ function humanizeEdge(edge) {
   return stripped.replace(/_/g, ' ').toLowerCase();
 }
 
+/* The end-of-block confidence pill — same shape/vocabulary the shell uses at the
+   section title, so the block closes on the report's one chip family. */
+const CONF_LABEL = {
+  high: 'High confidence',
+  medium: 'Medium confidence',
+  low: 'Low confidence',
+  unverifiable: 'Unverifiable',
+};
+
 /* Two cohorts of edge: structural (REFERENCES/SHARED_ENTITY/MENTIONS/REL_*) draw
    as hard links; weak (SIMILAR_TO/TEMPORAL_NEAR) lean on the style the backend
    already chose. We never re-derive — style/opacity come straight from the edge. */
@@ -58,12 +67,24 @@ const fmtAxis = (ms) => {
 };
 
 /* ────────────────────────────────────────────────────────────────
-   SWIMLANE — lanes on a shared clock.
+   SWIMLANE — every source's events on the same vertical spine.
+
+   The brief's #1 narrow-column bug: with events positioned absolutely on a
+   horizontal time axis (left: %), two timestamps that cluster in time — e.g.
+   two datadog events five days apart inside an 88-day span — land on top of
+   each other and CLIP. The fix is to stop placing cards by horizontal time
+   coordinate altogether: each lane stacks its events as a clean vertical list
+   on a shared spine (time · dot · wrapping label · cite). Nothing can overlap;
+   text wraps instead of truncating; every column aligns at any width.
+
+   Order is deterministic: events within a lane are sorted by timestamp (dated
+   first, then undated in source order) — same input → same output, always.
+   The shared lo→hi window still rides in the header as the time CONTEXT.
    ──────────────────────────────────────────────────────────────── */
 function Swimlane({ lanes, onOpenCitation }) {
   const rows = Array.isArray(lanes) ? lanes.filter((l) => l && Array.isArray(l.events)) : [];
 
-  // Shared time domain across every event that has a timestamp.
+  // Shared time domain across every event that has a timestamp (header context).
   const { lo, hi, hasTime } = useMemo(() => {
     let mn = Infinity;
     let mx = -Infinity;
@@ -81,23 +102,15 @@ function Swimlane({ lanes, onOpenCitation }) {
 
   if (!rows.length) return null;
 
-  const span = hasTime ? Math.max(1, hi - lo) : 1;
-  // place an event 0..100% across the axis; undated events pin left.
-  const posPct = (iso) => {
-    const t = MS(iso);
-    if (t == null || !hasTime) return 0;
-    return ((t - lo) / span) * 100;
-  };
-
   const loLabel = hasTime ? fmtAxis(lo) : '';
   const hiLabel = hasTime ? fmtAxis(hi) : '';
 
   return (
-    <div className="cc-swim">
+    <div className="cc-swim cc-view">
       <div className="cc-swim-head">
-        <span className="cc-eyebrow">Swimlane</span>
-        {hasTime ? (
-          <span className="cc-swim-axis">
+        <h4 className="rb-title rb-title--sub">By source, over time</h4>
+        {hasTime && loLabel !== hiLabel ? (
+          <span className="cc-swim-axis rb-mono">
             <span>{loLabel}</span>
             <span className="cc-swim-axis-line" aria-hidden="true" />
             <span>{hiLabel}</span>
@@ -108,41 +121,53 @@ function Swimlane({ lanes, onOpenCitation }) {
       <div className="cc-swim-lanes">
         {rows.map((lane, li) => {
           const color = intColor(lane.integration);
-          const events = (lane.events || []).filter(Boolean);
+          // deterministic chronological order; undated sink to the bottom in
+          // their original source order (stable since we never re-key on time).
+          const events = (lane.events || [])
+            .filter(Boolean)
+            .map((ev, i) => ({ ev, i }))
+            .sort((a, b) => {
+              const ta = MS(a.ev.time);
+              const tb = MS(b.ev.time);
+              if (ta != null && tb != null && ta !== tb) return ta - tb;
+              if (ta != null && tb == null) return -1;
+              if (ta == null && tb != null) return 1;
+              return a.i - b.i;
+            })
+            .map((x) => x.ev);
           return (
             <div className="cc-lane" key={`${lane.integration || 'lane'}-${li}`}>
               <div className="cc-lane-label" title={lane.integration || ''}>
                 <span className="cc-lane-dot" style={{ background: color }} />
                 <span className="cc-lane-name">{cleanLabel(lane.integration) || '—'}</span>
+                {events.length > 1 ? (
+                  <span className="cc-lane-count rb-tnum">{events.length}</span>
+                ) : null}
               </div>
-              <div className="cc-lane-track">
-                <span className="cc-lane-rail" aria-hidden="true" />
-                {events.map((ev, ei) => {
-                  const left = posPct(ev.time);
-                  // keep the bubble inside the track at the extremes
-                  const align = left > 72 ? 'flex-end' : left < 6 ? 'flex-start' : 'center';
-                  return (
-                    <div
-                      className="cc-event"
-                      key={ev.id || `${li}-${ei}`}
-                      style={{ left: `${left}%`, '--cc-ev-i': ei + li }}
-                    >
-                      <span className="cc-event-dot" style={{ background: color, borderColor: color }} />
-                      <div className="cc-event-card" style={{ alignItems: align }}>
-                        {ev.time_label ? <span className="cc-event-time">{cleanLabel(ev.time_label)}</span> : null}
-                        <span className="cc-event-label" title={cleanLabel(ev.label)}>
-                          {cleanLabel(ev.label)}
-                        </span>
+              <ol className="cc-lane-events">
+                {events.map((ev, ei) => (
+                  <li
+                    className="cc-event"
+                    key={ev.id || `${li}-${ei}`}
+                    style={{ '--cc-ev-i': ei + li }}
+                  >
+                    <span className="cc-event-dot" style={{ background: color }} aria-hidden="true" />
+                    <div className="cc-event-body">
+                      <div className="cc-event-top">
+                        {ev.time_label ? (
+                          <span className="cc-event-time">{cleanLabel(ev.time_label)}</span>
+                        ) : null}
                         {ev.ref ? (
                           <span className="cc-event-cite">
                             <CiteChip refId={ev.ref} onOpen={onOpenCitation} />
                           </span>
                         ) : null}
                       </div>
+                      <span className="cc-event-label">{cleanLabel(ev.label)}</span>
                     </div>
-                  );
-                })}
-              </div>
+                  </li>
+                ))}
+              </ol>
             </div>
           );
         })}
@@ -203,13 +228,14 @@ function layoutDag(nodes, edges) {
     });
   }
 
-  // geometry
-  const COL_W = 224;
-  const ROW_H = 96;
-  const PAD_X = 16;
-  const PAD_Y = 28;
-  const NODE_W = 168;
-  const NODE_H = 56;
+  // geometry — column pitch leaves a comfortable gap between node boxes for the
+  // edge labels to breathe; the canvas scrolls horizontally in a narrow column.
+  const COL_W = 212;
+  const ROW_H = 104;
+  const PAD_X = 14;
+  const PAD_Y = 30;
+  const NODE_W = 164;
+  const NODE_H = 58;
   const maxRows = Math.max(1, ...layers.map((d) => byLayer.get(d).length));
 
   const pos = new Map();
@@ -259,9 +285,9 @@ function CausalDag({ dag, onOpenCitation }) {
   if (!nodes.length) return null;
 
   return (
-    <div className="cc-dag">
+    <div className="cc-dag cc-view">
       <div className="cc-dag-head">
-        <span className="cc-eyebrow">Causal graph</span>
+        <h4 className="rb-title rb-title--sub">Evidence graph</h4>
         <span className="cc-dag-legend">
           <span className="cc-leg"><i className="cc-leg-line cc-leg-solid" />hard edge</span>
           <span className="cc-leg"><i className="cc-leg-line cc-leg-dashed" />similar</span>
@@ -353,10 +379,7 @@ function CausalDag({ dag, onOpenCitation }) {
               <g key={node.id} className="cc-node">
                 <title>{label}</title>
                 <foreignObject x={left} y={top} width={NODE_W} height={NODE_H}>
-                  <div
-                    className={`cc-node-box${isEntity ? ' cc-node-box--entity' : ''}`}
-                    style={{ '--cc-node': color }}
-                  >
+                  <div className="cc-node-box">
                     <span className="cc-node-top">
                       <span className="cc-node-dot" style={{ background: color }} />
                       <span className="cc-node-kind">
@@ -399,8 +422,8 @@ function StepCards({ steps, onOpenCitation }) {
 
   let globalI = -1;
   return (
-    <div className="cc-steps">
-      <span className="cc-eyebrow">The chain</span>
+    <div className="cc-steps cc-view">
+      <h4 className="rb-title rb-title--sub">Step by step</h4>
       <div className="cc-steps-wrap">
         {chains.map(([cid, hops], ci) => (
           <ol className="cc-chain" key={`chain-${cid}`}>
@@ -409,25 +432,26 @@ function StepCards({ steps, onOpenCitation }) {
               globalI += 1;
               const span = cleanLabel(s.evidence_span);
               const isUuidSpan = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(span); // resolved-entity id, not prose
+              const showSpan = span && !isUuidSpan;
               return (
                 <li
                   className="cc-step"
                   key={`${cid}-${s.hop}-${globalI}`}
                   style={{ '--cc-step-i': globalI }}
                 >
-                  <span className="cc-step-node cc-step-from" title={cleanLabel(s.from_label)}>
-                    {cleanLabel(s.from_label) || '—'}
-                  </span>
+                  {/* A vertical hop: from → [edge] → to, stacked top-to-bottom so
+                      nothing clips in a narrow column and every line wraps freely.
+                      The connector rail down the left binds the three rows into
+                      one hop without a bordered card. */}
+                  <span className="cc-step-rail" aria-hidden="true" />
+                  <span className="cc-step-node cc-step-from">{cleanLabel(s.from_label) || '—'}</span>
                   <span className={`cc-step-edge cc-step-edge--${s.style || 'solid'}`}>
-                    <span className="cc-step-arrow" aria-hidden="true" />
                     <span className="cc-step-edge-name">{humanizeEdge(s.edge)}</span>
-                    {span && !isUuidSpan ? (
+                    {showSpan ? (
                       <span className="cc-step-span" title={span}>“{span}”</span>
                     ) : null}
                   </span>
-                  <span className="cc-step-node cc-step-to" title={cleanLabel(s.to_label)}>
-                    {cleanLabel(s.to_label) || '—'}
-                  </span>
+                  <span className="cc-step-node cc-step-to">{cleanLabel(s.to_label) || '—'}</span>
                 </li>
               );
             })}
@@ -445,15 +469,47 @@ export default function CausalChain({ block, onOpenCitation }) {
   const reason = cleanLabel(block.reason);
   const citations = Array.isArray(block.citations) ? block.citations.filter(Boolean) : [];
 
+  // The block's confidence (level + score + why) — rendered once, at the end, on
+  // the shared chip family. Defensive: only when a level is actually present.
+  const conf = block.confidence;
+  const confLevel = conf?.level;
+  const confLabel = confLevel ? (CONF_LABEL[confLevel] || confLevel) : null;
+  const confScore = typeof conf?.score === 'number' ? conf.score : null;
+  const hasFoot = !!confLabel || citations.length > 0;
+
   return (
     <div className="cc">
       <Styles />
-      {(title || reason || citations.length) ? (
+      {title || reason ? (
         <div className="cc-blockhead">
-          {title ? <h3 className="rb-block-title">{title}</h3> : null}
-          {reason ? <p className="rb-block-reason">{reason}</p> : null}
+          {title ? <h3 className="rb-title">{title}</h3> : null}
+          {reason ? <p className="rb-reason">{reason}</p> : null}
+        </div>
+      ) : null}
+
+      {/* The swimlane ("by source, over time") and the "Step by step" view were
+          BOTH removed: the swimlane just restated the main Timeline's chronology,
+          and the steps repeated the same long labels — both said what the Evidence
+          graph already shows. The DAG alone carries "how it connects". */}
+      <CausalDag dag={block.dag} onOpenCitation={onOpenCitation} />
+
+      {/* The consistent "end of block" moment: confidence + provenance, the one
+          sanctioned in-block hairline. Mirrors how every other block closes. */}
+      {hasFoot ? (
+        <div className="rb-foot">
+          {confLabel ? (
+            <span
+              className={`report-conf-pill report-conf-pill--${confLevel}`}
+              title={conf?.why || confLabel}
+            >
+              {confLabel}
+              {confScore != null ? (
+                <span className="cc-conf-pct"> {Math.round(confScore * 100)}%</span>
+              ) : null}
+            </span>
+          ) : null}
           {citations.length ? (
-            <div className="cc-blockcites">
+            <div className="cc-foot-cites">
               {citations.map((ref) => (
                 <CiteChip key={ref} refId={ref} onOpen={onOpenCitation} />
               ))}
@@ -461,10 +517,6 @@ export default function CausalChain({ block, onOpenCitation }) {
           ) : null}
         </div>
       ) : null}
-
-      <Swimlane lanes={block.lanes} onOpenCitation={onOpenCitation} />
-      <CausalDag dag={block.dag} onOpenCitation={onOpenCitation} />
-      <StepCards steps={block.steps} onOpenCitation={onOpenCitation} />
     </div>
   );
 }
@@ -475,173 +527,210 @@ export default function CausalChain({ block, onOpenCitation }) {
 function Styles() {
   return (
     <style jsx global>{`
-      .cc { display: flex; flex-direction: column; gap: var(--s-5); }
-      .cc-blockhead .cc-blockcites { display: flex; flex-wrap: wrap; gap: 2px; margin-top: var(--s-1); }
-      .cc-eyebrow {
-        display: inline-block;
-        font-size: var(--t-2xs);
-        font-weight: 600;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        color: var(--ink-4);
-        margin-bottom: var(--s-2);
-      }
+      .cc { display: flex; flex-direction: column; gap: var(--s-7); }
+      .cc-blockhead { display: flex; flex-direction: column; gap: var(--s-1); }
 
-      /* ── SWIMLANE ───────────────────────────────────────────── */
-      .cc-swim {
-        border: 1px solid var(--hairline);
-        border-radius: var(--r-md);
-        background: var(--pearl);
-        padding: var(--s-4);
-      }
-      .cc-swim-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+      /* Each of the three views is one quiet movement of the same case file:
+         a sentence-case sub-heading (shared .rb-title--sub demotes it to --ink-2,
+         systematically — every in-block sub-heading shares that one rule) over its
+         content, spaced with whitespace — no eyebrow, no box, no rule between them.
+         The view→content gap (--s-4) is wider than the swimlane-row gap so the
+         heading reads as the parent, while the 48px .cc gap parts the three views
+         generously (the brief's loudest note: be generous between sections). */
+      .cc-view { display: flex; flex-direction: column; gap: var(--s-4); }
+
+      /* The footer pill's percentage echoes the shell conf-pill: quieter, tnum. */
+      .cc-conf-pct { opacity: 0.72; font-variant-numeric: tabular-nums; }
+      .cc-foot-cites { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); }
+
+      /* ── SWIMLANE (stacked spine — never overlaps) ──────────────
+         No absolute time placement: each lane stacks its events vertically on a
+         shared spine, so clustered timestamps simply stack instead of clipping.
+         Lanes are parted by whitespace; the dot-spine IS the only structure. */
+      .cc-swim-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; }
       .cc-swim-axis {
         display: inline-flex; align-items: center; gap: var(--s-2);
-        font-family: var(--font-mono); font-size: var(--t-2xs); color: var(--ink-3);
-        font-feature-settings: 'tnum';
+        font-size: var(--t-2xs); color: var(--ink-4);
       }
-      .cc-swim-axis-line { width: 80px; height: 1px; background: var(--hairline-strong); }
-      .cc-swim-lanes { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-1); }
-      .cc-lane { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: var(--s-3); min-height: 64px; }
-      .cc-lane-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+      .cc-swim-axis-line { width: 56px; height: 1px; background: var(--hairline-strong); }
+      .cc-swim-lanes { display: flex; flex-direction: column; gap: var(--s-5); }
+
+      /* a lane = its label row + a vertical event list. */
+      .cc-lane { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+      .cc-lane-label { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
       .cc-lane-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
       .cc-lane-name {
         font-size: var(--t-xs); font-weight: 600; color: var(--ink-2);
-        text-transform: capitalize; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        text-transform: capitalize; letter-spacing: 0.01em;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
       }
-      .cc-lane-track { position: relative; height: 64px; }
-      .cc-lane-rail {
-        position: absolute; left: 0; right: 0; top: 50%;
-        height: 1px; background: var(--hairline); transform: translateY(-0.5px);
+      .cc-lane-count {
+        font-size: var(--t-2xs); font-weight: 600; color: var(--ink-4);
+        background: var(--sunken); border-radius: var(--r-pill);
+        min-width: 17px; height: 16px; padding: 0 5px;
+        display: inline-flex; align-items: center; justify-content: center; flex: none;
+      }
+
+      /* the vertical event list — a hairline spine threads the dots; each event
+         is a row with generous vertical rhythm so nothing reads cramped. The
+         list is inset by the lane-label dot width so events sit under the source. */
+      .cc-lane-events {
+        list-style: none; margin: 0;
+        padding: 0 0 0 2px;
+        display: flex; flex-direction: column; gap: var(--s-3);
+        position: relative;
+      }
+      /* the spine: a single hairline behind the dots, threaded through the dot
+         centre (2px list pad + 4.5px to the centre of the 9px dot column). */
+      .cc-lane-events::before {
+        content: ''; position: absolute; top: 9px; bottom: 9px;
+        left: 6px; width: 1px; background: var(--hairline);
       }
       .cc-event {
-        position: absolute; top: 50%; transform: translate(-50%, -50%);
-        display: flex; flex-direction: column; align-items: center;
-        animation: cc-pop var(--dur-2) var(--ease-out) both;
-        animation-delay: calc(var(--cc-ev-i, 0) * 40ms);
+        position: relative;
+        display: grid; grid-template-columns: 9px 1fr; align-items: start;
+        gap: var(--s-3);
+        animation: cc-rise var(--dur-2) var(--ease-out) both;
+        animation-delay: calc(var(--cc-ev-i, 0) * 45ms);
       }
       .cc-event-dot {
-        width: 11px; height: 11px; border-radius: 50%;
-        border: 2px solid; box-shadow: 0 0 0 3px var(--pearl);
-        position: relative; z-index: 1;
+        width: 9px; height: 9px; border-radius: 50%;
+        box-shadow: 0 0 0 3px var(--canvas);
+        margin-top: 5px; position: relative; z-index: 1; flex: none;
       }
-      .cc-event-card {
-        position: absolute; bottom: calc(50% + 9px);
-        display: flex; flex-direction: column; gap: 2px;
-        width: 168px; max-width: 168px;
-        background: var(--canvas); border: 1px solid var(--hairline);
-        border-radius: var(--r-sm); padding: 6px 8px;
-        box-shadow: var(--shadow-product);
+      .cc-event-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+      .cc-event-top { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-width: 0; }
+      /* the per-event time pin — mono/tnum, held at the --t-2xs floor. */
+      .cc-event-time {
+        font-family: var(--font-mono); font-size: var(--t-2xs);
+        color: var(--ink-4); font-feature-settings: 'tnum'; white-space: nowrap;
       }
-      .cc-event-time { font-family: var(--font-mono); font-size: 10px; color: var(--ink-4); font-feature-settings: 'tnum'; }
       .cc-event-label {
-        font-size: var(--t-2xs); line-height: 1.4; color: var(--ink-2);
+        font-size: var(--t-xs); line-height: 1.5; color: var(--ink-2);
+        overflow-wrap: anywhere;
         display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
       }
-      .cc-event-cite { margin-top: 1px; }
+      .cc-event-cite { display: inline-flex; }
 
       /* ── DAG ────────────────────────────────────────────────── */
-      .cc-dag { }
-      .cc-dag-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; }
-      .cc-dag-legend { display: inline-flex; gap: var(--s-3); }
-      .cc-leg { display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-2xs); color: var(--ink-3); }
+      .cc-dag-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-3); flex-wrap: wrap; }
+      .cc-dag-legend { display: inline-flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
+      .cc-leg { display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-2xs); color: var(--ink-3); white-space: nowrap; }
       .cc-leg-line { width: 18px; height: 0; border-top: 1.5px solid var(--ink-4); }
       .cc-leg-dashed { border-top-style: dashed; }
       .cc-leg-dotted { border-top-style: dotted; }
+      /* The DAG sits directly on the canvas — no card, no dotted-grid fill. The
+         node-link drawing itself + the edge encoding carry the structure. It
+         scrolls horizontally in a narrow column; -webkit-overflow-scrolling for
+         momentum, and overscroll-behavior so the page doesn't rubber-band. */
       .cc-dag-scroll {
-        overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--r-md);
-        background:
-          radial-gradient(circle at 1px 1px, var(--hairline) 1px, transparent 0) 0 0 / 22px 22px,
-          var(--pearl);
-        padding: var(--s-2);
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        -webkit-overflow-scrolling: touch;
+        padding: var(--s-1) 0 var(--s-2);
+        /* stay WITHIN the report column — no full-bleed negative margin that
+           pokes past the content edge (the scroll affordance lives inside). */
+        margin: 0;
+        max-width: 100%;
       }
       .cc-dag-svg { display: block; }
       .cc-edge { transition: opacity var(--dur-1) var(--ease); }
       .cc-edge:hover { opacity: 1 !important; }
+      /* SVG edge label — mono graph token, held at the app's smallest sanctioned
+         size (--t-2xs) so it never dips below the type floor. */
       .cc-edge-label {
-        font-size: 9.5px; fill: var(--ink-4);
+        font-size: var(--t-2xs); fill: var(--ink-4);
         font-family: var(--font-mono); letter-spacing: 0.01em;
-        paint-order: stroke; stroke: var(--pearl); stroke-width: 3px; stroke-linejoin: round;
+        paint-order: stroke; stroke: var(--canvas); stroke-width: 3px; stroke-linejoin: round;
       }
+      /* The DAG node outline is LOAD-BEARING — this is a node-link diagram, the box
+         IS the node — so it stays (unlike the step view, which drops its boxes). But
+         it whispers: --hairline-soft, not the full hairline, so the drawing reads as
+         quiet structure, never boxed chrome. Within the node, structure still comes
+         from the integration dot + whitespace, never a colored stripe or fill; entity
+         nodes share the outline and recede via their muted dot. */
       .cc-node-box {
         box-sizing: border-box;
         width: 100%; height: 100%;
         display: flex; flex-direction: column; gap: 3px;
-        padding: 6px 9px;
+        padding: 7px 10px;
         background: var(--canvas);
-        border: 1px solid var(--hairline-strong);
-        border-left: 3px solid var(--cc-node);
+        box-shadow: inset 0 0 0 1px var(--hairline-soft);
         border-radius: var(--r-sm);
-        box-shadow: var(--shadow-product);
         overflow: hidden;
       }
-      .cc-node-box--entity { border-style: dashed; background: var(--sunken); }
       .cc-node-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
       .cc-node-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
       .cc-node-kind {
-        font-size: 9.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase;
+        font-size: var(--t-2xs); line-height: 1.2; font-weight: 600; letter-spacing: 0.02em;
         color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;
+        text-transform: capitalize;
       }
       .cc-node-label {
         font-size: var(--t-2xs); line-height: 1.35; color: var(--ink);
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
 
-      /* ── STEPS ──────────────────────────────────────────────── */
-      .cc-steps { }
-      .cc-steps-wrap { display: flex; flex-direction: column; gap: var(--s-4); }
-      .cc-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
-      .cc-chain-tag { font-size: var(--t-2xs); font-weight: 600; color: var(--ink-4); text-transform: uppercase; letter-spacing: 0.03em; }
+      /* ── STEPS (vertical hops — wrap freely, never clip) ────────
+         The old 3-column grid (from | edge | to) squeezed every label into a
+         third of a ~440px track and clipped. Each hop now stacks top-to-bottom:
+         from → [edge + span] → to, every line free to wrap. A hairline rail down
+         the left binds the three rows into one hop without a bordered card. */
+      .cc-steps-wrap { display: flex; flex-direction: column; gap: var(--s-5); }
+      .cc-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-4); }
+      /* a true micro-eyebrow (only to split multiple threads) — matches .eyebrow. */
+      .cc-chain-tag { font-size: var(--t-2xs); font-weight: 600; color: var(--ink-4); text-transform: uppercase; letter-spacing: 0.06em; }
       .cc-step {
-        display: grid;
-        grid-template-columns: 1fr auto 1fr;
-        align-items: stretch;
+        position: relative;
+        display: flex; flex-direction: column;
         gap: var(--s-2);
+        padding-left: var(--s-4);
         animation: cc-rise var(--dur-2) var(--ease-out) both;
         animation-delay: calc(var(--cc-step-i, 0) * 60ms);
       }
+      /* the connector rail — one hairline binding from→edge→to (no box chrome). */
+      .cc-step-rail {
+        position: absolute; left: 3px; top: 4px; bottom: 4px; width: 1px;
+        background: var(--hairline);
+      }
+      /* from/to endpoints carry NO resting box (the brief reserves the
+         inset-hairline for active state and rejects "a box around every element").
+         from = quiet --ink-2; to = the resolved endpoint, a touch darker/heavier. */
       .cc-step-node {
-        display: flex; align-items: center;
-        font-size: var(--t-xs); line-height: 1.4; color: var(--ink-2);
-        background: var(--pearl); border: 1px solid var(--hairline);
-        border-radius: var(--r-sm); padding: 8px 10px;
-        overflow: hidden;
+        font-size: var(--t-xs); line-height: 1.5; color: var(--ink-2);
+        overflow-wrap: anywhere;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
-      .cc-step-from {
-        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-      }
-      .cc-step-to {
-        font-weight: 500; color: var(--ink);
-        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-      }
+      .cc-step-to { font-weight: 600; color: var(--ink); }
+      /* the edge band: the predicate token + its verbatim span, indented a hair
+         and led by a small caret so the eye reads "...via this link...". */
       .cc-step-edge {
-        display: flex; flex-direction: column; align-items: center; justify-content: center;
-        gap: 4px; min-width: 140px; max-width: 220px; padding: 0 var(--s-1); text-align: center;
+        display: flex; flex-direction: column; gap: 3px;
+        padding-left: var(--s-3); position: relative;
       }
-      .cc-step-arrow {
-        position: relative; width: 100%; height: 2px; min-width: 56px;
-        background: var(--hairline-strong);
+      .cc-step-edge::before {
+        content: ''; position: absolute; left: 0; top: 6px;
+        width: 5px; height: 5px; border-right: 1.5px solid var(--ink-4); border-bottom: 1.5px solid var(--ink-4);
+        transform: rotate(45deg);
       }
-      .cc-step-arrow::after {
-        content: ''; position: absolute; right: -1px; top: 50%;
-        width: 6px; height: 6px; border-top: 2px solid var(--ink-4); border-right: 2px solid var(--ink-4);
-        transform: translateY(-50%) rotate(45deg);
-      }
-      .cc-step-edge--dashed .cc-step-arrow { background: repeating-linear-gradient(90deg, var(--hairline-strong) 0 6px, transparent 6px 11px); }
-      .cc-step-edge--dotted .cc-step-arrow { background: repeating-linear-gradient(90deg, var(--hairline-strong) 0 2px, transparent 2px 6px); }
+      /* dashed/dotted edge styles tint the caret quieter so weak links read soft. */
+      .cc-step-edge--dashed::before, .cc-step-edge--dotted::before { opacity: 0.6; }
+      /* The edge token (the predicate "shared entity" / "references"). The mono
+         treatment already marks it as a graph token, so it reads as a quiet caption
+         in --ink-3 — accent stays reserved for the CiteChips / links in the block
+         (the brief: accent for actions/links/focus, never decorative text). */
       .cc-step-edge-name {
-        font-family: var(--font-mono); font-size: 10px; font-weight: 600;
-        color: var(--accent); letter-spacing: 0.01em;
+        font-family: var(--font-mono); font-size: var(--t-2xs); font-weight: 600;
+        color: var(--ink-3); letter-spacing: 0.01em; text-transform: lowercase;
       }
+      /* the verbatim source span — quoted (the “…” marks it verbatim), quiet ink;
+         no italic (quotes already signal the quote — italic + quotes reads canned). */
       .cc-step-span {
-        font-size: var(--t-2xs); line-height: 1.4; color: var(--ink-3); font-style: italic;
+        font-size: var(--t-2xs); line-height: 1.5; color: var(--ink-3);
+        overflow-wrap: anywhere;
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
 
-      @keyframes cc-pop {
-        from { opacity: 0; transform: translate(-50%, -42%) scale(0.94); }
-        to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-      }
       @keyframes cc-rise {
         from { opacity: 0; transform: translateY(8px); }
         to   { opacity: 1; transform: translateY(0); }

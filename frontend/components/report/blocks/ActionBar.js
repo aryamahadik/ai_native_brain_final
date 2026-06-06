@@ -153,8 +153,12 @@ export default function ActionBar({ block, onOpenCitation }) {
 
   return (
     <div className="rb-actions">
-      {title ? <p className="rb-block-title">{title}</p> : null}
-      {reason ? <p className="rb-block-reason">{reason}</p> : null}
+      {title || reason ? (
+        <div className="rb-actions-head">
+          {title ? <p className="rb-title">{title}</p> : null}
+          {reason ? <p className="rb-reason">{reason}</p> : null}
+        </div>
+      ) : null}
 
       <div className="rb-actions-row">
         {ordered.map((a, i) => (
@@ -183,24 +187,34 @@ function ActionBarStyles() {
       // eslint-disable-next-line react/no-danger
       dangerouslySetInnerHTML={{
         __html: `
-.rb-actions { display: flex; flex-direction: column; gap: var(--s-2); }
+.rb-actions { display: flex; flex-direction: column; gap: var(--s-4); }
+.rb-actions-head { display: flex; flex-direction: column; gap: var(--s-1); }
+/* the button row wraps cleanly; a comfortable gap (both axes) so a second row of
+   wrapped buttons keeps the same rhythm as the first — never jammed. */
 .rb-actions-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--s-2);
+  gap: var(--s-2) var(--s-3);
+  max-width: 100%;
 }
-.rb-act-wrap { display: inline-flex; align-items: center; gap: var(--s-2); }
+/* wraps allow shrink so a long button never forces horizontal page overflow in a
+   narrow column; it caps at the column width and ellipsizes its label instead. */
+.rb-act-wrap { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; max-width: 100%; }
 
+/* Base = QUIET ghost: text + icon, no border or fill until hover. Tiers below
+   add weight only where it's meaningful (primary fills; danger reds). */
 .rb-act {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
-  padding: 0 14px;
+  height: 36px;
+  padding: 0 var(--s-4);
+  max-width: 100%;
+  min-width: 0;
   border-radius: var(--r-pill);
-  border: 1px solid var(--hairline-strong);
-  background: var(--canvas);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--ink-2);
   font-size: var(--t-sm);
   font-weight: 550;
@@ -215,7 +229,11 @@ function ActionBarStyles() {
 .rb-act:active { transform: translateY(0) scale(0.98); }
 .rb-act:focus-visible { outline: none; box-shadow: var(--ring); }
 .rb-act-ic { width: 15px; height: 15px; flex: none; }
+/* the label truncates gracefully only when a button is wider than the column;
+   short labels are untouched, and the full text stays in the button's title. */
+.rb-act-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rb-act-target {
+  flex: none;
   font-family: var(--font-mono);
   font-size: var(--t-2xs);
   font-weight: 600;
@@ -227,44 +245,45 @@ function ActionBarStyles() {
   text-transform: capitalize;
 }
 
-/* primary — accent solid */
+/* primary — THE one filled action (accent solid) */
 .rb-act--primary {
   background: var(--accent);
-  border-color: var(--accent);
   color: #fff;
 }
 .rb-act--primary:hover { filter: brightness(0.96); }
-.rb-act--primary .rb-act-target { background: rgba(255,255,255,0.18); }
+.rb-act--primary .rb-act-target { background: color-mix(in srgb, currentColor 20%, transparent); }
 
-/* secondary — neutral outline */
+/* secondary — quiet ghost: subtle tint on hover, no resting border */
+.rb-act--secondary {
+  color: var(--ink-2);
+}
 .rb-act--secondary:hover {
-  background: var(--pearl);
-  border-color: var(--ink-4);
+  background: var(--sunken);
   color: var(--ink);
 }
 
-/* tertiary — ghost (no border/fill until hover) */
+/* tertiary — quietest ghost */
 .rb-act--tertiary {
-  border-color: transparent;
-  background: transparent;
   color: var(--ink-3);
 }
 .rb-act--tertiary:hover { background: var(--sunken); color: var(--ink); }
 
-/* danger — red, with a confirm step */
+/* danger — red text + a quiet red hairline outline at rest; hover deepens the
+   outline + weak fill; ARMED (2-click confirm) fills solid red */
 .rb-act--danger {
   color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
-  background: var(--canvas);
+  background: transparent;
+  border-color: color-mix(in srgb, var(--danger) 26%, transparent);
 }
 .rb-act--danger:hover {
   background: var(--danger-weak);
-  border-color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 44%, transparent);
 }
 .rb-act--danger.is-armed {
   background: var(--danger);
   border-color: var(--danger);
   color: #fff;
+  font-weight: 600;
   box-shadow: 0 0 0 4px var(--danger-weak);
 }
 
@@ -286,7 +305,6 @@ function ActionBarStyles() {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--s-1);
-  margin-top: var(--s-1);
 }
 
 @media (prefers-reduced-motion: reduce) {

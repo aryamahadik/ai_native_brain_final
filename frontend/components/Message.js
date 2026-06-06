@@ -11,6 +11,7 @@ import Timeline from './Timeline';
 import { RjrThinking, LiveVizBuilding } from './Investigation';
 import { InvestigationViz } from './InvestigationViz';
 import InvestigationAnswer from './InvestigationAnswer';
+import InvestigationFlow from './InvestigationFlow';
 import LookupResults from './LookupResults';
 import { buildEvidenceCitations } from '@/lib/parseCaseFile';
 import '@/components/InvestigationViz.css';
@@ -235,8 +236,11 @@ export default function Message({
     () => (isRjr ? buildEvidenceCitations(rjrResult) : null),
     [isRjr, rjrResult],
   );
-  // R12 structured report: when present, ReportView replaces the prose answer + viz.
+  // R12 structured report: when present, the woven InvestigationFlow replaces the
+  // separate prose answer + ReportView. Lookup route + pre-R12 results (no report)
+  // keep their CURRENT rendering exactly — zero regression.
   const hasReport = isRjr && !!rjrResult?.report;
+  const useFlow = hasReport && rjrResult?.route !== 'lookup';
   // ReportView's cite handles fire onOpenCitation(node_id|ref, ref). Adapt to the
   // existing CitationDetailPanel, which expects a citation object. Look the ref up
   // in the evidence-citation map; fall back to a minimal object so a click still opens.
@@ -297,39 +301,55 @@ export default function Message({
                   })}
                 />
               )}
-              {hasReport && !typing ? (
+              {/* The answer. For RJR + a structured report → ONE woven flow
+                  (prose spine + report visuals inline + caret). Otherwise the
+                  plain prose: case-file for RJR, markdown elsewhere. */}
+              <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
+                {useFlow ? (
+                  <InvestigationFlow
+                    result={rjrResult}
+                    report={rjrResult.report}
+                    content={message.content}
+                    shown={shown}
+                    typing={typing}
+                    citations={rjrCitations}
+                    onOpenCitation={onOpenReportCitation}
+                  />
+                ) : isRjr ? (
+                  <InvestigationAnswer
+                    content={shown}
+                    typing={typing}
+                    citations={rjrCitations}
+                    onOpenCitation={onOpenCitation}
+                  />
+                ) : (
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
+                )}
+                {!useFlow && (isStreaming || (typing && !isRjr)) && <span className="streaming-cursor" />}
+              </div>
+              {isRjr && !typing && liveVizBuilding?.running && (
+                <LiveVizBuilding
+                  stages={liveVizBuilding.stages}
+                  startedAt={liveVizBuilding.startedAt}
+                  running={liveVizBuilding.running !== false}
+                  onComplete={onVizTimelineComplete}
+                />
+              )}
+              {/* Non-woven fallback: a report on the lookup route never renders
+                  a ReportView; pre-R12 results (no report) fall back to the old
+                  5-panel viz — zero regression. The woven flow above already
+                  rendered the report's visuals, so it adds nothing here. */}
+              {!useFlow && hasReport && !typing && rjrResult?.route !== 'lookup' ? (
                 <ReportView
                   report={rjrResult.report}
                   result={rjrResult}
                   onOpenCitation={onOpenReportCitation}
+                  leadWithProse={false}
                 />
               ) : (
-                <>
-                  <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
-                    {isRjr ? (
-                      <InvestigationAnswer
-                        content={shown}
-                        typing={typing}
-                        citations={rjrCitations}
-                        onOpenCitation={onOpenCitation}
-                      />
-                    ) : (
-                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
-                    )}
-                    {(isStreaming || (typing && !isRjr)) && <span className="streaming-cursor" />}
-                  </div>
-                  {isRjr && !typing && liveVizBuilding?.running && (
-                    <LiveVizBuilding
-                      stages={liveVizBuilding.stages}
-                      startedAt={liveVizBuilding.startedAt}
-                      running={liveVizBuilding.running !== false}
-                      onComplete={onVizTimelineComplete}
-                    />
-                  )}
-                  {showGraphs && (
-                    <InvestigationViz visualizations={message.investigation.result.visualizations} />
-                  )}
-                </>
+                !useFlow && showGraphs && (
+                  <InvestigationViz visualizations={message.investigation.result.visualizations} />
+                )
               )}
             </>
           )}

@@ -87,9 +87,10 @@ def build(result, ctx):
 
     fail = _num(events.get("failure_events"))
     if fail is not None:
+        fp = _failure_pct(events)
         kpis.append(contract.kpi(
             "Failed events", fail,
-            delta=_failure_pct(events), unit="%", intent="bad",
+            delta=(f"{fp}%" if fp is not None else None), intent="bad",
         ))
 
     success = _num(events.get("success_events"))

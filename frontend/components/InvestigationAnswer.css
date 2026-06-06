@@ -1,75 +1,98 @@
 /* ───────────────────────────────────────────────────────────────
-   RJR answer — the cited root-cause "case file".
-   Reads as a meticulously set report: lead answer up top, hairline-
-   ruled sections, a verdict that the eye lands on last. Prose-first,
-   no nested boxes. Inline timestamp + citation chips carry the
-   provenance. Tokens only; 8px rhythm.
+   RJR answer — the cited root-cause "case file" prose.
+
+   This is the NARRATIVE that opens the investigation; the structured
+   ReportView renders directly beneath it. The two must read as ONE
+   document, so this prose adopts the report's shared rhythm exactly
+   (report.css `.rb-*`):
+     · lead  → matches .rb-body--lead  (16px / 1.62 / --ink)
+     · body  → matches .rb-body        (14px / 1.6  / --ink-2)
+     · heads → match  .rb-title voice  (600 / -0.014em / --ink), but
+               sentence-case at --t-sm so they sit a step under the
+               report's 21px section titles (prose sub-heads, not
+               full sections) — NO all-caps eyebrow, NO hairline chrome.
+     · cites → byte-identical to .rb-cite (mono 10px/600, r-xs tints).
+   Separation is whitespace, never a box or a left rail. A measured
+   --s-6 gap closes the narrative before the report's first (ruleless)
+   section — the prose→exhibits transition reads as deliberate.
+   Tokens only; 8px rhythm; one accent.
    ─────────────────────────────────────────────────────────────── */
 .case-file {
   font-size: var(--t-sm);
-  line-height: 1.75;
-  color: var(--ink);
+  line-height: 1.6;
+  color: var(--ink-2);
   letter-spacing: -0.005em;
+  /* Close the narrative, then hand off to the report below with the
+     report's own between-sections breathing room (--s-6). When this is
+     the whole answer (no report follows) the trailing margin is
+     harmless — it collapses against the message padding. */
+  margin-bottom: var(--s-6);
 }
 
-/* ── Lead: the headline answer, set a touch larger + brighter ── */
+/* ── Lead: the headline answer. Mirrors .rb-body--lead so the first
+   thing the eye reads is set identically to the report's lede. ── */
 .case-lead {
   margin: 0 0 var(--s-4);
+  max-width: 74ch;
 }
 .case-lead .case-p {
   margin: 0 0 var(--s-2);
   font-size: var(--t-body);
-  line-height: 1.65;
+  line-height: 1.62;
   color: var(--ink);
-  letter-spacing: -0.011em;
+  letter-spacing: -0.005em;
 }
 .case-lead .case-p:last-child { margin-bottom: 0; }
 
-/* ── Sections: separated by surface + a hairline, never a box ── */
+/* ── Sections: separated by whitespace only — never a box, never a
+   rule. Tighter than the report's --s-6 BETWEEN sections so the whole
+   narrative still reads as one connected passage; the larger gap is
+   reserved for the prose→report boundary (.case-file margin-bottom). ── */
 .case-section { margin-top: var(--s-5); }
 
+/* ── Section head: the report's title voice (sentence-case, 600,
+   -0.014em, --ink), one step quieter at --t-sm so it reads as a prose
+   sub-head sitting under the report's 21px section titles. No eyebrow,
+   no uppercase, no growing hairline — that chrome doesn't exist in the
+   report and was the loudest "different stylesheet" tell. ── */
 .case-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  margin: 0 0 var(--s-3);
-  font-size: var(--t-2xs);
+  margin: 0 0 var(--s-2);
+  font-size: var(--t-sm);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-/* hairline that grows out of the eyebrow to anchor the section */
-.case-heading::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--hairline);
+  line-height: 1.3;
+  letter-spacing: -0.014em;
+  color: var(--ink);
 }
 
-.case-section-body { color: var(--ink); }
+/* narrative body — matches .rb-body exactly (--ink-2 / 1.6 / 74ch) so
+   a paragraph here and a paragraph in the report are indistinguishable. */
+.case-section-body { color: var(--ink-2); max-width: 74ch; }
 
 .case-p {
   margin: 0 0 var(--s-3);
   color: inherit;
+  /* every figure in the narrative aligns like the report's numbers
+     (the brief: all numbers tabular) without restyling prose. */
+  font-variant-numeric: tabular-nums;
 }
 .case-p:last-child { margin-bottom: 0; }
 
-/* ── Verdict: the conclusion. A quiet accent rail, not a card ── */
-.case-verdict {
-  margin-top: var(--s-5);
-  padding: var(--s-3) 0 var(--s-1) var(--s-4);
-  border-left: 2px solid var(--accent);
-}
-.case-verdict .case-heading {
-  margin-top: 0;
-  color: var(--ink-2);
-}
-.case-verdict-body { color: var(--ink); }
-.case-verdict-body .case-p { margin: 0 0 var(--s-2); }
+/* bold inside prose stays in the report's headline ink, not a heavier
+   weight that would shout — restraint over emphasis-chrome. */
+.case-p strong { font-weight: 600; color: var(--ink); }
+
+/* ── Verdict: the conclusion the eye lands on last. Understated — it
+   earns weight from INK + a slightly stronger body, NOT a left rail or
+   box (the user rejected rails). Same head voice as the other sections;
+   the body sits at full --ink (vs --ink-2 elsewhere) so it reads as the
+   resolved answer without any added chrome. ── */
+.case-verdict { margin-top: var(--s-5); }
+.case-verdict-body { color: var(--ink); max-width: 74ch; }
+.case-verdict-body .case-p { margin: 0 0 var(--s-2); color: inherit; }
 .case-verdict-body .case-p:last-child { margin: 0; }
 
-/* ── Inline timestamp chip — tabular, sunken, quiet ── */
+/* ── Inline timestamp chip — tabular, sunken, quiet. Sits inline with
+   --t-sm prose; mono + tnum so dates align with the report's ids. ── */
 .case-when {
   display: inline-block;
   margin: 0 1px;
@@ -86,22 +109,24 @@
   vertical-align: baseline;
 }
 
-/* ── Citation chips — provenance handles, monospace, token-tinted ── */
+/* ── Citation chips — provenance handles. Kept byte-identical to the
+   report's .rb-cite (mono 10px/600, r-xs, accent-/warning-weak tints)
+   so a cite in the prose and a cite in the report are the same chip. ── */
 .case-cite {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.7em;
   margin: 0 1px;
   padding: 0.06em var(--s-1);
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   border: 1px solid transparent;
   border-radius: var(--r-xs);
   vertical-align: middle;
   line-height: 1.4;
+  white-space: nowrap;
   transition: color var(--dur-1) var(--ease),
               background var(--dur-1) var(--ease),
               transform var(--dur-1) var(--ease);
@@ -120,18 +145,16 @@
 }
 
 .case-cite--click { cursor: pointer; }
-.case-cite--click:hover {
-  background: color-mix(in srgb, currentColor 16%, transparent);
-  transform: translateY(-1px);
-}
+.case-cite--click:hover { transform: translateY(-1px); filter: brightness(1.04); }
 .case-cite--click:active { transform: translateY(0); }
 .case-cite--click:focus-visible {
   outline: none;
   box-shadow: var(--ring);
 }
 
-/* ── First-load reveal: a calm staggered settle of the report.
-   Streaming uses the typewriter, so it opts OUT of this. ── */
+/* ── First-load reveal: the SAME calm settle as the report (shared
+   `rb-rise` keyframe semantics, 8px). Streaming uses the typewriter, so
+   it opts OUT of this. ── */
 .case-file:not(.case-file--streaming) > * {
   animation: case-rise var(--dur-3) var(--ease-out) both;
 }
@@ -145,7 +168,7 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 
-.case-file--streaming { min-height: 1.75em; }
+.case-file--streaming { min-height: 1.6em; }
 
 @media (prefers-reduced-motion: reduce) {
   .case-file:not(.case-file--streaming) > * { animation: none; }

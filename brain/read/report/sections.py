@@ -16,6 +16,61 @@ Pure code, deterministic, no LLM.
 
 from . import contract as C
 
+# ── THE DISCLOSURE CONTRACT (single source of truth) ──────────────────────────
+# Every section's progressive-disclosure layer, by IMPORTANCE, lives here — not
+# scattered across the C.section() calls below. The frontend renders disclosure
+# GENERICALLY off `layer` (L1 visible · L2 collapsed accordion · L3 toggle), so
+# this map IS the contract:
+#   L1 (default visible): kpis, causal, actions  — the case the analyst reads
+#                         first (impact glance → how it connects → what to do).
+#   L2 (collapsed accordion): timeline, evidence, every territory-*, impact,
+#                         ruled-out, caveats, coverage — the supporting detail,
+#                         one click away. The timeline lives here on purpose: at
+#                         40+ timed events it dominated the answer when inline, so
+#                         it folds into a dropdown the reader opens (presentation
+#                         only — the timed events / pivots are unchanged).
+#   L3 (toggle group): appendix — methodology/extras behind a single quiet button.
+# The prose sections (verdict-sticky/headline, tldr) keep L1 but are SUPPRESSED on
+# the frontend in chat (leadWithProse=false) since InvestigationAnswer already
+# showed the prose — so their layer is moot, kept L1 for the standalone preview.
+# Any section id not listed defaults to L2 (a safe "semi-important" middle).
+SECTION_LAYERS = {
+    # L1 — default visible
+    "verdict-sticky": 1,
+    "verdict-headline": 1,
+    "tldr": 1,
+    "kpis": 1,
+    "causal": 1,
+    "actions": 1,
+    # L2 — collapsed accordion
+    "timeline": 2,  # 40+ timed events → fold into a dropdown (presentation only)
+    "evidence": 2,
+    "territory-eng": 2,
+    "territory-observability": 2,
+    "territory-analytics": 2,
+    "territory-finance": 2,
+    "territory-voice": 2,
+    "impact": 2,
+    "ruled-out": 2,
+    "caveats": 2,
+    "coverage": 2,
+    # L3 — toggle group
+    "appendix": 3,
+}
+
+# Fallback layer for any section id not explicitly mapped above.
+_DEFAULT_LAYER = 2
+
+
+def layer_for(section_id):
+    """The disclosure layer for a section id (the DISCLOSURE CONTRACT lookup).
+
+    Centralized so the section builders never hardcode a layer inline — change the
+    map above, not the call sites. Unknown ids fall back to L2 (semi-important).
+    """
+    return SECTION_LAYERS.get(section_id, _DEFAULT_LAYER)
+
+
 # Block builders (each: build(result, ctx) -> Block | [Block] | None).
 from .blocks.verdict import build as verdict_build
 from .blocks.kpis import build as kpis_build
@@ -26,6 +81,7 @@ from .blocks.impact import build as impact_build
 from .blocks.ruled_out import build as ruled_out_build
 
 # Territory builders (each: build(result, ctx) -> Block | [Block] | None).
+from .territories.eng import build as eng_build
 from .territories.observability import build as observability_build
 from .territories.analytics import build as analytics_build
 from .territories.finance import build as finance_build
@@ -134,39 +190,38 @@ def build_sections(result, ctx):
         if sec is not None:
             sections.append(sec)
 
-    # ── 0 verdict (sticky) — always ───────────────────────────────────────────
+    # ── 0/1 verdict lead — DISTRIBUTE the blocks (verdict_build emits a
+    #     role=verdict prose [hero line + narrative] AND a role=tldr bullet
+    #     block). The old code dumped BOTH into three sections, so the answer
+    #     rendered three times. Split: the verdict prose leads; the bullets are
+    #     the TL;DR. The redundant "headline" restatement is dropped.
     vblocks = _as_blocks(verdict_build(result, ctx))
+    verdict_blocks = [b for b in vblocks if (b or {}).get("role") != "tldr"]
+    tldr_blocks = [b for b in vblocks if (b or {}).get("role") == "tldr"]
+
     add(C.section(
         "verdict-sticky", "verdict",
-        title="Verdict", blocks=vblocks, layer=1,
+        title="Verdict", blocks=(verdict_blocks or vblocks), layer=layer_for("verdict-sticky"),
         reason="Every investigation leads with its grounded answer.",
         confidence=conf, provenance=[plan.get("primary")] if plan.get("primary") else None,
         actions=sect_acts.get("verdict-sticky"),
     ))
 
-    # ── 1 verdict (headline) — always ─────────────────────────────────────────
-    add(C.section(
-        "verdict-headline", "verdict",
-        title="What happened", blocks=vblocks, layer=1,
-        reason="The headline restates the root cause for scanning.",
-        confidence=conf,
-        actions=sect_acts.get("verdict-headline"),
-    ))
-
-    # ── 2 tldr — always ───────────────────────────────────────────────────────
-    add(C.section(
-        "tldr", "prose",
-        title="TL;DR", blocks=vblocks, layer=1,
-        reason="A one-glance summary before the detail.",
-        actions=sect_acts.get("tldr"),
-    ))
+    # ── 1 tldr — the scannable bullets only (when present) ─────────────────────
+    if tldr_blocks:
+        add(C.section(
+            "tldr", "prose",
+            title="TL;DR", blocks=tldr_blocks, layer=layer_for("tldr"),
+            reason="A one-glance summary before the detail.",
+            actions=sect_acts.get("tldr"),
+        ))
 
     # ── 3 kpis — events.total_events>0 OR $ ───────────────────────────────────
     if _kpis_ok(result):
         add(C.section(
             "kpis", "kpi_row",
             title="Impact at a glance", blocks=_as_blocks(kpis_build(result, ctx)),
-            layer=1, reason="Headline metrics quantify the impact.",
+            layer=layer_for("kpis"), reason="Headline metrics quantify the impact.",
             provenance=plan.get("telemetry_tools"),
             actions=sect_acts.get("kpis"),
         ))
@@ -176,7 +231,8 @@ def build_sections(result, ctx):
         add(C.section(
             "timeline", "timeline",
             title="Timeline", blocks=_as_blocks(timeline_build(result, ctx)),
-            layer=2, reason="Ordering the events pins down when the regression began.",
+            layer=layer_for("timeline"),
+            reason="Ordering the events pins down when the regression began.",
             actions=sect_acts.get("timeline"),
         ))
 
@@ -185,7 +241,8 @@ def build_sections(result, ctx):
         add(C.section(
             "causal", "causal_chain",
             title="How it connects", blocks=_as_blocks(causal_build(result, ctx)),
-            layer=2, reason="The evidence graph links the change to the failures.",
+            layer=layer_for("causal"),
+            reason="The evidence graph links the change to the failures.",
             actions=sect_acts.get("causal"),
         ))
 
@@ -194,7 +251,8 @@ def build_sections(result, ctx):
         add(C.section(
             "evidence", "evidence_table",
             title="Evidence", blocks=_as_blocks(evidence_build(result, ctx)),
-            layer=2, reason="Each claim is shown with its source and entailment check.",
+            layer=layer_for("evidence"),
+            reason="Each claim is shown with its source and entailment check.",
             actions=sect_acts.get("evidence"),
         ))
 
@@ -204,21 +262,34 @@ def build_sections(result, ctx):
     def _scoped(tools):
         return bool(set(C.safe(tools)) & set(scoped))
 
+    # Each entry: (id, territory, title, builder, gate_open, reason, prov_tools).
+    # `prov_tools` = the territory's tool-set; the section's provenance is grounded
+    # as prov_tools ∩ scoped (the tools that actually fed it) when the builder does
+    # not supply its own provenance (the list-returning builders: eng/obs/voice).
     territory_specs = [
+        # Eng first: in the detective order the CHANGE comes before the symptom.
+        ("territory-eng", "eng", "What changed",
+         eng_build, _scoped(plan.get("change_tools")),
+         "Code and work-item changes from the change tools in scope.",
+         C.safe(plan.get("change_tools"))),
         ("territory-observability", "observability", "Observability",
          observability_build, _scoped(plan.get("error_tools")),
-         "Error and event telemetry from the monitoring tools in scope."),
+         "Error and event telemetry from the monitoring tools in scope.",
+         C.safe(plan.get("error_tools")) or ["datadog", "sentry"]),
         ("territory-analytics", "analytics", "Product analytics",
          analytics_build, _scoped(plan.get("telemetry_tools")),
-         "Behavioral funnel and cohort data from the analytics tools in scope."),
+         "Behavioral funnel and cohort data from the analytics tools in scope.",
+         ["amplitude", "mixpanel", "posthog"]),
         ("territory-finance", "finance", "Revenue impact",
          finance_build, "stripe" in scoped,
-         "Failed-charge and decline data from Stripe."),
+         "Failed-charge and decline data from Stripe.",
+         ["stripe"]),
         ("territory-voice", "voice", "Voice of customer",
          voice_build, _scoped(plan.get("voice_tools")),
-         "Ticket and message volume from the support tools in scope."),
+         "Ticket and message volume from the support tools in scope.",
+         C.safe(plan.get("voice_tools"))),
     ]
-    for sid, terr, title, builder, gate, reason in territory_specs:
+    for sid, terr, title, builder, gate, reason, prov_tools in territory_specs:
         if not gate:
             continue
         out = builder(result, ctx)
@@ -236,9 +307,13 @@ def build_sections(result, ctx):
             t_prov = out.get("provenance")
             if out.get("confidence") is not None:
                 t_conf = out.get("confidence")
+        # Grounded provenance fallback: the territory's tools that are actually in
+        # scope (order-stable). Only when the builder didn't supply its own.
+        if not t_prov:
+            t_prov = [t for t in prov_tools if t in scoped]
         add(C.section(
             sid, "chart", title=t_title, blocks=t_blocks,
-            layer=2, territory=terr, reason=reason,
+            layer=layer_for(sid), territory=terr, reason=reason,
             provenance=t_prov, confidence=t_conf,
             actions=sect_acts.get(sid),
         ))
@@ -248,7 +323,7 @@ def build_sections(result, ctx):
         add(C.section(
             "impact", "chart",
             title="Measured impact", blocks=_as_blocks(impact_build(result, ctx)),
-            layer=2, reason="Charts quantify who and what was affected.",
+            layer=layer_for("impact"), reason="Charts quantify who and what was affected.",
             provenance=plan.get("telemetry_tools"),
             actions=sect_acts.get("impact"),
         ))
@@ -263,7 +338,8 @@ def build_sections(result, ctx):
         add(C.section(
             "ruled-out", "ruled_out",
             title="Ruled out", blocks=ro_blocks,
-            layer=2, reason="Showing the discarded theories proves the conclusion was tested.",
+            layer=layer_for("ruled-out"),
+            reason="Showing the discarded theories proves the conclusion was tested.",
             actions=sect_acts.get("ruled-out"),
         ))
 
@@ -274,7 +350,7 @@ def build_sections(result, ctx):
                   if b and b.get("kind") == "caveats"]
     add(C.section(
         "caveats", "caveats",
-        title="Caveats & gaps", blocks=cav_blocks, layer=2,
+        title="Caveats & gaps", blocks=cav_blocks, layer=layer_for("caveats"),
         reason="Stating the limits and missing data keeps the report honest.",
         actions=sect_acts.get("caveats"),
     ))
@@ -286,8 +362,9 @@ def build_sections(result, ctx):
             "actions", "actions",
             title="Recommended actions",
             blocks=[C.block("actions-list", "actions", title="Next steps",
-                            actions=primary_actions, layer=1)],
-            layer=1, reason="Concrete next steps tied to the tools in scope.",
+                            actions=primary_actions, layer=layer_for("actions"))],
+            layer=layer_for("actions"),
+            reason="Concrete next steps tied to the tools in scope.",
             actions=primary_actions,
         ))
 
@@ -298,23 +375,25 @@ def build_sections(result, ctx):
             "coverage", "coverage_strip",
             title="Sources",
             blocks=[C.block("coverage-strip", "coverage_strip", title="Data coverage",
-                            coverage=cov, layer=2)],
-            layer=2, reason="Showing which of the 18 sources contributed grounds the answer.",
+                            coverage=cov, layer=layer_for("coverage"))],
+            layer=layer_for("coverage"),
+            reason="Showing which of the 18 sources contributed grounds the answer.",
         ))
 
     # ── 13 appendix — always (collapsed, layer 3) ─────────────────────────────
     appendix_blocks = []
+    _appendix_layer = layer_for("appendix")
     if result.get("missing_data"):
         appendix_blocks.append(C.block(
             "appendix-missing", "prose", title="What we could not see",
-            text=str(result.get("missing_data")), layer=3))
+            text=str(result.get("missing_data")), layer=_appendix_layer))
     if C.safe(result.get("sub_questions")):
         appendix_blocks.append(C.block(
             "appendix-subq", "prose", title="Sub-questions investigated",
-            items=[str(s) for s in C.safe(result.get("sub_questions"))], layer=3))
+            items=[str(s) for s in C.safe(result.get("sub_questions"))], layer=_appendix_layer))
     add(C.section(
         "appendix", "prose",
-        title="Appendix", blocks=appendix_blocks, layer=3,
+        title="Appendix", blocks=appendix_blocks, layer=_appendix_layer,
         reason="Supporting detail kept out of the main flow.",
     ))
 

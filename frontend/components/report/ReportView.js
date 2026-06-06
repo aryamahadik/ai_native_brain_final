@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 
 import './report.css';
@@ -17,7 +17,7 @@ import ActionBar from './blocks/ActionBar';
 import CoverageStrip from './blocks/CoverageStrip';
 
 /* Charts pull in recharts + bespoke SVG — lazy-load them so the report shell
-   (verdict, prose, timeline) paints first and the chart bundle is deferred.
+   (prose, timeline) paints first and the chart bundle is deferred.
    ssr:false keeps recharts out of the server render. */
 const ChartBlock = dynamic(() => import('./blocks/ChartBlock'), {
   ssr: false,
@@ -47,7 +47,21 @@ const REGISTRY = {
 const STAGGER_MS = 80;
 const STAGGER_CAP_MS = 900;
 
-export default function ReportView({ report, result, onOpenCitation }) {
+/* When leading with prose (chat mode), the structured report should NOT
+   re-show the verdict/TL;DR as prose — InvestigationAnswer already did.
+   These ids are the redundant prose restatement we suppress. */
+const PROSE_RESTATEMENT_IDS = new Set(['verdict-sticky', 'verdict-headline', 'tldr']);
+
+/* The flowing answer leads with the prose (above, from InvestigationAnswer) +
+   ONLY these light, high-signal blocks shown open: the headline numbers and the
+   key impact charts. Everything else (timeline, causal graph, evidence table,
+   per-tool territories, ruled-out, caveats, sources, methodology) is the DETAIL —
+   tucked behind ONE quiet "full breakdown" toggle so the default read is calm,
+   not a wall of sections/dividers/dropdowns. (verdict/tldr only show here in the
+   standalone/dev preview; in chat they're suppressed above.) */
+const LEAD_IDS = new Set(['verdict-sticky', 'verdict-headline', 'tldr', 'kpis', 'impact']);
+
+export default function ReportView({ report, result, onOpenCitation, leadWithProse = true }) {
   // The citation handles call us with (node_id | ref, ref); resolve to whatever
   // the parent's CitationDetailPanel expects. The parent passes a plain function
   // that already knows how to open the panel from a node_id/ref.
@@ -63,31 +77,75 @@ export default function ReportView({ report, result, onOpenCitation }) {
   // visually real; a no-op here is fine — renderers may wire their own toast.
   const handleAction = useCallback(() => {}, []);
 
-  const sections = Array.isArray(report?.sections) ? report.sections : [];
-  if (!sections.length) {
+  // The full detail (timeline, causal, evidence, territories, …) lives behind one
+  // quiet toggle so the default read is the prose + the key visuals only.
+  const [showBreakdown, setShowBreakdown] = useState(false);
+
+  const allSections = Array.isArray(report?.sections) ? report.sections : [];
+
+  // Split into the LEAD (prose-adjacent key visuals, always open) and the
+  // BREAKDOWN (everything else, behind one toggle). Prose restatement sections
+  // are filtered unless leading with the template (standalone / dev-preview).
+  const { lead, breakdown } = useMemo(() => {
+    const lead = [];
+    const breakdown = [];
+    allSections.forEach((section) => {
+      if (!section) return;
+      if (!leadWithProse && PROSE_RESTATEMENT_IDS.has(section.id)) return;
+      (LEAD_IDS.has(section.id) ? lead : breakdown).push(section);
+    });
+    return { lead, breakdown };
+  }, [allSections, leadWithProse]);
+
+  if (!lead.length && !breakdown.length) {
     return <div className="report-empty">No report sections to display.</div>;
   }
 
+  // forceOpen = render the section open with no accordion chrome (the lead always
+  // shows its content; the breakdown sections keep their normal disclosure).
+  const renderSection = (section, i, forceOpen = false) => {
+    if (!section) return null;
+    const delay = Math.min(i * STAGGER_MS, STAGGER_CAP_MS);
+    return (
+      <SectionBlock
+        key={section.id || `${section.kind}-${i}`}
+        section={section}
+        registry={REGISTRY}
+        onOpenCitation={handleOpenCitation}
+        onAction={handleAction}
+        index={i}
+        forceOpen={forceOpen}
+        style={{ animationDelay: `${delay}ms` }}
+      />
+    );
+  };
+
   return (
     <div className="report-view" data-archetype={report?.archetype || undefined}>
-      {sections.map((section, i) => {
-        if (!section) return null;
-        // The first verdict-sticky section sticks to the top of the scroll area.
-        const sticky = section.id === 'verdict-sticky' || section.kind === 'verdict-sticky';
-        const delay = sticky ? 0 : Math.min(i * STAGGER_MS, STAGGER_CAP_MS);
-        return (
-          <SectionBlock
-            key={section.id || `${section.kind}-${i}`}
-            section={section}
-            registry={REGISTRY}
-            onOpenCitation={handleOpenCitation}
-            onAction={handleAction}
-            sticky={sticky}
-            index={i}
-            style={{ animationDelay: `${delay}ms` }}
-          />
-        );
-      })}
+      {lead.map((section, i) => renderSection(section, i, true))}
+
+      {breakdown.length > 0 && (
+        <div className="report-appendix">
+          <button
+            type="button"
+            className="report-appendix-toggle"
+            onClick={() => setShowBreakdown((v) => !v)}
+            aria-expanded={showBreakdown}
+          >
+            <svg className="report-appendix-chevron" aria-hidden="true">
+              <use href="#i-chev-right" />
+            </svg>
+            <span>
+              {showBreakdown ? 'Hide the full breakdown' : 'Show the full breakdown'}
+            </span>
+          </button>
+          {showBreakdown && (
+            <div className="report-appendix-body">
+              {breakdown.map((section, i) => renderSection(section, lead.length + i))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

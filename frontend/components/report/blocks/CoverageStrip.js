@@ -65,12 +65,18 @@ export default function CoverageStrip({ block, onOpenCitation }) {
 
   return (
     <div className="rb-cov">
+      {/* ONE calm caption. The backend trust_line already states the ratio in
+          prose ("…16 of 18 connected sources."), so don't echo "16/18 lit" beside
+          it — that's the same number twice. The compact tally appears only as a
+          fallback when there's no trust sentence to carry it. */}
       {trustLine ? (
+        <p className="rb-cov-trust">{trustLine}</p>
+      ) : (
         <p className="rb-cov-trust">
-          {trustLine}
-          <span className="rb-cov-count"> · {litCount}/{cov.total_tools || tools.length} lit</span>
+          <span className="rb-cov-count">{litCount}</span> of{' '}
+          <span className="rb-cov-count">{cov.total_tools || tools.length}</span> sources returned data.
         </p>
-      ) : null}
+      )}
 
       <div className="rb-cov-grid" role="list">
         {tools.map((slug, i) => {
@@ -118,61 +124,69 @@ export default function CoverageStrip({ block, onOpenCitation }) {
         .rb-cov {
           display: flex;
           flex-direction: column;
-          gap: var(--s-3);
+          /* generous step between the caption and the chip field, and between the
+             field and the cites — this block is a calm summary, give it room. */
+          gap: var(--s-4);
         }
+        /* ONE muted caption (matches the shared .rb-reason rhythm) — the
+           trust sentence and its lit count read as a single quiet thought,
+           not two competing ink levels. */
         .rb-cov-trust {
           margin: 0;
           font-size: var(--t-sm);
-          font-weight: 500;
-          color: var(--ink-2);
-          letter-spacing: -0.003em;
+          font-weight: 400;
+          line-height: 1.5;
+          color: var(--ink-3);
+          letter-spacing: -0.004em;
         }
         .rb-cov-count {
           color: var(--ink-4);
-          font-weight: 500;
+          font-weight: inherit;
           font-variant-numeric: tabular-nums;
         }
+        /* the 18 chips wrap freely with real breathing room between them so the
+           grid never reads as a cramped wall of pills. */
         .rb-cov-grid {
           display: flex;
           flex-wrap: wrap;
-          gap: var(--s-2);
+          gap: var(--s-2) var(--s-2);
         }
+        /* Light chips — no heavy border; a subtle tint fill carries the shape.
+           Lit = faint neutral tint + full ink; dim = barely-there, muted. */
         .rb-cov-chip {
           display: inline-flex;
           align-items: center;
-          gap: 6px;
-          height: 26px;
-          padding: 0 9px 0 8px;
+          gap: 7px;
+          height: 28px;
+          padding: 0 11px 0 9px;
           border-radius: var(--r-pill);
-          border: 1px solid var(--hairline);
-          background: var(--pearl);
+          background: color-mix(in srgb, var(--ink) 6%, transparent);
           font-size: var(--t-xs);
           font-weight: 500;
           line-height: 1;
           white-space: nowrap;
           animation: rb-cov-pop var(--dur-2) var(--ease-out) both;
-          transition: border-color var(--dur-1) var(--ease),
-                      background var(--dur-1) var(--ease),
+          transition: background var(--dur-1) var(--ease),
                       transform var(--dur-1) var(--ease);
         }
         .rb-cov-chip:hover {
           transform: translateY(-1px);
-          border-color: var(--hairline-strong);
+          background: color-mix(in srgb, var(--ink) 10%, transparent);
         }
         /* contributed — full ink, integration-colored dot */
         .rb-cov-chip--lit {
           color: var(--ink);
-          background: var(--canvas);
         }
-        /* queried-no-data — muted, hollow dot, no count */
+        /* queried-no-data — barely-there, hollow dot, no count. A clear step
+           dimmer than a lit chip so the contrast reads at a glance. */
         .rb-cov-chip--dim {
           color: var(--ink-4);
-          background: var(--pearl);
-          border-style: dashed;
-          opacity: 0.72;
+          background: color-mix(in srgb, var(--ink) 3%, transparent);
+          opacity: 0.7;
         }
         .rb-cov-chip--dim:hover {
-          opacity: 0.92;
+          opacity: 1;
+          background: color-mix(in srgb, var(--ink) 6%, transparent);
         }
         .rb-cov-dot {
           width: 8px;
@@ -182,19 +196,19 @@ export default function CoverageStrip({ block, onOpenCitation }) {
         }
         .rb-cov-chip--dim .rb-cov-dot {
           background: transparent;
-          border: 1.5px solid var(--ink-4);
+          border: 1px solid var(--ink-4);
           box-sizing: border-box;
         }
         .rb-cov-name {
           letter-spacing: -0.006em;
         }
+        /* the contributed count — a quiet tabular figure paired to the name,
+           not a heavy badge. One small lead-gap, light weight, muted ink. */
         .rb-cov-num {
           font-variant-numeric: tabular-nums;
-          font-weight: 600;
+          font-weight: 500;
           color: var(--ink-3);
-          padding-left: 5px;
-          margin-left: 1px;
-          border-left: 1px solid var(--hairline);
+          padding-left: 6px;
         }
         .rb-cov-chip--lit .rb-cov-num {
           color: var(--ink-2);

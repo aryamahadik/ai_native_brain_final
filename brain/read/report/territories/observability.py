@@ -37,6 +37,30 @@ def _num(v):
     return None
 
 
+def _cite_for_number(result, *numbers):
+    """Return the FIRST evidence_chain cite whose claim literally contains EVERY one
+    of `numbers` (stringified), else None.
+
+    The same grounded citation rule the impact/kpis builders use: a chart is only
+    annotated with a citation when the exact figure it shows appears verbatim in a
+    verified claim — never a guessed reference. (e.g. top-error count 62 → E5;
+    cohort "95.7% of 188" → E4.)
+    """
+    wanted = [str(n) for n in numbers if n is not None]
+    if not wanted:
+        return None
+    for e in contract.safe(result.get("evidence_chain")):
+        if not isinstance(e, dict):
+            continue
+        cite = e.get("cite")
+        if not cite:
+            continue
+        claim = str(e.get("claim", ""))
+        if all(w in claim for w in wanted):
+            return str(cite)
+    return None
+
+
 def _day_bucket(iso):
     """The YYYY-MM-DD day key of an ISO timestamp, or None if not bucketable.
 
@@ -123,11 +147,13 @@ def _time_series_block(events, ctx):
     )
 
 
-def _top_errors_block(events):
+def _top_errors_block(events, result=None):
     """A horizontal-bar chart of the most frequent errors, or None.
 
     Reads ``events.top_errors`` = [{message, count}]; keeps only rows with a real
-    positive count. Shape ``[entity,value]`` (ranking) → h-bar via pick_viz.
+    positive count. Shape ``[entity,value]`` (ranking) → h-bar via pick_viz. Cites
+    the evidence claim for the leading error count when that exact number appears
+    verbatim in a verified claim (e.g. 62 → E5) — grounded, never guessed.
     """
     rows = []
     for e in contract.safe(events.get("top_errors")):
@@ -148,6 +174,9 @@ def _top_errors_block(events):
     if primary is None:
         return None
 
+    # Grounded citation: the top error's count, only if it matches a claim verbatim.
+    cite = _cite_for_number(result or {}, rows[0]["value"]) if rows else None
+
     return contract.chart_block(
         "obs-top-errors",
         type=primary,
@@ -158,17 +187,20 @@ def _top_errors_block(events):
         data={"rows": rows},
         encoding={"x": "value", "y": "label", "color": None},
         territory="observability",
+        citations=[cite] if cite else None,
         layer=2,
     )
 
 
-def _cohort_block(events):
+def _cohort_block(events, result=None):
     """A bar of failure_pct per version cohort, or None.
 
     Reads ``events.version_breakdown``; keeps cohorts that carry a numeric
     ``failure_pct`` and a real (non-empty) version label. Surfaces the supporting
     totals so the percentage is auditable, not floating. Shape
-    ``[version,outcome,count]`` (comparison) → grouped/bar via pick_viz.
+    ``[version,outcome,count]`` (comparison) → grouped/bar via pick_viz. Cites the
+    cohort evidence claim for the worst release when its failure_pct + version-total
+    both appear verbatim in a claim (e.g. "95.7% of 188" → E4) — grounded only.
     """
     rows = []
     for v in contract.safe(events.get("version_breakdown")):
@@ -196,6 +228,13 @@ def _cohort_block(events):
     if primary is None:
         return None
 
+    # Grounded citation: the worst cohort's failure_pct + version-tagged total, only
+    # when both appear verbatim in a verified claim (the fixture's "95.7% of 188" → E4).
+    cite = None
+    worst = max(rows, key=lambda r: (r["failure_pct"] if r["failure_pct"] is not None else -1.0))
+    if worst.get("failure_pct"):
+        cite = _cite_for_number(result or {}, worst.get("failure_pct"), worst.get("total"))
+
     return contract.chart_block(
         "obs-version-cohort",
         type=primary,
@@ -206,6 +245,7 @@ def _cohort_block(events):
         data={"rows": rows},
         encoding={"x": "version", "y": "failure_pct", "color": "version"},
         territory="observability",
+        citations=[cite] if cite else None,
         layer=2,
     )
 
@@ -240,12 +280,12 @@ def build(result, ctx):
         blocks.append(ts)
 
     # 2) Top errors h-bar.
-    te = _top_errors_block(events)
+    te = _top_errors_block(events, result)
     if te is not None:
         blocks.append(te)
 
     # 3) Version cohort failure_pct.
-    co = _cohort_block(events)
+    co = _cohort_block(events, result)
     if co is not None:
         blocks.append(co)
 

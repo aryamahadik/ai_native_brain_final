@@ -124,6 +124,50 @@ export function intColor(integration) {
   return INT_COLORS[integration] || 'hsl(212 47% 62%)';
 }
 
+/* ── Chart type scale ─────────────────────────────────────────────────────────
+   recharts paints to SVG and can't read CSS custom properties at draw time, so —
+   exactly like color via chartPalette — the chart type sizes are resolved to the
+   app's scale ONCE here, and both chart files (lineCharts + catCharts) import this
+   so axis ticks, axis labels, the legend and the tooltip read at one size across
+   the whole report. Pinned to the app's --t-2xs (11) / --t-xs (12) / --t-sm (13)
+   so nothing falls below the smallest sanctioned size; numerics carry tabular-nums
+   wherever a figure appears so digits align in the narrow chat column. */
+export const CHART_FONTS = {
+  tick: 11.5,     // axis ticks — a hair over --t-2xs for crispness in a 480px col
+  axisLabel: 11,  // the y-axis title (e.g. "Records")
+  legend: 12,     // legend entries (--t-xs)
+  tipLabel: 11,   // tooltip header (timestamp / category)
+  tipBody: 13,    // tooltip value (--t-sm) — the figure the reader is after
+};
+export const CHART_TNUM = 'tabular-nums';
+
+/* Compact axis-number formatter (1.2k / 3.4M) so a busy y-axis stays legible and
+   never overflows the slim left gutter in the narrow column. Integers under 1000
+   pass through untouched; only large magnitudes are abbreviated. Pure formatting —
+   the tooltip still shows the exact value. */
+export function fmtCompact(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '';
+  const abs = Math.abs(n);
+  if (abs >= 1e9) return `${trimZero(n / 1e9)}B`;
+  if (abs >= 1e6) return `${trimZero(n / 1e6)}M`;
+  if (abs >= 1e3) return `${trimZero(n / 1e3)}k`;
+  return Number.isInteger(n) ? String(n) : String(trimZero(n));
+}
+function trimZero(n) {
+  // one decimal place, but drop a trailing ".0" so 12.0k → 12k.
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+/* Truncate a category label to a budget, word-aware-ish, with an ellipsis — used
+   by axis tick formatters so a long entity/error name doesn't blow out the chart. */
+export function truncLabel(s, max = 22) {
+  const str = String(s ?? '');
+  if (str.length <= max) return str;
+  return `${str.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
+}
+
 export function cleanLabel(s) {
   return String(s || '').replace(/\*\*/g, '').trim();
 }

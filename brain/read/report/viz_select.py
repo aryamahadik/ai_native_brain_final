@@ -116,6 +116,25 @@ TERRITORY_OVERRIDES = {
     ("observability", "trend"): "annotated_line",
 }
 
+# ---------------------------------------------------------------------------
+# RENDERABLE CHART TYPES — the chart types the FRONTEND has a renderer for
+# (ChartBlock + catCharts/lineCharts). Anything we hand the UI MUST be in this
+# set, or the ChartSwitcher would offer (and the chart could fall back to) a
+# "no renderer" type. So `pick_viz` filters BOTH the primary AND the
+# alternatives through this set as its final step: a non-renderable primary is
+# swapped for the first renderable chart in the shape's menu, and every
+# non-renderable alternative is dropped. This keeps the interchangeability menu
+# honest (only charts the UI can actually draw) without changing any pick that
+# was already renderable. Determinism is preserved — the filter is a pure,
+# order-stable mapping. Keep this in sync with the frontend renderer set
+# (frontend/components/report/blocks/ChartBlock.js + charts/*).
+# ---------------------------------------------------------------------------
+RENDERABLE_CHARTS = frozenset({
+    "line", "annotated_line", "area", "step",
+    "bar", "grouped_bar", "stacked_bar", "column",
+    "donut", "funnel", "lollipop", "table",
+})
+
 # Cardinality-guard thresholds (the brief's "bar→treemap if >20; multi-line→
 # small_multiples if n>7"). Tunable constants, not magic numbers in the logic.
 BAR_TO_TREEMAP = 20
@@ -139,15 +158,35 @@ def _menu_for(data_shape):
     return list(SHAPE_CHARTS.get(data_shape, []))
 
 
-def _order(primary, menu):
-    """Return (primary, [alternatives]) with primary first and the rest of the
-    shape's menu following, de-duplicated and order-stable.
+def _renderable_fallback(primary, menu):
+    """A RENDERABLE primary for this shape: keep `primary` if the UI can draw it,
+    else the first renderable chart in the shape's menu, else "table".
 
-    If `primary` is not already in the menu it is still surfaced first (so a
-    matrix/override pick that names a chart outside the canonical list is honored),
-    and the full menu becomes the alternatives.
+    Never returns a non-renderable type. Pure + deterministic (order-stable over
+    the shape menu). This is what stops the composer ever picking a `waterfall` /
+    `sankey` / `treemap` / `heatmap` primary the frontend has no renderer for.
     """
-    alts = [c for c in menu if c != primary]
+    if primary in RENDERABLE_CHARTS:
+        return primary
+    for c in menu:
+        if c in RENDERABLE_CHARTS:
+            return c
+    return "table"
+
+
+def _order(primary, menu):
+    """Return (primary, [alternatives]) — primary first, then the rest of the shape's
+    menu — with EVERY type filtered to the frontend-renderable set (de-duplicated,
+    order-stable).
+
+    The primary is coerced to a renderable type via `_renderable_fallback` (so a
+    matrix/override pick the UI can't draw is swapped for a drawable one). The
+    alternatives keep only renderable charts other than the primary, so the
+    ChartSwitcher menu never offers a "no renderer" option. Nothing here is random
+    or data-derived — same inputs → same output (O8).
+    """
+    primary = _renderable_fallback(primary, menu)
+    alts = [c for c in menu if c != primary and c in RENDERABLE_CHARTS]
     return (primary, alts)
 
 

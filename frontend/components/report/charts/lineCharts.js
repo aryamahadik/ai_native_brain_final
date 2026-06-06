@@ -16,13 +16,14 @@
  * vizTheme (chartPalette / intColor / withAlpha) which resolve the live tokens.
  */
 
-import { useMemo } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Area, AreaChart, CartesianGrid, Line, LineChart, ReferenceDot, ReferenceLine,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
   chartPalette, withAlpha, cleanLabel, fmtTime,
+  CHART_FONTS, CHART_TNUM, fmtCompact,
 } from '@/components/viz/vizTheme';
 
 /* ── small inline glyphs for the switcher menu (one per chart type) ─────────── */
@@ -114,12 +115,35 @@ const TYPE_LABEL = {
   donut: 'Donut', funnel: 'Funnel', lollipop: 'Lollipop', table: 'Table',
 };
 
+/* tiny chevron (popover open/close) + check (active item) glyphs, currentColor. */
+const CARET_ICON = (
+  <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
+    <path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+const CHECK_ICON = (
+  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+    <path d="M3 8.5 L6.5 12 L13 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 export function chartIcon(type) {
   return CHART_ICONS[type] || CHART_ICONS.table;
 }
 export function chartTypeLabel(type) {
   return TYPE_LABEL[type] || cleanLabel(String(type || '').replace(/_/g, ' '));
 }
+
+/* recharts draws to SVG/canvas and can't read CSS custom properties at draw time,
+   so chart text size — like color via vizTheme — is resolved to the app's type
+   SCALE here. ONE definition shared with catCharts via CHART_FONTS so every chart
+   in the report reads at one size. Numerics carry tabular-nums so figures align. */
+const FONT = {
+  tick: CHART_FONTS.tick, label: CHART_FONTS.axisLabel,
+  tipLabel: CHART_FONTS.tipLabel, tipBody: CHART_FONTS.tipBody,
+};
+const TNUM = CHART_TNUM;
+const TIP_RADIUS = 11; // matches --r-md popover radius for chart tooltips
 
 /* ── shared recharts tooltip (mirrors ImpactCharts so the report reads as one) ── */
 function tooltipProps(c) {
@@ -128,14 +152,15 @@ function tooltipProps(c) {
     contentStyle: {
       background: c.panel,
       border: `1px solid ${c.border}`,
-      borderRadius: 11,
-      fontSize: 12,
+      borderRadius: TIP_RADIUS,
+      fontSize: FONT.tipBody,
       color: c.text,
-      boxShadow: '0 8px 24px rgba(0,0,0,.28)',
+      boxShadow: 'var(--shadow-pop)',
       padding: '8px 12px',
+      fontVariantNumeric: TNUM,
     },
-    labelStyle: { color: c.muted, fontSize: 11, marginBottom: 2 },
-    itemStyle: { color: c.text },
+    labelStyle: { color: c.muted, fontSize: FONT.tipLabel, marginBottom: 2 },
+    itemStyle: { color: c.text, fontSize: FONT.tipBody },
   };
 }
 
@@ -168,14 +193,14 @@ function CurveTooltip({ active, payload, c }) {
   return (
     <div
       style={{
-        background: c.panel, border: `1px solid ${c.border}`, borderRadius: 11,
-        padding: '8px 12px', maxWidth: 280, boxShadow: '0 8px 24px rgba(0,0,0,.28)',
+        background: c.panel, border: `1px solid ${c.border}`, borderRadius: 'var(--r-md, 11px)',
+        padding: '8px 12px', maxWidth: 280, boxShadow: 'var(--shadow-pop)',
       }}
     >
-      <div style={{ color: c.muted, fontSize: 11, marginBottom: 2 }}>
+      <div style={{ color: c.muted, fontSize: FONT.tipLabel, marginBottom: 2, fontVariantNumeric: TNUM }}>
         {fmtTime(row.time)}{row.source ? ` · ${row.source}` : ''}
       </div>
-      <div style={{ color: c.text, fontSize: 12, fontWeight: 600 }}>
+      <div style={{ color: c.text, fontSize: FONT.tipBody, fontWeight: 600, fontVariantNumeric: TNUM }}>
         {row.value}
         {row.isPivot && row.pivot ? (
           <span style={{ color: c.accent, fontWeight: 600, marginLeft: 6 }}>
@@ -184,7 +209,7 @@ function CurveTooltip({ active, payload, c }) {
         ) : null}
       </div>
       {row.label ? (
-        <div style={{ color: c.muted, fontSize: 11, marginTop: 3, lineHeight: 1.35 }}>
+        <div style={{ color: c.muted, fontSize: FONT.tipLabel, marginTop: 3, lineHeight: 1.35 }}>
           {row.label.length > 120 ? `${row.label.slice(0, 120)}…` : row.label}
         </div>
       ) : null}
@@ -192,40 +217,63 @@ function CurveTooltip({ active, payload, c }) {
   );
 }
 
-/* Shared axes/grid so every curve variant lines up identically. */
-function axes(c, rows, yLabel) {
+/* Shared axes/grid so every curve variant lines up identically. Tuned for the
+   narrow chat column: faint horizontal-only gridlines (a calm dashed dot), a
+   roomy minTickGap so the time axis never crowds at ~480px, compact y-numbers
+   (1.2k) in a slim gutter, and a quiet upright y-axis caption ABOVE the axis
+   (recharts' rotated insideLeft label collides with ticks in a slim column). */
+function dateTickFmt(showTime) {
+  return (v) => {
+    const iso = new Date(v).toISOString();
+    if (showTime) return fmtTime(iso);
+    // date-only is shorter → fits more ticks on a narrow axis.
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso.slice(5, 10)
+      : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  };
+}
+
+function axes(c, rows, opts = {}) {
+  const { showTime = false } = opts;
   const domain = rows.length
     ? [rows[0].t, rows[rows.length - 1].t]
     : ['dataMin', 'dataMax'];
   return (
     <>
-      <CartesianGrid strokeDasharray="2 5" stroke={c.grid} vertical={false} />
+      <CartesianGrid strokeDasharray="1 6" stroke={c.grid} vertical={false} />
       <XAxis
         type="number"
         dataKey="t"
         domain={domain}
         scale="time"
-        tickFormatter={(v) => fmtTime(new Date(v).toISOString())}
-        tick={{ fill: c.axis, fontSize: 10 }}
+        tickFormatter={dateTickFmt(showTime)}
+        tick={{ fill: c.axis, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }}
         axisLine={false}
         tickLine={false}
-        minTickGap={36}
+        tickMargin={8}
+        minTickGap={48}
+        padding={{ left: 6, right: 10 }}
       />
       <YAxis
         type="number"
         allowDecimals={false}
-        tick={{ fill: c.axis, fontSize: 10 }}
+        tickFormatter={fmtCompact}
+        tick={{ fill: c.axis, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }}
         axisLine={false}
         tickLine={false}
-        width={36}
-        label={
-          yLabel
-            ? { value: cleanLabel(yLabel), angle: -90, position: 'insideLeft', fill: c.muted, fontSize: 10, style: { textAnchor: 'middle' } }
-            : undefined
-        }
+        width={34}
+        tickMargin={6}
       />
     </>
   );
+}
+
+/* A quiet upright axis caption rendered as plain HTML above the chart (NOT a
+   rotated recharts label, which overlaps ticks in a slim column). Sentence-case,
+   muted — it tells the reader what the y-axis measures without eating gutter. */
+function AxisCaption({ label }) {
+  if (!label) return null;
+  return <div className="rb-line-ycap">{cleanLabel(label)}</div>;
 }
 
 /* Pivot dots — the first_signal / change / impact moments on the curve. */
@@ -246,54 +294,92 @@ function PivotDots({ rows, c }) {
     ));
 }
 
-/* Deploy / change markers from encoding.annotations[].at (annotated_line only). */
+/* Deploy / change markers from encoding.annotations[].at (annotated_line only).
+   In the narrow column 9 dashed lines with text labels turn to mush, so each
+   marker is a quiet vertical hairline topped with a small diamond — no crowded
+   text (the curve tooltip + the timeline carry the detail). A single small
+   "deploys" caption sits over the first marker so the reader knows what they are. */
 function AnnotationLines({ annotations, c }) {
-  if (!Array.isArray(annotations)) return null;
-  return annotations.map((a, idx) => {
-    const ts = a?.at ? new Date(a.at).getTime() : NaN;
-    if (Number.isNaN(ts)) return null;
-    return (
-      <ReferenceLine
-        key={`ann-${idx}`}
-        x={ts}
-        stroke={withAlpha(c.fail, 0.7)}
-        strokeWidth={1.25}
-        strokeDasharray="4 3"
-        label={{
-          value: cleanLabel(a.label ? a.label.slice(0, 22) : 'marker'),
-          position: 'top',
-          fill: c.fail,
-          fontSize: 9,
-          angle: 0,
-        }}
-      />
-    );
-  });
+  if (!Array.isArray(annotations) || !annotations.length) return null;
+  const valid = annotations
+    .map((a) => (a?.at ? new Date(a.at).getTime() : NaN))
+    .filter((ts) => !Number.isNaN(ts));
+  return valid.map((ts, idx) => (
+    <ReferenceLine
+      key={`ann-${idx}`}
+      x={ts}
+      stroke={withAlpha(c.fail, 0.5)}
+      strokeWidth={1}
+      strokeDasharray="3 4"
+      label={
+        idx === 0
+          ? {
+            value: valid.length > 1 ? `${valid.length} changes` : 'change',
+            position: 'insideTopLeft',
+            fill: withAlpha(c.fail, 0.9),
+            fontSize: FONT.tick,
+            offset: 6,
+          }
+          : undefined
+      }
+    />
+  ));
 }
 
-const MARGIN = { top: 18, right: 18, bottom: 4, left: 4 };
+/* Roomy margins: top for pivot/annotation labels, right so the last tick + curve
+   end aren't clipped, modest left/bottom (the y-gutter width lives on the YAxis). */
+const MARGIN = { top: 14, right: 14, bottom: 2, left: 0 };
+const CHART_H = 248; // comfortable, not tall — keeps the narrow report scannable
+
+/* Show the clock on the x-axis only when the whole series fits inside ~3 days;
+   over a longer span, dates alone are clearer and pack more ticks. */
+function spansHours(rows) {
+  if (rows.length < 2) return true;
+  const ts = rows.map((r) => r.t).filter((n) => Number.isFinite(n));
+  if (ts.length < 2) return true;
+  return (Math.max(...ts) - Math.min(...ts)) <= 3 * 24 * 3600 * 1000;
+}
+
+/* One styled HTML shell around every curve: the y-axis caption + the responsive
+   chart, so all four variants share identical padding and the de-bordered canvas
+   look. .rb-line-* CSS is injected once (LineStyle), mirroring catCharts. */
+function LineShell({ yLabel, height = CHART_H, children }) {
+  return (
+    <div className="rb-linechart">
+      <LineStyle />
+      <AxisCaption label={yLabel} />
+      <ResponsiveContainer width="100%" height={height}>
+        {children}
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+const LINE_CURVE = {
+  type: 'monotone',
+  dataKey: 'value',
+  strokeWidth: 2.25,
+  dot: false,
+  isAnimationActive: true,
+  animationDuration: 460,
+};
 
 export function LineChartView({ data }) {
   const rows = useSeries(data);
   const c = chartPalette();
   return (
-    <ResponsiveContainer width="100%" height={260}>
+    <LineShell yLabel={data?.y_label}>
       <LineChart data={rows} margin={MARGIN}>
-        {axes(c, rows, data?.y_label)}
+        {axes(c, rows, { showTime: spansHours(rows) })}
         <Tooltip content={<CurveTooltip c={c} />} {...tooltipProps(c)} />
         <Line
-          type="monotone"
-          dataKey="value"
+          {...LINE_CURVE}
           stroke={c.accent}
-          strokeWidth={2}
-          dot={false}
-          activeDot={{ r: 4, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
-          isAnimationActive
-          animationDuration={420}
+          activeDot={{ r: 4.5, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
         />
         <PivotDots rows={rows} c={c} />
       </LineChart>
-    </ResponsiveContainer>
+    </LineShell>
   );
 }
 
@@ -301,54 +387,47 @@ export function AnnotatedLineChartView({ data, encoding }) {
   const rows = useSeries(data);
   const c = chartPalette();
   return (
-    <ResponsiveContainer width="100%" height={272}>
-      <LineChart data={rows} margin={{ ...MARGIN, top: 26 }}>
-        {axes(c, rows, data?.y_label)}
+    <LineShell yLabel={data?.y_label} height={CHART_H + 14}>
+      <LineChart data={rows} margin={{ ...MARGIN, top: 24 }}>
+        {axes(c, rows, { showTime: spansHours(rows) })}
         <Tooltip content={<CurveTooltip c={c} />} {...tooltipProps(c)} />
         <AnnotationLines annotations={encoding?.annotations} c={c} />
         <Line
-          type="monotone"
-          dataKey="value"
+          {...LINE_CURVE}
           stroke={c.accent}
-          strokeWidth={2}
-          dot={false}
-          activeDot={{ r: 4, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
-          isAnimationActive
-          animationDuration={420}
+          activeDot={{ r: 4.5, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
         />
         <PivotDots rows={rows} c={c} />
       </LineChart>
-    </ResponsiveContainer>
+    </LineShell>
   );
 }
 
 export function AreaChartView({ data }) {
   const rows = useSeries(data);
   const c = chartPalette();
+  const gid = useId().replace(/[:]/g, '');
+  const fillId = `rb-area-${gid}`;
   return (
-    <ResponsiveContainer width="100%" height={260}>
+    <LineShell yLabel={data?.y_label}>
       <AreaChart data={rows} margin={MARGIN}>
         <defs>
-          <linearGradient id="rb-area-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={withAlpha(c.accent, 0.34)} />
-            <stop offset="100%" stopColor={withAlpha(c.accent, 0.02)} />
+          <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={withAlpha(c.accent, 0.30)} />
+            <stop offset="100%" stopColor={withAlpha(c.accent, 0.01)} />
           </linearGradient>
         </defs>
-        {axes(c, rows, data?.y_label)}
+        {axes(c, rows, { showTime: spansHours(rows) })}
         <Tooltip content={<CurveTooltip c={c} />} {...tooltipProps(c)} />
         <Area
-          type="monotone"
-          dataKey="value"
+          {...LINE_CURVE}
           stroke={c.accent}
-          strokeWidth={2}
-          fill="url(#rb-area-fill)"
-          activeDot={{ r: 4, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
-          isAnimationActive
-          animationDuration={420}
+          fill={`url(#${fillId})`}
+          activeDot={{ r: 4.5, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
         />
         <PivotDots rows={rows} c={c} />
       </AreaChart>
-    </ResponsiveContainer>
+    </LineShell>
   );
 }
 
@@ -356,52 +435,229 @@ export function StepChartView({ data }) {
   const rows = useSeries(data);
   const c = chartPalette();
   return (
-    <ResponsiveContainer width="100%" height={260}>
+    <LineShell yLabel={data?.y_label}>
       <LineChart data={rows} margin={MARGIN}>
-        {axes(c, rows, data?.y_label)}
+        {axes(c, rows, { showTime: spansHours(rows) })}
         <Tooltip content={<CurveTooltip c={c} />} {...tooltipProps(c)} />
         <Line
+          {...LINE_CURVE}
           type="stepAfter"
-          dataKey="value"
           stroke={c.accent}
-          strokeWidth={2}
-          dot={false}
-          activeDot={{ r: 4, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
-          isAnimationActive
-          animationDuration={420}
+          activeDot={{ r: 4.5, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
         />
         <PivotDots rows={rows} c={c} />
       </LineChart>
-    </ResponsiveContainer>
+    </LineShell>
   );
 }
 
+/* ── one-shot CSS for the line-chart shell (injected once, like catCharts) ── */
+const LINE_STYLE_ID = 'rb-linecharts-style';
+const LINE_STYLE_CSS = `
+.rb-linechart { width: 100%; }
+.rb-line-ycap {
+  font-size: var(--t-2xs, 11px); font-weight: 500; color: var(--ink-3);
+  letter-spacing: -0.004em; margin: 0 0 var(--s-2, 8px) 2px; line-height: 1.3;
+}
+/* recharts focus outlines off — the report drives focus from its own controls. */
+.rb-linechart .recharts-surface:focus,
+.rb-linechart .recharts-wrapper:focus { outline: none; }
+`;
+function LineStyle() {
+  if (typeof document !== 'undefined' && !document.getElementById(LINE_STYLE_ID)) {
+    const el = document.createElement('style');
+    el.id = LINE_STYLE_ID;
+    el.textContent = LINE_STYLE_CSS;
+    document.head.appendChild(el);
+  }
+  return null;
+}
+
 /* ════════════════════════════════════════════════════════════════
-   ChartSwitcher — a tiny icon menu of [type, ...alternatives] that
-   re-renders the SAME data as the chosen type. Owned here (chart-core)
-   and imported by ChartBlock. Controlled: parent holds the active type.
+   ChartSwitcher — ONE quiet ghost icon-button (active chart glyph +
+   caret) that opens a small popover menu of [type, ...alternatives].
+   Picking an option re-renders the SAME data as that type; the active
+   one is checked. Click-outside / Escape closes. This collapses the
+   old noisy pill-row into a single tasteful, top-right control.
+
+   Controlled: the parent (ChartBlock) holds `active` and feeds the
+   already-filtered `types` (only real renderers + an honest Table).
+   Styling (.rb-switch-*) lives in ChartBlock's styled-jsx (tokened).
    ════════════════════════════════════════════════════════════════ */
 export function ChartSwitcher({ types, active, onPick }) {
   const list = Array.isArray(types) ? types.filter(Boolean) : [];
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  const triggerRef = useRef(null);
+  const menuId = useId();
+
+  const close = useCallback((refocus) => {
+    setOpen(false);
+    if (refocus && triggerRef.current) triggerRef.current.focus();
+  }, []);
+
+  // close on click-outside + Escape while open (a lightweight popover, no portal).
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDocPointer = (e) => {
+      if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close(true);
+      }
+    };
+    document.addEventListener('mousedown', onDocPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, close]);
+
   if (list.length < 2) return null; // nothing to switch between
+
+  const pick = (t) => {
+    if (t !== active) onPick?.(t);
+    close(true);
+  };
+
   return (
-    <div className="rb-switcher" role="group" aria-label="Chart type">
-      {list.map((t) => {
-        const on = t === active;
-        return (
-          <button
-            key={t}
-            type="button"
-            className={`rb-switch-btn${on ? ' rb-switch-btn--on' : ''}`}
-            aria-pressed={on}
-            title={chartTypeLabel(t)}
-            onClick={() => onPick?.(t)}
-          >
-            <span className="rb-switch-ic">{chartIcon(t)}</span>
-            <span className="rb-switch-lbl">{chartTypeLabel(t)}</span>
-          </button>
-        );
-      })}
+    <div className="rb-switcher" ref={rootRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="rb-switch-trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`Chart type: ${chartTypeLabel(active)}. Change view`}
+        title="Change chart view"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="rb-switch-glyph">{chartIcon(active)}</span>
+        <span className="rb-switch-lbl">{chartTypeLabel(active)}</span>
+        <span className="rb-switch-caret">{CARET_ICON}</span>
+      </button>
+
+      {open ? (
+        <div className="rb-switch-menu" role="menu" id={menuId} aria-label="Chart type">
+          {list.map((t) => {
+            const on = t === active;
+            return (
+              <button
+                key={t}
+                type="button"
+                role="menuitemradio"
+                aria-checked={on}
+                className={`rb-switch-item${on ? ' rb-switch-item--on' : ''}`}
+                onClick={() => pick(t)}
+              >
+                <span className="rb-switch-item-ic">{chartIcon(t)}</span>
+                <span className="rb-switch-item-lbl">{chartTypeLabel(t)}</span>
+                <span className="rb-switch-item-check">{on ? CHECK_ICON : null}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {/* Scoped styles live WITH the component (not :global in ChartBlock) so they
+          reliably attach to these elements — the popover is a real vertical menu. */}
+      <style jsx>{`
+        .rb-switcher { position: relative; flex-shrink: 0; }
+        .rb-switch-trigger {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 9px;
+          border: 1px solid var(--hairline);
+          border-radius: var(--r-pill, 999px);
+          background: transparent;
+          color: var(--ink-3);
+          font-size: var(--t-xs);
+          font-weight: 550;
+          line-height: 1;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background var(--dur-1, .15s) var(--ease, ease),
+                      border-color var(--dur-1, .15s) var(--ease, ease),
+                      color var(--dur-1, .15s) var(--ease, ease);
+        }
+        .rb-switch-trigger:hover,
+        .rb-switch-trigger[aria-expanded='true'] {
+          color: var(--ink);
+          background: var(--pearl);
+          border-color: var(--ink-4);
+        }
+        .rb-switch-trigger:focus-visible { outline: none; box-shadow: var(--ring); }
+        .rb-switch-glyph { display: inline-flex; color: inherit; }
+        .rb-switch-glyph :global(svg) { width: 14px; height: 14px; display: block; }
+        .rb-switch-lbl { letter-spacing: -0.005em; }
+        .rb-switch-caret { display: inline-flex; color: var(--ink-4); transition: transform var(--dur-1, .15s) var(--ease, ease); }
+        .rb-switch-caret :global(svg) { width: 11px; height: 11px; display: block; }
+        .rb-switch-trigger[aria-expanded='true'] .rb-switch-caret { transform: rotate(180deg); }
+
+        .rb-switch-menu {
+          position: absolute;
+          top: calc(100% + 6px);
+          /* Anchored to the trigger's RIGHT edge and extends leftward, so the menu
+             opens directly under its button and can never spill off the right of a
+             narrow chat column. (The head keeps the trigger pinned top-right, so
+             "right:0 of .rb-switcher" == "under the trigger".) */
+          right: 0;
+          left: auto;
+          z-index: var(--z-dropdown, 300);
+          min-width: 184px;
+          max-width: min(240px, 84vw);
+          display: flex;
+          flex-direction: column;
+          gap: 1px;
+          padding: 5px;
+          /* canonical popover: canvas card + hairline + the product pop shadow. */
+          background: var(--canvas);
+          border: 1px solid var(--hairline);
+          border-radius: var(--r-md, 11px);
+          box-shadow: var(--shadow-pop);
+          transform-origin: top right;
+          animation: rb-switch-pop var(--dur-1, .15s) var(--ease-out, ease) both;
+        }
+        @keyframes rb-switch-pop {
+          from { opacity: 0; transform: translateY(-4px) scale(.98); }
+          to   { opacity: 1; transform: none; }
+        }
+        .rb-switch-item {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+          width: 100%;
+          padding: 7px 10px;
+          border: 0;
+          border-radius: var(--r-sm, 8px);
+          background: transparent;
+          color: var(--ink-2);
+          font-size: var(--t-sm);
+          font-weight: 500;
+          line-height: 1.2;
+          text-align: left;
+          cursor: pointer;
+          transition: background var(--dur-1, .15s) var(--ease, ease), color var(--dur-1, .15s) var(--ease, ease);
+        }
+        .rb-switch-item:hover,
+        .rb-switch-item:focus-visible { outline: none; background: var(--hairline-soft); color: var(--ink); }
+        .rb-switch-item--on { color: var(--accent); background: var(--accent-weak); }
+        .rb-switch-item-ic { display: inline-flex; flex: 0 0 auto; color: var(--ink-4); width: 16px; justify-content: center; }
+        .rb-switch-item-ic :global(svg) { width: 14px; height: 14px; display: block; }
+        .rb-switch-item--on .rb-switch-item-ic { color: var(--accent); }
+        .rb-switch-item-lbl { flex: 1 1 auto; white-space: nowrap; }
+        .rb-switch-item-check { display: inline-flex; flex: 0 0 auto; color: var(--accent); width: 14px; justify-content: center; }
+        .rb-switch-item-check :global(svg) { width: 13px; height: 13px; display: block; }
+        @media (prefers-reduced-motion: reduce) {
+          .rb-switch-menu { animation: none; }
+          .rb-switch-caret { transition: none; }
+        }
+      `}</style>
     </div>
   );
 }

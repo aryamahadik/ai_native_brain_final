@@ -135,15 +135,29 @@ export default function ChartBlock({ block, onOpenCitation }) {
   const baseType = chart?.type || 'table';
 
   // The switcher options: the native type first, then its declared alternatives,
-  // de-duped and order-preserving.
+  // de-duped and order-preserving — but ONLY types that have a real renderer in
+  // RENDERERS. Alternatives the backend emits but we don't implement (heatmap,
+  // treemap, sankey, waterfall…) would silently degrade to FallbackTable under a
+  // misleading label, so we DROP them here rather than offer a fake chart. We then
+  // always append an explicit, honest "Table" option (a deliberate choice, not an
+  // accidental fallback). One type per offered entry; the primary stays first.
   const types = useMemo(() => {
     const alts = Array.isArray(chart?.alternatives) ? chart.alternatives : [];
     const seen = new Set();
-    return [baseType, ...alts].filter((t) => {
-      if (!t || seen.has(t)) return false;
+    const out = [];
+    const add = (t) => {
+      if (!t || seen.has(t)) return;
+      // a "real" renderer = present in the map AND actually a component (catCharts
+      // exports may be undefined mid-build; only offer what truly renders).
+      if (!RENDERERS[t]) return;
       seen.add(t);
-      return true;
-    });
+      out.push(t);
+    };
+    add(baseType);
+    alts.forEach(add);
+    // guarantee the honest table choice (its renderer is TableView/FallbackTable).
+    if (!seen.has('table')) out.push('table');
+    return out;
   }, [baseType, chart?.alternatives]);
 
   const [active, setActive] = useState(baseType);
@@ -151,9 +165,9 @@ export default function ChartBlock({ block, onOpenCitation }) {
   if (!chart || !chart.data) {
     return (
       <div className="rb-chart">
-        {block?.title ? <h4 className="rb-chart-title">{cleanLabel(block.title)}</h4> : null}
+        <ChartChromeStyle />
+        {block?.title ? <h4 className="rb-title">{cleanLabel(block.title)}</h4> : null}
         <div className="rb-chart-empty">No chart data.</div>
-        <style jsx>{styles}</style>
       </div>
     );
   }
@@ -163,14 +177,23 @@ export default function ChartBlock({ block, onOpenCitation }) {
   const data = chart.data;
   const encoding = chart.encoding || {};
   const citations = Array.isArray(block?.citations) ? block.citations : [];
+  const hasTitle = !!block?.title;
+  const hasReason = !!block?.reason;
 
   return (
     <div className="rb-chart">
-      <div className="rb-chart-head">
-        <div className="rb-chart-headtext">
-          {block?.title ? <h4 className="rb-chart-title">{cleanLabel(block.title)}</h4> : null}
-          {block?.reason ? <p className="rb-chart-reason">{cleanLabel(block.reason)}</p> : null}
-        </div>
+      <ChartChromeStyle />
+      <div className={`rb-chart-head${hasTitle || hasReason ? '' : ' rb-chart-head--bare'}`}>
+        {(hasTitle || hasReason) ? (
+          <div className="rb-chart-headtext">
+            {hasTitle ? <h4 className="rb-title">{cleanLabel(block.title)}</h4> : null}
+            {hasReason ? <p className="rb-reason">{cleanLabel(block.reason)}</p> : null}
+          </div>
+        ) : null}
+        {/* The switcher is pinned top-right and travels WITH its popover (the menu
+            anchors to the trigger, opening directly beneath it). The head never
+            wraps it to a separate line, so the "button left / menu right" split is
+            impossible at any column width. */}
         <ChartSwitcher types={types} active={active} onPick={setActive} />
       </div>
 
@@ -182,135 +205,109 @@ export default function ChartBlock({ block, onOpenCitation }) {
         )}
       </div>
 
-      {citations.length ? (
-        <div className="rb-chart-cites">
-          {citations.map((ref) => (
-            <CiteChip key={ref} refId={ref} onOpen={onOpenCitation} />
-          ))}
-        </div>
-      ) : null}
-
-      <style jsx>{styles}</style>
+      {/* No citation-chip row on charts: a chart aggregates many records, so a row
+          of [F1]…[F26] chips was pure clutter. The chart stays clean; provenance
+          lives in the Evidence table (inside the full breakdown). */}
     </div>
   );
 }
 
-/* Apple-token chrome for the chart card + the switcher pills. Charts themselves
-   are themed by vizTheme inside the renderers. Motion is brief and respects the
-   global prefers-reduced-motion guard (it collapses --dur-* / disables animation). */
-const styles = `
-  .rb-chart {
-    border: 1px solid var(--hairline);
-    border-radius: var(--r-lg, 16px);
-    background: var(--pearl);
-    padding: var(--s-4) var(--s-4) var(--s-3);
-  }
-  .rb-chart-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--s-3);
-    margin-bottom: var(--s-3);
-  }
-  .rb-chart-headtext { min-width: 0; }
-  .rb-chart-title {
-    font-size: var(--t-body);
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-    margin: 0;
-  }
-  .rb-chart-reason {
-    font-size: var(--t-xs);
-    color: var(--ink-4);
-    margin: var(--s-1) 0 0;
-    max-width: 72ch;
-    line-height: 1.4;
-  }
-  .rb-chart-canvas {
-    width: 100%;
-    animation: rb-chart-fade var(--dur-2, .28s) var(--ease-out, ease) both;
-  }
-  @keyframes rb-chart-fade {
-    from { opacity: 0; transform: translateY(4px); }
-    to   { opacity: 1; transform: none; }
-  }
-  .rb-chart-empty {
-    padding: var(--s-6) var(--s-4);
-    text-align: center;
-    color: var(--ink-4);
-    font-size: var(--t-sm);
-  }
-  .rb-chart-cites {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px;
-    margin-top: var(--s-3);
-    padding-top: var(--s-2);
-    border-top: 1px solid var(--hairline);
-  }
+/* Apple-token chrome for the chart, injected ONCE as a global stylesheet.
 
-  /* ── ChartSwitcher pills ── */
-  :global(.rb-switcher) {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 2px;
-    flex-shrink: 0;
-    background: var(--sunken, var(--canvas));
-    border: 1px solid var(--hairline);
-    border-radius: var(--r-md, 12px);
-  }
-  :global(.rb-switch-btn) {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-1);
-    padding: 4px var(--s-2);
-    border: 0;
-    border-radius: var(--r-sm, 8px);
-    background: transparent;
-    color: var(--ink-3);
-    font-size: var(--t-xs);
-    font-weight: 500;
-    line-height: 1;
-    cursor: pointer;
-    transition: background var(--dur-1, .15s) var(--ease, ease),
-                color var(--dur-1, .15s) var(--ease, ease);
-  }
-  :global(.rb-switch-btn:hover) { color: var(--ink); background: var(--hairline); }
-  :global(.rb-switch-btn--on) {
-    color: var(--accent);
-    background: var(--accent-weak);
-    box-shadow: inset 0 0 0 1px var(--accent-weak-line);
-  }
-  :global(.rb-switch-btn:focus-visible) { outline: none; box-shadow: var(--ring); }
-  :global(.rb-switch-ic) { display: inline-flex; }
-  :global(.rb-switch-lbl) { white-space: nowrap; }
-  @media (max-width: 560px) {
-    :global(.rb-switch-lbl) { display: none; }
-  }
+   Why a global <style> and not `<style jsx>`: styled-jsx's babel transform only
+   attaches CSS when the JSX child is an INLINE static template literal. The old
+   code passed an external `const styles` string to `<style jsx>{styles}</style>`,
+   which the transform silently skipped — so .rb-chart-head NEVER got `display:flex`,
+   the head fell back to block flow, and the switcher dropped to its own line on the
+   LEFT (the "button left / menu on the wrong side" bug). The categorical renderers
+   already use this global-injection pattern (catCharts `STYLE_ID`); ChartBlock now
+   matches it so the chrome reliably attaches in dev + prod. Idempotent by id.
 
-  /* ── fallback / catCharts table ── */
-  .rb-chart-tablewrap { width: 100%; overflow-x: auto; }
-  .rb-chart-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--t-sm);
-  }
-  .rb-chart-table th {
-    text-align: left;
-    font-weight: 600;
-    color: var(--ink-3);
-    padding: var(--s-2) var(--s-3);
-    border-bottom: 1px solid var(--hairline-strong);
-    white-space: nowrap;
-  }
-  .rb-chart-table td {
-    color: var(--ink-2);
-    padding: var(--s-2) var(--s-3);
-    border-bottom: 1px solid var(--hairline);
-    vertical-align: top;
-  }
-  .rb-chart-table tbody tr:last-child td { border-bottom: 0; }
+   Per the design contract the chart sits DIRECTLY ON THE CANVAS — no border, no
+   --pearl fill, no card radius. Structure comes from the title/caption, the chart's
+   own gridlines/axes, and the citation chips below, breathing in whitespace. */
+const CHROME_STYLE_ID = 'rb-chartblock-chrome';
+const CHROME_CSS = `
+.rb-chart {
+  /* on-canvas: no box. Generous vertical rhythm so it breathes without a frame. */
+  margin: var(--s-4, 16px) 0 var(--s-5, 24px);
+}
+/* The head is a single non-wrapping row: the title/caption flex and wrap WITHIN
+   their own column, while the switcher stays pinned top-right and travels with its
+   popover. nowrap guarantees the trigger never drops to a separate line (which is
+   what split the trigger from its menu before). At a bare chart (no title) the head
+   still reserves the row so the switcher keeps its top-right home. */
+.rb-chart-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: var(--s-3, 12px);
+  margin-bottom: var(--s-4, 16px);
+}
+.rb-chart-head--bare { justify-content: flex-end; }
+.rb-chart-headtext {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+/* the chart title gets a touch more room to breathe above its caption. */
+.rb-chart-headtext .rb-reason { max-width: 64ch; }
+
+.rb-chart-canvas {
+  width: 100%;
+  animation: rb-chart-fade var(--dur-2, .2s) var(--ease-out, ease) both;
+}
+@keyframes rb-chart-fade {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rb-chart-canvas { animation: none; }
+}
+.rb-chart-empty {
+  padding: var(--s-6, 32px) var(--s-4, 16px);
+  text-align: center;
+  color: var(--ink-4);
+  font-size: var(--t-sm, 14px);
+}
+
+/* ── fallback table (last-resort when no typed renderer / catCharts table is
+   unavailable). Same Apple rhythm as the catCharts table: muted sentence-case
+   heads, ink cells, hairline rows, tabular numerics, comfortable padding, and a
+   horizontal scroll so a wide table never clips in the narrow column. ── */
+.rb-chart-tablewrap { width: 100%; overflow-x: auto; }
+.rb-chart-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-sm, 14px);
+  font-variant-numeric: tabular-nums;
+}
+.rb-chart-table th {
+  text-align: left;
+  font-size: var(--t-xs, 12px);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink-3);
+  padding: 9px var(--s-3, 12px);
+  border-bottom: 1px solid var(--hairline-strong);
+  white-space: nowrap;
+}
+.rb-chart-table td {
+  color: var(--ink-2);
+  padding: 9px var(--s-3, 12px);
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+.rb-chart-table tbody tr:last-child td { border-bottom: 0; }
 `;
+function ChartChromeStyle() {
+  if (typeof document !== 'undefined' && !document.getElementById(CHROME_STYLE_ID)) {
+    const el = document.createElement('style');
+    el.id = CHROME_STYLE_ID;
+    el.textContent = CHROME_CSS;
+    document.head.appendChild(el);
+  }
+  return null;
+}

@@ -15,12 +15,13 @@ const DEFAULT_COLUMNS = [
   { key: 'nli_score', label: 'Score', type: 'score' },
 ];
 
-/* entail_icon → glyph + token color. confirms = ✓ success, correlates = ⚠ warning,
-   insufficient (or anything else) = ? muted ink-4. */
+/* entail_icon → shared .rb-entail tone + glyph. confirms = ✓ (success),
+   correlates = ⚠ (warning), insufficient / anything else = ? (muted). The badge
+   styling lives in report.css — here we only pick the tone class + glyph. */
 const ENTAIL = {
-  confirms: { glyph: '✓', color: 'var(--success)', bg: 'var(--success-weak)', label: 'Entailed by source' },
-  correlates: { glyph: '⚠', color: 'var(--warning)', bg: 'var(--warning-weak)', label: 'Correlated, not entailed' },
-  insufficient: { glyph: '?', color: 'var(--ink-4)', bg: 'var(--sunken)', label: 'Insufficient support' },
+  confirms: { tone: 'confirms', glyph: '✓', label: 'Entailed by source' },
+  correlates: { tone: 'correlates', glyph: '⚠', label: 'Correlated, not entailed' },
+  insufficient: { tone: 'insufficient', glyph: '?', label: 'Insufficient support' },
 };
 function entailMeta(icon) {
   return ENTAIL[icon] || ENTAIL.insufficient;
@@ -32,10 +33,69 @@ function fmtScore(v) {
   return Number(v).toFixed(3);
 }
 
+/* ── Shared atoms, reused by BOTH the wide table and the narrow stacked layout so
+   the two never drift. ── */
+function EntailBadge({ icon }) {
+  const meta = entailMeta(icon);
+  return (
+    <span className={`rb-entail rb-entail--${meta.tone}`} title={meta.label} aria-label={meta.label}>
+      {meta.glyph}
+    </span>
+  );
+}
+
+function SourceTag({ integration }) {
+  if (!integration) return <span className="rb-evtable-src rb-evtable-src--muted">—</span>;
+  return (
+    <span className="rb-evtable-src">
+      <span className="rb-evtable-srcdot" aria-hidden="true" style={{ background: intColor(integration) }} />
+      <span className="rb-evtable-srcname">{cleanLabel(integration)}</span>
+    </span>
+  );
+}
+
+function ScoreText({ value, icon }) {
+  const meta = entailMeta(icon);
+  return (
+    <span className={`rb-evtable-score rb-mono rb-tnum rb-evtable-score--${meta.tone}`}>
+      {fmtScore(value)}
+    </span>
+  );
+}
+
+/* ── A single evidence row as a STACKED card (narrow column). Reads top-down:
+   [ref · check]  ·  claim sentence  ·  [source · when · score] — comfortable,
+   nothing clipped, no horizontal scroll-hunting. ── */
+function EvidenceCard({ row, onOpenCitation }) {
+  const ref = row?.ref;
+  const claim = row?.claim ? cleanLabel(row.claim) : '';
+  const when = row?.timestamp;
+  return (
+    <li className="rb-evcard">
+      <div className="rb-evcard-head">
+        <span className="rb-evcard-ref">
+          {ref ? <CiteChip refId={ref} nodeId={row?.node_id} onOpen={onOpenCitation} /> : null}
+        </span>
+        <EntailBadge icon={row?.entail_icon} />
+      </div>
+      {claim ? <p className="rb-evcard-claim">{claim}</p> : null}
+      <div className="rb-evcard-meta">
+        <SourceTag integration={row?.integration} />
+        {when ? <span className="rb-evcard-when rb-mono rb-tnum">{when}</span> : null}
+        <span className="rb-evcard-spacer" />
+        <span className="rb-evcard-scorewrap">
+          <span className="rb-evcard-scorelabel">Score</span>
+          <ScoreText value={row?.nli_score} icon={row?.entail_icon} />
+        </span>
+      </div>
+    </li>
+  );
+}
+
 export default function EvidenceTable({ block, onOpenCitation }) {
   const rows = Array.isArray(block?.rows) ? block.rows : [];
   const columns = Array.isArray(block?.columns) && block.columns.length ? block.columns : DEFAULT_COLUMNS;
-  const blockCitations = Array.isArray(block?.citations) ? block.citations : [];
+  const blockCitations = Array.isArray(block?.citations) ? block.citations.filter(Boolean) : [];
 
   // Distinct integrations present in the rows (skip null/empty), stable order.
   const integrations = useMemo(() => {
@@ -76,58 +136,52 @@ export default function EvidenceTable({ block, onOpenCitation }) {
 
   return (
     <div className="rb-evtable">
-      {block?.title ? <div className="rb-block-title">{cleanLabel(block.title)}</div> : null}
-      {block?.reason ? <p className="rb-block-reason">{cleanLabel(block.reason)}</p> : null}
+      <Styles />
 
-      {/* ── Controls: integration filter + a count, sort lives on the Score header ── */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 'var(--s-2)',
-          flexWrap: 'wrap',
-          marginBottom: 'var(--s-3)',
-        }}
-      >
-        <FilterPill active={filter === 'all'} onClick={() => setFilter('all')}>
-          All
-        </FilterPill>
-        {integrations.map((it) => (
-          <FilterPill key={it} active={filter === it} onClick={() => setFilter(it)} dot={intColor(it)}>
-            {it}
+      {(block?.title || block?.reason) ? (
+        <div className="rb-evtable-head">
+          {block?.title ? <h3 className="rb-title">{cleanLabel(block.title)}</h3> : null}
+          {block?.reason ? <p className="rb-reason">{cleanLabel(block.reason)}</p> : null}
+        </div>
+      ) : null}
+
+      {/* ── Controls: integration filter (quiet toggles) + a count.
+          Sort lives on the Score header. ── */}
+      <div className="rb-evtable-controls">
+        <div className="rb-evtable-filters">
+          <FilterPill active={filter === 'all'} onClick={() => setFilter('all')}>
+            All
           </FilterPill>
-        ))}
-        <span
-          style={{
-            marginLeft: 'auto',
-            fontSize: 'var(--t-2xs)',
-            color: 'var(--ink-4)',
-            fontFamily: 'var(--font-mono)',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
+          {integrations.map((it) => (
+            <FilterPill key={it} active={filter === it} onClick={() => setFilter(it)} dot={intColor(it)}>
+              {it}
+            </FilterPill>
+          ))}
+        </div>
+        <span className="rb-evtable-count rb-mono rb-tnum">
           {visible.length} of {rows.length}
         </span>
       </div>
 
-      {/* ── The table ── */}
-      <div style={{ overflowX: 'auto' }}>
-        <table
-          style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            fontSize: 'var(--t-xs)',
-            tableLayout: 'auto',
-          }}
-        >
+      {/* ── WIDE: the table (row hairlines only, NO outer box). Shown when the
+          container is wide enough to hold all columns without crushing the claim;
+          it can still scroll horizontally as a last resort, never clip. ── */}
+      <div className="rb-evtable-scroll">
+        <table className="rb-evtable-table">
           <thead>
             <tr>
               {columns.map((col) => {
                 const sortable = col.type === 'score';
-                const align = col.type === 'score' ? 'right' : 'left';
+                const numeric = col.type === 'score';
                 return (
                   <th
                     key={col.key}
+                    className={[
+                      'rb-evtable-th',
+                      numeric ? 'rb-evtable-th--num' : '',
+                      sortable ? 'rb-evtable-th--sort' : '',
+                      sortable && sortDir ? 'is-active' : '',
+                    ].filter(Boolean).join(' ')}
                     onClick={sortable ? toggleSort : undefined}
                     aria-sort={
                       sortable
@@ -138,26 +192,10 @@ export default function EvidenceTable({ block, onOpenCitation }) {
                             : 'none'
                         : undefined
                     }
-                    style={{
-                      textAlign: align,
-                      padding: '0 var(--s-3) var(--s-2)',
-                      fontSize: 'var(--t-2xs)',
-                      fontWeight: 600,
-                      letterSpacing: '0.02em',
-                      textTransform: 'uppercase',
-                      color: sortable && sortDir ? 'var(--ink-2)' : 'var(--ink-4)',
-                      borderBottom: '1px solid var(--hairline-strong)',
-                      whiteSpace: 'nowrap',
-                      cursor: sortable ? 'pointer' : 'default',
-                      userSelect: 'none',
-                      transition: 'color var(--dur-1) var(--ease)',
-                    }}
                     title={sortable ? 'Sort by score' : undefined}
                   >
                     {cleanLabel(col.label)}
-                    {sortable ? (
-                      <span style={{ marginLeft: 4, opacity: sortDir ? 1 : 0.5 }}>{sortGlyph}</span>
-                    ) : null}
+                    {sortable ? <span className="rb-evtable-sortglyph">{sortGlyph}</span> : null}
                   </th>
                 );
               })}
@@ -165,11 +203,7 @@ export default function EvidenceTable({ block, onOpenCitation }) {
           </thead>
           <tbody>
             {visible.map((row, i) => (
-              <tr
-                key={row?.ref || row?.node_id || i}
-                className="rb-evtable-row"
-                style={{ borderBottom: '1px solid var(--hairline)' }}
-              >
+              <tr key={row?.ref || row?.node_id || i} className="rb-evtable-row">
                 {columns.map((col) => (
                   <Cell key={col.key} col={col} row={row} onOpenCitation={onOpenCitation} />
                 ))}
@@ -179,52 +213,34 @@ export default function EvidenceTable({ block, onOpenCitation }) {
         </table>
       </div>
 
-      {/* Block-level citations strip (render exactly what's in block.citations). */}
+      {/* ── NARROW: a stacked card list. Same filtered/sorted rows, but each is a
+          comfortable top-down record so nothing clips in a chat-width column. The
+          container query in <Styles> picks ONE of the two. ── */}
+      <ul className="rb-evtable-cards" role="list">
+        {visible.map((row, i) => (
+          <EvidenceCard key={row?.ref || row?.node_id || i} row={row} onOpenCitation={onOpenCitation} />
+        ))}
+      </ul>
+
+      {/* Block-level citations — the sanctioned end-of-block footer hairline. */}
       {blockCitations.length ? (
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: 2,
-            marginTop: 'var(--s-3)',
-          }}
-        >
-          <span style={{ fontSize: 'var(--t-2xs)', color: 'var(--ink-4)', marginRight: 'var(--s-1)' }}>
-            Cited:
-          </span>
+        <div className="rb-foot">
+          <span className="rb-evtable-citelabel">Cited</span>
           {blockCitations.map((c) => (
             <CiteChip key={c} refId={c} onOpen={onOpenCitation} />
           ))}
         </div>
       ) : null}
-
-      {/* Scoped row-hover + motion. Inline <style> keeps this self-contained to
-          this file (no shared-CSS edits) and honors prefers-reduced-motion. */}
-      <style>{`
-        .rb-evtable-row { transition: background var(--dur-1) var(--ease); }
-        .rb-evtable-row:last-child { border-bottom: none; }
-        .rb-evtable-row:hover { background: var(--pearl); }
-        @media (prefers-reduced-motion: reduce) {
-          .rb-evtable-row { transition: none; }
-        }
-      `}</style>
     </div>
   );
 }
 
 /* ── A single cell, dispatched on the column type. ── */
 function Cell({ col, row, onOpenCitation }) {
-  const baseTd = {
-    padding: 'var(--s-2) var(--s-3)',
-    verticalAlign: 'top',
-    color: 'var(--ink-2)',
-  };
-
   if (col.type === 'ref') {
     const id = row?.[col.key];
     return (
-      <td style={{ ...baseTd, whiteSpace: 'nowrap' }}>
+      <td className="rb-evtable-td rb-evtable-td--nowrap">
         {id ? <CiteChip refId={id} nodeId={row?.node_id} onOpen={onOpenCitation} /> : null}
       </td>
     );
@@ -233,24 +249,13 @@ function Cell({ col, row, onOpenCitation }) {
   if (col.type === 'integration') {
     const it = row?.[col.key];
     if (!it) {
-      return (
-        <td style={{ ...baseTd, color: 'var(--ink-4)', whiteSpace: 'nowrap' }}>—</td>
-      );
+      return <td className="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--muted">—</td>;
     }
     return (
-      <td style={{ ...baseTd, whiteSpace: 'nowrap' }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <span
-            aria-hidden="true"
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              background: intColor(it),
-              flex: 'none',
-            }}
-          />
-          <span style={{ color: 'var(--ink-2)' }}>{it}</span>
+      <td className="rb-evtable-td rb-evtable-td--nowrap">
+        <span className="rb-evtable-src">
+          <span className="rb-evtable-srcdot" aria-hidden="true" style={{ background: intColor(it) }} />
+          <span className="rb-evtable-srcname">{cleanLabel(it)}</span>
         </span>
       </td>
     );
@@ -259,14 +264,7 @@ function Cell({ col, row, onOpenCitation }) {
   if (col.type === 'date') {
     const v = row?.[col.key];
     return (
-      <td
-        style={{
-          ...baseTd,
-          whiteSpace: 'nowrap',
-          color: 'var(--ink-3)',
-          fontVariantNumeric: 'tabular-nums',
-        }}
-      >
+      <td className="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--when rb-mono rb-tnum">
         {v || '—'}
       </td>
     );
@@ -275,23 +273,8 @@ function Cell({ col, row, onOpenCitation }) {
   if (col.type === 'icon') {
     const meta = entailMeta(row?.[col.key]);
     return (
-      <td style={{ ...baseTd, whiteSpace: 'nowrap' }}>
-        <span
-          title={meta.label}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: 18,
-            height: 18,
-            borderRadius: 'var(--r-pill)',
-            background: meta.bg,
-            color: meta.color,
-            fontSize: 11,
-            fontWeight: 700,
-            lineHeight: 1,
-          }}
-        >
+      <td className="rb-evtable-td rb-evtable-td--nowrap">
+        <span className={`rb-entail rb-entail--${meta.tone}`} title={meta.label} aria-label={meta.label}>
           {meta.glyph}
         </span>
       </td>
@@ -302,17 +285,7 @@ function Cell({ col, row, onOpenCitation }) {
     const raw = row?.[col.key];
     const meta = entailMeta(row?.entail_icon);
     return (
-      <td
-        style={{
-          ...baseTd,
-          textAlign: 'right',
-          whiteSpace: 'nowrap',
-          fontFamily: 'var(--font-mono)',
-          fontVariantNumeric: 'tabular-nums',
-          color: meta.color,
-          fontWeight: 600,
-        }}
-      >
+      <td className={`rb-evtable-td rb-evtable-td--num rb-evtable-score rb-mono rb-tnum rb-evtable-score--${meta.tone}`}>
         {fmtScore(raw)}
       </td>
     );
@@ -321,43 +294,214 @@ function Cell({ col, row, onOpenCitation }) {
   // Default: text (the claim). cleanLabel to strip any leaked markdown.
   const text = row?.[col.key];
   return (
-    <td style={{ ...baseTd, minWidth: '22ch', maxWidth: '52ch', lineHeight: 1.5 }}>
+    <td className="rb-evtable-td rb-evtable-td--claim">
       {text ? cleanLabel(text) : ''}
     </td>
   );
 }
 
-/* ── Small filter pill (integration toggle). Mirrors the prov-chip look but is a
-   real toggle button driven by tokens. ── */
+/* ── Small filter toggle (integration). Speaks the shared pill language: quiet
+   ghost by default (text + optional integration dot), and when active gets the
+   accent-weak fill + a 1px accent border (the report's "selected" affordance). ── */
 function FilterPill({ active, onClick, dot, children }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 6,
-        padding: '4px var(--s-3)',
-        borderRadius: 'var(--r-pill)',
-        border: `1px solid ${active ? 'var(--accent-weak-line)' : 'var(--hairline)'}`,
-        background: active ? 'var(--accent-weak)' : 'var(--canvas)',
-        color: active ? 'var(--accent)' : 'var(--ink-3)',
-        fontSize: 'var(--t-2xs)',
-        fontWeight: active ? 600 : 500,
-        cursor: 'pointer',
-        textTransform: 'capitalize',
-        transition: 'background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease)',
-      }}
+      className={`rb-evtable-pill${active ? ' is-active' : ''}`}
     >
-      {dot ? (
-        <span
-          aria-hidden="true"
-          style={{ width: 7, height: 7, borderRadius: '50%', background: dot, flex: 'none' }}
-        />
-      ) : null}
+      {dot ? <span className="rb-evtable-pilldot" aria-hidden="true" style={{ background: dot }} /> : null}
       {children}
     </button>
+  );
+}
+
+/* Scoped styling — report.css is the FOUNDATION's file, so this renderer carries
+   its own bespoke CSS under the rb-evtable* namespace and only APPLIES the shared
+   .rb-* classes (never redefines them). Apple tokens only; the global
+   reduced-motion guard collapses every transition here automatically. */
+function Styles() {
+  return (
+    <style jsx global>{`
+      /* container-typed so the table↔cards switch tracks the ACTUAL column width
+         (chat bubble / page), not the viewport. */
+      .rb-evtable { display: flex; flex-direction: column; container-type: inline-size; }
+      .rb-evtable-head { display: flex; flex-direction: column; gap: var(--s-1); margin-bottom: var(--s-4); }
+
+      /* ── CONTROLS ──────────────────────────────────────────────── */
+      .rb-evtable-controls {
+        display: flex;
+        align-items: center;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        margin-bottom: var(--s-4);
+      }
+      .rb-evtable-filters { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; }
+      .rb-evtable-count { margin-left: auto; font-size: var(--t-2xs); color: var(--ink-4); }
+
+      /* Filter toggle — quiet ghost; active = accent-weak fill + 1px accent border
+         (the shared pill metric: h20, pill radius, t-2xs). */
+      .rb-evtable-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 22px;
+        padding: 0 10px;
+        border-radius: var(--r-pill);
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--ink-3);
+        font-size: var(--t-2xs);
+        font-weight: 500;
+        letter-spacing: -0.005em;
+        text-transform: capitalize;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+          border-color var(--dur-1) var(--ease);
+      }
+      .rb-evtable-pill:hover { background: var(--pearl); color: var(--ink-2); }
+      .rb-evtable-pill.is-active {
+        background: var(--accent-weak);
+        border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .rb-evtable-pill.is-active:hover { background: var(--accent-weak); color: var(--accent); }
+      .rb-evtable-pill:focus-visible { outline: none; box-shadow: var(--ring); }
+      .rb-evtable-pilldot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+
+      /* ── RESPONSIVE SWITCH ─────────────────────────────────────────
+         WIDE (default): the table shows, the stacked cards hide.
+         NARROW (container < 560px): the cards show, the table hides — so a
+         chat-width column reads top-down with no clipped/cut-off text. */
+      .rb-evtable-cards { display: none; }
+      @container (max-width: 559px) {
+        .rb-evtable-scroll { display: none; }
+        .rb-evtable-cards { display: flex; }
+      }
+
+      /* ── TABLE ─────────────────────────────────────────────────── */
+      /* Sits directly on the canvas: row hairlines are the only structure —
+         no outer box, no card, no shadow. */
+      .rb-evtable-scroll { overflow-x: auto; }
+      .rb-evtable-table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: auto;
+      }
+
+      /* Header: sentence-case, NOT inverted/all-caps; the stronger --ink-2 over the
+         --ink-3 body cells, separated by a single emphasized hairline. */
+      .rb-evtable-th {
+        text-align: left;
+        padding: 0 var(--s-4) var(--s-2);
+        font-size: var(--t-xs);
+        font-weight: 600;
+        letter-spacing: -0.006em;
+        color: var(--ink-2);
+        border-bottom: 1px solid var(--hairline-strong);
+        white-space: nowrap;
+        vertical-align: bottom;
+      }
+      .rb-evtable-th--num { text-align: right; }
+      .rb-evtable-th--sort { cursor: pointer; user-select: none; transition: color var(--dur-1) var(--ease); }
+      .rb-evtable-th--sort:hover { color: var(--ink); }
+      .rb-evtable-sortglyph { margin-left: 4px; opacity: 0.5; font-weight: 600; }
+      .rb-evtable-th--sort.is-active .rb-evtable-sortglyph { opacity: 1; color: var(--accent); }
+
+      /* Rows: comfortable cells, hairline between rows only, last row clean. */
+      .rb-evtable-row { transition: background var(--dur-1) var(--ease); }
+      .rb-evtable-row:hover { background: var(--pearl); }
+      .rb-evtable-td {
+        padding: var(--s-3) var(--s-4);
+        vertical-align: top;
+        font-size: var(--t-sm);
+        line-height: 1.5;
+        color: var(--ink-3);
+        border-bottom: 1px solid var(--hairline);
+      }
+      .rb-evtable-row:last-child .rb-evtable-td { border-bottom: none; }
+      .rb-evtable-td--nowrap { white-space: nowrap; }
+      .rb-evtable-td--muted { color: var(--ink-4); }
+
+      /* The claim is the primary content → lift it to --ink-2 (over the --ink-3
+         metadata cells) and give it a comfortable reading width. */
+      .rb-evtable-td--claim {
+        color: var(--ink-2);
+        min-width: 24ch;
+        max-width: 54ch;
+      }
+      .rb-evtable-td--when { color: var(--ink-4); }
+
+      /* Source: integration dot + capitalized name. */
+      .rb-evtable-src { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+      .rb-evtable-src--muted { color: var(--ink-4); }
+      .rb-evtable-srcdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+      .rb-evtable-srcname { color: var(--ink-2); text-transform: capitalize; }
+
+      /* Score: tabular mono, right-aligned, tinted by the row's entail tone so the
+         number echoes the ✓/⚠/? verdict. */
+      .rb-evtable-td--num { text-align: right; }
+      .rb-evtable-score { font-weight: 600; color: var(--ink-3); }
+      .rb-evtable-score--confirms { color: var(--success); }
+      .rb-evtable-score--correlates { color: var(--warning); }
+      .rb-evtable-score--insufficient { color: var(--ink-4); }
+
+      /* ── STACKED CARDS (narrow column) ─────────────────────────────
+         Each row is a calm top-down record separated by a single hairline —
+         no boxes, matching the table's hairline-only rhythm. Text wraps; the
+         claim is the primary content; ref/check ride the header, source/when/
+         score the footer meta line. ── */
+      .rb-evtable-cards {
+        flex-direction: column;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .rb-evcard {
+        display: flex;
+        flex-direction: column;
+        gap: var(--s-2);
+        padding: var(--s-4) 0;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .rb-evcard:first-child { padding-top: var(--s-1); }
+      .rb-evcard:last-child { border-bottom: none; padding-bottom: 0; }
+      .rb-evcard-head {
+        display: flex;
+        align-items: center;
+        gap: var(--s-2);
+      }
+      .rb-evcard-ref { display: inline-flex; }
+      /* the check badge sits at the right end of the header line */
+      .rb-evcard-head .rb-entail { margin-left: auto; }
+      .rb-evcard-claim {
+        margin: 0;
+        font-size: var(--t-sm);
+        line-height: 1.55;
+        color: var(--ink-2);
+        letter-spacing: -0.004em;
+      }
+      .rb-evcard-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--s-1) var(--s-3);
+        font-size: var(--t-xs);
+      }
+      .rb-evcard-when { color: var(--ink-4); font-size: var(--t-2xs); }
+      .rb-evcard-spacer { flex: 1 1 auto; }
+      .rb-evcard-scorewrap { display: inline-flex; align-items: baseline; gap: 6px; }
+      .rb-evcard-scorelabel { font-size: var(--t-2xs); color: var(--ink-4); }
+
+      /* Footer cite label (sits inside the shared .rb-foot hairline row). */
+      .rb-evtable-citelabel {
+        font-size: var(--t-2xs);
+        color: var(--ink-4);
+        margin-right: var(--s-1);
+      }
+    `}</style>
   );
 }

@@ -2,8 +2,13 @@
 
 /**
  * Inline citation handle for the ReportView — e.g. "[F12]" / "[E4]".
- * Mirrors the look of InvestigationAnswer's CiteChip (fact = accent, telemetry = warning)
- * but is keyed purely off the ref string so any renderer can drop one inline.
+ *
+ * The shared `.rb-cite` family (report.css, owned by the design foundation) is the
+ * single source of truth for this chip's look: mono 10px/600, weak-tint by source
+ * (`--fact` = accent for a grounded fact, `--telemetry` = warning for a metric ref),
+ * plus hover-lift + focus ring via `--click`. This component only picks the right
+ * modifiers and wires interaction — it defines NO styling of its own. It mirrors
+ * InvestigationAnswer's `.case-cite` so the chat and report read as one artifact.
  *
  *   <CiteChip refId="F12" nodeId={node_id} onOpen={onOpenCitation} />
  *
@@ -13,6 +18,7 @@
 export default function CiteChip({ refId, nodeId, onOpen, title }) {
   const id = String(refId ?? '').trim();
   if (!id) return null;
+  // Ref vocabulary: `E…` = telemetry/metric evidence, everything else = grounded fact.
   const kind = id.toUpperCase().startsWith('E') ? 'telemetry' : 'fact';
   const clickable = !!onOpen;
   const open = clickable ? () => onOpen(nodeId || id, id) : undefined;
@@ -32,6 +38,7 @@ export default function CiteChip({ refId, nodeId, onOpen, title }) {
       }
       role={clickable ? 'button' : undefined}
       tabIndex={clickable ? 0 : undefined}
+      aria-label={clickable ? `Open citation ${id}` : undefined}
       title={title || id}
     >
       [{id}]

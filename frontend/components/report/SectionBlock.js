@@ -74,18 +74,61 @@ function ConfidencePill({ confidence }) {
   );
 }
 
+/* A content-aware hint for the collapsed accordion header — counts the real
+   CONTENTS (claims / theories / caveats / sources / charts), not the blocks, so
+   a reader can decide whether to expand. "1 item" told them nothing. */
+function blockCountLabel(blocks) {
+  const list = Array.isArray(blocks) ? blocks.filter(Boolean) : [];
+  if (!list.length) return null;
+  const N = (v) => (Array.isArray(v) ? v.length : 0);
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const find = (kind) => list.find((b) => b.kind === kind);
+
+  const cov = find('coverage_strip');
+  if (cov?.coverage) {
+    const c = N(cov.coverage.contributed);
+    return `${c}/${cov.coverage.total_tools || 18} sources`;
+  }
+  const evid = find('evidence_table');
+  if (N(evid?.rows)) return plural(N(evid.rows), 'claim', 'claims');
+  const ruled = find('ruled_out');
+  if (N(ruled?.items)) return plural(N(ruled.items), 'theory', 'theories');
+  const cav = find('caveats');
+  if (N(cav?.cards)) return plural(N(cav.cards), 'caveat', 'caveats');
+  const tl = find('timeline');
+  if (N(tl?.events)) return plural(N(tl.events), 'event', 'events');
+  const causal = find('causal_chain');
+  if (causal) {
+    const steps = N(causal.steps) || N(causal.dag?.nodes);
+    if (steps) return plural(steps, 'step', 'steps');
+  }
+  // chart-led sections (territory panels, measured impact): count the charts.
+  const charts = list.filter((b) => b.kind === 'chart').length;
+  if (charts) return plural(charts, 'chart', 'charts');
+  const kpi = find('kpi_row');
+  if (N(kpi?.kpis)) return plural(N(kpi.kpis), 'metric', 'metrics');
+  // prose/appendix fallback — count list bullets if present, else blocks.
+  const proseItems = list.reduce((s, b) => s + N(b.items) + N(b.bullets), 0);
+  if (proseItems) return plural(proseItems, 'item', 'items');
+  return plural(list.length, 'item', 'items');
+}
+
 /**
- * The section shell. Renders the auditability furniture (confidence rail via the
- * outer class, reason caption, provenance chips, section actions) and then its
- * blocks via the `registry` map passed down from ReportView. Layer-3 sections
- * collapse to an accordion. Robust to missing fields.
+ * The section shell. Renders the auditability furniture (confidence pill,
+ * reason caption, provenance chips, section actions) and then its blocks via
+ * the `registry` map passed down from ReportView.
+ *
+ * Disclosure is GENERIC off `section.layer`:
+ *   layer 1 (or missing) → open / normal.
+ *   layer 2 or 3         → collapsed-by-default accordion (chevron header).
+ * (Layer-3 grouping behind one bottom toggle is handled by ReportView; here a
+ * layer-3 section just renders as its own quiet accordion once revealed.)
  *
  * Props:
  *   section          — the ReportSpec section
  *   registry         — { [block.kind]: Component }
  *   onOpenCitation   — (nodeIdOrRef, ref) => void
  *   onAction         — (action) => void  (non-functional stubs; toast/no-op upstream)
- *   sticky           — render as the position:sticky verdict
  *   index            — reveal-stagger index (animation-delay set by ReportView)
  *   style            — inline style from ReportView (animation-delay)
  */
@@ -94,17 +137,22 @@ export default function SectionBlock({
   registry,
   onOpenCitation,
   onAction,
-  sticky = false,
+  forceOpen = false,
   style,
 }) {
-  const isCollapsible = section?.layer === 3 && !sticky;
-  const [open, setOpen] = useState(!isCollapsible);
+  const layer = section?.layer;
+  // The timeline is FORCED collapsible on every run regardless of its stored
+  // layer: a real investigation has 40+ events, and rendering them expanded
+  // inline makes the answer endless. It becomes a collapsed-by-default dropdown
+  // the reader opens, like the other detail sections. (The composer also moves
+  // it to layer 2 for new runs; this guards older/standalone specs too.)
+  // forceOpen (the LEAD zone) overrides everything: render open, no accordion.
+  const isTimeline = section?.kind === 'timeline' || section?.id === 'timeline';
+  const isCollapsible = !forceOpen && (layer === 2 || layer === 3 || isTimeline);
+  const [open, setOpen] = useState(!isCollapsible); // collapsed by default when collapsible
 
   if (!section) return null;
 
-  const level = section.confidence?.level;
-  const confClass = level ? ` report-section--conf-${level}` : '';
-  const stickyClass = sticky ? ' report-section--sticky' : '';
   const collapsibleClass = isCollapsible ? ' report-section--collapsible' : '';
   const openClass = isCollapsible && open ? ' report-section--open' : '';
 
@@ -125,10 +173,16 @@ export default function SectionBlock({
             </div>
           );
         }
+        // Don't let a block repeat the heading of the section that frames it:
+        // strip a block title/reason that just echoes the section's (the "TL;DR"
+        // prose inside the "TL;DR" section, "How it connects" inside causal, …).
+        const secT = cleanLabel(section.title || '').toLowerCase();
+        const dupHead = !!secT && cleanLabel(block.title || '').toLowerCase() === secT;
+        const rb = dupHead ? { ...block, title: undefined, reason: undefined } : block;
         return (
           <Renderer
             key={key}
-            block={block}
+            block={rb}
             section={section}
             onOpenCitation={onOpenCitation}
           />
@@ -138,6 +192,7 @@ export default function SectionBlock({
   );
 
   const title = cleanLabel(section.title) || section.kind || 'Section';
+  const countLabel = isCollapsible ? blockCountLabel(blocks) : null;
 
   const head = (
     <div className="report-section-head">
@@ -160,21 +215,30 @@ export default function SectionBlock({
           )}
           <ConfidencePill confidence={section.confidence} />
           {section.when ? <span className="report-section-when">{section.when}</span> : null}
+          {countLabel ? <span className="report-section-count">{countLabel}</span> : null}
         </div>
-        {section.reason ? (
+        {/* When collapsed, keep the head compact: defer the reason + provenance
+            to the expanded body so the collapsed row stays a single quiet line. */}
+        {(!isCollapsible || open) && section.reason ? (
           <p className="report-section-reason">{cleanLabel(section.reason)}</p>
         ) : null}
-        <Provenance tools={section.provenance} />
+        {(!isCollapsible || open) ? <Provenance tools={section.provenance} /> : null}
       </div>
-      <SectionActions actions={section.actions} onAction={onAction} />
+      {/* the "actions" section renders its buttons as an ActionBar block already —
+          don't ALSO show them at the section level (that duplicated them, and the
+          4 wide buttons squeezed the title into a one-word-per-line column). */}
+      {section.kind !== 'actions' ? (
+        <SectionActions actions={section.actions} onAction={onAction} />
+      ) : null}
     </div>
   );
 
   return (
     <section
-      className={`report-section${confClass}${stickyClass}${collapsibleClass}${openClass}`}
+      className={`report-section${collapsibleClass}${openClass}`}
       data-kind={section.kind}
       data-section-id={section.id}
+      data-layer={layer || 1}
       style={style}
     >
       {head}

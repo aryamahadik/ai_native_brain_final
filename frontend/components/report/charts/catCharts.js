@@ -17,46 +17,81 @@
    ──────────────────────────────────────────────────────────────────────── */
 
 import {
-  Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart,
+  Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import { chartPalette, intColor, withAlpha, cleanLabel } from '@/components/viz/vizTheme';
-import CiteChip from '../CiteChip';
+import {
+  chartPalette, intColor, withAlpha, cleanLabel,
+  CHART_FONTS, CHART_TNUM, fmtCompact, truncLabel,
+} from '@/components/viz/vizTheme';
 
 /* ── one-shot CSS (keyframes + reduced-motion guard) injected once ── */
 const STYLE_ID = 'rb-catcharts-style';
 const STYLE_CSS = `
-/* the chart card chrome (.rb-chart), title and cites are owned by ChartBlock;
-   cat renderers are bare inside .rb-chart-canvas — matching the lineCharts renderers. */
+/* the chart card chrome (.rb-chart), title (.rb-title), reason (.rb-reason) and the
+   citation footer (.rb-foot) are owned by ChartBlock; the cat renderers are BARE
+   inside .rb-chart-canvas — matching the lineCharts renderers. Tabular numerics +
+   the app type scale (--t-sm/--t-xs) everywhere figures or labels appear. */
 .rb-chart-empty {
-  color: var(--ink-4); font-size: var(--t-xs, 12px); font-style: italic;
-  padding: var(--s-3, 12px); text-align: center;
+  color: var(--ink-4); font-size: var(--t-sm, 14px);
+  padding: var(--s-6, 32px) var(--s-4, 16px); text-align: center;
 }
+/* ── donut: plot (with center total) + a values key, side-by-side, stacking in a
+   very narrow column so the legend never crushes the ring. ── */
+.rb-donut {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s-4, 16px) var(--s-5, 24px); padding: var(--s-1, 4px) 0;
+}
+.rb-donut-plot { position: relative; flex: 1 1 200px; min-width: 180px; }
+.rb-donut-center {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; pointer-events: none; gap: 1px;
+}
+.rb-donut-total {
+  font-size: var(--t-subtitle, 21px); font-weight: 700; color: var(--ink);
+  letter-spacing: -0.018em; font-variant-numeric: tabular-nums; line-height: 1.05;
+}
+.rb-donut-totlbl { font-size: var(--t-2xs, 11px); color: var(--ink-4); font-weight: 500; }
+.rb-donut-key {
+  flex: 1 1 160px; min-width: 150px; list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: var(--s-2, 8px);
+}
+.rb-donut-keyrow { display: flex; align-items: center; gap: var(--s-2, 8px); min-width: 0; }
+.rb-donut-swatch { width: 9px; height: 9px; border-radius: 3px; flex: 0 0 auto; }
+.rb-donut-keylbl {
+  flex: 1 1 auto; min-width: 0; color: var(--ink-2); font-size: var(--t-sm, 14px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rb-donut-keyval {
+  flex: 0 0 auto; color: var(--ink); font-size: var(--t-sm, 14px); font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 /* bespoke SVG funnel */
-.rb-funnel { display: flex; flex-direction: column; gap: 2px; padding: var(--s-1, 4px) 0; }
+.rb-funnel { display: flex; flex-direction: column; gap: var(--s-1, 4px); padding: var(--s-1, 4px) 0; }
 .rb-funnel-row { display: flex; align-items: center; gap: var(--s-3, 12px); }
-.rb-funnel-bar-wrap { flex: 1; min-width: 0; position: relative; height: 30px; }
+.rb-funnel-bar-wrap { flex: 1; min-width: 0; position: relative; height: 34px; }
 .rb-funnel-bar {
-  height: 100%; border-radius: var(--r-2, 9px); display: flex; align-items: center;
+  height: 100%; border-radius: var(--r-sm, 8px); display: flex; align-items: center;
   padding: 0 var(--s-3, 12px); color: #fff; font-variant-numeric: tabular-nums;
-  font-size: var(--t-sm, 13px); font-weight: 600; white-space: nowrap;
+  font-size: var(--t-sm, 14px); font-weight: 600; white-space: nowrap;
   transform-origin: left center; animation: rb-funnel-grow var(--dur-3, .42s) var(--ease-out, ease) both;
 }
 @keyframes rb-funnel-grow { from { transform: scaleX(.4); opacity: 0; } to { transform: none; opacity: 1; } }
-.rb-funnel-label { width: 38%; min-width: 110px; color: var(--ink-2); font-size: var(--t-sm, 13px); }
+.rb-funnel-label { width: 30%; min-width: 88px; max-width: 200px; color: var(--ink-2); font-size: var(--t-sm, 14px); line-height: 1.3; }
 .rb-funnel-drop {
-  width: 64px; text-align: right; font-size: var(--t-xs, 12px);
+  width: 56px; text-align: right; font-size: var(--t-xs, 12px);
   color: var(--ink-4); font-variant-numeric: tabular-nums;
 }
 .rb-funnel-drop b { color: var(--danger); font-weight: 600; }
-/* universal small table */
+/* universal small table — sentence-case muted heads (.rb-label rhythm), ink-2 body. */
 .rb-table-wrap { overflow-x: auto; }
-.rb-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm, 13px); }
+.rb-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm, 14px); font-variant-numeric: tabular-nums; }
 .rb-table th, .rb-table td {
   text-align: left; padding: 7px var(--s-3, 12px);
   border-bottom: 1px solid var(--hairline); white-space: nowrap;
 }
-.rb-table th { color: var(--ink-3); font-weight: 600; font-size: var(--t-xs, 12px); letter-spacing: .01em; }
+.rb-table th { color: var(--ink-3); font-weight: 600; font-size: var(--t-xs, 12px); letter-spacing: -0.005em; }
 .rb-table td { color: var(--ink); }
 .rb-table td.rb-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .rb-table tr:last-child td { border-bottom: none; }
@@ -76,6 +111,16 @@ function Style() {
   return null;
 }
 
+/* recharts draws to SVG/canvas (no live CSS vars), so chart text size — like color
+   via vizTheme — is resolved to the app's type SCALE here. ONE shared definition
+   (CHART_FONTS) keeps every chart in the report at one size. Numerics carry
+   tabular-nums so figures align in the narrow chat column. */
+const FONT = {
+  tick: CHART_FONTS.tick, label: CHART_FONTS.axisLabel, legend: CHART_FONTS.legend,
+  tipLabel: CHART_FONTS.tipLabel, tipBody: CHART_FONTS.tipBody,
+};
+const TNUM = CHART_TNUM;
+
 /* ── recharts tooltip styled to the theme (mirrors ImpactCharts) ── */
 function tooltipProps(c) {
   return {
@@ -83,16 +128,24 @@ function tooltipProps(c) {
     contentStyle: {
       background: c.panel,
       border: `1px solid ${c.border}`,
-      borderRadius: 11,
-      fontSize: 12,
+      borderRadius: 'var(--r-md, 11px)',
+      fontSize: FONT.tipBody,
       color: c.text,
-      boxShadow: '0 8px 24px rgba(0,0,0,.28)',
+      boxShadow: 'var(--shadow-pop)',
       padding: '8px 12px',
+      fontVariantNumeric: TNUM,
     },
-    labelStyle: { color: c.muted, fontSize: 11, marginBottom: 2 },
-    itemStyle: { color: c.text },
+    labelStyle: { color: c.muted, fontSize: FONT.tipLabel, marginBottom: 2 },
+    itemStyle: { color: c.text, fontSize: FONT.tipBody },
   };
 }
+
+/* shared legend → app type scale + theme ink, tabular for any numeric label, with
+   a little top breathing room so it doesn't kiss the plot in the narrow column. */
+const legendStyle = (c) => ({
+  fontSize: FONT.legend, color: c.muted, fontVariantNumeric: TNUM,
+  paddingTop: 6, lineHeight: 1.4,
+});
 
 const num = (v) => {
   const n = Number(v);
@@ -130,26 +183,15 @@ function toCatRows(data, encoding) {
   return [];
 }
 
-function Cites({ citations, onOpenCitation }) {
-  const cites = Array.isArray(citations) ? citations.filter(Boolean) : [];
-  if (!cites.length) return null;
-  return (
-    <div className="rb-chart-cites">
-      {cites.map((ref) => (
-        <CiteChip key={ref} refId={ref} onOpen={onOpenCitation} />
-      ))}
-    </div>
-  );
-}
-
 function Empty() {
   return <div className="rb-chart-empty">No data to plot.</div>;
 }
 
-// ChartBlock already renders the .rb-chart card (border + padding), the title, and
-// the citation chips, and mounts us inside .rb-chart-canvas — so we render BARE,
-// exactly like the lineCharts renderers. No outer wrapper (was a duplicate .rb-chart
-// nested in ChartBlock's), no inner card, no double citation row.
+// ChartBlock owns the chart chrome: the on-canvas wrapper (.rb-chart), the title
+// (.rb-title) + reason (.rb-reason), and the end-of-block citation footer (.rb-foot).
+// It mounts a cat renderer BARE inside .rb-chart-canvas — exactly like the lineCharts
+// renderers. So Frame only injects the one-shot stylesheet; no outer card, no nested
+// .rb-chart, and NO citation row here (that would double the chips ChartBlock draws).
 function Frame({ children }) {
   return (
     <>
@@ -166,27 +208,52 @@ export function BarChartView({ data, encoding, citations, onOpenCitation }) {
   const rows = toCatRows(data, encoding)
     .slice()
     .sort((a, b) => b.value - a.value);
-  if (!rows.length) return <Frame citations={citations} onOpenCitation={onOpenCitation}><Empty /></Frame>;
+  if (!rows.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const tip = tooltipProps(c);
-  const h = Math.max(120, rows.length * 38 + 24);
+  // comfortable per-row height (bar + breathing room) so bars never crush together.
+  const h = Math.max(132, rows.length * 44 + 16);
+  // label gutter sized to the content but capped so the bars keep most of the width
+  // in a slim column; long names ellipsize and the full text lives in the tooltip.
+  const longest = rows.reduce((m, r) => Math.max(m, r.label.length), 0);
+  const labelW = Math.min(168, Math.max(76, longest * 6.6 + 8));
+  const maxChars = Math.max(10, Math.round((labelW - 8) / 6.6));
   return (
-    <Frame citations={citations} onOpenCitation={onOpenCitation}>
+    <Frame>
       <ResponsiveContainer width="100%" height={h}>
-        <BarChart data={rows} layout="vertical" margin={{ left: 4, right: 18, top: 4, bottom: 4 }}>
-          <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />
-          <XAxis type="number" tick={{ fill: c.axis, fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
+        <BarChart data={rows} layout="vertical" margin={{ left: 2, right: 28, top: 4, bottom: 2 }} barCategoryGap="28%">
+          <CartesianGrid strokeDasharray="1 6" stroke={c.grid} horizontal={false} />
+          <XAxis
+            type="number"
+            tick={{ fill: c.axis, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }}
+            axisLine={false}
+            tickLine={false}
+            allowDecimals={false}
+            tickFormatter={fmtCompact}
+            tickMargin={6}
+          />
           <YAxis
             type="category"
             dataKey="label"
-            width={150}
-            tick={{ fill: c.text, fontSize: 11 }}
+            width={labelW}
+            tick={{ fill: c.text, fontSize: FONT.tick }}
             axisLine={false}
             tickLine={false}
-            tickFormatter={(s) => (String(s).length > 22 ? `${String(s).slice(0, 21)}…` : s)}
+            tickMargin={6}
+            tickFormatter={(s) => truncLabel(s, maxChars)}
           />
-          <Tooltip {...tip} />
-          <Bar dataKey="value" name="Count" fill={c.accent} radius={[0, 4, 4, 0]} barSize={18} isAnimationActive />
+          <Tooltip {...tip} cursor={{ fill: withAlpha(c.muted, 0.06) }} />
+          <Bar dataKey="value" name="Count" fill={c.accent} radius={[0, 5, 5, 0]} barSize={16} isAnimationActive>
+            <LabelList
+              dataKey="value"
+              position="right"
+              offset={8}
+              fill={c.muted}
+              fontSize={FONT.tick}
+              style={{ fontVariantNumeric: TNUM }}
+              formatter={(v) => fmtCompact(v)}
+            />
+          </Bar>
         </BarChart>
       </ResponsiveContainer>
     </Frame>
@@ -198,17 +265,17 @@ export function LollipopChartView({ data, encoding, citations, onOpenCitation })
   const rows = toCatRows(data, encoding)
     .slice()
     .sort((a, b) => b.value - a.value);
-  if (!rows.length) return <Frame citations={citations} onOpenCitation={onOpenCitation}><Empty /></Frame>;
+  if (!rows.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
-    <Frame citations={citations} onOpenCitation={onOpenCitation}>
+    <Frame>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s-2, 8px)', padding: '2px 0' }}>
         {rows.map((r) => (
           <div key={r.label} style={{ display: 'flex', alignItems: 'center', gap: 'var(--s-3, 12px)' }}>
             <div
               style={{
-                width: '40%', minWidth: 120, color: 'var(--ink-2)', fontSize: 'var(--t-sm, 13px)',
+                width: '32%', minWidth: 96, maxWidth: 200, color: 'var(--ink-2)', fontSize: 'var(--t-sm, 14px)',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}
               title={r.label}
@@ -219,7 +286,7 @@ export function LollipopChartView({ data, encoding, citations, onOpenCitation })
               <div style={{ height: 2, width: `${(r.value / max) * 100}%`, background: withAlpha(c.accent, 0.45), borderRadius: 2 }} />
               <span style={{ width: 11, height: 11, borderRadius: '50%', background: c.accent, marginLeft: -2, flex: '0 0 auto', boxShadow: `0 0 0 3px ${withAlpha(c.accent, 0.16)}` }} />
             </div>
-            <div style={{ width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--ink)', fontSize: 'var(--t-sm, 13px)', fontWeight: 600 }}>
+            <div style={{ width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--ink)', fontSize: 'var(--t-sm, 14px)', fontWeight: 600 }}>
               {r.value}
             </div>
           </div>
@@ -232,28 +299,48 @@ export function LollipopChartView({ data, encoding, citations, onOpenCitation })
 /* COLUMN — vertical bars (same data as bar, rotated). */
 export function ColumnChartView({ data, encoding, citations, onOpenCitation }) {
   const rows = toCatRows(data, encoding);
-  if (!rows.length) return <Frame citations={citations} onOpenCitation={onOpenCitation}><Empty /></Frame>;
+  if (!rows.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const tip = tooltipProps(c);
+  const angled = rows.length > 4;
   return (
-    <Frame citations={citations} onOpenCitation={onOpenCitation}>
-      <ResponsiveContainer width="100%" height={240}>
-        <BarChart data={rows} margin={{ left: 0, right: 8, top: 10, bottom: 8 }}>
-          <CartesianGrid strokeDasharray="2 5" stroke={c.grid} vertical={false} />
+    <Frame>
+      <ResponsiveContainer width="100%" height={248}>
+        <BarChart data={rows} margin={{ left: 0, right: 10, top: 12, bottom: angled ? 6 : 4 }} barCategoryGap="24%">
+          <CartesianGrid strokeDasharray="1 6" stroke={c.grid} vertical={false} />
           <XAxis
             dataKey="label"
-            tick={{ fill: c.text, fontSize: 10 }}
+            tick={{ fill: c.text, fontSize: FONT.tick }}
             axisLine={false}
             tickLine={false}
             interval={0}
-            angle={rows.length > 4 ? -20 : 0}
-            textAnchor={rows.length > 4 ? 'end' : 'middle'}
-            height={rows.length > 4 ? 48 : 24}
-            tickFormatter={(s) => (String(s).length > 14 ? `${String(s).slice(0, 13)}…` : s)}
+            angle={angled ? -22 : 0}
+            textAnchor={angled ? 'end' : 'middle'}
+            height={angled ? 54 : 26}
+            tickMargin={8}
+            tickFormatter={(s) => truncLabel(s, angled ? 12 : 16)}
           />
-          <YAxis tick={{ fill: c.axis, fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} width={32} />
-          <Tooltip {...tip} />
-          <Bar dataKey="value" name="Count" fill={c.accent} radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive />
+          <YAxis
+            tick={{ fill: c.axis, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }}
+            axisLine={false}
+            tickLine={false}
+            allowDecimals={false}
+            tickFormatter={fmtCompact}
+            width={32}
+            tickMargin={6}
+          />
+          <Tooltip {...tip} cursor={{ fill: withAlpha(c.muted, 0.06) }} />
+          <Bar dataKey="value" name="Count" fill={c.accent} radius={[5, 5, 0, 0]} maxBarSize={52} isAnimationActive>
+            <LabelList
+              dataKey="value"
+              position="top"
+              offset={6}
+              fill={c.muted}
+              fontSize={FONT.tick}
+              style={{ fontVariantNumeric: TNUM }}
+              formatter={(v) => fmtCompact(v)}
+            />
+          </Bar>
         </BarChart>
       </ResponsiveContainer>
     </Frame>
@@ -332,28 +419,28 @@ function toCohort(data) {
 
 function CohortBars({ data, encoding, citations, onOpenCitation, stacked }) {
   const rows = toCohort(data);
-  if (!rows.length) return <Frame citations={citations} onOpenCitation={onOpenCitation}><Empty /></Frame>;
+  if (!rows.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const tip = tooltipProps(c);
   // the worst release (highest failure %) gets the danger emphasis.
   const worstPct = Math.max(...rows.map((r) => r.failPct));
   const stackId = stacked ? 'cohort' : undefined;
   return (
-    <Frame citations={citations} onOpenCitation={onOpenCitation}>
-      <ResponsiveContainer width="100%" height={Math.max(200, rows.length * 64 + 40)}>
-        <BarChart data={rows} margin={{ left: 0, right: 12, top: 10, bottom: 8 }}>
-          <CartesianGrid strokeDasharray="2 5" stroke={c.grid} vertical={false} />
-          <XAxis dataKey="version" tick={{ fill: c.text, fontSize: 11 }} axisLine={false} tickLine={false} interval={0} />
-          <YAxis tick={{ fill: c.axis, fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} width={34} />
-          <Tooltip {...tip} />
-          <Legend wrapperStyle={{ fontSize: 11, color: c.muted }} iconType="circle" iconSize={8} />
-          <Bar dataKey="failures" name="Failures" stackId={stackId} radius={stacked ? [0, 0, 0, 0] : [4, 4, 0, 0]} maxBarSize={48} isAnimationActive>
+    <Frame>
+      <ResponsiveContainer width="100%" height={Math.max(212, rows.length * 60 + 56)}>
+        <BarChart data={rows} margin={{ left: 0, right: 12, top: 12, bottom: 4 }} barCategoryGap="26%">
+          <CartesianGrid strokeDasharray="1 6" stroke={c.grid} vertical={false} />
+          <XAxis dataKey="version" tick={{ fill: c.text, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }} axisLine={false} tickLine={false} interval={0} tickMargin={8} />
+          <YAxis tick={{ fill: c.axis, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }} axisLine={false} tickLine={false} allowDecimals={false} tickFormatter={fmtCompact} width={32} tickMargin={6} />
+          <Tooltip {...tip} cursor={{ fill: withAlpha(c.muted, 0.06) }} />
+          <Legend wrapperStyle={legendStyle(c)} iconType="circle" iconSize={8} />
+          <Bar dataKey="failures" name="Failures" stackId={stackId} radius={stacked ? [0, 0, 0, 0] : [5, 5, 0, 0]} maxBarSize={46} isAnimationActive>
             {rows.map((r) => (
               // the worst release's failure bar is the loud red; the rest a calmer danger tint.
               <Cell key={r.version} fill={r.failPct >= worstPct && worstPct > 0 ? c.fail : withAlpha(c.fail, 0.55)} />
             ))}
           </Bar>
-          <Bar dataKey="successes" name="Successful" stackId={stackId} fill={c.success} radius={stacked ? [4, 4, 0, 0] : [4, 4, 0, 0]} maxBarSize={48} isAnimationActive />
+          <Bar dataKey="successes" name="Successful" stackId={stackId} fill={c.success} radius={[5, 5, 0, 0]} maxBarSize={46} isAnimationActive />
         </BarChart>
       </ResponsiveContainer>
     </Frame>
@@ -393,36 +480,56 @@ const DONUT_PALETTE = (c) => [c.accent, c.fail, c.success, c.neutral, c.muted];
 
 export function DonutChartView({ data, encoding, citations, onOpenCitation }) {
   const slices = toDonut(data, encoding);
-  if (!slices.length) return <Frame citations={citations} onOpenCitation={onOpenCitation}><Empty /></Frame>;
+  if (!slices.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const tip = tooltipProps(c);
   const pal = DONUT_PALETTE(c);
   const colorOf = (s, idx) => (s.integration ? intColor(s.integration) : pal[idx % pal.length]);
+  const total = slices.reduce((sum, s) => sum + (s.value || 0), 0);
+  // Donut on the left, a clean key with values on the right — wrapping to a stacked
+  // layout in a very narrow column. The hole carries the TOTAL so the chart answers
+  // "how many" at a glance without reading the legend.
   return (
-    <Frame citations={citations} onOpenCitation={onOpenCitation}>
-      <ResponsiveContainer width="100%" height={240}>
-        <PieChart>
-          <Pie
-            data={slices}
-            dataKey="value"
-            nameKey="name"
-            cx="50%"
-            cy="50%"
-            innerRadius={56}
-            outerRadius={88}
-            paddingAngle={2}
-            stroke={c.canvas}
-            strokeWidth={2}
-            isAnimationActive
-          >
-            {slices.map((s, idx) => (
-              <Cell key={`${s.name}-${idx}`} fill={colorOf(s, idx)} />
-            ))}
-          </Pie>
-          <Tooltip {...tip} />
-          <Legend wrapperStyle={{ fontSize: 11, color: c.muted }} iconType="circle" iconSize={8} />
-        </PieChart>
-      </ResponsiveContainer>
+    <Frame>
+      <div className="rb-donut">
+        <div className="rb-donut-plot">
+          <ResponsiveContainer width="100%" height={188}>
+            <PieChart>
+              <Pie
+                data={slices}
+                dataKey="value"
+                nameKey="name"
+                cx="50%"
+                cy="50%"
+                innerRadius={54}
+                outerRadius={82}
+                paddingAngle={slices.length > 1 ? 2 : 0}
+                stroke={c.canvas}
+                strokeWidth={2}
+                isAnimationActive
+              >
+                {slices.map((s, idx) => (
+                  <Cell key={`${s.name}-${idx}`} fill={colorOf(s, idx)} />
+                ))}
+              </Pie>
+              <Tooltip {...tip} />
+            </PieChart>
+          </ResponsiveContainer>
+          <div className="rb-donut-center" aria-hidden="true">
+            <span className="rb-donut-total">{fmtCompact(total)}</span>
+            <span className="rb-donut-totlbl">total</span>
+          </div>
+        </div>
+        <ul className="rb-donut-key">
+          {slices.map((s, idx) => (
+            <li key={`${s.name}-${idx}`} className="rb-donut-keyrow">
+              <span className="rb-donut-swatch" style={{ background: colorOf(s, idx) }} />
+              <span className="rb-donut-keylbl" title={s.name}>{s.name}</span>
+              <span className="rb-donut-keyval">{fmtCompact(s.value)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
     </Frame>
   );
 }
@@ -453,11 +560,11 @@ function toFunnel(data) {
 
 export function FunnelChartView({ data, encoding, citations, onOpenCitation }) {
   const stages = toFunnel(data);
-  if (!stages.length) return <Frame citations={citations} onOpenCitation={onOpenCitation}><Empty /></Frame>;
+  if (!stages.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const max = Math.max(1, ...stages.map((s) => s.value));
   return (
-    <Frame citations={citations} onOpenCitation={onOpenCitation}>
+    <Frame>
       <div className="rb-funnel">
         {stages.map((s, i) => {
           const prev = i > 0 ? stages[i - 1].value : null;
@@ -532,10 +639,10 @@ const isNumericVal = (v) => typeof v === 'number' || (typeof v === 'string' && v
 
 export function TableView({ data, encoding, citations, onOpenCitation }) {
   const { cols, rows } = toTable(data, encoding);
-  if (!cols.length || !rows.length) return <Frame citations={citations} onOpenCitation={onOpenCitation}><Empty /></Frame>;
+  if (!cols.length || !rows.length) return <Frame><Empty /></Frame>;
   const firstKey = cols[0]?.key;
   return (
-    <Frame citations={citations} onOpenCitation={onOpenCitation}>
+    <Frame>
       <div className="rb-table-wrap">
         <table className="rb-table">
           <thead>

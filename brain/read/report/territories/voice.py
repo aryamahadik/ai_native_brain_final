@@ -233,7 +233,8 @@ def build(result, ctx):
             n_series=1, cardinality=cardinality,
         )
         if not primary:
-            primary, alts = "bar", ["column", "lollipop", "donut", "treemap", "table"]
+            # Renderable-only fallback (no treemap — the frontend has no renderer for it).
+            primary, alts = "bar", ["column", "lollipop", "donut", "table"]
         blocks.append(chart_block(
             "voice-by-source",
             type=primary,

@@ -92,7 +92,7 @@ function CaseBody({ content, citations, onOpenCitation }) {
       {parsed.impact && (
         <section className="case-section">
           <h2 className="case-heading">Measured impact</h2>
-          <div className="case-section-body case-section-body--impact">
+          <div className="case-section-body">
             <ProseBlock text={parsed.impact} citations={citations} onOpenCitation={onOpenCitation} />
           </div>
         </section>
