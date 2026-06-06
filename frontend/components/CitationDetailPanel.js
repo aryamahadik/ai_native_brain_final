@@ -4,16 +4,40 @@ import { useEffect, useState } from 'react';
 import { fetchNode } from '@/lib/investigateStream';
 import './CitationDetailPanel.css';
 
+function Icon({ name, w = 16 }) {
+  return (
+    <svg className="ic cdp-ic" style={{ width: w, height: w }} aria-hidden="true">
+      <use href={`#i-${name}`} />
+    </svg>
+  );
+}
+
+function MetaRow({ icon, label, value }) {
+  if (value == null || value === '') return null;
+  return (
+    <div className="cdp-meta-row">
+      <dt className="cdp-meta-key">
+        <Icon name={icon} w={13} />
+        {label}
+      </dt>
+      <dd className="cdp-meta-val">{value}</dd>
+    </div>
+  );
+}
+
 function Facts({ facts }) {
   if (!facts?.length) return null;
   return (
     <section className="cdp-section">
       <div className="cdp-section-title">Facts</div>
-      {facts.slice(0, 8).map((f, i) => (
-        <div key={i} className="cdp-claim">
-          <strong>{(f.predicate || '').replace(/_/g, ' ')}</strong> {String(f.value ?? '')}
-        </div>
-      ))}
+      <dl className="cdp-facts">
+        {facts.slice(0, 8).map((f, i) => (
+          <div key={i} className="cdp-fact">
+            <dt className="cdp-fact-pred">{(f.predicate || '').replace(/_/g, ' ')}</dt>
+            <dd className="cdp-fact-val">{String(f.value ?? '')}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }
@@ -51,6 +75,8 @@ export default function CitationDetailPanel({ citation, onClose }) {
   const n = node?.node || null;
   const src = node?.source || null;
   const snippet = (src && (src.normalized_text || src.text)) || '';
+  const kind = n && (n.entity_type || n.node_type);
+  const hasMeta = !!(c?.timestamp || n?.integration || n?.stream || kind);
 
   return (
     <>
@@ -63,49 +89,61 @@ export default function CitationDetailPanel({ citation, onClose }) {
                 <span className="cdp-header-badge">{c.id || '?'}</span>
                 <span className="cdp-header-title">Citation source</span>
               </div>
-              <button className="cdp-close" onClick={onClose} aria-label="Close">×</button>
+              <button className="cdp-close" onClick={onClose} aria-label="Close">
+                <Icon name="x" w={16} />
+              </button>
             </header>
 
-            {c.claim && (
+            <div className="cdp-body">
+              {c.claim && (
+                <section className="cdp-section cdp-section--lead">
+                  <div className="cdp-section-title">Claim</div>
+                  <p className="cdp-quote">{c.claim}</p>
+                </section>
+              )}
+
+              {hasMeta && (
+                <section className="cdp-section">
+                  <div className="cdp-section-title">Details</div>
+                  <dl className="cdp-meta">
+                    <MetaRow icon="clock" label="When" value={c.timestamp} />
+                    <MetaRow icon="db" label="Integration" value={n?.integration} />
+                    <MetaRow icon="layers" label="Stream" value={n?.stream} />
+                    <MetaRow icon="info" label="Type" value={kind} />
+                  </dl>
+                </section>
+              )}
+
               <section className="cdp-section">
-                <div className="cdp-section-title">Claim</div>
-                <div className="cdp-claim">{c.claim}</div>
-              </section>
-            )}
-
-            {c.timestamp && (
-              <section className="cdp-section cdp-section--meta">
-                <div className="cdp-section-title">When</div>
-                <div className="cdp-claim">{c.timestamp}</div>
-              </section>
-            )}
-
-            <section className="cdp-section">
-              <div className="cdp-section-title">Source record</div>
-              {loading && <div className="cdp-node-empty">Loading…</div>}
-              {!loading && !c.node_id && (
-                <div className="cdp-node-empty">No linked record for this citation.</div>
-              )}
-              {!loading && c.node_id && !n && (
-                <div className="cdp-node-empty">Record not found.</div>
-              )}
-              {n && (
-                <div className="cdp-node-block">
-                  {n.label && <div className="cdp-node-label">{n.label}</div>}
-                  <div className="cdp-node-meta">
-                    {n.integration && <span className="cdp-integ-chip">{n.integration}</span>}
-                    {n.stream && <span className="cdp-node-type">{n.stream}</span>}
-                    {(n.entity_type || n.node_type) && (
-                      <span className="cdp-node-type">{n.entity_type || n.node_type}</span>
+                <div className="cdp-section-title">Source record</div>
+                {loading && (
+                  <div className="cdp-status">
+                    <span className="cdp-spinner" aria-hidden="true" />
+                    Loading record…
+                  </div>
+                )}
+                {!loading && !c.node_id && (
+                  <div className="cdp-status">No linked record for this citation.</div>
+                )}
+                {!loading && c.node_id && !n && (
+                  <div className="cdp-status">Record not found.</div>
+                )}
+                {n && (
+                  <div className="cdp-record">
+                    {n.label && <div className="cdp-record-label">{n.label}</div>}
+                    {snippet && <p className="cdp-record-text">{snippet.slice(0, 400)}</p>}
+                    {n.node_id && (
+                      <div className="cdp-record-id" title={n.node_id}>
+                        <Icon name="link" w={12} />
+                        <span className="cdp-record-id-val">{n.node_id}</span>
+                      </div>
                     )}
                   </div>
-                  {snippet && <div className="cdp-claim">{snippet.slice(0, 400)}</div>}
-                  {n.node_id && <div className="cdp-node-id" title={n.node_id}>{n.node_id}</div>}
-                </div>
-              )}
-            </section>
+                )}
+              </section>
 
-            <Facts facts={node?.facts} />
+              <Facts facts={node?.facts} />
+            </div>
           </>
         )}
       </aside>

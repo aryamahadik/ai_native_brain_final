@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -13,6 +14,9 @@ import InvestigationAnswer from './InvestigationAnswer';
 import LookupResults from './LookupResults';
 import { buildEvidenceCitations } from '@/lib/parseCaseFile';
 import '@/components/InvestigationViz.css';
+
+// Structured ReportSpec renderer (R12). Lazy + ssr:false — it pulls in recharts.
+const ReportView = dynamic(() => import('./report/ReportView'), { ssr: false });
 
 const CITATION_RE = /^\[(e?\d+)\]$/;
 
@@ -149,14 +153,9 @@ function CopyBtn({ text }) {
   return (
     <button className={`copy-btn${copied ? ' copy-btn--copied' : ''}`} onClick={onCopy} title="Copy">
       {copied ? (
-        <svg className="copy-check" width="13" height="13" viewBox="0 0 13 13" fill="none">
-          <path d="M2.5 6.5l2.8 2.8L10.5 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <svg className="copy-check ic" style={{ width: 15, height: 15 }}><use href="#i-check" /></svg>
       ) : (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M3 10.5A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3" stroke="currentColor" strokeWidth="1.3" />
-        </svg>
+        <svg className="ic" style={{ width: 15, height: 15 }}><use href="#i-copy" /></svg>
       )}
     </button>
   );
@@ -173,9 +172,7 @@ function InlineInvestigation({ investigation }) {
         className={`investigation-toggle${open ? ' investigation-toggle--open' : ''}`}
         onClick={() => setOpen((o) => !o)}
       >
-        <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
-          <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <svg className="investigation-toggle-chevron ic" style={{ width: 12, height: 12 }}><use href="#i-chev-down" /></svg>
         <span>{label}</span>
       </button>
       {open && (
@@ -233,10 +230,24 @@ export default function Message({
 
   const isRjr = !isStreaming && message.investigation?.kind === 'rjr';
   const showInvestigation = !isStreaming && !isRjr && isMeaningful(message.investigation);
+  const rjrResult = message.investigation?.result;
   const rjrCitations = useMemo(
-    () => (isRjr ? buildEvidenceCitations(message.investigation?.result) : null),
-    [isRjr, message.investigation?.result],
+    () => (isRjr ? buildEvidenceCitations(rjrResult) : null),
+    [isRjr, rjrResult],
   );
+  // R12 structured report: when present, ReportView replaces the prose answer + viz.
+  const hasReport = isRjr && !!rjrResult?.report;
+  // ReportView's cite handles fire onOpenCitation(node_id|ref, ref). Adapt to the
+  // existing CitationDetailPanel, which expects a citation object. Look the ref up
+  // in the evidence-citation map; fall back to a minimal object so a click still opens.
+  const onOpenReportCitation = useMemo(() => {
+    if (!hasReport || !onOpenCitation) return undefined;
+    return (nodeIdOrRef, ref) => {
+      const key = ref || nodeIdOrRef;
+      const meta = (rjrCitations && key && rjrCitations[key]) || null;
+      onOpenCitation(meta || { id: ref || nodeIdOrRef, node_id: nodeIdOrRef });
+    };
+  }, [hasReport, onOpenCitation, rjrCitations]);
   const animate = !isUser && !isStreaming && !!message.animate;
   const { shown, typing } = useTypewriter(message.content || '', animate, message.id);
   const content = useMemo(() => preprocessCitations(shown), [shown]);
@@ -260,9 +271,7 @@ export default function Message({
                   {message.attachments.map((a, i) => (
                     <div key={i} className={`msg-att msg-att--${a.kind}`}>
                       <span className="msg-att-icon">
-                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                          <path d="M9 3.5L4.5 8a1.5 1.5 0 1 0 2.1 2.1l4.4-4.4a3 3 0 0 0-4.2-4.2L2.2 5.8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                        </svg>
+                        <svg className="ic" style={{ width: 14, height: 14 }}><use href="#i-file" /></svg>
                       </span>
                       <div className="msg-att-meta">
                         <span className="msg-att-name" title={a.name}>{a.name}</span>
@@ -288,29 +297,39 @@ export default function Message({
                   })}
                 />
               )}
-              <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
-                {isRjr ? (
-                  <InvestigationAnswer
-                    content={shown}
-                    typing={typing}
-                    citations={rjrCitations}
-                    onOpenCitation={onOpenCitation}
-                  />
-                ) : (
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
-                )}
-                {(isStreaming || (typing && !isRjr)) && <span className="streaming-cursor" />}
-              </div>
-              {isRjr && !typing && liveVizBuilding?.running && (
-                <LiveVizBuilding
-                  stages={liveVizBuilding.stages}
-                  startedAt={liveVizBuilding.startedAt}
-                  running={liveVizBuilding.running !== false}
-                  onComplete={onVizTimelineComplete}
+              {hasReport && !typing ? (
+                <ReportView
+                  report={rjrResult.report}
+                  result={rjrResult}
+                  onOpenCitation={onOpenReportCitation}
                 />
-              )}
-              {showGraphs && (
-                <InvestigationViz visualizations={message.investigation.result.visualizations} />
+              ) : (
+                <>
+                  <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
+                    {isRjr ? (
+                      <InvestigationAnswer
+                        content={shown}
+                        typing={typing}
+                        citations={rjrCitations}
+                        onOpenCitation={onOpenCitation}
+                      />
+                    ) : (
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
+                    )}
+                    {(isStreaming || (typing && !isRjr)) && <span className="streaming-cursor" />}
+                  </div>
+                  {isRjr && !typing && liveVizBuilding?.running && (
+                    <LiveVizBuilding
+                      stages={liveVizBuilding.stages}
+                      startedAt={liveVizBuilding.startedAt}
+                      running={liveVizBuilding.running !== false}
+                      onComplete={onVizTimelineComplete}
+                    />
+                  )}
+                  {showGraphs && (
+                    <InvestigationViz visualizations={message.investigation.result.visualizations} />
+                  )}
+                </>
               )}
             </>
           )}
@@ -322,20 +341,17 @@ export default function Message({
           <CopyBtn text={message.content} />
           {message.tokensPerSecond != null && (
             <div className="message-token-stat">
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.2" />
-                <path d="M6 3.5V6l1.8 1.1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-              </svg>
+              <svg className="ic" style={{ width: 12, height: 12 }}><use href="#i-clock" /></svg>
               <span>{message.tokensPerSecond} t/s</span>
             </div>
           )}
-          <button className="message-action-btn" title="Good response">
+          <button className="message-action-btn" title="Good response" aria-label="Good response">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
               <path d="M5 7l2.5-4.5c.8 0 1.5.7 1.5 1.5V6h3.2c.7 0 1.2.6 1 1.3l-1.1 4.2c-.1.6-.7 1-1.3 1H5z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
               <rect x="2" y="7" width="3" height="6.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
             </svg>
           </button>
-          <button className="message-action-btn" title="Bad response">
+          <button className="message-action-btn" title="Bad response" aria-label="Bad response">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
               <path d="M11 9L8.5 13.5c-.8 0-1.5-.7-1.5-1.5V10H3.8c-.7 0-1.2-.6-1-1.3l1.1-4.2c.1-.6.7-1 1.3-1H11z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
               <rect x="11" y="2.5" width="3" height="6.5" rx="1" stroke="currentColor" strokeWidth="1.2" />

@@ -19,38 +19,46 @@ export default function LookupResults({ result, onOpenRecord }) {
   if (!groups.length) return null;
   const tools = groups.length;
   const shown = groups.reduce((n, g) => n + (g.records?.length || 0), 0);
+  let rowIndex = 0;
   return (
     <div className="lookup-results">
       <div className="lr-head">
-        {total} record{total === 1 ? '' : 's'} across {tools} tool{tools === 1 ? '' : 's'}
-        {shown < total ? ` · showing ${shown}` : ''}
+        <span className="lr-head-label">
+          {total} record{total === 1 ? '' : 's'} across {tools} tool{tools === 1 ? '' : 's'}
+        </span>
+        {shown < total && <span className="lr-head-shown">{shown} shown</span>}
       </div>
-      {groups.map((g) => {
-        const n = g.records?.length || 0;
-        return (
-        <div key={g.integration} className="lr-group">
-          <div className="lr-group-head">
-            <span className="lr-int">{g.integration}</span>
-            <span className="lr-count">{n < g.count ? `${n} of ${g.count}` : g.count}</span>
-          </div>
-          {(g.records || []).map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              className="lr-row"
-              onClick={() => onOpenRecord?.(r)}
-              title={r.label}
-            >
-              <span className="lr-label">{r.label}</span>
-              <span className="lr-meta">
-                {r.external_id && <span className="lr-ext">{r.external_id}</span>}
-                {r.timestamp && <span className="lr-date">{fmtDate(r.timestamp)}</span>}
-              </span>
-            </button>
-          ))}
-        </div>
-        );
-      })}
+      <div className="lr-body">
+        {groups.map((g) => {
+          const n = g.records?.length || 0;
+          return (
+            <section key={g.integration} className="lr-group">
+              <header className="lr-group-head">
+                <span className="lr-int">{g.integration}</span>
+                <span className="lr-count">{n < g.count ? `${n} of ${g.count}` : g.count}</span>
+              </header>
+              {(g.records || []).map((r) => {
+                const i = rowIndex++;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className="lr-row"
+                    style={{ '--lr-i': Math.min(i, 18) }}
+                    onClick={() => onOpenRecord?.(r)}
+                    title={r.label}
+                  >
+                    {r.external_id && <span className="lr-ext">{r.external_id}</span>}
+                    <span className="lr-label">{r.label}</span>
+                    {r.timestamp && <span className="lr-date">{fmtDate(r.timestamp)}</span>}
+                    <svg className="ic lr-chev" aria-hidden="true"><use href="#i-chev-right" /></svg>
+                  </button>
+                );
+              })}
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }

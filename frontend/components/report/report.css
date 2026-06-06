@@ -1,0 +1,319 @@
+/* ───────────────────────────────────────────────────────────────
+   ReportView — the structured investigation ReportSpec, rendered.
+   A detective case file: a sticky verdict that never scrolls away,
+   then sections that fade+rise in sequence as the report mounts.
+   Section shell carries the auditability furniture (confidence rail,
+   reason caption, provenance chips, actions). Apple tokens only;
+   8px rhythm; hairline separation.
+   ─────────────────────────────────────────────────────────────── */
+
+.report-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  color: var(--ink);
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  letter-spacing: -0.005em;
+  /* the sticky verdict sticks within this scroll context */
+  position: relative;
+}
+
+/* ── First-load reveal: calm staggered settle, verdict first.
+   The per-index delay is set inline by ReportView (animation-delay).
+   The global prefers-reduced-motion guard collapses the duration. ── */
+.report-section {
+  animation: rb-rise var(--dur-3) var(--ease-out) both;
+}
+@keyframes rb-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .report-section { animation: none; }
+}
+
+/* ════════════════════════════════════════════════════════════════
+   SECTION SHELL
+   ════════════════════════════════════════════════════════════════ */
+.report-section {
+  position: relative;
+  padding: var(--s-4) 0 var(--s-4) var(--s-5);
+  border-left: 2px solid transparent; /* confidence rail; transparent when none */
+  scroll-margin-top: var(--s-7);
+}
+
+/* Confidence rail — left border colored by section.confidence.level */
+.report-section--conf-high { border-left-color: var(--success); }
+.report-section--conf-medium { border-left-color: var(--warning); }
+.report-section--conf-low { border-left-color: var(--warning); }
+.report-section--conf-unverifiable { border-left-color: var(--ink-4); }
+
+.report-section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+.report-section-headmain { flex: 1; min-width: 0; }
+
+.report-section-titlerow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+}
+.report-section-title {
+  font-size: var(--t-subtitle);
+  font-weight: 600;
+  letter-spacing: -0.014em;
+  color: var(--ink);
+  margin: 0;
+}
+.report-section-when {
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  font-feature-settings: 'tnum';
+  color: var(--ink-3);
+}
+
+/* the small confidence pill next to the title */
+.report-conf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  font-size: var(--t-2xs);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-transform: capitalize;
+}
+.report-conf-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.report-conf-pill--high { background: var(--success-weak); color: var(--success); }
+.report-conf-pill--medium { background: var(--warning-weak); color: var(--warning); }
+.report-conf-pill--low { background: var(--warning-weak); color: var(--warning); }
+.report-conf-pill--unverifiable { background: var(--sunken); color: var(--ink-3); }
+
+/* the reason caption — auditability, quiet */
+.report-section-reason {
+  margin: var(--s-1) 0 0;
+  font-size: var(--t-xs);
+  font-style: italic;
+  color: var(--ink-4);
+  letter-spacing: -0.003em;
+  max-width: 70ch;
+}
+
+/* provenance tool chips */
+.report-provenance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  margin-top: var(--s-2);
+}
+.report-prov-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  background: var(--pearl);
+  border: 1px solid var(--hairline);
+  font-size: var(--t-2xs);
+  font-weight: 500;
+  color: var(--ink-3);
+  text-transform: capitalize;
+}
+.report-prov-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* section-level actions, top-right */
+.report-section-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  flex: none;
+}
+.report-section-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease),
+              color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+.report-section-action:hover { background: var(--pearl); border-color: var(--ink-4); color: var(--ink); }
+.report-section-action:active { transform: scale(0.97); }
+.report-section-action:focus-visible { outline: none; box-shadow: var(--ring); }
+.report-section-action svg { width: 14px; height: 14px; }
+.report-section-action--primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.report-section-action--primary:hover { filter: brightness(0.96); background: var(--accent); color: #fff; }
+.report-section-action--danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.report-section-action--danger:hover { background: var(--danger-weak); border-color: var(--danger); color: var(--danger); }
+
+/* the blocks well */
+.report-section-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+/* ════════════════════════════════════════════════════════════════
+   STICKY VERDICT — the conclusion glued to the top of the scroll.
+   ════════════════════════════════════════════════════════════════ */
+.report-section--sticky {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: color-mix(in srgb, var(--canvas) 86%, transparent);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  box-shadow: var(--shadow-sticky);
+  /* keep the confidence rail visible against the glass */
+  margin-bottom: var(--s-1);
+}
+
+/* ════════════════════════════════════════════════════════════════
+   LAYER-3 ACCORDION — appendix collapsed by default.
+   ════════════════════════════════════════════════════════════════ */
+.report-section--collapsible .report-section-head {
+  margin-bottom: 0;
+}
+.report-accordion-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.report-accordion-chevron {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ink-4);
+  transition: transform var(--dur-2) var(--ease);
+}
+.report-section--open .report-accordion-chevron { transform: rotate(90deg); }
+.report-accordion-body {
+  margin-top: var(--s-3);
+  animation: rb-rise var(--dur-2) var(--ease-out) both;
+}
+
+/* ════════════════════════════════════════════════════════════════
+   CITE CHIP — inline provenance handle. Mirrors InvestigationAnswer.
+   ════════════════════════════════════════════════════════════════ */
+.rb-cite {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 1px;
+  padding: 0.06em var(--s-1);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  vertical-align: middle;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease),
+              transform var(--dur-1) var(--ease);
+}
+.rb-cite--fact {
+  color: var(--accent);
+  background: var(--accent-weak);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.rb-cite--telemetry {
+  color: var(--warning);
+  background: var(--warning-weak);
+  border-color: color-mix(in srgb, var(--warning) 24%, transparent);
+}
+.rb-cite--click { cursor: pointer; }
+.rb-cite--click:hover { transform: translateY(-1px); filter: brightness(1.04); }
+.rb-cite--click:active { transform: translateY(0); }
+.rb-cite--click:focus-visible { outline: none; box-shadow: var(--ring); }
+
+/* ════════════════════════════════════════════════════════════════
+   BLOCK STUB — frozen placeholder until each renderer lands.
+   ════════════════════════════════════════════════════════════════ */
+.rb-stub {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 56px;
+  padding: var(--s-3) var(--s-4);
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--r-md);
+  background: var(--pearl);
+  color: var(--ink-3);
+}
+.rb-stub-tag {
+  font-family: var(--font-mono);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-weak);
+  border: 1px solid var(--accent-weak-line);
+  border-radius: var(--r-xs);
+  padding: 2px 8px;
+}
+.rb-stub-title {
+  font-size: var(--t-sm);
+  color: var(--ink-3);
+}
+
+/* block-level title + reason (shared chrome a renderer may opt into) */
+.rb-block-title {
+  font-size: var(--t-body);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0 0 var(--s-1);
+}
+.rb-block-reason {
+  font-size: var(--t-xs);
+  color: var(--ink-4);
+  margin: 0 0 var(--s-3);
+  max-width: 72ch;
+}
+
+/* ── Empty / fallback ── */
+.report-empty {
+  padding: var(--s-6);
+  text-align: center;
+  color: var(--ink-4);
+  font-size: var(--t-sm);
+}

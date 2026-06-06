@@ -14,19 +14,38 @@ const TOOL_LABEL = {
   web_search: 'web search',
 };
 
+// Sprite icon per lane where the meaning matches a sprite id; the KG/atmos mark
+// has no clean sprite equivalent, so it keeps a refined bespoke orbit glyph.
+const KIND_SPRITE = {
+  thought: 'i-spark',
+  web: 'i-globe',
+  records: 'i-db',
+  check: 'i-check',
+};
+
 function Icon({ kind, status }) {
   const cls = `tl-icon tl-icon--${kind} tl-icon--${status || 'idle'}`;
   if (status === 'running') return <span className="tl-icon tl-spinner" />;
-  const paths = {
-    thought: <><circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.2" /><path d="M6 3.5V6l1.8 1.1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></>,
-    atmos: <><circle cx="6" cy="6" r="1.6" fill="currentColor" /><circle cx="6" cy="6" r="4.6" stroke="currentColor" strokeWidth="0.9" opacity="0.7" transform="rotate(60 6 6) scale(1 0.45)" style={{ transformOrigin: '6px 6px' }} /><circle cx="6" cy="6" r="4.6" stroke="currentColor" strokeWidth="0.9" opacity="0.5" transform="rotate(-60 6 6) scale(1 0.45)" style={{ transformOrigin: '6px 6px' }} /></>,
-    web: <><circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.1" /><path d="M1.5 6h9M6 1.5c1.6 1.2 1.6 7.8 0 9M6 1.5c-1.6 1.2-1.6 7.8 0 9" stroke="currentColor" strokeWidth="1.1" /></>,
-    records: <><rect x="2" y="2.2" width="8" height="2.1" rx="0.7" stroke="currentColor" strokeWidth="1" /><rect x="2" y="5" width="8" height="2.1" rx="0.7" stroke="currentColor" strokeWidth="1" /><rect x="2" y="7.8" width="8" height="2.1" rx="0.7" stroke="currentColor" strokeWidth="1" /></>,
-    check: <path d="M2.5 6l2.5 2.5L9.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />,
-  };
-  const body = paths[kind];
-  if (!body) return <span className="tl-icon tl-dot" />;
-  return <svg className={cls} width="12" height="12" viewBox="0 0 12 12" fill="none">{body}</svg>;
+
+  if (kind === 'atmos') {
+    return (
+      <span className={cls}>
+        <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <circle cx="6" cy="6" r="1.6" fill="currentColor" />
+          <ellipse cx="6" cy="6" rx="4.6" ry="2.1" stroke="currentColor" strokeWidth="0.9" opacity="0.75" transform="rotate(60 6 6)" />
+          <ellipse cx="6" cy="6" rx="4.6" ry="2.1" stroke="currentColor" strokeWidth="0.9" opacity="0.5" transform="rotate(-60 6 6)" />
+        </svg>
+      </span>
+    );
+  }
+
+  const spriteId = KIND_SPRITE[kind];
+  if (!spriteId) return <span className="tl-icon tl-dot" />;
+  return (
+    <span className={cls}>
+      <svg className="ic" aria-hidden="true"><use href={`#${spriteId}`} /></svg>
+    </span>
+  );
 }
 
 function ConnectBanner({ prompts, onSkip, isPaused }) {

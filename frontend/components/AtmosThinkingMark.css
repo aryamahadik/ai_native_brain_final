@@ -1,56 +1,112 @@
-/* Custom Atmos "A" — stroke-draw loading loop (like a ring spinner, but the letter). */
-.atmos-thinking-mark { display: block; flex-shrink: 0; overflow: visible; }
+/* ============================================================
+   Atmos thinking mark — the Atmosphor brand "A" with its
+   horizontal motion/signal lines, recreated as a clean vector.
+   The "A" is a stable bold ink glyph (subtle bottom fade, like
+   the logo); the accent signal-lines stream through the crossbar
+   zone while the model works — professional, restrained, on-brand.
 
-.atmos-a-stroke {
+   NOTE: .atmos-a-glyph / .atmos-a-line* / .thinking-bar* are
+   functional class names — the global reduced-motion guard + this
+   file's guard target them. Keep.
+   ============================================================ */
+
+.atmos-thinking-mark {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+  color: var(--ink);
+}
+
+/* Ink stops resolve the theme token (presentation attrs can't read var()). */
+.atmos-ink-stop { stop-color: var(--ink); }
+
+/* The brand A — bold, stable, ink with a subtle base fade. Quiet fade-in. */
+.atmos-a-glyph {
   fill: none;
+  stroke: url(#atmosAFade);
+  stroke-width: 6.2;
+  stroke-linejoin: miter;
+  stroke-linecap: butt;
+  stroke-miterlimit: 6;
+  animation: atmos-a-in var(--dur-3) var(--ease-out) both;
+}
+@keyframes atmos-a-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* Signal-lines — the brand's motion lines, in the single accent, streaming
+   through the crossbar zone. Two rows drift at different speeds/directions for
+   a calm "transmitting" parallax. The edge mask makes them flow, not clip. */
+.atmos-a-line {
   stroke: var(--accent);
-  stroke-width: 2.35;
+  stroke-width: 3.4;
   stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-dasharray: 100;
-  stroke-dashoffset: 100;
-  opacity: 0.35;
-  animation: atmos-a-draw 2.1s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  stroke-dasharray: 7 5;
+  animation: atmos-a-stream 1.15s linear infinite;
 }
-.atmos-a-stroke--l   { animation-delay: 0s; }
-.atmos-a-stroke--r   { animation-delay: 0.18s; }
-.atmos-a-stroke--bar { animation-delay: 0.36s; stroke-width: 2.1; }
-
-@keyframes atmos-a-draw {
-  0%   { stroke-dashoffset: 100; opacity: 0.3; }
-  22%  { stroke-dashoffset: 0;   opacity: 1; }
-  55%  { stroke-dashoffset: 0;   opacity: 1; }
-  78%  { stroke-dashoffset: -18; opacity: 0.45; }
-  100% { stroke-dashoffset: 100; opacity: 0.3; }
+.atmos-a-line--1 { opacity: 1; }
+.atmos-a-line--2 {
+  stroke-width: 2.6;
+  opacity: 0.68;
+  animation-duration: 1.75s;
+  animation-direction: reverse;
 }
 
-/* Bottom-of-chat status strip (Claude-style — always on while working). */
+/* -24 == 2× the 12px dash period → seamless loop. */
+@keyframes atmos-a-stream {
+  from { stroke-dashoffset: 0; }
+  to   { stroke-dashoffset: -24; }
+}
+
+/* ---------- Status strip above the composer ----------
+   Hairline-quiet, single line, gently shimmering label. Calm. */
 .thinking-bar {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--s-2);
   max-width: 760px;
   margin: 0 auto;
-  padding: 0 24px 6px;
-  animation: thinking-bar-in 0.22s var(--ease-premium, ease) both;
+  padding: 0 var(--s-5) var(--s-2);
+  animation: thinking-bar-in var(--dur-3) var(--ease-out) both;
 }
+
 .thinking-bar-label {
-  font-size: 12px;
-  font-style: italic;
-  color: var(--muted);
-  background: linear-gradient(90deg, var(--muted) 30%, var(--accent) 50%, var(--muted) 70%);
-  background-size: 200% 100%;
+  font-size: var(--t-xs);
+  letter-spacing: 0.01em;
+  color: var(--ink-3);
+  background: linear-gradient(
+    100deg,
+    var(--ink-3) 38%,
+    var(--accent) 50%,
+    var(--ink-3) 62%
+  );
+  background-size: 220% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: thinking-bar-shimmer 1.8s linear infinite;
+  animation: thinking-bar-shimmer 2.6s var(--ease) infinite;
 }
+
 @keyframes thinking-bar-in {
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes thinking-bar-shimmer {
-  from { background-position: 200% 0; }
-  to   { background-position: -200% 0; }
+  from { background-position: 220% 0; }
+  to   { background-position: -120% 0; }
+}
+
+/* Reduced motion: hold the solid brand mark — static signal-lines, no stream. */
+@media (prefers-reduced-motion: reduce) {
+  .atmos-a-glyph { animation: none; opacity: 1; }
+  .atmos-a-line  { animation: none; }
+  .thinking-bar  { animation: none; }
+  .thinking-bar-label {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: var(--ink-3);
+  }
 }

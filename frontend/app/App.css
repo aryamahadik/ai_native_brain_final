@@ -4,8 +4,8 @@
   height: 100vh;
   width: 100vw;
   overflow: hidden;
-  background: var(--chat-bg);
-  animation: appFadeIn 0.3s var(--ease-premium) both;
+  background: var(--canvas);
+  animation: appFadeIn var(--dur-3) var(--ease-out) both;
 }
 
 /* ─── Main Area ─── */
@@ -17,66 +17,77 @@
   height: 100vh;
   overflow: hidden;
   position: relative;
+  background: var(--canvas);
 }
 
 /* ─── Top Bar ─── */
+/* A precise Apple toolbar: chrome surface, hairline base, controls on a 30px grid. */
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: 0 var(--s-4);
   height: 48px;
-  border-bottom: 1px solid var(--border);
-  background: var(--chat-bg);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--parchment);
   flex-shrink: 0;
-  animation: fadeInDown 0.25s var(--ease-premium) both;
+  animation: fadeInDown var(--dur-2) var(--ease-out) both;
 }
-.topbar-left  { display: flex; align-items: center; gap: 8px; }
-.topbar-right { display: flex; align-items: center; gap: 4px; }
+.topbar-left  { display: flex; align-items: center; gap: var(--s-2); }
+.topbar-right { display: flex; align-items: center; gap: var(--s-1); }
 
-.topbar-toggle {
+/* shared control geometry — keeps the two button types optically identical */
+.topbar-toggle,
+.topbar-btn {
   width: 30px;
   height: 30px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--muted);
-  transition: background var(--transition-fast), color var(--transition-fast);
+  border: 1px solid transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease),
+              color var(--dur-1) var(--ease),
+              transform var(--dur-1) var(--ease);
 }
-.topbar-toggle:hover { background: var(--color-bg-hover); color: var(--text); }
+.topbar-toggle:hover,
+.topbar-btn:hover {
+  background: var(--hairline-soft);
+  color: var(--ink);
+}
+.topbar-toggle:active,
+.topbar-btn:active { transform: scale(0.94); }
+.topbar-toggle:focus-visible,
+.topbar-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+.topbar-toggle svg,
+.topbar-btn svg { width: 18px; height: 18px; }
 
+/* model badge — a quiet status pill, not an action */
 .topbar-model-badge {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: var(--radius-full);
-  background: var(--panel-bg);
-  border: 1px solid var(--border);
-  font-size: 11.5px;
+  gap: var(--s-1);
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: var(--pearl);
+  border: 1px solid var(--hairline);
+  font-size: var(--t-2xs);
   font-weight: 500;
-  color: var(--muted);
+  letter-spacing: 0.01em;
+  color: var(--ink-3);
+  white-space: nowrap;
 }
 .topbar-model-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--success);
+  flex-shrink: 0;
   animation: pulseDot 2.4s ease-in-out infinite;
 }
-
-.topbar-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  transition: background var(--transition-fast), color var(--transition-fast);
-}
-.topbar-btn:hover { background: var(--color-bg-hover); color: var(--text); }
 
 /* ─── Chat Scroll Wrapper ─── */
 .chat-scroll-wrapper {
@@ -99,15 +110,30 @@
 .messages-area {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 0 8px;
+  padding: var(--s-4) 0 var(--s-2);
   display: flex;
   flex-direction: column;
 }
 
+/* ─── New-chat landing: Atmosphor logo + a centered composer (no example prompts) ─── */
+.empty-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-7);
+  padding: var(--s-6) var(--s-5) calc(var(--s-8) + var(--s-2));
+  overflow-y: auto;
+  animation: appFadeIn var(--dur-4) var(--ease-out) both;
+}
+.empty-stage .composer-outer { width: 100%; background: transparent; }
+
 /* ─── Scroll-to-bottom button ─── */
 .scroll-bottom-anchor {
   position: absolute;
-  bottom: 10px;
+  bottom: var(--s-2);
   left: 0;
   right: 0;
   display: flex;
@@ -118,7 +144,7 @@
 .scroll-bottom-rail {
   width: 100%;
   max-width: 760px;
-  padding: 0 24px;
+  padding: 0 var(--s-5);
   box-sizing: border-box;
   display: flex;
   justify-content: center;
@@ -127,25 +153,29 @@
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-1);
   padding: 6px 14px;
-  background: var(--panel-bg);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-full);
-  color: var(--muted);
-  font-size: 12px;
+  background: var(--parchment);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  color: var(--ink-2);
+  font-size: var(--t-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: all var(--transition-fast);
-  animation: fadeUp 0.18s var(--ease-premium) both;
   white-space: nowrap;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-pop);
+  transition: background var(--dur-1) var(--ease),
+              color var(--dur-1) var(--ease),
+              transform var(--dur-1) var(--ease);
+  animation: fadeUp var(--dur-2) var(--ease-out) both;
 }
 .scroll-bottom-btn:hover {
-  background: var(--panel-soft);
-  color: var(--text);
-  border-color: var(--border-strong);
+  background: var(--pearl);
+  color: var(--ink);
+  transform: translateY(-1px);
 }
+.scroll-bottom-btn:active { transform: translateY(0); }
+.scroll-bottom-btn svg { width: 13px; height: 13px; }
 
 /* ─── Sidebar collapsed state ─── */
 .app.sidebar-collapsed .sidebar { width: 0; overflow: hidden; }
@@ -157,9 +187,23 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  color: var(--muted-2);
+  gap: var(--s-1);
   height: 100vh;
+  padding: var(--s-6);
+  text-align: center;
+  background: var(--canvas);
+  animation: fadeUp var(--dur-3) var(--ease-out) both;
 }
-.placeholder-page h2 { font-size: 18px; font-weight: 600; color: var(--text); }
-.placeholder-page p { font-size: 13px; }
+.placeholder-page h2 {
+  font-size: var(--t-subtitle);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.placeholder-page p {
+  margin-top: var(--s-1);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--ink-3);
+  max-width: 34ch;
+}

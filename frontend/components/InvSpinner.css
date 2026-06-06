@@ -1,18 +1,35 @@
+/* Apple-grade inline ring: a calm hairline track with a single accent arc that
+   sweeps around. Quiet at small sizes (12–14px), so it sits beside loading text
+   without shouting. Border-width is driven inline by the component (size-relative),
+   so it is deliberately NOT set here. The .inv-spinner-ring class name is load-
+   bearing: the reduced-motion guard below keys on it. */
 .inv-spinner-ring {
   display: inline-block;
   flex-shrink: 0;
   box-sizing: border-box;
   border-radius: 50%;
   border-style: solid;
-  border-color: var(--border-strong);
+  /* dual-tone track: faint ring + one accent arc reading as forward motion */
+  border-color: var(--hairline-strong);
   border-top-color: var(--accent);
-  animation: spin 0.7s linear infinite;
   transform-origin: center center;
+  /* opacity-only entrance so the rotation is never interrupted on first paint */
+  animation:
+    spin 0.72s var(--ease) infinite,
+    inv-spin-in var(--dur-2) var(--ease-out) both;
+  will-change: transform;
+}
+
+/* gentle fade on first paint — Apple "arrives", never pops; no transform here so
+   it can't clash with the rotation that shares the transform channel */
+@keyframes inv-spin-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .inv-spinner-ring {
-    animation-duration: 0.7s !important;
-    animation-iteration-count: infinite !important;
+    /* keep a calm, non-distracting rotation; drop the entrance pop */
+    animation: spin 1.1s linear infinite !important;
   }
 }

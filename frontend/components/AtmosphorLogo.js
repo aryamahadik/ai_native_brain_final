@@ -4,7 +4,7 @@
 export function AtmosphorLogo({ height = 28, className = '' }) {
   return (
     <img
-      src="/atmosphor-logo.png"
+      src="/atmosphor-logo-trim.png"
       alt="Atmosphor"
       className={`atmosphor-logo ${className}`.trim()}
       style={{ height, width: 'auto', display: 'block' }}

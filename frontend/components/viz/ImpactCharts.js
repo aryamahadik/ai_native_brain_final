@@ -4,18 +4,24 @@ import {
   Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import { CHART } from './vizTheme';
+import { chartPalette, withAlpha } from './vizTheme';
 
-const tooltipStyle = {
-  contentStyle: {
-    background: '#262624',
-    border: '1px solid rgba(255,249,237,0.12)',
-    borderRadius: 8,
-    fontSize: 12,
-    color: '#f4f3ee',
-  },
-  itemStyle: { color: '#f4f3ee' },
-};
+function tooltipProps(c) {
+  return {
+    cursor: { fill: withAlpha(c.muted, 0.08) },
+    contentStyle: {
+      background: c.panel,
+      border: `1px solid ${c.border}`,
+      borderRadius: 11,
+      fontSize: 12,
+      color: c.text,
+      boxShadow: '0 8px 24px rgba(0,0,0,.28)',
+      padding: '8px 12px',
+    },
+    labelStyle: { color: c.muted, fontSize: 11, marginBottom: 2 },
+    itemStyle: { color: c.text },
+  };
+}
 
 function Stat({ value, label, danger }) {
   return (
@@ -42,7 +48,9 @@ export default function ImpactCharts({ data }) {
     name: String(e.message).slice(0, 28),
     count: e.count,
   }));
-  const pieColors = { fail: CHART.fail, success: CHART.success, neutral: CHART.neutral };
+  const c = chartPalette();
+  const tip = tooltipProps(c);
+  const pieColors = { fail: c.fail, success: c.success, neutral: c.neutral };
 
   return (
     <div className="iviz-charts">
@@ -58,13 +66,13 @@ export default function ImpactCharts({ data }) {
             <div className="iviz-chart-title">Outcome split</div>
             <ResponsiveContainer width="100%" height={220}>
               <PieChart>
-                <Pie data={outcomes} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={58} outerRadius={86} paddingAngle={2} stroke="none">
+                <Pie data={outcomes} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={58} outerRadius={86} paddingAngle={2} stroke={c.canvas} strokeWidth={2}>
                   {outcomes.map((e) => (
-                    <Cell key={e.key} fill={pieColors[e.key] || CHART.neutral} />
+                    <Cell key={e.key} fill={pieColors[e.key] || c.neutral} />
                   ))}
                 </Pie>
-                <Tooltip {...tooltipStyle} />
-                <Legend wrapperStyle={{ fontSize: 11, color: CHART.muted }} iconType="circle" />
+                <Tooltip {...tip} />
+                <Legend wrapperStyle={{ fontSize: 11, color: c.muted }} iconType="circle" iconSize={8} />
               </PieChart>
             </ResponsiveContainer>
           </div>
@@ -75,12 +83,12 @@ export default function ImpactCharts({ data }) {
             <div className="iviz-chart-title">Failure by version</div>
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={versionRows} layout="vertical" margin={{ left: 4, right: 12, top: 4 }}>
-                <CartesianGrid strokeDasharray="2 6" stroke={CHART.grid} horizontal={false} />
-                <XAxis type="number" tick={{ fill: CHART.muted, fontSize: 10 }} axisLine={false} tickLine={false} />
-                <YAxis type="category" dataKey="name" width={76} tick={{ fill: CHART.text, fontSize: 10 }} axisLine={false} tickLine={false} />
-                <Tooltip {...tooltipStyle} />
-                <Bar dataKey="failed" name="Failed" stackId="a" fill={CHART.fail} radius={[0, 0, 0, 0]} />
-                <Bar dataKey="succeeded" name="Succeeded" stackId="a" fill={CHART.success} radius={[0, 4, 4, 0]} />
+                <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />
+                <XAxis type="number" tick={{ fill: c.axis, fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" width={76} tick={{ fill: c.text, fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip {...tip} />
+                <Bar dataKey="failed" name="Failed" stackId="a" fill={c.fail} radius={[0, 0, 0, 0]} />
+                <Bar dataKey="succeeded" name="Succeeded" stackId="a" fill={c.success} radius={[0, 3, 3, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -91,11 +99,11 @@ export default function ImpactCharts({ data }) {
             <div className="iviz-chart-title">Top errors</div>
             <ResponsiveContainer width="100%" height={Math.max(160, errorRows.length * 40)}>
               <BarChart data={errorRows} layout="vertical" margin={{ left: 4, right: 16, top: 4 }}>
-                <CartesianGrid strokeDasharray="2 6" stroke={CHART.grid} horizontal={false} />
-                <XAxis type="number" tick={{ fill: CHART.muted, fontSize: 10 }} axisLine={false} tickLine={false} />
-                <YAxis type="category" dataKey="name" width={130} tick={{ fill: CHART.text, fontSize: 10 }} axisLine={false} tickLine={false} />
-                <Tooltip {...tooltipStyle} />
-                <Bar dataKey="count" name="Count" fill={CHART.accent} radius={[0, 4, 4, 0]} barSize={16} />
+                <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />
+                <XAxis type="number" tick={{ fill: c.axis, fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" width={130} tick={{ fill: c.text, fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip {...tip} />
+                <Bar dataKey="count" name="Count" fill={c.accent} radius={[0, 3, 3, 0]} barSize={16} />
               </BarChart>
             </ResponsiveContainer>
           </div>

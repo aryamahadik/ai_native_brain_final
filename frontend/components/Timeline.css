@@ -1,281 +1,275 @@
+/* ============================================================================
+   Timeline — chain-of-thought + route step rail.
+   A quiet vertical timeline: a hairline rail down the gutter, a single node per
+   step (idle ring → running spinner → resolved accent), body on the right.
+   Tokens only; 8px rhythm; one accent color, used for "resolved / active" only.
+   ============================================================================ */
 .tl-container {
   max-width: 720px;
   width: 100%;
   margin: 0 auto;
-  padding: 4px 24px 6px;
+  padding: var(--s-1) var(--s-5) var(--s-2);
   display: flex;
   flex-direction: column;
-  font-size: 13px;
+  font-size: var(--t-sm);
   line-height: 1.5;
+  color: var(--ink-2);
 }
 
+/* ── A step (gutter rail + body) ───────────────────────────────────────── */
 .tl-row {
   display: flex;
-  gap: 10px;
+  gap: var(--s-3);
   position: relative;
-  animation: tlFadeIn 0.18s ease both;
+  animation: tlStep var(--dur-3) var(--ease-out) both;
 }
-.tl-row--thought .tl-label { color: var(--muted); font-style: italic; }
+/* the route row always trails the chain-of-thought row — give it a beat */
+.tl-row + .tl-row { animation-delay: 0.06s; }
 
+/* ── Gutter: the rail + the node ───────────────────────────────────────── */
 .tl-gutter {
   display: flex;
   flex-direction: column;
   align-items: center;
   flex-shrink: 0;
-  padding-top: 3px;
-  width: 16px;
+  width: 18px;
+  position: relative;
 }
+/* the hairline rail itself, threaded through every node */
 .tl-line {
   flex: 1;
   width: 1px;
-  background: var(--border);
-  margin-top: 4px;
-  min-height: 8px;
+  background: var(--hairline);
+  margin-top: var(--s-1);
+  min-height: var(--s-2);
 }
 
+/* ── Node states ──────────────────────────────────────────────────────── */
+/* the node sits on a canvas chip so the rail reads as passing *behind* it */
 .tl-icon {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--muted-2);
+  color: var(--ink-3);
+  background: var(--canvas);
+  border-radius: var(--r-pill);
   flex-shrink: 0;
+  position: relative;
+  z-index: 1;
 }
-.tl-icon--thought   { color: var(--muted-2); }
-.tl-icon--web       { color: #6db4e6; }
-.tl-icon--page      { color: #6db4e6; }
-.tl-icon--search    { color: #9bb3d4; }
-.tl-icon--records   { color: #9bb3d4; }
-.tl-icon--cluster   { color: #c89eff; }
-.tl-icon--reasoner  { color: #8fb3e6; }
-.tl-icon--critic    { color: #d4884b; }
-.tl-icon--plan      { color: var(--accent); }
-.tl-icon--synthesis { color: var(--muted-2); }
-.tl-icon--atmos     { color: var(--muted-2); }
-.tl-icon--check     { color: var(--muted-2); }
-.tl-icon--done    { color: var(--muted-2); }
-.tl-icon--error   { color: #e07070; }
-.tl-icon--skipped { color: var(--muted-2); opacity: 0.6; }
-.tl-icon--running { color: var(--muted); }
+.tl-icon svg, .tl-icon .ic { width: 13px; height: 13px; display: block; }
 
+/* resolved (done) nodes carry the meaning color of their lane, quietly */
+.tl-icon--done      { color: var(--ink-2); }
+.tl-icon--web.tl-icon--done,
+.tl-icon--records.tl-icon--done,
+.tl-icon--atmos.tl-icon--done { color: var(--accent); }
+.tl-icon--thought   { color: var(--ink-3); }
+.tl-icon--web       { color: var(--accent); }
+.tl-icon--records   { color: var(--accent); }
+.tl-icon--atmos     { color: var(--accent); }
+.tl-icon--check     { color: var(--accent); }
+.tl-icon--error     { color: var(--danger); }
+.tl-icon--skipped   { color: var(--ink-4); }
+.tl-icon--running   { color: var(--accent); }
+
+/* a resolved lane node gets a faint accent halo so the step reads as "landed" */
+.tl-icon--web.tl-icon--done,
+.tl-icon--records.tl-icon--done,
+.tl-icon--atmos.tl-icon--done { box-shadow: 0 0 0 3px var(--accent-weak); }
+
+/* idle placeholder dot */
 .tl-dot {
   display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted-2);
-  opacity: 0.5;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--hairline-strong);
+  background: var(--canvas);
+  box-sizing: border-box;
 }
+
+/* in-flight node — a small ring spinner (class kept: reduced-motion guard) */
 .tl-spinner {
   display: inline-block;
-  width: 11px;
-  height: 11px;
-  border: 1.4px solid var(--border);
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--hairline-strong);
   border-top-color: var(--accent);
-  border-radius: 50%;
+  border-radius: var(--r-pill);
+  background: var(--canvas);
   box-sizing: border-box;
   flex-shrink: 0;
+  position: relative;
+  z-index: 1;
   animation: spin 0.7s linear infinite;
   will-change: transform;
 }
 
+/* ── Body ─────────────────────────────────────────────────────────────── */
 .tl-body {
   flex: 1;
   min-width: 0;
-  padding-bottom: 10px;
+  padding-bottom: var(--s-3);
 }
 .tl-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  background: transparent;
-  border: none;
-  padding: 0;
-  margin: 0;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  width: 100%;
-  cursor: default;
+  gap: var(--s-2);
+  min-height: 18px;
 }
-.tl-header--clickable { cursor: pointer; }
-.tl-header--clickable:hover .tl-label { color: var(--text); }
 
 .tl-label {
-  color: var(--text);
-  font-weight: 400;
-  flex: 1;
-  text-align: left;
-  min-width: 0;
+  color: var(--ink);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.tl-count {
-  font-size: 11px;
-  font-feature-settings: 'tnum';
-  color: var(--muted-2);
-  flex-shrink: 0;
-}
+/* the live "Thinking…" / streaming row reads as in-progress, not final */
+.tl-row--running .tl-label { color: var(--ink-2); }
 
-.tl-tag {
-  font-size: 9.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  border-radius: 3px;
-  padding: 1px 5px;
-  flex-shrink: 0;
+/* ── Chain-of-thought reasoning lines ─────────────────────────────────── */
+.tl-cot-body {
+  margin-top: var(--s-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  /* a faint inner rule ties the prose to its node without boxing it */
+  border-left: 1px solid var(--hairline);
+  padding-left: var(--s-3);
+  margin-left: 1px;
 }
-.tl-tag--default { background: var(--panel); color: var(--muted-2); border: 1px solid var(--border); }
-.tl-tag--muted   { background: var(--panel); color: var(--muted-2); }
-.tl-tag--success { background: rgba(63,185,80,0.12); color: #3fb950; }
-.tl-tag--active  { background: rgba(167,199,255,0.12); color: var(--accent); }
-.tl-tag--high    { background: rgba(220,90,90,0.15);  color: #e07070; }
-.tl-tag--medium  { background: rgba(210,155,50,0.15); color: #d4aa4b; }
-.tl-tag--low     { background: var(--panel); color: var(--muted-2); }
-.tl-tag--error   { background: rgba(220,90,90,0.15);  color: #e07070; }
-
-.tl-chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted-2);
-  width: 14px;
-  height: 14px;
-  transition: transform 0.15s ease;
-  flex-shrink: 0;
+.tl-cot-para {
+  margin: 0;
+  font-size: var(--t-sm);
+  line-height: 1.55;
+  color: var(--ink-2);
+  animation: tlStep var(--dur-2) var(--ease-out) both;
 }
-.tl-chevron--open { transform: rotate(180deg); }
+/* reasoning lines reveal in sequence (reliable: they are ordered siblings) */
+.tl-cot-para:nth-child(2) { animation-delay: 0.03s; }
+.tl-cot-para:nth-child(3) { animation-delay: 0.06s; }
+.tl-cot-para:nth-child(4) { animation-delay: 0.09s; }
+.tl-cot-para:nth-child(n+5) { animation-delay: 0.12s; }
 
 .tl-sublabel {
-  font-size: 11.5px;
-  color: var(--muted-2);
-  margin-top: 2px;
-  line-height: 1.45;
+  font-size: var(--t-xs);
+  color: var(--ink-3);
+  margin-top: var(--s-1);
+  line-height: 1.5;
+  max-width: 60ch;
 }
 
-.tl-detail, .tl-children {
-  margin-top: 6px;
-  padding: 8px 10px;
-  background: var(--panel-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  animation: tlSlideDown 0.16s ease both;
+/* ── Route tag ─────────────────────────────────────────────────────────── */
+.tl-tag {
+  font-size: var(--t-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: var(--r-xs);
+  padding: 2px 6px;
+  flex-shrink: 0;
+  line-height: 1.3;
 }
+.tl-tag--default { background: var(--pearl);   color: var(--ink-3); border: 1px solid var(--hairline); }
+.tl-tag--muted   { background: var(--pearl);   color: var(--ink-3); }
+.tl-tag--active  { background: var(--accent-weak);  color: var(--accent); }
+.tl-tag--success { background: var(--success-weak); color: var(--success); }
+.tl-tag--high    { background: var(--danger-weak);  color: var(--danger); }
+.tl-tag--medium  { background: var(--warning-weak); color: var(--warning); }
+.tl-tag--low     { background: var(--pearl);   color: var(--ink-3); }
+.tl-tag--error   { background: var(--danger-weak);  color: var(--danger); }
 
-.tl-child {
+/* ── Integration chips (mono, scannable) ──────────────────────────────── */
+.tl-int-row {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 3px 0;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--muted);
-  text-decoration: none;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  margin-top: var(--s-2);
 }
-.tl-child + .tl-child {
-  border-top: 1px solid var(--border);
-  padding-top: 5px;
-  margin-top: 1px;
-}
-.tl-child--link:hover .tl-child-title { color: var(--accent); }
-.tl-child-host {
-  font-size: 10px;
-  font-family: var(--font-mono);
-  color: var(--muted-2);
-  flex-shrink: 0;
-  min-width: 0;
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tl-child-title {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-}
-.tl-child-value {
-  font-size: 10.5px;
-  color: var(--muted-2);
-  font-feature-settings: 'tnum';
-  flex-shrink: 0;
-}
-
-.tl-int-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .tl-int-chip {
-  font-size: 10px;
+  font-size: var(--t-2xs);
   font-family: var(--font-mono);
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  padding: 1px 6px;
+  color: var(--ink-2);
+  background: var(--pearl);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xs);
+  padding: 2px 7px;
   text-transform: lowercase;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
+  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.tl-int-chip:hover {
+  border-color: var(--accent-weak-line);
+  color: var(--ink);
 }
 
-.tl-atmos-kv { display: flex; gap: 8px; font-size: 11.5px; align-items: center; }
-.tl-atmos-kv-k { color: var(--muted-2); min-width: 70px; flex-shrink: 0; }
-.tl-atmos-kv-v { color: var(--text); font-feature-settings: 'tnum'; }
-
-/* ── Connect banner ── */
+/* ── Connect banner ───────────────────────────────────────────────────── */
 .tl-connect {
-  border: 1px solid rgba(210,155,50,0.3);
-  background: rgba(210,155,50,0.06);
-  border-radius: 8px;
-  padding: 10px 12px;
   display: flex;
-  gap: 12px;
-  margin-bottom: 10px;
+  gap: var(--s-3);
   align-items: flex-start;
+  padding: var(--s-3);
+  margin-bottom: var(--s-3);
+  border: 1px solid var(--hairline);
+  border-left: 2px solid var(--warning);
+  background: var(--warning-weak);
+  border-radius: var(--r-sm);
+  animation: tlStep var(--dur-3) var(--ease-out) both;
 }
-.tl-connect--paused {
-  border-color: rgba(210,155,50,0.5);
-  background: rgba(210,155,50,0.1);
+.tl-connect--paused { border-left-color: var(--warning); }
+.tl-connect-body  { flex: 1; min-width: 0; }
+.tl-connect-title {
+  font-size: var(--t-sm);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin-bottom: 2px;
 }
-.tl-connect-body  { flex: 1; }
-.tl-connect-title { font-size: 12.5px; font-weight: 600; color: #d4aa4b; margin-bottom: 2px; }
-.tl-connect-sub   { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
-.tl-connect-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tl-connect-sub   { font-size: var(--t-xs); color: var(--ink-3); margin-bottom: var(--s-2); line-height: 1.5; }
+.tl-connect-chips { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .tl-connect-chip {
   display: inline-flex;
   flex-direction: column;
   gap: 1px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--text);
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-xs);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  font-size: var(--t-xs);
+  color: var(--ink);
 }
-.tl-connect-chip-reason { font-size: 10px; color: var(--muted-2); }
+.tl-connect-chip-reason { font-size: var(--t-2xs); color: var(--ink-3); }
 .tl-connect-skip {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  color: var(--text);
-  font-size: 11px;
-  padding: 5px 10px;
-  border-radius: 4px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline-strong);
+  color: var(--ink-2);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  padding: var(--s-1) var(--s-3);
+  border-radius: var(--r-sm);
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }
 .tl-connect-skip:hover {
-  background: var(--panel-soft);
   border-color: var(--accent);
   color: var(--accent);
 }
+.tl-connect-skip:focus-visible { outline: none; box-shadow: var(--ring); }
 
-/* ── Keyframes ── */
-@keyframes tlFadeIn {
-  from { opacity: 0; transform: translateY(2px); }
+/* ── Motion ───────────────────────────────────────────────────────────── */
+@keyframes tlStep {
+  from { opacity: 0; transform: translateY(4px); }
   to   { opacity: 1; transform: none; }
 }
-@keyframes tlSlideDown {
-  from { opacity: 0; transform: translateY(-2px); }
-  to   { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-row, .tl-cot-para, .tl-connect { animation: none; }
 }

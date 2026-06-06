@@ -1,83 +1,117 @@
+/* Leftmost section-nav — matches the design system's App Shell sidebar (.side-link
+   in the UI stack): horizontal icon+label rows on parchment with a hairline divider,
+   and the Apple active state (canvas lift + inset hairline ring + accent icon). */
 .master-panel {
-  width: 80px;
-  min-width: 80px;
+  width: 184px;
+  min-width: 184px;
   height: 100vh;
   flex-shrink: 0;
-  background: var(--sidebar-bg);
-  border-right: 1px solid var(--border);
+  background: var(--parchment);
+  border-right: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding: 18px 0 16px;
-  animation: fadeIn 0.4s var(--ease-premium) both;
+  padding: 14px 10px;
+  gap: var(--s-1);
+  overflow: hidden;
+  transition: width var(--dur-3) var(--ease-out),
+              min-width var(--dur-3) var(--ease-out),
+              padding var(--dur-3) var(--ease-out);
+  animation: fadeIn var(--dur-3) var(--ease-out) both;
 }
 
+/* Collapsed → a slim rail holding just the expand arrow */
+.master-panel--collapsed {
+  width: 48px;
+  min-width: 48px;
+  padding: 14px 0;
+  align-items: center;
+}
+
+/* Brand — left-aligned wordmark anchor (full width; no control beside it) */
 .master-panel-brand {
-  width: 44px;
-  height: 44px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  border-radius: 14px;
-  background: var(--panel-soft);
-  border: 1px solid var(--border);
+  padding: 0 8px var(--s-5);
   flex-shrink: 0;
-  transition: border-color var(--transition-base), transform var(--transition-fast);
 }
-.master-panel-brand:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
-}
+.master-brand-mark { display: flex; align-items: center; min-width: 0; }
 
-.master-panel-divider {
-  width: 30px;
-  height: 1px;
-  background: var(--border);
-  margin: 16px 0;
-  flex-shrink: 0;
+/* Collapse control — a quiet row pinned to the BOTTOM of the panel (below Account),
+   set apart from the brand. Shares the side-link row geometry but reads muted. */
+.master-collapse-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  margin-top: 2px;
+  border: none;
+  background: transparent;
+  border-radius: var(--r-sm);
+  color: var(--ink-4);
+  font-size: var(--t-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
+.master-collapse-btn:hover { background: var(--hairline-soft); color: var(--ink-2); }
+.master-collapse-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+.master-collapse-btn .master-nav-icon .ic { color: var(--ink-4); }
+.master-collapse-btn:hover .master-nav-icon .ic { color: var(--ink-2); }
+
+/* Expand arrow — sits at the BOTTOM of the collapsed rail (same zone as collapse). */
+.master-expand-btn {
+  margin-top: auto;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.master-expand-btn:hover { background: var(--hairline-soft); color: var(--ink); }
+.master-expand-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+.master-expand-btn .ic { width: 18px; height: 18px; }
+
+/* Nav stack */
 .master-panel-nav {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  gap: var(--s-1);
   width: 100%;
 }
 
+/* side-link row */
 .master-nav-item {
   position: relative;
-  width: 66px;
-  height: 60px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
   border: none;
   background: transparent;
-  border-radius: 15px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: var(--muted-2);
+  border-radius: var(--r-sm);
+  font-size: var(--t-sm);
+  color: var(--ink-2);
   cursor: pointer;
-  animation: fadeIn var(--normal) var(--ease-premium) both;
-  transition: color var(--transition-base),
-              background var(--transition-base),
-              transform var(--fast) var(--ease-premium);
+  text-align: left;
+  animation: fadeInLeft var(--dur-3) var(--ease-out) both;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.master-nav-item:hover  { background: var(--color-bg-hover); color: var(--text); }
-.master-nav-item:active { transform: scale(0.93); }
-.master-nav-item--active { background: var(--accent-soft); color: var(--accent); }
+.master-nav-item:hover { background: var(--hairline-soft); color: var(--ink); }
+.master-nav-item:focus-visible { outline: none; box-shadow: var(--ring); }
 
-.master-nav-item--active::before {
-  content: '';
-  position: absolute;
-  left: -7px;
-  top: 50%;
-  width: 3px;
-  height: 26px;
-  border-radius: 0 4px 4px 0;
-  background: var(--accent);
-  transform: translateY(-50%);
-  animation: fadeIn var(--normal) var(--ease-premium) both;
+/* Active = canvas lift + inset hairline ring + accent icon (the design system cue) */
+.master-nav-item--active {
+  background: var(--canvas);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  font-weight: 500;
 }
 
 .master-nav-icon {
@@ -85,33 +119,43 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform var(--transition-base);
+  flex-shrink: 0;
 }
-.master-nav-item:hover .master-nav-icon { transform: translateY(-1px); }
+.master-nav-icon .ic { width: 17px; height: 17px; color: var(--ink-4); }
+.master-nav-item:hover .master-nav-icon .ic { color: var(--ink-2); }
+.master-nav-item--active .master-nav-icon .ic { color: var(--accent); }
 
 .master-nav-label {
-  font-size: 9.5px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  line-height: 1;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.2;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.master-nav-badge {
-  position: absolute;
-  top: -4px;
-  right: -8px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #e34a4a;
+/* Count pill on the right of a row (e.g. Review) */
+.master-nav-count {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--danger);
   color: #fff;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 15px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 18px;
   text-align: center;
   letter-spacing: 0;
-  box-shadow: 0 0 0 2px var(--sidebar-bg);
   font-feature-settings: "tnum";
 }
+
+/* Footer — account row pinned to the base (like the shell's bottom link) */
+.master-panel-foot {
+  margin-top: auto;
+  padding-top: var(--s-3);
+  width: 100%;
+}
+.master-nav-account { color: var(--ink-3); }
+.master-nav-account:hover { color: var(--ink); }

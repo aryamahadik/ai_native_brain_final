@@ -38,10 +38,16 @@ function NodeDetail({ nodeId }) {
   const node = data?.node || {};
   const src = data?.source || {};
   const text = (src.normalized_text || '').trim();
+  const meta = [node.integration, node.stream].filter(Boolean).join(' · ');
   return (
     <div className="iviz-detail">
-      <div className="iviz-detail-title">{String(node.label || '').replace(/\*\*/g, '')}</div>
-      <div className="iviz-detail-meta">{[node.integration, node.stream].filter(Boolean).join(' · ')}</div>
+      <div className="iviz-detail-head">
+        <svg className="ic iviz-detail-ico" aria-hidden="true"><use href="#i-target" /></svg>
+        <div className="iviz-detail-headtext">
+          <div className="iviz-detail-title">{String(node.label || '').replace(/\*\*/g, '')}</div>
+          {meta && <div className="iviz-detail-meta">{meta}</div>}
+        </div>
+      </div>
       {text && <div className="iviz-detail-text">{text.slice(0, 360)}{text.length > 360 ? '…' : ''}</div>}
     </div>
   );
@@ -99,15 +105,24 @@ export function InvestigationViz({ visualizations }) {
 
   if (!panels.length) return null;
   const cur = panels[Math.min(active, panels.length - 1)];
+  const interactive = cur && ['timeline', 'flow', 'graph'].includes(cur.type);
 
   return (
     <div className="iviz">
-      {rendering && (
-        <div className="iviz-gen" role="status">
-          <InvSpinner size={13} />
-          <span>Rendering graphs…</span>
+      <div className="iviz-head">
+        <div className="iviz-head-label">
+          <svg className="ic iviz-head-ico" aria-hidden="true"><use href="#i-layers" /></svg>
+          <span>Evidence</span>
         </div>
-      )}
+        {rendering ? (
+          <span className="iviz-gen" role="status">
+            <InvSpinner size={12} />
+            <span>Rendering…</span>
+          </span>
+        ) : interactive ? (
+          <span className="iviz-head-hint">Click a node to inspect</span>
+        ) : null}
+      </div>
       <div className="iviz-tabs" role="tablist">
         {panels.map((v, i) => (
           <button

@@ -61,7 +61,7 @@ function Field({ label, value }) {
     const deep = entries.some(([, v]) => v && typeof v === 'object' && !Array.isArray(v));
     body = deep
       ? <pre className="wt-json">{JSON.stringify(value, null, 2)}</pre>
-      : <div className="wt-sub">{entries.map(([k, v]) => <Field key={k} label={k} value={v} />)}</div>;
+      : <div className="wt-subfields">{entries.map(([k, v]) => <Field key={k} label={k} value={v} />)}</div>;
   } else {
     body = <div className="wt-val">{String(value)}</div>;
   }
@@ -150,17 +150,8 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
           <p className="intg-sub">Build the knowledge graph from your synced integration data</p>
         </div>
         {onToggleTheme && (
-          <button className="topbar-btn" onClick={onToggleTheme} title="Toggle theme">
-            {theme === 'dark' ? (
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-                <circle cx="9" cy="9" r="3.5" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M3.7 14.3l1.4-1.4M12.9 5.1l1.4-1.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-                <path d="M15 10.3A6.5 6.5 0 1 1 7.7 3a5 5 0 0 0 7.3 7.3z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-              </svg>
-            )}
+          <button className="topbar-btn" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
+            <svg className="ic"><use href={theme === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
           </button>
         )}
       </div>
@@ -169,17 +160,21 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
         <div className="intg-content">
           <div className="intg-hero">
             <div className="intg-hero-text">
-              <div className="intg-hero-title">AI Brain — build the knowledge graph</div>
-              <div className="intg-hero-desc">
-                Run the WHOLE write path on <strong>{fmt(data?.total_raw)}</strong> raw records: dedup → embed → route → extract (S/H/T lanes) → verify → resolve → KG write → topics. 15 stages, end to end. Takes a few minutes — watch each stage's real numbers below, then trace one record through the brain.
-              </div>
+              <span className="intg-hero-eyebrow">Write path · knowledge graph</span>
+              <h2 className="intg-hero-title">Run the AI Brain</h2>
+              <p className="intg-hero-desc">
+                The complete write path over <strong>{fmt(data?.total_raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
+              </p>
             </div>
-            <button className={`intg-run-btn${running ? ' intg-run-btn--running' : ''}`} onClick={onRun} disabled={running}>
-              {running ? <span className="intg-spinner" /> : (
-                <svg width="15" height="15" viewBox="0 0 15 15" fill="currentColor"><path d="M8 1L3 8.5h3.2L6 14l5.2-7.5H8z" /></svg>
-              )}
-              {running ? 'Running…' : 'Run AI Brain'}
-            </button>
+            <div className="intg-hero-action">
+              <button className={`intg-run-btn${running ? ' intg-run-btn--running' : ''}`} onClick={onRun} disabled={running}>
+                {running ? <span className="intg-spinner" /> : (
+                  <svg className="ic" aria-hidden="true"><use href="#i-bolt" /></svg>
+                )}
+                {running ? 'Running…' : 'Run AI Brain'}
+              </button>
+              <span className="intg-hero-meta">15 stages · a few minutes</span>
+            </div>
           </div>
 
           <div className="intg-stats">
@@ -210,8 +205,8 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
                   <div key={s.id} className={`intg-stage intg-stage--${s.status}`} style={{ animationDelay: `${i * 30}ms` }}>
                     <span className="intg-stage-num">
                       {s.status === 'running' ? <span className="intg-spinner intg-spinner--sm" />
-                        : s.status === 'done' ? '✓'
-                        : s.status === 'failed' ? '✕'
+                        : s.status === 'done' ? <svg className="ic" aria-hidden="true"><use href="#i-check" /></svg>
+                        : s.status === 'failed' ? <svg className="ic" aria-hidden="true"><use href="#i-x" /></svg>
                         : i + 1}
                     </span>
                     <span className="intg-stage-label">{s.label}</span>
@@ -219,7 +214,7 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
                   </div>
                 ))}
               </div>
-              {status.error && <div className="intg-result-msg" style={{ color: 'var(--danger)', marginTop: 8 }}>{status.error}</div>}
+              {status.error && <div className="intg-result-err">{status.error}</div>}
             </div>
           )}
 
@@ -231,7 +226,8 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
                   <div className="wt-sub">A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
                 </div>
                 <button className="wt-reroll" onClick={rollTrace} disabled={traceLoading}>
-                  {traceLoading ? 'Picking…' : '🎲 Another example'}
+                  <svg className="ic" aria-hidden="true"><use href="#i-refresh" /></svg>
+                  {traceLoading ? 'Picking…' : 'Another example'}
                 </button>
               </div>
               <div className="wt-id">
@@ -247,13 +243,19 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
             </div>
           )}
 
-          <div className="intg-section-label">{(data?.integrations?.length ?? 18)} integrations · raw payloads</div>
+          <div className="intg-section-head">
+            <span className="intg-section-label">Sources</span>
+            <span className="intg-section-meta">{(data?.integrations?.length ?? 18)} integrations · raw payloads</span>
+          </div>
           <div className="intg-grid">
-            {(data?.integrations || []).map((i) => (
-              <div key={i.slug} className="intg-card">
-                <span className="intg-card-dot" />
-                <span className="intg-card-name">{i.slug}</span>
-                <span className="intg-card-count">{fmt(i.raw_count)}</span>
+            {(data?.integrations || []).map((i, idx) => (
+              <div key={i.slug} className="intg-card" style={{ animationDelay: `${Math.min(idx, 12) * 22}ms` }}>
+                <span className="intg-card-logo" aria-hidden="true">{(i.slug || '?').charAt(0).toUpperCase()}</span>
+                <span className="intg-card-body">
+                  <span className="intg-card-name">{i.slug}</span>
+                  <span className="intg-card-count">{fmt(i.raw_count)} records</span>
+                </span>
+                <span className="intg-card-dot" title="Synced" />
               </div>
             ))}
           </div>

@@ -796,74 +796,80 @@ export default function App() {
           </div>
         </div>
 
-        <div className="chat-scroll-wrapper">
-          <div className="chat-container">
-            {!hasContent ? (
-              <WelcomeScreen onSendMessage={sendMessage} model={model} />
-            ) : (
-              <div className="messages-area" ref={messagesAreaRef} onScroll={handleScroll}>
-                {messages.map((msg, i) => (
-                  <Message
-                    key={msg.id || `${currentConvId}-${i}`}
-                    message={msg}
-                    index={i}
-                    isLast={i === messages.length - 1 && !isThinking && !isStreaming && !liveInv}
-                    onOpenCitation={setOpenCitation}
-                    liveVizBuilding={
-                      i === messages.length - 1 && !answerTyping && !msg.vizComplete ? liveViz : null
-                    }
-                    onVizTimelineComplete={finishVizTimeline}
-                    onAnswerTypingChange={i === messages.length - 1 ? handleAnswerTypingChange : undefined}
-                  />
-                ))}
+        {!hasContent ? (
+          /* New-chat landing — Atmosphor logo + a centered composer (no example prompts) */
+          <div className="empty-stage">
+            <WelcomeScreen />
+            <ChatInput onSend={sendMessage} disabled={isThinking || isStreaming || !!liveInv || !!liveViz?.running} model={model} tokenBudget={tokenBudget} effort={effort} onEffortChange={setEffort} />
+          </div>
+        ) : (
+          <>
+            <div className="chat-scroll-wrapper">
+              <div className="chat-container">
+                <div className="messages-area" ref={messagesAreaRef} onScroll={handleScroll}>
+                  {messages.map((msg, i) => (
+                    <Message
+                      key={msg.id || `${currentConvId}-${i}`}
+                      message={msg}
+                      index={i}
+                      isLast={i === messages.length - 1 && !isThinking && !isStreaming && !liveInv}
+                      onOpenCitation={setOpenCitation}
+                      liveVizBuilding={
+                        i === messages.length - 1 && !answerTyping && !msg.vizComplete ? liveViz : null
+                      }
+                      onVizTimelineComplete={finishVizTimeline}
+                      onAnswerTypingChange={i === messages.length - 1 ? handleAnswerTypingChange : undefined}
+                    />
+                  ))}
 
-                {liveInv && (
-                  <div className="message-wrapper message-wrapper--ai">
-                    <div className="message-row">
-                      <div className="message-bubble message-bubble--ai">
-                        <LiveThinking
-                          stages={liveInv.stages}
-                          startedAt={liveInv.startedAt}
-                          onFlowComplete={liveInv.pendingAssistant ? finishPendingInvestigation : undefined}
-                        />
+                  {liveInv && (
+                    <div className="message-wrapper message-wrapper--ai">
+                      <div className="message-row">
+                        <div className="message-bubble message-bubble--ai">
+                          <LiveThinking
+                            stages={liveInv.stages}
+                            startedAt={liveInv.startedAt}
+                            onFlowComplete={liveInv.pendingAssistant ? finishPendingInvestigation : undefined}
+                          />
+                        </div>
                       </div>
                     </div>
+                  )}
+
+                  {(isThinking || isPaused) && !isStreaming && !liveInv && (
+                    <Timeline cotText={cotText} cotStreaming={isThinking} routeInfo={routeInfo} isPaused={isPaused} connectPrompts={[]} />
+                  )}
+
+                  {isStreaming && (
+                    <Message message={{ role: 'assistant', content: streamContent || '' }} isStreaming index={messages.length} />
+                  )}
+
+                  <div ref={messagesEndRef} style={{ height: 16 }} />
+                </div>
+              </div>
+
+              <CitationDetailPanel citation={openCitation} onClose={() => setOpenCitation(null)} />
+
+              {showScrollBtn && (
+                <div className="scroll-bottom-anchor">
+                  <div className="scroll-bottom-rail">
+                    <button className="scroll-bottom-btn" onClick={() => {
+                      stickToBottomRef.current = true;
+                      scrollToBottom(true, true);
+                    }}>
+                      <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+                        <path d="M3 5l3.5 3.5L10 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      Scroll to bottom
+                    </button>
                   </div>
-                )}
-
-                {(isThinking || isPaused) && !isStreaming && !liveInv && (
-                  <Timeline cotText={cotText} cotStreaming={isThinking} routeInfo={routeInfo} isPaused={isPaused} connectPrompts={[]} />
-                )}
-
-                {isStreaming && (
-                  <Message message={{ role: 'assistant', content: streamContent || '' }} isStreaming index={messages.length} />
-                )}
-
-                <div ref={messagesEndRef} style={{ height: 16 }} />
-              </div>
-            )}
-          </div>
-
-          <CitationDetailPanel citation={openCitation} onClose={() => setOpenCitation(null)} />
-
-          {showScrollBtn && hasContent && (
-            <div className="scroll-bottom-anchor">
-              <div className="scroll-bottom-rail">
-                <button className="scroll-bottom-btn" onClick={() => {
-                  stickToBottomRef.current = true;
-                  scrollToBottom(true, true);
-                }}>
-                  <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
-                    <path d="M3 5l3.5 3.5L10 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                  Scroll to bottom
-                </button>
-              </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
 
-        <ChatInput onSend={sendMessage} disabled={isThinking || isStreaming || !!liveInv || !!liveViz?.running} model={model} tokenBudget={tokenBudget} effort={effort} onEffortChange={setEffort} />
+            <ChatInput onSend={sendMessage} disabled={isThinking || isStreaming || !!liveInv || !!liveViz?.running} model={model} tokenBudget={tokenBudget} effort={effort} onEffortChange={setEffort} />
+          </>
+        )}
       </main>
     </div>
   );

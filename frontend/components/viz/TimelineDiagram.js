@@ -25,6 +25,7 @@ export default function TimelineDiagram({ events = [], onSelect, selectedId }) {
             type="button"
             role="listitem"
             className={`iviz-tl-row${on ? ' iviz-tl-row--on' : ''}`}
+            style={{ animation: `iviz-reveal var(--dur-2) var(--ease-out) both`, animationDelay: `${Math.min(i, 8) * 30}ms` }}
             onClick={() => pick(ev.id)}
           >
             <div className="iviz-tl-meta">

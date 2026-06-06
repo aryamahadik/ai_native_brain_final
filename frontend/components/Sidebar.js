@@ -2,7 +2,6 @@
 
 import { useState, useRef, useEffect } from 'react';
 import './Sidebar.css';
-import { AtmosphorLogo } from './AtmosphorLogo';
 
 function groupConversations(convs) {
   const now = Date.now();
@@ -52,13 +51,9 @@ export default function Sidebar({
   return (
     <aside className={`sidebar${collapsed ? ' sidebar--collapsed' : ''}`}>
       <div className="sidebar-header">
-        <div className="sidebar-brand">
-          <AtmosphorLogo height={40} />
-        </div>
-        <button className="sidebar-new-btn" title="New chat" onClick={onNewChat}>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-            <path d="M7 1v12M1 7h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          </svg>
+        <div className="sidebar-title">Chats</div>
+        <button className="sidebar-new-btn" title="New chat" aria-label="New chat" onClick={onNewChat}>
+          <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
         </button>
       </div>
 
@@ -85,20 +80,17 @@ export default function Sidebar({
                     onMouseLeave={() => setHoveredId(null)}
                   >
                     <span className="sidebar-conv-icon">
-                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-                        <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6l-3 2.5V11.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-                      </svg>
+                      <svg className="ic" aria-hidden="true"><use href="#i-message" /></svg>
                     </span>
                     <span className="sidebar-conv-title">{conv.title}</span>
                     {showDelete && (
                       <button
                         className="sidebar-conv-delete"
                         title="Delete conversation"
+                        aria-label="Delete conversation"
                         onClick={(e) => { e.stopPropagation(); onDeleteConversation(conv.id); }}
                       >
-                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                          <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                        </svg>
+                        <svg className="ic" aria-hidden="true"><use href="#i-trash" /></svg>
                       </button>
                     )}
                   </div>
@@ -110,35 +102,39 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-footer" ref={modelMenuRef}>
-        <button className="sidebar-model-btn" onClick={() => setShowModelMenu((o) => !o)}>
+        <button
+          className="sidebar-model-btn"
+          aria-haspopup="listbox"
+          aria-expanded={showModelMenu}
+          onClick={() => setShowModelMenu((o) => !o)}
+        >
           <span className="sidebar-model-indicator" />
           <span className="sidebar-model-info">
             <span className="sidebar-model-label">Model</span>
             <span className="sidebar-model-name">{selectedModel.name}</span>
           </span>
-          <svg
-            width="12" height="12" viewBox="0 0 12 12" fill="none"
-            style={{ transform: showModelMenu ? 'rotate(180deg)' : 'none', transition: 'transform 200ms ease' }}
-          >
-            <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          <svg className={`sidebar-model-caret ic${showModelMenu ? ' is-open' : ''}`} aria-hidden="true">
+            <use href="#i-chev-down" />
           </svg>
         </button>
 
         {showModelMenu && (
-          <div className="sidebar-model-menu">
+          <div className="sidebar-model-menu" role="listbox">
             {models.map((m) => {
               const active = m.id === model;
               return (
                 <button
                   key={m.id}
+                  role="option"
+                  aria-selected={active}
                   className={`sidebar-model-option${active ? ' sidebar-model-option--active' : ''}`}
                   onClick={() => { onModelChange(m.id); setShowModelMenu(false); }}
                 >
                   <span className={`sidebar-model-option-dot${active ? ' active' : ''}`} />
-                  {m.name}
+                  <span className="sidebar-model-option-name">{m.name}</span>
                   {active && (
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ marginLeft: 'auto' }}>
-                      <path d="M2 6l3 3 5-5" stroke="var(--color-accent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    <svg className="sidebar-model-option-check ic" aria-hidden="true">
+                      <use href="#i-check" />
                     </svg>
                   )}
                 </button>

@@ -2,20 +2,30 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { cleanLabel, intColor } from './vizTheme';
+import { cleanLabel, intColor, readTokens, refreshTokens, withAlpha } from './vizTheme';
 import InvSpinner from '../InvSpinner';
 
 const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
 
-function drawNode(node, ctx, globalScale, focusId) {
-  const r = Math.sqrt(Math.max(0, node.val || 4)) * 3.2;
-  const col = node.id === focusId ? '#cc785c' : intColor(node.integration);
-  const glow = node.id === focusId;
+// Trust-ordered link colors (§5): hard edges read in accent, weak edges recede
+// to ink — so the eye follows the grounded relationships first.
+function linkColor(type, t) {
+  const k = (type || '').toUpperCase();
+  if (k.includes('SHARED') || k.includes('REFERENCE')) return withAlpha(t.accent, 0.7);
+  if (k.includes('TEMPORAL')) return withAlpha(t.success, 0.55);
+  if (k.includes('MENTION')) return withAlpha(t.ink4, 0.5);
+  return withAlpha(t.ink3, 0.45);
+}
 
-  if (glow) {
+function drawNode(node, ctx, globalScale, focusId, t) {
+  const r = Math.sqrt(Math.max(0, node.val || 4)) * 3.2;
+  const focused = node.id === focusId;
+  const col = focused ? t.accent : intColor(node.integration);
+
+  if (focused) {
     ctx.beginPath();
     ctx.arc(node.x, node.y, r + 6, 0, 2 * Math.PI);
-    ctx.fillStyle = 'rgba(204, 120, 92, 0.15)';
+    ctx.fillStyle = withAlpha(t.accent, 0.16);
     ctx.fill();
   }
 
@@ -24,15 +34,15 @@ function drawNode(node, ctx, globalScale, focusId) {
   ctx.fillStyle = col;
   ctx.fill();
 
-  ctx.strokeStyle = glow ? '#f4f3ee' : 'rgba(255,249,237,0.25)';
-  ctx.lineWidth = glow ? 1.5 : 0.8;
+  ctx.strokeStyle = focused ? t.ink : withAlpha(t.ink, 0.22);
+  ctx.lineWidth = focused ? 1.5 : 0.8;
   ctx.stroke();
 
   const label = node.name || '';
   if (!label) return;
   const fontSize = Math.max(10 / globalScale, 3);
   ctx.font = `500 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
-  ctx.fillStyle = 'rgba(244,243,238,0.92)';
+  ctx.fillStyle = focused ? t.ink : withAlpha(t.ink2, 0.92);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.fillText(label.slice(0, 24), node.x, node.y + r + 4 / globalScale);
@@ -59,6 +69,7 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
   const [focus, setFocus] = useState(null);
   const [width, setWidth] = useState(520);
   const [ready, setReady] = useState(false);
+  const [tk, setTk] = useState(() => readTokens());
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -68,6 +79,16 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
     ro.observe(el);
     sync();
     return () => ro.disconnect();
+  }, []);
+
+  // Track the active theme so the canvas recolors to the live design tokens.
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined') return undefined;
+    const apply = () => { refreshTokens(); setTk(readTokens()); };
+    apply();
+    const mo = new MutationObserver(apply);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => mo.disconnect();
   }, []);
 
   const graph = useMemo(() => {
@@ -117,22 +138,16 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
           backgroundColor="rgba(0,0,0,0)"
           nodeRelSize={6}
           nodeVal={(n) => (n.id === focus?.id ? 10 : 6)}
-          linkColor={(l) => {
-            const t = (l.type || '').toUpperCase();
-            if (t.includes('SHARED')) return 'rgba(204,120,92,0.7)';
-            if (t.includes('TEMPORAL')) return 'rgba(135,169,101,0.55)';
-            if (t.includes('MENTION')) return 'rgba(180,175,165,0.35)';
-            return 'rgba(204,120,92,0.4)';
-          }}
+          linkColor={(l) => linkColor(l.type, tk)}
           linkDirectionalArrowLength={6}
           linkDirectionalArrowRelPos={0.92}
-          linkDirectionalParticles={2}
+          linkDirectionalParticles={(l) => (l.source?.id === focus?.id || l.target?.id === focus?.id ? 2 : 0)}
           linkDirectionalParticleWidth={(l) => (l.source?.id === focus?.id || l.target?.id === focus?.id ? 2 : 0.8)}
           linkWidth={(l) => (l.source?.id === focus?.id || l.target?.id === focus?.id ? 2.2 : 1)}
           linkLabel={(l) => `${(l.type || 'link').replace(/_/g, ' ')}${l.label ? ': ' + l.label : ''}`}
           nodeLabel={(n) => `${n.ref ? n.ref + ' · ' : ''}${n.name}${n.integration ? ` (${n.integration})` : ''}`}
           nodeCanvasObjectMode={() => 'replace'}
-          nodeCanvasObject={(node, ctx, globalScale) => drawNode(node, ctx, globalScale, focus?.id)}
+          nodeCanvasObject={(node, ctx, globalScale) => drawNode(node, ctx, globalScale, focus?.id, tk)}
           nodePointerAreaPaint={(node, color, ctx) => {
             const r = Math.sqrt(Math.max(0, node.val || 4)) * 3.2;
             ctx.fillStyle = color;

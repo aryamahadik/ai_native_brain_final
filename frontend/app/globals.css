@@ -1,118 +1,88 @@
 /* ============================================================================
-   ATMOSPHOR / AI BRAIN CHAT — GLOBAL THEME FOUNDATION
-   Reproduced verbatim from the design spec (src/index.css).
-   Dark is the default theme. Every component consumes these via var(--…).
+   ATMOSPHOR / AI BRAIN — GLOBAL THEME FOUNDATION
+   The Apple-grade design system (design-system.css) is the source of truth for
+   tokens, base components, keyframes and icons. This file aliases the app's
+   LEGACY token names (--chat-bg, --text, --muted, --radius-md …) onto the new
+   design-system tokens (--canvas, --ink, --r-md …) so every existing component
+   adopts the new look with zero churn. Theme is driven by [data-theme] on <html>
+   (default dark, set by a blocking script in layout.js).
    ============================================================================ */
 
-/* ── Dark theme (default) — warm desaturated grays + coral accent ── */
-:root,
-[data-theme="dark"] {
-  /* Layout */
+@import './design-system.css';
+
+/* ── Legacy token aliases → design-system tokens ─────────────────────────────
+   These reference themed vars (--canvas/--ink/…), so they auto-switch with
+   [data-theme] — defined once. Names the design system already owns
+   (--accent, --success, --warning, --danger, --font-sans, --font-mono) are
+   intentionally NOT redefined here, so the Apple values win. */
+:root {
   --sidebar-width: 240px;
 
-  /* Core dark tokens */
-  --chat-bg:        #1f1e1d;
-  --panel-bg:       #262624;
-  --panel-soft:     #2a2926;
-  --sidebar-bg:     #1a1917;
-  --border:         rgba(255,249,237,0.08);
-  --border-strong:  rgba(255,249,237,0.14);
-  --text:           #f4f3ee;
-  --muted:          #b3afa6;
-  --muted-2:        #888479;
-  --accent:         #cc785c;
-  --accent-soft:    rgba(204,120,92,0.12);
-  --success:        #87a965;
-  --success-soft:   rgba(135,169,101,0.12);
-  --warning:        #d4a04a;
-  --warning-soft:   rgba(212,160,74,0.12);
-  --danger:         #c45b5b;
-  --danger-soft:    rgba(196,91,91,0.12);
+  /* Surfaces — layered neutral rhythm (canvas reading surface, parchment chrome) */
+  --chat-bg:        var(--canvas);
+  --panel-bg:       var(--canvas);
+  --panel-soft:     var(--pearl);
+  --sidebar-bg:     var(--parchment);
 
-  /* Legacy aliases */
+  /* Lines + text */
+  --border:         var(--hairline);
+  --border-strong:  var(--hairline-strong);
+  --text:           var(--ink);
+  --muted:          var(--ink-3);
+  --muted-2:        var(--ink-4);
+
+  /* Soft status fills → design-system "weak" tints */
+  --accent-soft:    var(--accent-weak);
+  --success-soft:   var(--success-weak);
+  --warning-soft:   var(--warning-weak);
+  --danger-soft:    var(--danger-weak);
+
+  /* Legacy --color-* aliases (kept; they resolve through the surfaces above) */
   --color-bg:              var(--chat-bg);
   --color-bg-sidebar:      var(--sidebar-bg);
-  --color-bg-hover:        rgba(255,249,237,0.05);
-  --color-bg-active:       rgba(255,249,237,0.08);
+  --color-bg-hover:        var(--hairline-soft);
+  --color-bg-active:       var(--sunken);
   --color-bg-input:        var(--panel-bg);
-  --color-bg-user-msg:     #312f2c;
-  --color-bg-code:         #1a1917;
-  --color-border:          var(--border);
-  --color-border-light:    rgba(255,249,237,0.05);
-  --color-text-primary:    var(--text);
-  --color-text-secondary:  var(--muted);
-  --color-text-tertiary:   var(--muted-2);
-  --color-text-user-msg:   var(--text);
+  --color-bg-user-msg:     var(--pearl);
+  --color-bg-code:         var(--sunken);
+  --color-border:          var(--hairline);
+  --color-border-light:    var(--hairline-soft);
+  --color-text-primary:    var(--ink);
+  --color-text-secondary:  var(--ink-3);
+  --color-text-tertiary:   var(--ink-4);
+  --color-text-user-msg:   var(--ink);
   --color-accent:          var(--accent);
-  --color-accent-soft:     var(--accent-soft);
+  --color-accent-soft:     var(--accent-weak);
   --color-error:           var(--danger);
   --color-success:         var(--success);
 
-  /* Typography — system humanist stacks (Claude uses Söhne; closest free equivalent) */
-  --font-sans: ui-sans-serif, -apple-system, 'system-ui', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  --font-serif: ui-serif, 'Charter', 'Iowan Old Style', 'Apple Garamond', Georgia, serif;
-  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Menlo', Consolas, monospace;
+  /* App-specific serif (design system ships sans + mono only) */
+  --font-serif: ui-serif, 'Charter', 'Iowan Old Style', Georgia, serif;
+
+  /* Radii → design-system scale */
+  --radius-sm:   var(--r-sm);
+  --radius-md:   var(--r-md);
+  --radius-lg:   var(--r-lg);
+  --radius-xl:   var(--r-xl);
+  --radius-full: var(--r-pill);
+
+  /* Elevation → restrained product shadows */
+  --shadow-sm: var(--shadow-pop);
+  --shadow-md: var(--shadow-pop);
+  --shadow-lg: var(--shadow-modal);
+
+  /* Motion → design-system easings + durations */
+  --ease-premium:    var(--ease-out);
+  --fast:            var(--dur-1);
+  --normal:          var(--dur-2);
+  --slow:            var(--dur-3);
+  --transition-fast: var(--dur-1) var(--ease-out);
+  --transition-base: var(--dur-2) var(--ease-out);
+  --transition-slow: var(--dur-3) var(--ease-out);
 }
 
-/* ── Light theme (warm cream) ── */
-[data-theme="light"] {
-  --chat-bg:        #faf9f5;
-  --panel-bg:       #ffffff;
-  --panel-soft:     #f4f1ea;
-  --sidebar-bg:     #f0eee6;
-  --border:         rgba(60,55,45,0.10);
-  --border-strong:  rgba(60,55,45,0.18);
-  --text:           #1a1917;
-  --muted:          #5a5650;
-  --muted-2:        #888479;
-  --accent:         #c15f3c;
-  --accent-soft:    rgba(193,95,60,0.10);
-  --success:        #5e8a3a;
-  --success-soft:   rgba(94,138,58,0.10);
-  --warning:        #b8843c;
-  --warning-soft:   rgba(184,132,60,0.10);
-  --danger:         #a04545;
-  --danger-soft:    rgba(160,69,69,0.10);
-
-  --color-bg:              var(--chat-bg);
-  --color-bg-sidebar:      var(--sidebar-bg);
-  --color-bg-hover:        rgba(60,55,45,0.05);
-  --color-bg-active:       rgba(60,55,45,0.08);
-  --color-bg-input:        var(--panel-bg);
-  --color-bg-user-msg:     #ebe7db;
-  --color-bg-code:         #f4f1ea;
-  --color-border:          var(--border);
-  --color-border-light:    rgba(60,55,45,0.05);
-  --color-text-primary:    var(--text);
-  --color-text-secondary:  var(--muted);
-  --color-text-tertiary:   var(--muted-2);
-  --color-text-user-msg:   var(--text);
-  --color-accent:          var(--accent);
-  --color-accent-soft:     var(--accent-soft);
-  --color-error:           var(--danger);
-  --color-success:         var(--success);
-}
-
-/* ── Theme-independent tokens (radii, shadows, motion) ── */
-:root {
-  --radius-sm:   6px;
-  --radius-md:   10px;
-  --radius-lg:   16px;
-  --radius-xl:   24px;
-  --radius-full: 9999px;
-
-  --shadow-sm: 0 1px 3px rgba(0,0,0,0.18);
-  --shadow-md: 0 4px 12px rgba(0,0,0,0.25);
-  --shadow-lg: 0 8px 32px rgba(0,0,0,0.35);
-
-  --ease-premium:    cubic-bezier(0.22, 1, 0.36, 1);
-  --fast:            120ms;
-  --normal:          180ms;
-  --slow:            260ms;
-  --transition-fast: 120ms cubic-bezier(0.22, 1, 0.36, 1);
-  --transition-base: 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --transition-slow: 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
+/* User-message tint reads better as a faint accent wash in dark */
+[data-theme="dark"] { --color-bg-user-msg: var(--accent-weak); }
 
 /* ── Global reset ── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -120,16 +90,18 @@ html, body, #root, #__next { height: 100%; overflow: hidden; }
 
 body {
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--text);
-  background: var(--chat-bg);
+  font-size: 14px;            /* app density base; components opt into --t-* scale */
+  line-height: 1.5;
+  letter-spacing: -0.006em;
+  color: var(--ink);
+  background: var(--canvas);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-button { font-family: var(--font-sans); cursor: pointer; border: none; background: none; outline: none; }
-textarea, input { font-family: var(--font-sans); outline: none; border: none; }
+button { font-family: var(--font-sans); cursor: pointer; border: none; background: none; outline: none; color: inherit; }
+textarea, input, select { font-family: var(--font-sans); outline: none; border: none; }
 
 /* ── Logo treatment per theme ── */
 [data-theme="dark"] .atmosphor-logo,
@@ -137,11 +109,11 @@ textarea, input { font-family: var(--font-sans); outline: none; border: none; }
   filter: invert(1) brightness(1.05);
 }
 
-/* ── Scrollbar — thin, 4px ── */
-::-webkit-scrollbar { width: 4px; height: 4px; }
+/* ── Scrollbar — thin, unobtrusive ── */
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: var(--muted-2); }
+::-webkit-scrollbar-thumb { background: var(--hairline-strong); border-radius: var(--r-pill); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-4); background-clip: padding-box; }
 
 /* ── Reduced motion ── */
 @media (prefers-reduced-motion: reduce) {
@@ -151,111 +123,37 @@ textarea, input { font-family: var(--font-sans); outline: none; border: none; }
     transition-duration: 0.01ms !important;
   }
   /* Functional loading indicators must stay visible */
-  .inv-spinner-ring,
-  .tl-spinner,
-  .intg-spinner,
-  .intg-spinner--sm {
+  .inv-spinner-ring, .tl-spinner, .intg-spinner, .intg-spinner--sm, .spin {
     animation-duration: 0.75s !important;
     animation-iteration-count: infinite !important;
   }
 }
 
 /* ============================================================================
-   GLOBAL KEYFRAMES (all 22) — copied verbatim
+   LEGACY APP KEYFRAMES — kept verbatim (existing components reference these by
+   name). The design system adds its own hyphenated set (fade-up, pop-in, …)
+   with no name collisions.
    ============================================================================ */
-@keyframes appFadeIn {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-@keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-@keyframes fadeInDown {
-  from { opacity: 0; transform: translateY(-8px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-@keyframes scaleIn {
-  from { opacity: 0; transform: scale(0.94); }
-  to   { opacity: 1; transform: scale(1); }
-}
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to   { transform: rotate(360deg); }
-}
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0.4; }
-}
-@keyframes pulseDot {
-  0%, 100% { transform: scale(1); opacity: 0.9; }
-  50%       { transform: scale(0.6); opacity: 0.3; }
-}
-@keyframes shimmer {
-  0%   { background-position: -600px center; }
-  100% { background-position: 600px center; }
-}
-@keyframes checkPop {
-  0%   { transform: scale(0) rotate(-15deg); opacity: 0; }
-  60%  { transform: scale(1.2) rotate(5deg); opacity: 1; }
-  100% { transform: scale(1) rotate(0deg); opacity: 1; }
-}
-@keyframes slideInItem {
-  from { opacity: 0; transform: translateX(-8px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
-@keyframes pulseRing {
-  0%   { transform: scale(0.85); opacity: 0.6; }
-  50%  { transform: scale(1.15); opacity: 0.2; }
-  100% { transform: scale(0.85); opacity: 0.6; }
-}
-@keyframes thinkingProgress {
-  0%   { transform: scaleX(0); opacity: 1; }
-  60%  { transform: scaleX(0.85); opacity: 1; }
-  85%  { transform: scaleX(0.95); opacity: 0.6; }
-  100% { transform: scaleX(1); opacity: 0; }
-}
-@keyframes ripple {
-  0%   { transform: scale(1); opacity: 0.5; }
-  100% { transform: scale(2.8); opacity: 0; }
-}
-@keyframes cursorBlink {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0; }
-}
-@keyframes breathe {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50%       { transform: scale(1.04); opacity: 0.8; }
-}
+@keyframes appFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fadeInUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fadeInDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes scaleIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@keyframes pulseDot { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(0.6); opacity: 0.3; } }
+@keyframes shimmer { 0% { background-position: -600px center; } 100% { background-position: 600px center; } }
+@keyframes checkPop { 0% { transform: scale(0) rotate(-15deg); opacity: 0; } 60% { transform: scale(1.2) rotate(5deg); opacity: 1; } 100% { transform: scale(1) rotate(0deg); opacity: 1; } }
+@keyframes slideInItem { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes pulseRing { 0% { transform: scale(0.85); opacity: 0.6; } 50% { transform: scale(1.15); opacity: 0.2; } 100% { transform: scale(0.85); opacity: 0.6; } }
+@keyframes thinkingProgress { 0% { transform: scaleX(0); opacity: 1; } 60% { transform: scaleX(0.85); opacity: 1; } 85% { transform: scaleX(0.95); opacity: 0.6; } 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes ripple { 0% { transform: scale(1); opacity: 0.5; } 100% { transform: scale(2.8); opacity: 0; } }
+@keyframes cursorBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.04); opacity: 0.8; } }
 @keyframes meterFill { from { width: 0; } }
-@keyframes sendPulse {
-  0%   { transform: scale(1); }
-  50%  { transform: scale(0.88); }
-  100% { transform: scale(1); }
-}
-@keyframes actionReveal {
-  from { opacity: 0; transform: translateY(3px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-@keyframes slideInRight {
-  from { opacity: 0; transform: translateX(8px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
-@keyframes welcomeTitle {
-  from { opacity: 0; transform: translateY(16px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-/* fadeInLeft — referenced by Sidebar (recreated per spec intent) */
-@keyframes fadeInLeft {
-  from { opacity: 0; transform: translateX(-12px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
+@keyframes sendPulse { 0% { transform: scale(1); } 50% { transform: scale(0.88); } 100% { transform: scale(1); } }
+@keyframes actionReveal { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes slideInRight { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes welcomeTitle { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fadeInLeft { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: translateX(0); } }

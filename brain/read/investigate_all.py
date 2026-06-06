@@ -541,6 +541,13 @@ def run(query, context="", stream=True, emit=None):
         kg, query, pack, viz_result, on_stage=_on_viz_stage)
 
     result = {**partial, "visualizations": visualizations}
+    # R12 Report Composer (additive, deterministic, code-only). Wrapped so a composer
+    # failure can NEVER break the investigation — the report is a best-effort extra.
+    try:
+        from .report.composer import compose as _compose_report
+        result["report"] = _compose_report(result)
+    except Exception as _e:
+        print("R12 report composer failed (non-fatal):", _e)
     em.final(result)
     return result
 

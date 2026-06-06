@@ -1,114 +1,152 @@
-/* RJR answer — reads like premium chat prose; inline timestamps + cite chips only */
+/* ───────────────────────────────────────────────────────────────
+   RJR answer — the cited root-cause "case file".
+   Reads as a meticulously set report: lead answer up top, hairline-
+   ruled sections, a verdict that the eye lands on last. Prose-first,
+   no nested boxes. Inline timestamp + citation chips carry the
+   provenance. Tokens only; 8px rhythm.
+   ─────────────────────────────────────────────────────────────── */
 .case-file {
-  font-size: 14px;
+  font-size: var(--t-sm);
   line-height: 1.75;
-  color: var(--text);
+  color: var(--ink);
+  letter-spacing: -0.005em;
 }
 
+/* ── Lead: the headline answer, set a touch larger + brighter ── */
 .case-lead {
-  margin: 0 0 12px;
-  padding: 0;
-  background: none;
-  border: none;
+  margin: 0 0 var(--s-4);
 }
 .case-lead .case-p {
-  margin: 0 0 10px;
-  font-size: 14px;
-  line-height: 1.75;
+  margin: 0 0 var(--s-2);
+  font-size: var(--t-body);
+  line-height: 1.65;
+  color: var(--ink);
+  letter-spacing: -0.011em;
 }
+.case-lead .case-p:last-child { margin-bottom: 0; }
 
-.case-section { margin-bottom: 4px; }
+/* ── Sections: separated by surface + a hairline, never a box ── */
+.case-section { margin-top: var(--s-5); }
 
 .case-heading {
-  margin: 18px 0 8px;
-  font-size: 16px;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0 0 var(--s-3);
+  font-size: var(--t-2xs);
   font-weight: 600;
-  letter-spacing: -0.02em;
-  text-transform: none;
-  color: var(--text);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }
-.case-section:first-of-type .case-heading { margin-top: 14px; }
+/* hairline that grows out of the eyebrow to anchor the section */
+.case-heading::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--hairline);
+}
 
-.case-section-body { padding: 0; }
-.case-section-body--impact { padding: 0; background: none; border: none; }
+.case-section-body { color: var(--ink); }
 
 .case-p {
-  margin: 0 0 10px;
-  color: var(--text);
+  margin: 0 0 var(--s-3);
+  color: inherit;
 }
 .case-p:last-child { margin-bottom: 0; }
 
-.case-anchor {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0 2px;
-  vertical-align: baseline;
-  white-space: nowrap;
+/* ── Verdict: the conclusion. A quiet accent rail, not a card ── */
+.case-verdict {
+  margin-top: var(--s-5);
+  padding: var(--s-3) 0 var(--s-1) var(--s-4);
+  border-left: 2px solid var(--accent);
 }
+.case-verdict .case-heading {
+  margin-top: 0;
+  color: var(--ink-2);
+}
+.case-verdict-body { color: var(--ink); }
+.case-verdict-body .case-p { margin: 0 0 var(--s-2); }
+.case-verdict-body .case-p:last-child { margin: 0; }
 
+/* ── Inline timestamp chip — tabular, sunken, quiet ── */
 .case-when {
   display: inline-block;
-  font-size: 12px;
+  margin: 0 1px;
+  padding: 0.05em var(--s-1);
   font-family: var(--font-mono);
+  font-size: var(--t-2xs);
   font-feature-settings: 'tnum';
-  color: var(--muted);
-  background: var(--panel-soft);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 0 7px;
+  letter-spacing: 0;
+  color: var(--ink-3);
+  background: var(--sunken);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xs);
   line-height: 1.5;
+  vertical-align: baseline;
 }
 
+/* ── Citation chips — provenance handles, monospace, token-tinted ── */
 .case-cite {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.6em;
+  min-width: 1.7em;
+  margin: 0 1px;
+  padding: 0.06em var(--s-1);
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
-  border-radius: 4px;
-  padding: 0 5px;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
   vertical-align: middle;
-  line-height: 1.45;
+  line-height: 1.4;
+  transition: color var(--dur-1) var(--ease),
+              background var(--dur-1) var(--ease),
+              transform var(--dur-1) var(--ease);
 }
 
 .case-cite--fact {
   color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid rgba(204, 120, 92, 0.2);
+  background: var(--accent-weak);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .case-cite--telemetry {
   color: var(--warning);
-  background: var(--warning-soft);
-  border: 1px solid rgba(212, 160, 74, 0.2);
+  background: var(--warning-weak);
+  border-color: color-mix(in srgb, var(--warning) 24%, transparent);
 }
 
 .case-cite--click { cursor: pointer; }
-.case-cite--click:hover { filter: brightness(1.08); }
-
-.case-verdict {
-  margin-top: 8px;
-  padding: 0;
-  background: none;
-  border: none;
+.case-cite--click:hover {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  transform: translateY(-1px);
 }
-.case-verdict .case-heading { margin-top: 18px; }
-.case-verdict-body .case-p { margin: 0; }
+.case-cite--click:active { transform: translateY(0); }
+.case-cite--click:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/* ── First-load reveal: a calm staggered settle of the report.
+   Streaming uses the typewriter, so it opts OUT of this. ── */
+.case-file:not(.case-file--streaming) > * {
+  animation: case-rise var(--dur-3) var(--ease-out) both;
+}
+.case-file:not(.case-file--streaming) > *:nth-child(2) { animation-delay: 0.05s; }
+.case-file:not(.case-file--streaming) > *:nth-child(3) { animation-delay: 0.1s; }
+.case-file:not(.case-file--streaming) > *:nth-child(4) { animation-delay: 0.15s; }
+.case-file:not(.case-file--streaming) > *:nth-child(n+5) { animation-delay: 0.2s; }
+
+@keyframes case-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
 
 .case-file--streaming { min-height: 1.75em; }
-.case-stream-text {
-  font-size: 14px;
-  line-height: 1.75;
-  color: var(--text);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
 
-.inv-viz-live {
-  margin-top: 8px;
-  padding-top: 4px;
-  border-top: 1px dashed var(--border);
+@media (prefers-reduced-motion: reduce) {
+  .case-file:not(.case-file--streaming) > * { animation: none; }
 }

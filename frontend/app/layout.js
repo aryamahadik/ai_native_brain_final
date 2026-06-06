@@ -1,4 +1,5 @@
 import './globals.css';
+import IconSprite from './IconSprite';
 
 export const metadata = {
   title: 'AI Brain Chat',
@@ -19,7 +20,10 @@ export default function RootLayout({ children }) {
         />
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
       </head>
-      <body>{children}</body>
+      <body>
+        <IconSprite />
+        {children}
+      </body>
     </html>
   );
 }

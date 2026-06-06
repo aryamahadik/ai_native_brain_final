@@ -28,12 +28,52 @@ const ICON_PATHS = {
   default: <circle cx="8" cy="8" r="1.6" />,
 };
 
+// Stages whose meaning maps cleanly to a mounted sprite icon → reuse the sprite so the
+// timeline aligns with the rest of the product. The remaining stages (split, lightbulb,
+// gavel, scale-balanced, compass-expand, brain, network, ruler, …) keep their bespoke
+// path so the set still reads as one family.
+const STAGE_SPRITE = {
+  target: 'i-target',
+  database: 'i-db',
+  clock: 'i-clock',
+  'chart-bar': 'i-chart',
+  'magnifying-glass': 'i-search',
+  'share-nodes': 'i-share',
+  'file-pen': 'i-file',
+};
+
 function StageIcon({ name }) {
+  const spriteId = STAGE_SPRITE[name];
+  if (spriteId) {
+    return (
+      <svg className="inv-svg" aria-hidden="true"><use href={`#${spriteId}`} /></svg>
+    );
+  }
   return (
     <svg className="inv-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor"
       strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {ICON_PATHS[name] || ICON_PATHS.default}
     </svg>
+  );
+}
+
+// A sprite chevron used by every disclosure (stage cards + section headers). Rotates via
+// the `.inv-chev.open` rule, so the rotation contract is unchanged from the old "▾".
+function Chev({ open }) {
+  return (
+    <span className={`inv-chev${open ? ' open' : ''}`} aria-hidden="true">
+      <svg className="ic"><use href="#i-chev-down" /></svg>
+    </span>
+  );
+}
+
+// Pass / fail / neutral verdict mark from the sprite (was "✓ / ✗ / ·").
+function VerdictMark({ state, cls = '', title }) {
+  const id = state === 'ok' ? 'i-check' : state === 'bad' ? 'i-x' : 'i-minus';
+  return (
+    <span className={`inv-mark ${cls}`.trim()} title={title}>
+      <svg className="ic"><use href={`#${id}`} /></svg>
+    </span>
   );
 }
 
@@ -241,7 +281,7 @@ function AgentTrace({ agent }) {
           <ul className="inv-evilist">
             {agent.findings.map((f, i) => (
               <li className="inv-evi" key={i}>
-                <span className="inv-mark ok">✓</span>
+                <VerdictMark state="ok" cls="ok" />
                 <span className="inv-evi-claim">{f.observation}</span>
                 {(f.node_ids || []).map((nid, j) => (
                   <ExpandableNode key={j} id={nid} className="inv-cite">open</ExpandableNode>
@@ -492,7 +532,7 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
             <span className="inv-prog"><Bar value={prog.done} max={prog.total} />{prog.done}/{prog.total}</span>
           ) : null}
           <span className="inv-time">{stage.t?.toFixed?.(1)}s</span>
-          {hasDetail && <span className={`inv-chev ${open ? 'open' : ''}`}>▾</span>}
+          {hasDetail && <Chev open={open} />}
         </button>
         {cot && (
           <div className="inv-cot">
@@ -502,7 +542,7 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
         )}
         {summary && (!cot || cotComplete) && (
           <div className="inv-summary">
-            <span className="inv-summary-mark">✓</span>
+            <span className="inv-summary-mark" aria-hidden="true"><svg className="ic"><use href="#i-check" /></svg></span>
             {animate ? sumShown : summary}
             {animate && sumTyping && <span className="inv-stream-cursor" />}
           </div>
@@ -515,11 +555,10 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
 
 function EvidenceItem({ c }) {
   const [open, setOpen] = useState(false);
-  const mark = c.entailed === true ? '✓' : c.entailed === false ? '✗' : '·';
-  const cls = c.entailed === true ? 'ok' : c.entailed === false ? 'bad' : 'dim';
+  const state = c.entailed === true ? 'ok' : c.entailed === false ? 'bad' : 'dim';
   return (
     <li className="inv-evi">
-      <span className={`inv-mark ${cls}`} title={c.nli_score != null ? `NLI ${c.nli_score}` : ''}>{mark}</span>
+      <VerdictMark state={state} cls={state} title={c.nli_score != null ? `NLI ${c.nli_score}` : undefined} />
       <span className="inv-evi-claim">{c.claim}</span>
       {c.cite && (
         <button className={`inv-cite${open ? ' open' : ''}`}
@@ -638,7 +677,7 @@ function Section({ title, count, children, defaultOpen = true }) {
   return (
     <div className="inv-section">
       <button className="inv-section-h" onClick={() => setOpen((o) => !o)}>
-        <span className={`inv-chev ${open ? 'open' : ''}`}>▾</span>{title}
+        <Chev open={open} />{title}
         {count != null && <span className="inv-count">{count}</span>}
       </button>
       {open && <div className="inv-section-body">{children}</div>}
@@ -982,14 +1021,10 @@ export function LiveThinking({ stages = [], startedAt, onFlowComplete }) {
         <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
           <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
+        <AtmosThinkingMark size={16} className="inv-thinking-mark" />
         <span className="inv-thinking-live">Thinking…</span>
         <span className="inv-thinking-time">{fmtSecs(elapsed)}</span>
       </button>
-      {showWaitMark && (
-        <div className="inv-atmos-wait" role="status" aria-label="Working">
-          <AtmosThinkingMark size={26} className="inv-atmos-mark" />
-        </div>
-      )}
       <div className={`investigation-expanded${open ? '' : ' investigation-expanded--collapsed'}`}>
         <RjrTimeline
           stages={timelineStages}

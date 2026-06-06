@@ -799,15 +799,15 @@ def _node_label(r):
 @app.get("/api/graph")
 def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
           edge_types: str = "", search: str = "", limit: int = 350):
-    """Return a bounded {nodes, links} subgraph honoring the filters.
-
-    Default: top-`limit` nodes by degree (most connected first), then the edges whose
-    BOTH endpoints are in that set. When an INTEGRATION filter is active we instead
-    NEIGHBOR-EXPAND: seed on that integration's signals, then pull in the entities &
-    topics they connect to — so you see that integration's whole slice of the KG
-    (topics included), not orphan signals. Topic/umbrella nodes carry no integration
-    of their own, so the old flat filter silently dropped them; this fixes that."""
-    limit = max(20, min(int(limit or 350), 5000))   # allow the full graph (~2.9k nodes)
+    """Bounded {nodes, links} subgraph with ONE consistent FOCUS+CONNECT model, so every
+    filter yields a CONNECTED view (no orphan dust, no silent no-ops):
+      • no filter        → topic layer + top-`limit` nodes by degree (the overview).
+      • node_type / entity_type / integration / search → SEED the nodes that AFFIRMATIVELY
+        match, then NEIGHBOR-EXPAND 1-hop to pull the connectors that hold them together.
+      • edge_type        → seed the endpoints of those edges; show only those edges.
+    Filters compose. Every node added past the seed respects the entity-type + integration
+    guards (the old code leaked: completion/expand ignored entity_type entirely)."""
+    limit = max(20, min(int(limit or 350), 5000))
     integ = _split_csv(integrations)
     ntypes = _split_csv(node_types)
     etypes = _split_csv(entity_types)
@@ -817,13 +817,6 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
     NODE_COLS = ("SELECT node_id, node_type, entity_type, label, integration, stream, "
                  "source_count, both().size() as degree FROM kg_nodes")
 
-    def passes(nt, et):
-        if ntypes and nt not in ntypes:
-            return False
-        if etypes and nt == "entity" and et not in etypes:
-            return False
-        return True
-
     nodes_by_id = {}
 
     def add_row(r):
@@ -831,164 +824,201 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
         if not nid or nid in nodes_by_id:
             return
         nodes_by_id[nid] = {
-            "id": nid,
-            "label": _node_label(r),
-            "node_type": r.get("node_type"),
-            "entity_type": r.get("entity_type"),
-            "integration": r.get("integration"),
-            "stream": r.get("stream"),
-            "degree": r.get("degree") or 0,
+            "id": nid, "label": _node_label(r), "node_type": r.get("node_type"),
+            "entity_type": r.get("entity_type"), "integration": r.get("integration"),
+            "stream": r.get("stream"), "degree": r.get("degree") or 0,
             "source_count": r.get("source_count"),
         }
 
+    def _ql(ids):
+        return ",".join("'" + str(i).replace("'", "") + "'" for i in ids if i)
+
+    def fetch_node_rows(ids):
+        rows, seen = [], dict.fromkeys(ids)
+        ids = [i for i in seen if i and i not in nodes_by_id]
+        for j in range(0, len(ids), 400):
+            try:
+                rows.extend(arcade_kg(NODE_COLS + " WHERE node_id IN [" + _ql(ids[j:j + 400])
+                                      + "] ORDER BY degree DESC"))
+            except Exception as e:
+                print("graph fetch_node_rows failed:", e)
+        return rows
+
+    # A node pulled in by EXPANSION must still honor the active entity-type / integration
+    # filters: a person-focused view shouldn't sprout feature entities, and an integration
+    # view shouldn't drag in every other tool's signals via shared entities. Entities/topics
+    # carry no integration and ARE the cross-integration glue, so they pass the integ guard.
+    def expand_ok(r):
+        if etypes and r.get("node_type") == "entity" and r.get("entity_type") not in etypes:
+            return False
+        if integ and r.get("node_type") == "signal" and r.get("integration") not in integ:
+            return False
+        return True
+
+    has_node_filter = bool(integ or ntypes or etypes or search)
     truncated = False
+
     try:
-        if integ:
-            # 1) seed: this integration's signals (top by degree)
-            params = {f"ig{i}": s for i, s in enumerate(integ)}
-            sw = ["node_type='signal'",
-                  "(" + " OR ".join(f"integration=:ig{i}" for i in range(len(integ))) + ")"]
-            if search:
-                sw.append("label.toLowerCase() LIKE :q"); params["q"] = f"%{search}%"
-            seed_rows = arcade_kg(NODE_COLS + " WHERE " + " AND ".join(sw) +
-                                  f" ORDER BY degree DESC LIMIT {limit}", params)
-            seed_ids = [r.get("node_id") for r in seed_rows if r.get("node_id")]
-            # 2) expand: 1-hop neighbors of the seeds (entities, topics, other signals)
-            nbr_ids = set()
-            if seed_ids:
-                qids = seed_ids[:1500]   # bound the IN-clause size
-                idlist = ",".join("'" + i.replace("'", "") + "'" for i in qids)
-                erows = arcade_kg(
-                    "SELECT outV().node_id as a, inV().node_id as b FROM kg_edges "
-                    f"WHERE outV().node_id IN [{idlist}] OR inV().node_id IN [{idlist}] LIMIT 100000")
-                seedset = set(qids)
-                for e in erows:
-                    a, b = e.get("a"), e.get("b")
-                    if a in seedset and b:
-                        nbr_ids.add(b)
-                    if b in seedset and a:
-                        nbr_ids.add(a)
-                nbr_ids -= set(seed_ids)
-            # 3) seeds first (anchors), then neighbors — both filtered by node/entity type
-            for r in seed_rows:
-                if passes(r.get("node_type"), r.get("entity_type")):
+        if not has_node_filter and not edtypes:
+            # ── OVERVIEW: topic layer + top-N by degree, capped to `limit` TOTAL so the
+            #     "max nodes" slider actually controls the size (members fill the rest below). ──
+            # topics ≈ a third of the budget, so members (added 1-per-topic below) can match
+            # them and every shown topic stays connected even at a small "max nodes".
+            topic_cap = max(int(limit * 0.34), 1)
+            try:
+                for r in arcade_kg(NODE_COLS + " WHERE (node_type='topic' OR node_type='umbrella')"
+                                   " ORDER BY degree DESC LIMIT 800"):
+                    if len(nodes_by_id) >= topic_cap:
+                        truncated = True
+                        break
                     add_row(r)
-            if nbr_ids:
-                nlist = ",".join("'" + i.replace("'", "") + "'" for i in list(nbr_ids)[:5000])
-                nrows = arcade_kg(NODE_COLS + f" WHERE node_id IN [{nlist}] ORDER BY degree DESC LIMIT {limit}")
-                for r in nrows:
-                    if len(nodes_by_id) >= limit:
-                        truncated = True; break
-                    # A neighbor SIGNAL must belong to one of the SELECTED integrations —
-                    # otherwise shared entities would drag in every other tool's signals
-                    # (the "I picked jira but see all 18" bug). Entities / topics / umbrellas
-                    # carry no integration and ARE the cross-integration glue + scope, so they
-                    # are always kept (they're what connects the selected tools).
-                    if r.get("node_type") == "signal" and r.get("integration") not in integ:
-                        continue
-                    if passes(r.get("node_type"), r.get("entity_type")):
-                        add_row(r)
-        else:
-            # the TOPIC/UMBRELLA navigation layer is the POINT of the explorer, but it is lower-
-            # degree than the mega-entities (v2.2.1v has degree 425), so a raw top-N-by-degree
-            # evicts it entirely → "no topics" or topics with pruned members. Pre-include the whole
-            # topic layer (when it passes the node-type filter); the connectivity pass below then
-            # attaches each topic's members so it's never orphaned.
-            tparts = [f"node_type='{t}'" for t in (ntypes or ["topic", "umbrella"])
-                      if t in ("topic", "umbrella")]
-            if tparts:
-                tsql = " WHERE (" + " OR ".join(tparts) + ")"
-                tp = {}
-                if search:
-                    tsql += " AND label.toLowerCase() LIKE :q"; tp["q"] = f"%{search}%"
-                try:
-                    for r in arcade_kg(NODE_COLS + tsql + " ORDER BY degree DESC LIMIT 800", tp):
-                        add_row(r)
-                except Exception as e:
-                    print("graph topic-layer preseed failed:", e)
-            where, params = [], {}
-            if ntypes:
-                where.append("(" + " OR ".join(f"node_type=:nt{i}" for i in range(len(ntypes))) + ")")
-                params.update({f"nt{i}": t for i, t in enumerate(ntypes)})
-            if etypes:
-                # entity_type filter applies only to entities; never hides signals/topics
-                clause = "(" + " OR ".join(f"entity_type=:et{i}" for i in range(len(etypes))) + ")"
-                where.append(f"(node_type<>'entity' OR {clause})")
-                params.update({f"et{i}": t for i, t in enumerate(etypes)})
-            if search:
-                where.append("label.toLowerCase() LIKE :q")
-                params["q"] = f"%{search}%"
-            wsql = (" WHERE " + " AND ".join(where)) if where else ""
-            rows = arcade_kg(NODE_COLS + wsql + f" ORDER BY degree DESC LIMIT {limit}", params)
-            truncated = len(rows) >= limit
+            except Exception as e:
+                print("graph topic preseed failed:", e)
+            # then top-degree hubs to ~two-thirds, leaving the last third for topic members
+            fill_to = max(len(nodes_by_id), int(limit * 0.66))
+            rows = arcade_kg(NODE_COLS + f" ORDER BY degree DESC LIMIT {limit}")
+            truncated = truncated or len(rows) >= limit
             for r in rows:
+                if len(nodes_by_id) >= fill_to:
+                    break
                 add_row(r)
+        else:
+            seed_ids = []
+            # ── (a) node-scoping seed: nodes that AFFIRMATIVELY match the filters ──
+            if has_node_filter:
+                targeted = set(ntypes)
+                if etypes:
+                    targeted.add("entity")
+                if integ:
+                    targeted.add("signal")
+                wparts, params = [], {}
+                if targeted:
+                    wparts.append("node_type IN [" + _ql(targeted) + "]")
+                if etypes:
+                    wparts.append("(node_type<>'entity' OR entity_type IN [" + _ql(etypes) + "])")
+                if integ:
+                    wparts.append("(node_type<>'signal' OR integration IN [" + _ql(integ) + "])")
+                if search:
+                    wparts.append("label.toLowerCase() LIKE :q")
+                    params["q"] = f"%{search}%"
+                wsql = (" WHERE " + " AND ".join(wparts)) if wparts else ""
+                # reserve ~25% of the budget for the connectors the expand pulls in below,
+                # so the total honors "max nodes" while the view stays connected.
+                seed_cap = max(int(limit * 0.75), 60)
+                seed_rows = arcade_kg(NODE_COLS + wsql + f" ORDER BY degree DESC LIMIT {seed_cap}", params)
+                truncated = len(seed_rows) >= seed_cap
+                for r in seed_rows:
+                    add_row(r)
+                seed_ids = [r.get("node_id") for r in seed_rows if r.get("node_id")]
+            # ── (b) pure edge filter (no node filter): seed the endpoints of those edges ──
+            elif edtypes:
+                ew = " WHERE (" + " OR ".join(f"edge_type=:ed{i}" for i in range(len(edtypes))) + ")"
+                ep = {f"ed{i}": t for i, t in enumerate(edtypes)}
+                endpoint_ids, skip = [], 0
+                try:
+                    while skip < 400000 and len(endpoint_ids) < limit * 6:
+                        batch = arcade_kg("SELECT outV().node_id as a, inV().node_id as b FROM kg_edges"
+                                          + ew + f" SKIP {skip} LIMIT 10000", ep)
+                        for e in batch:
+                            if e.get("a"):
+                                endpoint_ids.append(e["a"])
+                            if e.get("b"):
+                                endpoint_ids.append(e["b"])
+                        if len(batch) < 10000:
+                            break
+                        skip += 10000
+                except Exception as e:
+                    print("graph edge-seed failed:", e)
+                seed_cap = max(int(limit * 0.75), 60)
+                for r in fetch_node_rows(endpoint_ids):
+                    if len(nodes_by_id) >= seed_cap:
+                        truncated = True
+                        break
+                    add_row(r)
+                seed_ids = list(nodes_by_id.keys())
+            # ── (c) EXPAND seed → 1-hop connectors so the view is CONNECTED. Follow only the
+            #     selected edge types when an edge filter is active (so every node has a visible
+            #     edge). Bounded by `limit` total (the seed reserved room above). ──
+            ceiling = limit
+            if seed_ids and len(nodes_by_id) < ceiling:
+                sids = seed_ids[:1500]
+                idlist = _ql(sids)
+                ed_clause, ecp = "", {}
+                if edtypes:
+                    ed_clause = " AND (" + " OR ".join(f"edge_type=:ec{i}" for i in range(len(edtypes))) + ")"
+                    ecp = {f"ec{i}": t for i, t in enumerate(edtypes)}
+                nbr = set()
+                try:
+                    erows = arcade_kg("SELECT outV().node_id as a, inV().node_id as b FROM kg_edges"
+                                      " WHERE (outV().node_id IN [" + idlist + "] OR inV().node_id IN ["
+                                      + idlist + "])" + ed_clause + " LIMIT 100000", ecp)
+                    sset = set(sids)
+                    for e in erows:
+                        a, b = e.get("a"), e.get("b")
+                        if a in sset and b and b not in nodes_by_id:
+                            nbr.add(b)
+                        if b in sset and a and a not in nodes_by_id:
+                            nbr.add(a)
+                except Exception as e:
+                    print("graph expand failed:", e)
+                for r in fetch_node_rows(list(nbr)):
+                    if len(nodes_by_id) >= ceiling:
+                        truncated = True
+                        break
+                    if expand_ok(r):
+                        add_row(r)
     except Exception as e:
         print("graph nodes query failed:", e)
 
-    # ── CONNECTIVITY COMPLETION ───────────────────────────────────────────────
-    # A topic/umbrella is a HUB that survives the degree cap, but its member SIGNALS are
-    # low-degree and usually don't — and since an edge needs BOTH endpoints in the set, every
-    # HAS_TOPIC edge then drops and the topic renders ORPHANED. (Selecting `entity` makes it
-    # worse: high-degree entities eat the budget and evict the members.) So for each selected
-    # topic/umbrella, pull in a bounded sample of its direct members / parent-umbrella / topic-
-    # entities (respecting the node-type filter) so the topic layer is ALWAYS connected.
-    try:
-        struct_ids = [nid for nid, n in nodes_by_id.items()
-                      if n.get("node_type") in ("topic", "umbrella")]
-        ceiling = min(max(int(limit) * 4, 2000), 6000)
-        if struct_ids and len(nodes_by_id) < ceiling:
-            sset = set(struct_ids)
-            slist = ",".join("'" + i.replace("'", "") + "'" for i in struct_ids[:800])
-            crows = arcade_kg(
-                "SELECT outV().node_id as a, outV().node_type as at, inV().node_id as b, "
-                "inV().node_type as bt FROM kg_edges WHERE (outV().node_id IN [" + slist +
-                "] OR inV().node_id IN [" + slist + "]) AND (edge_type='HAS_TOPIC' OR "
-                "edge_type='SUBTOPIC_OF' OR edge_type='ENTITY_TOPIC') LIMIT 100000")
-            # group candidate members per topic (skip ones already in the set / filtered out)
-            by_topic = {}
-            for e in crows:
-                a, at, b, bt = e.get("a"), e.get("at"), e.get("b"), e.get("bt")
-                if a in sset:
-                    topic_side, member, member_nt = a, b, bt
-                elif b in sset:
-                    topic_side, member, member_nt = b, a, at
-                else:
-                    continue
-                if not member or member in nodes_by_id:
-                    continue
-                if ntypes and member_nt not in ntypes:        # respect the node-type filter
-                    continue
-                by_topic.setdefault(topic_side, []).append(member)
-            # ROUND-ROBIN by depth: give EVERY topic its 1st member before any topic gets a 2nd,
-            # so a few member-rich topics can't eat the budget and starve the rest into orphans.
-            budget = max(0, ceiling - len(nodes_by_id))
-            want, seen_w, PER_CAP = [], set(), 30
-            for depth in range(PER_CAP):
-                progressed = False
-                for tid, members in by_topic.items():
-                    if depth < len(members):
-                        m = members[depth]
-                        if m not in seen_w:
-                            want.append(m); seen_w.add(m); progressed = True
-                            if len(want) >= budget:
-                                break
-                if len(want) >= budget or not progressed:
-                    break
-            for i in range(0, len(want), 400):                # chunk: avoid a huge IN-list
-                wlist = ",".join("'" + x.replace("'", "") + "'" for x in want[i:i + 400])
-                for r in arcade_kg(NODE_COLS + " WHERE node_id IN [" + wlist + "]"):
+    # ── CONNECTIVITY COMPLETION — overview only: re-attach topic members the degree cap
+    #    evicted (filtered views are already connected by the expand above). ──
+    if not has_node_filter and not edtypes:
+        try:
+            struct_ids = [nid for nid, n in nodes_by_id.items()
+                          if n.get("node_type") in ("topic", "umbrella")]
+            ceiling = limit
+            if struct_ids and len(nodes_by_id) < ceiling:
+                sset = set(struct_ids)
+                slist = _ql(struct_ids[:800])
+                crows = arcade_kg(
+                    "SELECT outV().node_id as a, outV().node_type as at, inV().node_id as b, "
+                    "inV().node_type as bt FROM kg_edges WHERE (outV().node_id IN [" + slist +
+                    "] OR inV().node_id IN [" + slist + "]) AND (edge_type='HAS_TOPIC' OR "
+                    "edge_type='SUBTOPIC_OF' OR edge_type='ENTITY_TOPIC') LIMIT 100000")
+                by_topic = {}
+                for e in crows:
+                    a, b = e.get("a"), e.get("b")
+                    if a in sset:
+                        topic_side, member = a, b
+                    elif b in sset:
+                        topic_side, member = b, a
+                    else:
+                        continue
+                    if not member or member in nodes_by_id:
+                        continue
+                    by_topic.setdefault(topic_side, []).append(member)
+                budget = max(0, ceiling - len(nodes_by_id))
+                want, seen_w, PER_CAP = [], set(), 30
+                for depth in range(PER_CAP):
+                    progressed = False
+                    for tid, members in by_topic.items():
+                        if depth < len(members):
+                            m = members[depth]
+                            if m not in seen_w:
+                                want.append(m)
+                                seen_w.add(m)
+                                progressed = True
+                                if len(want) >= budget:
+                                    break
+                    if len(want) >= budget or not progressed:
+                        break
+                for r in fetch_node_rows(want):
                     add_row(r)
-    except Exception as e:
-        print("graph connectivity completion failed:", e)
+        except Exception as e:
+            print("graph connectivity completion failed:", e)
 
     idset = set(nodes_by_id.keys())
-    # ── edges among the selected nodes ──
-    # CRITICAL: never inline the selected ids into the SQL. The old `WHERE outV().node_id IN
-    # [<all ids>] AND inV().node_id IN [<all ids>]` built a 100KB+ statement with a multi-thousand
-    # IN-list (twice) once the node set grew — ArcadeDB silently truncates/errors on it, dropping
-    # the low-volume HAS_TOPIC/SUBTOPIC_OF edges first → topics rendered as TOTAL ORPHANS. kg_edges
-    # is small (~25k), so we pull them all in ONE query and filter to the node set in PYTHON.
+    # ── edges among the selected nodes (filtered by edge_type), paginated past the 20k cap ──
     links = []
     if idset:
         eparams, ed_where = {}, ""
@@ -996,9 +1026,6 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
             ed_where = " WHERE (" + " OR ".join(f"edge_type=:ed{i}" for i in range(len(edtypes))) + ")"
             eparams.update({f"ed{i}": t for i, t in enumerate(edtypes)})
         try:
-            # ArcadeDB silently caps a single result at ~20k rows regardless of LIMIT, and the
-            # topic edges (HAS_TOPIC/SUBTOPIC_OF/ENTITY_TOPIC are written LAST, in stage 4) fall
-            # PAST that cap → never returned → orphaned topics. So PAGE through every edge.
             skip, page = 0, 10000
             while skip < 2_000_000:
                 batch = arcade_kg(

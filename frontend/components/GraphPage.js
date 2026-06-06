@@ -16,13 +16,18 @@ const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false 
 //   • signals = colored by integration from a DISTINCT golden-angle hue wheel
 //     (deterministic per slug → no two integrations are confusable, unlike the old
 //     hash which collided). Legend shows both sets.
+// Tuned to sit on the Apple canvas (#161617 dark / #ffffff light): jewel tones at a
+// restrained saturation so many categories stay distinct without going garish, grouped
+// by meaning. Topics keep a signature amber so the navigation layer reads as the "index".
 const ENTITY_COLORS = {
-  person: '#e8884e', customer: '#e3c24a', company: '#a86a38',   // warm: people / orgs
-  product: '#4f9be0', feature: '#5cc15a', service: '#17b3a0',   // cool: product surface
-  version: '#a86bd6', bug: '#e8503a', incident: '#b8332a',      // purple + reds: problems
-  metric: '#37c2d6', event: '#7b6cf2', file: '#9aa0a6', commit: '#8aa84b',
-  topic: '#f2b134', umbrella: '#f7cd6b',                        // signature gold
+  person: '#e8835a', customer: '#e0a740', company: '#bd7d4c',   // warm: people / orgs
+  product: '#5b9bd5', feature: '#52b86e', service: '#23b0a0',   // cool: product surface
+  version: '#9d7fd6', bug: '#e8593f', incident: '#cf3b32',      // purple + reds: problems
+  metric: '#36bccf', event: '#7d6cf2', file: '#9aa0a8', commit: '#8fa850',
+  topic: '#f5a623', umbrella: '#f6c46a',                        // signature amber: navigation
 };
+// node-type swatch colors for the rail filters (one representative hue per type).
+const NODE_TYPE_DOT = { entity: '#e8835a', signal: '#6e9fd8', topic: '#f5a623', umbrella: '#f6c46a' };
 // 18 integration slugs → evenly distributed distinct hues (golden-angle spacing so
 // adjacent ones never look alike), in a consistent S/L band so signals read as one class.
 const INTEGRATIONS = [
@@ -30,7 +35,7 @@ const INTEGRATIONS = [
   'confluence', 'figma', 'gdrive', 'stripe', 'amplitude', 'mixpanel', 'posthog', 'datadog', 'sentry',
 ];
 const INTEGRATION_COLORS = Object.fromEntries(
-  INTEGRATIONS.map((slug, i) => [slug, `hsl(${Math.round((i * 137.508) % 360)}, 50%, 60%)`]),
+  INTEGRATIONS.map((slug, i) => [slug, `hsl(${Math.round((i * 137.508) % 360)} 47% 62%)`]),
 );
 const INTEGRATION_COLOR = '#8a8680';
 function hashHue(s) {
@@ -40,7 +45,7 @@ function hashHue(s) {
 }
 function signalColor(integration) {
   if (!integration) return INTEGRATION_COLOR;
-  return INTEGRATION_COLORS[integration] || `hsl(${hashHue(integration)}, 50%, 60%)`;
+  return INTEGRATION_COLORS[integration] || `hsl(${hashHue(integration)} 47% 62%)`;
 }
 function nodeColor(n) {
   if (n.node_type === 'entity') return ENTITY_COLORS[n.entity_type] || '#9aa0a6';
@@ -49,18 +54,21 @@ function nodeColor(n) {
 }
 // Per-theme canvas palette. The React DOM uses CSS vars, but the <canvas> can't —
 // so we resolve concrete colors here from the active theme.
+// Canvas palette resolved to concrete values (the <canvas> can't read CSS vars). bg matches
+// --canvas so the graph blends into the page; edges stay quiet neutral with the single blue
+// accent reserved for the cross-integration backbone + the focused neighborhood.
 const THEME = {
   dark: {
-    bg: '#1f1e1d', label: '#f4f3ee', dimNode: 'rgba(120,116,108,0.15)',
-    edgeMentions: 'rgba(180,175,165,0.22)', edgeShared: 'rgba(204,120,92,0.18)',
-    edgeRel: 'rgba(135,169,101,0.34)', edgeBase: 'rgba(180,175,165,0.20)',
-    edgeFocus: 'rgba(204,120,92,0.9)', edgeFade: 'rgba(120,116,108,0.05)',
+    bg: '#161617', label: '#f5f5f7', dimNode: 'rgba(152,152,157,0.16)',
+    edgeMentions: 'rgba(152,152,157,0.18)', edgeShared: 'rgba(41,151,255,0.17)',
+    edgeRel: 'rgba(86,184,110,0.30)', edgeBase: 'rgba(152,152,157,0.15)',
+    edgeFocus: 'rgba(41,151,255,0.92)', edgeFade: 'rgba(152,152,157,0.045)',
   },
   light: {
-    bg: '#faf9f5', label: '#3a352f', dimNode: 'rgba(120,116,108,0.20)',
-    edgeMentions: 'rgba(120,114,104,0.32)', edgeShared: 'rgba(180,90,64,0.32)',
-    edgeRel: 'rgba(90,130,70,0.45)', edgeBase: 'rgba(120,114,104,0.30)',
-    edgeFocus: 'rgba(180,90,64,0.95)', edgeFade: 'rgba(150,145,135,0.12)',
+    bg: '#ffffff', label: '#1d1d1f', dimNode: 'rgba(110,110,115,0.18)',
+    edgeMentions: 'rgba(110,110,115,0.26)', edgeShared: 'rgba(0,113,227,0.20)',
+    edgeRel: 'rgba(29,138,78,0.42)', edgeBase: 'rgba(110,110,115,0.22)',
+    edgeFocus: 'rgba(0,113,227,0.92)', edgeFade: 'rgba(150,150,155,0.10)',
   },
 };
 function edgeColor(e, t) {
@@ -240,7 +248,13 @@ export default function GraphPage() {
         </div>
 
         <div className="gf-search">
+          <svg className="ic gf-search-ic"><use href="#i-search" /></svg>
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search nodes…" />
+          {search ? (
+            <button className="gf-search-clear" onClick={() => setSearch('')} title="Clear search" aria-label="Clear search">
+              <svg className="ic"><use href="#i-x" /></svg>
+            </button>
+          ) : null}
         </div>
 
         <div className="gf-group">
@@ -248,7 +262,7 @@ export default function GraphPage() {
           {(meta?.node_types || []).map((nt) => (
             <label key={nt.type} className="gf-check">
               <input type="checkbox" checked={fNodeTypes.includes(nt.type)} onChange={() => toggle(fNodeTypes, setFNodeTypes, nt.type)} />
-              <span className="gf-dot" style={{ background: nt.type === 'entity' ? '#cc785c' : '#7fa9c9' }} />
+              <span className="gf-dot" style={{ background: NODE_TYPE_DOT[nt.type] || '#9aa0a8' }} />
               <span className="gf-check-label">{nt.type}</span>
               <span className="gf-count">{fmt(nt.count)}</span>
             </label>
@@ -311,17 +325,29 @@ export default function GraphPage() {
         </div>
 
         {(fInteg.length || fNodeTypes.length || fEntityTypes.length || fEdgeTypes.length || search) ? (
-          <button className="gf-clear" onClick={() => { setFInteg([]); setFNodeTypes([]); setFEntityTypes([]); setFEdgeTypes([]); setSearch(''); }}>Clear filters</button>
+          <button className="gf-clear" onClick={() => { setFInteg([]); setFNodeTypes([]); setFEntityTypes([]); setFEdgeTypes([]); setSearch(''); }}>
+            <svg className="ic"><use href="#i-x" /></svg>
+            Clear filters
+          </button>
         ) : null}
       </aside>
 
       {/* ── canvas ── */}
       <div className="graph-canvas" ref={wrapRef}>
         <div className="graph-canvas-bar">
-          <span className="gcb-count">{loading ? 'Loading…' : `${data.nodes.length} nodes · ${data.links.length} edges shown`}{data.truncated ? ' · top by connectivity' : ''}</span>
+          <span className="gcb-count">
+            {loading ? <span className="spin spin--sm gcb-spin" aria-hidden="true" /> : null}
+            {loading ? 'Loading' : `${data.nodes.length} nodes · ${data.links.length} edges`}{data.truncated ? ' · top by connectivity' : ''}
+          </span>
           <div className="gcb-actions">
-            <button onClick={toggleTheme} title="Toggle theme">{themeName === 'dark' ? '☀ Light' : '☾ Dark'}</button>
-            <button onClick={() => fgRef.current?.zoomToFit(500, 60)}>Fit</button>
+            <button onClick={toggleTheme} title="Toggle theme">
+              <svg className="ic"><use href={themeName === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
+              {themeName === 'dark' ? 'Light' : 'Dark'}
+            </button>
+            <button onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit to view">
+              <svg className="ic"><use href="#i-target" /></svg>
+              Fit
+            </button>
           </div>
         </div>
         {dims.w > 0 && (
@@ -386,13 +412,13 @@ export default function GraphPage() {
             <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.umbrella }} />umbrella</span>
             <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.topic }} />topic</span>
           </div>
-          <div className="gl-title" style={{ marginTop: 8 }}>Entities</div>
+          <div className="gl-title">Entities</div>
           <div className="gl-items">
             {Object.entries(ENTITY_COLORS).filter(([k]) => !['topic', 'umbrella'].includes(k)).map(([k, c]) => (
               <span key={k} className="gl-item"><span className="gl-dot" style={{ background: c }} />{k}</span>
             ))}
           </div>
-          <div className="gl-title" style={{ marginTop: 8 }}>Signals · by integration</div>
+          <div className="gl-title">Signals · by integration</div>
           <div className="gl-items gl-items--scroll">
             {INTEGRATIONS.map((slug) => (
               <span key={slug} className="gl-item"><span className="gl-dot" style={{ background: INTEGRATION_COLORS[slug] }} />{slug}</span>
@@ -493,7 +519,7 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
           </div>
           <div className="nd-title">{cleanLabel(node.label)}</div>
         </div>
-        <button className="nd-close" onClick={onClose}>✕</button>
+        <button className="nd-close" onClick={onClose} aria-label="Close panel"><svg className="ic"><use href="#i-x" /></svg></button>
       </div>
 
       <div className="nd-meta">
@@ -558,7 +584,7 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
               {(detail.outbound || []).slice(0, 60).map((e, i) => (
                 <button key={i} className="nd-edge" onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
                   <span className="nd-edge-pred">{e.predicate || e.edge_type}</span>
-                  <span className="nd-edge-arrow">→</span>
+                  <svg className="ic nd-edge-arrow"><use href="#i-arrow-right" /></svg>
                   <span className="nd-edge-target">{e.label}</span>
                 </button>
               ))}
@@ -572,7 +598,7 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
               {(detail.inbound || []).slice(0, 60).map((e, i) => (
                 <button key={i} className="nd-edge" onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
                   <span className="nd-edge-target">{e.label}</span>
-                  <span className="nd-edge-arrow">→</span>
+                  <svg className="ic nd-edge-arrow"><use href="#i-arrow-right" /></svg>
                   <span className="nd-edge-pred">{e.predicate || e.edge_type}</span>
                 </button>
               ))}

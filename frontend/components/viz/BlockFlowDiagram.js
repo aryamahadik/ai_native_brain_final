@@ -46,12 +46,18 @@ export default function BlockFlowDiagram({ blocks = [], edges = [], onSelect, se
             const on = sel === b.id;
             const edge = edgeByTarget[b.id];
             return (
-              <div key={b.id} className="iviz-flow-step">
+              <div
+                key={b.id}
+                className="iviz-flow-step"
+                style={{ animation: `iviz-reveal var(--dur-3) var(--ease-out) both`, animationDelay: `${Math.min(i, 8) * 45}ms` }}
+              >
                 {i > 0 && (
                   <div className={`iviz-flow-connector${on || sel === order[i - 1]?.id ? ' iviz-flow-connector--on' : ''}`}>
                     <span className="iviz-flow-connector-line" />
                     {edge?.type && <span className="iviz-flow-connector-label">{edgeLabel(edge.type)}</span>}
-                    <span className="iviz-flow-connector-arrow" aria-hidden>→</span>
+                    <svg className="iviz-flow-connector-arrow ic" width="16" height="16" aria-hidden>
+                      <use href="#i-arrow-right" />
+                    </svg>
                   </div>
                 )}
                 <button

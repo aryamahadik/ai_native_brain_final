@@ -1,0 +1,3263 @@
+{
+  "archetype": "incident",
+  "coverage": {
+    "total_tools": 18,
+    "contributed": [
+      {
+        "integration": "jira",
+        "count": 10,
+        "streams": [
+          "issues"
+        ],
+        "reasons": [
+          "10 nodes in retrieved subgraph"
+        ]
+      },
+      {
+        "integration": "linear",
+        "count": 2,
+        "streams": [
+          "issues"
+        ],
+        "reasons": [
+          "2 nodes in retrieved subgraph"
+        ]
+      },
+      {
+        "integration": "github",
+        "count": 21,
+        "streams": [
+          "github/commits",
+          "github/pull_requests",
+          "github/issues",
+          "github/comments"
+        ],
+        "reasons": [
+          "21 records in scoped topics",
+          "errors & monitoring",
+          "semantic fit (0.66)"
+        ]
+      },
+      {
+        "integration": "gitlab",
+        "count": 5,
+        "streams": [
+          "commits",
+          "issues",
+          "merge_requests"
+        ],
+        "reasons": [
+          "5 nodes in retrieved subgraph"
+        ]
+      },
+      {
+        "integration": "zendesk",
+        "count": 4,
+        "streams": [
+          "zendesk/tickets"
+        ],
+        "reasons": [
+          "checkout & revenue impact",
+          "customer voice",
+          "semantic fit (0.60)"
+        ]
+      },
+      {
+        "integration": "slack",
+        "count": 1,
+        "streams": [
+          "messages"
+        ],
+        "reasons": [
+          "1 node in retrieved subgraph"
+        ]
+      },
+      {
+        "integration": "teams",
+        "count": 2,
+        "streams": [
+          "channel_messages"
+        ],
+        "reasons": [
+          "2 nodes in retrieved subgraph"
+        ]
+      },
+      {
+        "integration": "confluence",
+        "count": 6,
+        "streams": [
+          "blog_posts",
+          "comments",
+          "pages"
+        ],
+        "reasons": [
+          "6 nodes in retrieved subgraph"
+        ]
+      },
+      {
+        "integration": "figma",
+        "count": 1,
+        "streams": [
+          "comments"
+        ],
+        "reasons": [
+          "1 node in retrieved subgraph"
+        ]
+      },
+      {
+        "integration": "gdrive",
+        "count": 1,
+        "streams": [
+          "files"
+        ],
+        "reasons": [
+          "1 node in retrieved subgraph"
+        ]
+      },
+      {
+        "integration": "stripe",
+        "count": 1,
+        "streams": [
+          "stripe/events",
+          "stripe/charges",
+          "stripe/invoices",
+          "stripe/customers"
+        ],
+        "reasons": [
+          "checkout & revenue impact",
+          "behavioral telemetry",
+          "semantic fit (0.52)"
+        ]
+      },
+      {
+        "integration": "amplitude",
+        "count": 57,
+        "streams": [
+          "amplitude/events"
+        ],
+        "reasons": [
+          "57 records in scoped topics",
+          "checkout & revenue impact",
+          "behavioral telemetry",
+          "semantic fit (0.49)"
+        ]
+      },
+      {
+        "integration": "mixpanel",
+        "count": 62,
+        "streams": [
+          "mixpanel/events"
+        ],
+        "reasons": [
+          "62 records in scoped topics",
+          "checkout & revenue impact",
+          "behavioral telemetry",
+          "semantic fit (0.61)"
+        ]
+      },
+      {
+        "integration": "posthog",
+        "count": 48,
+        "streams": [
+          "posthog/events",
+          "posthog/feature_flags"
+        ],
+        "reasons": [
+          "48 records in scoped topics",
+          "checkout & revenue impact",
+          "behavioral telemetry",
+          "semantic fit (0.55)"
+        ]
+      },
+      {
+        "integration": "datadog",
+        "count": 14,
+        "streams": [
+          "datadog/incidents",
+          "datadog/logs",
+          "datadog/events"
+        ],
+        "reasons": [
+          "14 records in scoped topics",
+          "errors & monitoring",
+          "semantic fit (0.63)"
+        ]
+      },
+      {
+        "integration": "sentry",
+        "count": 7,
+        "streams": [
+          "sentry/events",
+          "sentry/issues"
+        ],
+        "reasons": [
+          "errors & monitoring",
+          "semantic fit (0.57)"
+        ]
+      }
+    ],
+    "empty": [
+      "intercom",
+      "notion"
+    ],
+    "trust_line": "Based on data from 16 of 18 connected sources."
+  },
+  "sections": [
+    {
+      "id": "verdict-sticky",
+      "kind": "verdict",
+      "title": "Verdict",
+      "when": null,
+      "layer": 1,
+      "reason": "Every investigation leads with its grounded answer.",
+      "territory": null,
+      "provenance": [
+        "amplitude"
+      ],
+      "confidence": {
+        "level": "medium",
+        "score": 0.7,
+        "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+      },
+      "actions": [],
+      "blocks": [
+        {
+          "id": "verdict-prose",
+          "kind": "prose",
+          "title": "The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+          "reason": "The grounded answer to the question.",
+          "citations": [
+            "F12",
+            "E4",
+            "E5"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 1,
+          "text": "The checkouts are dropping due to a recent release, v2.2.1v, which introduced a refactored promo-code validation that caused significant issues at checkout. This release led to a sharp decline in the checkout success rate, affecting a large number of users.",
+          "headline": "The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+          "role": "verdict"
+        },
+        {
+          "id": "verdict-tldr",
+          "kind": "prose",
+          "title": "TL;DR",
+          "reason": "A one-glance summary of what, why, impact and next step.",
+          "citations": [
+            "F12",
+            "E4",
+            "E5"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 1,
+          "bullets": [
+            "The checkouts are dropping due to a recent release, v2.2.1v, which introduced a refactored promo-code validation that caused significant issues at checkout.",
+            "Root cause: The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+            "Impact: 193 failed checkout events across 164 affected users.",
+            "Status: medium confidence \u2014 7 of 10 claims entailed by a cited source; root cause not directly entailed.",
+            "Next: review the github change history to confirm and roll back the regression."
+          ],
+          "role": "tldr"
+        }
+      ]
+    },
+    {
+      "id": "verdict-headline",
+      "kind": "verdict",
+      "title": "What happened",
+      "when": null,
+      "layer": 1,
+      "reason": "The headline restates the root cause for scanning.",
+      "territory": null,
+      "provenance": [],
+      "confidence": {
+        "level": "medium",
+        "score": 0.7,
+        "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+      },
+      "actions": [],
+      "blocks": [
+        {
+          "id": "verdict-prose",
+          "kind": "prose",
+          "title": "The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+          "reason": "The grounded answer to the question.",
+          "citations": [
+            "F12",
+            "E4",
+            "E5"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 1,
+          "text": "The checkouts are dropping due to a recent release, v2.2.1v, which introduced a refactored promo-code validation that caused significant issues at checkout. This release led to a sharp decline in the checkout success rate, affecting a large number of users.",
+          "headline": "The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+          "role": "verdict"
+        },
+        {
+          "id": "verdict-tldr",
+          "kind": "prose",
+          "title": "TL;DR",
+          "reason": "A one-glance summary of what, why, impact and next step.",
+          "citations": [
+            "F12",
+            "E4",
+            "E5"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 1,
+          "bullets": [
+            "The checkouts are dropping due to a recent release, v2.2.1v, which introduced a refactored promo-code validation that caused significant issues at checkout.",
+            "Root cause: The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+            "Impact: 193 failed checkout events across 164 affected users.",
+            "Status: medium confidence \u2014 7 of 10 claims entailed by a cited source; root cause not directly entailed.",
+            "Next: review the github change history to confirm and roll back the regression."
+          ],
+          "role": "tldr"
+        }
+      ]
+    },
+    {
+      "id": "tldr",
+      "kind": "prose",
+      "title": "TL;DR",
+      "when": null,
+      "layer": 1,
+      "reason": "A one-glance summary before the detail.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [],
+      "blocks": [
+        {
+          "id": "verdict-prose",
+          "kind": "prose",
+          "title": "The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+          "reason": "The grounded answer to the question.",
+          "citations": [
+            "F12",
+            "E4",
+            "E5"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 1,
+          "text": "The checkouts are dropping due to a recent release, v2.2.1v, which introduced a refactored promo-code validation that caused significant issues at checkout. This release led to a sharp decline in the checkout success rate, affecting a large number of users.",
+          "headline": "The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+          "role": "verdict"
+        },
+        {
+          "id": "verdict-tldr",
+          "kind": "prose",
+          "title": "TL;DR",
+          "reason": "A one-glance summary of what, why, impact and next step.",
+          "citations": [
+            "F12",
+            "E4",
+            "E5"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 1,
+          "bullets": [
+            "The checkouts are dropping due to a recent release, v2.2.1v, which introduced a refactored promo-code validation that caused significant issues at checkout.",
+            "Root cause: The refactored promo-code validation in v2.2.1v caused the checkout failures.",
+            "Impact: 193 failed checkout events across 164 affected users.",
+            "Status: medium confidence \u2014 7 of 10 claims entailed by a cited source; root cause not directly entailed.",
+            "Next: review the github change history to confirm and roll back the regression."
+          ],
+          "role": "tldr"
+        }
+      ]
+    },
+    {
+      "id": "kpis",
+      "kind": "kpi_row",
+      "title": "Impact at a glance",
+      "when": null,
+      "layer": 1,
+      "reason": "Headline metrics quantify the impact.",
+      "territory": null,
+      "provenance": [
+        "amplitude",
+        "mixpanel",
+        "posthog",
+        "stripe"
+      ],
+      "confidence": null,
+      "actions": [],
+      "blocks": [
+        {
+          "id": "kpis",
+          "kind": "kpi_row",
+          "title": "Impact at a glance",
+          "reason": "Headline counts of the analyzed events \u2014 how many failed, who was hit.",
+          "citations": [
+            "E2"
+          ],
+          "confidence": null,
+          "layer": 1,
+          "kpis": [
+            {
+              "label": "Events analyzed",
+              "value": 405,
+              "delta": null,
+              "unit": null,
+              "intent": "neutral",
+              "spark": null
+            },
+            {
+              "label": "Failed events",
+              "value": 193,
+              "delta": 47.7,
+              "unit": "%",
+              "intent": "bad",
+              "spark": null
+            },
+            {
+              "label": "Successful events",
+              "value": 100,
+              "delta": null,
+              "unit": null,
+              "intent": "good",
+              "spark": null
+            },
+            {
+              "label": "Neutral events",
+              "value": 112,
+              "delta": null,
+              "unit": null,
+              "intent": "neutral",
+              "spark": null
+            },
+            {
+              "label": "Distinct actors",
+              "value": 327,
+              "delta": null,
+              "unit": null,
+              "intent": "neutral",
+              "spark": null
+            },
+            {
+              "label": "Actors hitting a failure",
+              "value": 164,
+              "delta": null,
+              "unit": null,
+              "intent": "bad",
+              "spark": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "timeline",
+      "kind": "timeline",
+      "title": "Timeline",
+      "when": null,
+      "layer": 2,
+      "reason": "Ordering the events pins down when the regression began.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [
+        {
+          "id": "act-rollback",
+          "label": "Roll back github deploy",
+          "kind": "danger",
+          "target": "00886143-010f-475c-8683-42c62560481e",
+          "icon": "rotate-ccw"
+        }
+      ],
+      "blocks": [
+        {
+          "id": "timeline_events",
+          "kind": "timeline",
+          "title": "Incident timeline",
+          "reason": "The timed signals across tools, oldest to newest, pivoting on first signal, the deploy, and first impact.",
+          "citations": [
+            "F1",
+            "F2",
+            "F3",
+            "F4",
+            "F5",
+            "F6",
+            "F7",
+            "F8",
+            "F9",
+            "F10",
+            "F11",
+            "F12",
+            "F13",
+            "F14",
+            "F15",
+            "F16",
+            "F17",
+            "F18",
+            "F19",
+            "F20",
+            "F21",
+            "F22",
+            "F23",
+            "F24",
+            "F25",
+            "F26"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 1,
+          "events": [
+            {
+              "id": "00886143-010f-475c-8683-42c62560481e",
+              "time": "2026-03-01T03:52:42",
+              "date_label": "Mar 1, 2026 \u00b7 03:52",
+              "source": "github/issues",
+              "label": "bulk discount not showing for b2b buyers customer reports the order was packed but sat in\u2026",
+              "ref": "F1",
+              "integration": "github",
+              "is_pivot": true,
+              "pivot": "first_signal",
+              "pivot_roles": [
+                "first_signal",
+                "change"
+              ]
+            },
+            {
+              "id": "e758fa8f-c415-4668-8a8e-018c362ce831",
+              "time": "2026-03-07T11:33:29",
+              "date_label": "Mar 7, 2026 \u00b7 11:33",
+              "source": "github/pull_requests",
+              "label": "blank shirt inventory low for tri-blend customer reports the order was packed but sat in\u2026",
+              "ref": null,
+              "integration": "github",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "b6e45d19-2d46-4d48-9daa-a74bb2299edf",
+              "time": "2026-04-05T18:01:31",
+              "date_label": "Apr 5, 2026 \u00b7 18:01",
+              "source": "linear/issues",
+              "label": "customer reports the order was packed but sat in 'unable to ship' status for three days\u2026",
+              "ref": "F2",
+              "integration": "linear",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "f292618e-ae7e-4843-bbdb-4f4b800d83e7",
+              "time": "2026-04-19T23:53:08",
+              "date_label": "Apr 19, 2026 \u00b7 23:53",
+              "source": "jira/issues",
+              "label": "promotions advertised on site not applied at checkout. customer spent hours loading\u2026",
+              "ref": "F3",
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "4e5207ef-88ca-4671-acd4-686593411645",
+              "time": "2026-04-19T23:53:25",
+              "date_label": "Apr 19, 2026 \u00b7 23:53",
+              "source": "jira/issues",
+              "label": "key products regularly out of stock when needed. customer unable to run business reliably\u2026",
+              "ref": "F4",
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "cdd1656f-36f8-4b9d-9ec5-3f7359488d8d",
+              "time": "2026-04-19T23:53:28",
+              "date_label": "Apr 19, 2026 \u00b7 23:53",
+              "source": "jira/issues",
+              "label": "multiple customers report the same defects across batches: missing backgrounds, white\u2026",
+              "ref": null,
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "92b54e99-0577-4852-9679-4db89213aab1",
+              "time": "2026-04-19T23:53:31",
+              "date_label": "Apr 19, 2026 \u00b7 23:53",
+              "source": "jira/issues",
+              "label": "promo codes advertised on site fail to apply at checkout. customer-facing messaging\u2026",
+              "ref": "F5",
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "6e106254-d8df-4f50-a573-efe5005b8b7a",
+              "time": "2026-04-19T23:53:38",
+              "date_label": "Apr 19, 2026 \u00b7 23:53",
+              "source": "jira/issues",
+              "label": "customer switching to bulkapparel.com after repeated shipping delays. named directly in\u2026",
+              "ref": null,
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "15c27b15-cf0d-4108-8d9f-4c687e76d568",
+              "time": "2026-04-19T23:53:51",
+              "date_label": "Apr 19, 2026 \u00b7 23:53",
+              "source": "jira/issues",
+              "label": "shipping estimates shown during checkout consistently overpromise. real delivery dates\u2026",
+              "ref": null,
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "95fde80b-4498-409a-a41f-e7a156130e06",
+              "time": "2026-04-19T23:53:57",
+              "date_label": "Apr 19, 2026 \u00b7 23:53",
+              "source": "jira/issues",
+              "label": "promotion codes should validate eligibility before customer enters card details. silent\u2026",
+              "ref": null,
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "24724edc-a103-484e-becb-203b6fe58491",
+              "time": "2026-04-19T23:54:12",
+              "date_label": "Apr 19, 2026 \u00b7 23:54",
+              "source": "jira/issues",
+              "label": "system allowed order to complete checkout despite item being unavailable. no backorder\u2026",
+              "ref": "F6",
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "48cf9bfa-2f9e-4919-ac1a-4c8a7b9ba101",
+              "time": "2026-04-19T23:54:30",
+              "date_label": "Apr 19, 2026 \u00b7 23:54",
+              "source": "jira/issues",
+              "label": "core value proposition: price + speed. recent 2025-2026 reviews show both speed (delays)\u2026",
+              "ref": null,
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "9566e92d-6226-4eda-ba54-29b0eb5902de",
+              "time": "2026-04-19T23:54:33",
+              "date_label": "Apr 19, 2026 \u00b7 23:54",
+              "source": "jira/issues",
+              "label": "placed order but confirmation email was missing one shirt that was still in cart. emailed\u2026",
+              "ref": null,
+              "integration": "jira",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "c65f173c-7809-499f-9b45-a3d195198ebf",
+              "time": "2026-05-20T04:17:32",
+              "date_label": "May 20, 2026 \u00b7 04:17",
+              "source": "github/pull_requests",
+              "label": "refactor promo-code validation at checkout promovalidationerror is thrown in the checkout\u2026",
+              "ref": null,
+              "integration": "github",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "656fca1d-6c14-4151-bb25-b7503fdb40ff",
+              "time": "2026-05-20T12:16:14",
+              "date_label": "May 20, 2026 \u00b7 12:16",
+              "source": "github/issues",
+              "label": "promo code not applied at checkout after v2.2.1v multiple customers report the discount\u2026",
+              "ref": "F7",
+              "integration": "github",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "047b5eab-dfdc-49ea-b476-4b78f2063282",
+              "time": "2026-05-21T01:43:47",
+              "date_label": "May 21, 2026 \u00b7 01:43",
+              "source": "figma/comments",
+              "label": "multiple customers report the discount code field accepts input but the total never\u2026",
+              "ref": "F8",
+              "integration": "figma",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "1a3fd858-705d-4331-aca0-248fd8fdc731",
+              "time": "2026-05-21T05:42:09",
+              "date_label": "May 21, 2026 \u00b7 05:42",
+              "source": "gitlab/commits",
+              "label": "checkout button unresponsive after entering promo checkout success rate fell from 92% to\u2026",
+              "ref": "F9",
+              "integration": "gitlab",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "fe264f58-fb25-4475-8ff2-4dbc6cc775f0",
+              "time": "2026-05-21T15:30:16",
+              "date_label": "May 21, 2026 \u00b7 15:30",
+              "source": "gitlab/commits",
+              "label": "promo eligibility check throwing 500 at checkout promovalidationerror is thrown in the\u2026",
+              "ref": "F10",
+              "integration": "gitlab",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "22fd7832-bb4e-459b-a024-5a6b56c75137",
+              "time": "2026-05-21T23:15:29",
+              "date_label": "May 21, 2026 \u00b7 23:15",
+              "source": "slack/messages",
+              "label": "[incident] after the v2.2.1v deploy on may 20, the promo-code validation step at checkout\u2026",
+              "ref": null,
+              "integration": "slack",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "8fc5b232-74f7-48a3-84b9-cae9043e5ac0",
+              "time": "2026-05-22T01:46:04",
+              "date_label": "May 22, 2026 \u00b7 01:46",
+              "source": "datadog/logs",
+              "label": "checkout success rate fell from 92% to 61% within hours of the v2.2.1v release. the\u2026",
+              "ref": "F11",
+              "integration": "datadog",
+              "is_pivot": true,
+              "pivot": "impact",
+              "pivot_roles": [
+                "impact"
+              ]
+            },
+            {
+              "id": "ffb75ada-c513-4a61-aa01-53c7d26d11de",
+              "time": "2026-05-22T10:51:30",
+              "date_label": "May 22, 2026 \u00b7 10:51",
+              "source": "github/pull_requests",
+              "label": "checkout regression \u2014 promo validation broken in v2.2.1v checkout success rate fell from\u2026",
+              "ref": "F12",
+              "integration": "github",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "c1bfc9cf-1657-444c-8256-d5f006cbb15a",
+              "time": "2026-05-22T14:18:59",
+              "date_label": "May 22, 2026 \u00b7 14:18",
+              "source": "github/commits",
+              "label": "customers abandoning cart at promo step",
+              "ref": "F13",
+              "integration": "github",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "5ba42573-1958-47e9-aeeb-7597a2b0dcd5",
+              "time": "2026-05-22T19:24:53",
+              "date_label": "May 22, 2026 \u00b7 19:24",
+              "source": "confluence/pages",
+              "label": "payment declined on checkout with valid promo code checkout success rate fell from 92% to\u2026",
+              "ref": "F14",
+              "integration": "confluence",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "e33749ab-62d1-4a30-9986-39a5e4f0d04c",
+              "time": "2026-05-23T00:39:11",
+              "date_label": "May 23, 2026 \u00b7 00:39",
+              "source": "github/commits",
+              "label": "checkout button unresponsive after entering promo",
+              "ref": "F15",
+              "integration": "github",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "2ddf8e53-111e-4092-9131-abc284f388e0",
+              "time": "2026-05-23T15:17:56",
+              "date_label": "May 23, 2026 \u00b7 15:17",
+              "source": "confluence/blog_posts",
+              "label": "cart total wrong when promo applied post-v2.2.1v multiple customers report the discount\u2026",
+              "ref": null,
+              "integration": "confluence",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "df780e96-9949-4222-a7dc-e356ff9e88c6",
+              "time": "2026-05-23T16:13:10",
+              "date_label": "May 23, 2026 \u00b7 16:13",
+              "source": "github/pull_requests",
+              "label": "refactor promo-code validation at checkout multiple customers report the discount code\u2026",
+              "ref": null,
+              "integration": "github",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "ac3e006a-dd41-4654-828c-07574b387fa5",
+              "time": "2026-05-24T02:48:38",
+              "date_label": "May 24, 2026 \u00b7 02:48",
+              "source": "teams/channel_messages",
+              "label": "checkout conversion dropped sharply after v2.2.1v deploy multiple customers report the\u2026",
+              "ref": "F16",
+              "integration": "teams",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "d136adbe-9863-4518-b22a-f9686faaeca0",
+              "time": "2026-05-24T09:27:27",
+              "date_label": "May 24, 2026 \u00b7 09:27",
+              "source": "gitlab/merge_requests",
+              "label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+              "ref": null,
+              "integration": "gitlab",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "25956a5d-50df-4326-8db4-1e23440dc7d3",
+              "time": "2026-05-24T10:25:08",
+              "date_label": "May 24, 2026 \u00b7 10:25",
+              "source": "datadog/events",
+              "label": "multiple customers report the discount code field accepts input but the total never\u2026",
+              "ref": "F17",
+              "integration": "datadog",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "72002516-64bb-4a8a-986d-d2a001d00464",
+              "time": "2026-05-24T10:47:26",
+              "date_label": "May 24, 2026 \u00b7 10:47",
+              "source": "gitlab/issues",
+              "label": "multiple customers report the discount code field accepts input but the total never\u2026",
+              "ref": "F18",
+              "integration": "gitlab",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "04c5b524-242d-415b-be2a-d05de08be4b6",
+              "time": "2026-05-24T12:19:31",
+              "date_label": "May 24, 2026 \u00b7 12:19",
+              "source": "zendesk/tickets",
+              "label": "customers abandoning cart at promo step multiple customers report the discount code field\u2026",
+              "ref": null,
+              "integration": "zendesk",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "710a9a2f-cd58-4ab2-a4ad-183c1704dc56",
+              "time": "2026-05-24T15:33:37",
+              "date_label": "May 24, 2026 \u00b7 15:33",
+              "source": "github/issues",
+              "label": "checkout regression \u2014 promo validation broken in v2.2.1v promovalidationerror is thrown\u2026",
+              "ref": "F19",
+              "integration": "github",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "7c57ba6e-cc5d-4935-8ff6-10303905bcff",
+              "time": "2026-05-24T21:15:20",
+              "date_label": "May 24, 2026 \u00b7 21:15",
+              "source": "confluence/pages",
+              "label": "postmortem: v2.2.1v checkout promo outage after the v2.2.1v deploy on may 20, the\u2026",
+              "ref": "F20",
+              "integration": "confluence",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "dba07286-e3e9-4ccd-b19a-4f8bc00efa6d",
+              "time": "2026-05-24T23:26:01",
+              "date_label": "May 24, 2026 \u00b7 23:26",
+              "source": "confluence/blog_posts",
+              "label": "checkout conversion dropped sharply after v2.2.1v deploy checkout success rate fell from\u2026",
+              "ref": "F21",
+              "integration": "confluence",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "d89fbf0b-0f27-4956-9747-63ae96132e1c",
+              "time": "2026-05-25T01:32:47",
+              "date_label": "May 25, 2026 \u00b7 01:32",
+              "source": "sentry/events",
+              "label": "promovalidationerror checkout success rate fell from 92% to 61% within hours of the\u2026",
+              "ref": "F22",
+              "integration": "sentry",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "540f457e-3f19-47ce-814a-413cf08ba288",
+              "time": "2026-05-25T01:51:01",
+              "date_label": "May 25, 2026 \u00b7 01:51",
+              "source": "linear/issues",
+              "label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+              "ref": "F23",
+              "integration": "linear",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "a6ff062e-e824-4ee3-a099-b21fb6afc260",
+              "time": "2026-05-25T06:02:41",
+              "date_label": "May 25, 2026 \u00b7 06:02",
+              "source": "zendesk/tickets",
+              "label": "checkout fails with promovalidationerror checkout success rate fell from 92% to 61%\u2026",
+              "ref": "F24",
+              "integration": "zendesk",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "a7e0951b-5f15-4e20-b443-1a9ec41ef258",
+              "time": "2026-05-25T08:51:31",
+              "date_label": "May 25, 2026 \u00b7 08:51",
+              "source": "teams/channel_messages",
+              "label": "checkout button unresponsive after entering promo after the v2.2.1v deploy on may 20, the\u2026",
+              "ref": null,
+              "integration": "teams",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "cfbd5b9f-53ec-449e-b95a-68df7d59e2eb",
+              "time": "2026-05-25T18:24:57",
+              "date_label": "May 25, 2026 \u00b7 18:24",
+              "source": "datadog/events",
+              "label": "after the v2.2.1v deploy on may 20, the promo-code validation step at checkout started\u2026",
+              "ref": "F25",
+              "integration": "datadog",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            },
+            {
+              "id": "5eb66b93-8364-45e9-a33c-228f5ae36f56",
+              "time": "2026-05-26T01:30:17",
+              "date_label": "May 26, 2026 \u00b7 01:30",
+              "source": "datadog/incidents",
+              "label": "cart total wrong when promo applied post-v2.2.1v",
+              "ref": "F26",
+              "integration": "datadog",
+              "is_pivot": false,
+              "pivot": null,
+              "pivot_roles": []
+            }
+          ],
+          "pivots": [
+            {
+              "kind": "first_signal",
+              "id": "00886143-010f-475c-8683-42c62560481e",
+              "ref": "F1",
+              "source": "github/issues",
+              "date_label": "Mar 1, 2026 \u00b7 03:52"
+            },
+            {
+              "kind": "change",
+              "id": "00886143-010f-475c-8683-42c62560481e",
+              "ref": "F1",
+              "source": "github/issues",
+              "date_label": "Mar 1, 2026 \u00b7 03:52"
+            },
+            {
+              "kind": "impact",
+              "id": "8fc5b232-74f7-48a3-84b9-cae9043e5ac0",
+              "ref": "F11",
+              "source": "datadog/logs",
+              "date_label": "May 22, 2026 \u00b7 01:46"
+            }
+          ],
+          "annotations": [
+            {
+              "at": "2026-03-01T03:52:42",
+              "label": "bulk discount not showing for b2b buyers customer reports the order was packed but sat in\u2026"
+            },
+            {
+              "at": "2026-03-07T11:33:29",
+              "label": "blank shirt inventory low for tri-blend customer reports the order was packed but sat in\u2026"
+            },
+            {
+              "at": "2026-05-20T04:17:32",
+              "label": "refactor promo-code validation at checkout promovalidationerror is thrown in the checkout\u2026"
+            },
+            {
+              "at": "2026-05-20T12:16:14",
+              "label": "promo code not applied at checkout after v2.2.1v multiple customers report the discount\u2026"
+            },
+            {
+              "at": "2026-05-22T10:51:30",
+              "label": "checkout regression \u2014 promo validation broken in v2.2.1v checkout success rate fell from\u2026"
+            },
+            {
+              "at": "2026-05-22T14:18:59",
+              "label": "customers abandoning cart at promo step"
+            },
+            {
+              "at": "2026-05-23T00:39:11",
+              "label": "checkout button unresponsive after entering promo"
+            },
+            {
+              "at": "2026-05-23T16:13:10",
+              "label": "refactor promo-code validation at checkout multiple customers report the discount code\u2026"
+            },
+            {
+              "at": "2026-05-24T15:33:37",
+              "label": "checkout regression \u2014 promo validation broken in v2.2.1v promovalidationerror is thrown\u2026"
+            }
+          ],
+          "data_shape": "[time,value]",
+          "span": {
+            "from": "Mar 1, 2026 \u00b7 03:52",
+            "to": "May 26, 2026 \u00b7 01:30",
+            "count": 40
+          }
+        },
+        {
+          "id": "timeline_chart",
+          "kind": "chart",
+          "title": "Event volume over time",
+          "reason": "Cumulative count of the timed signals, with the deploy marked, so the rise in activity around the change is visible.",
+          "citations": [
+            "F1",
+            "F2",
+            "F3",
+            "F4",
+            "F5",
+            "F6",
+            "F7",
+            "F8",
+            "F9",
+            "F10",
+            "F11",
+            "F12",
+            "F13",
+            "F14",
+            "F15",
+            "F16",
+            "F17",
+            "F18",
+            "F19",
+            "F20",
+            "F21",
+            "F22",
+            "F23",
+            "F24",
+            "F25",
+            "F26"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 2,
+          "chart": {
+            "type": "line",
+            "alternatives": [
+              "area",
+              "step",
+              "column",
+              "annotated_line"
+            ],
+            "data_shape": "[time,value]",
+            "data": {
+              "series": [
+                {
+                  "time": "2026-03-01T03:52:42",
+                  "value": 1,
+                  "label": "bulk discount not showing for b2b buyers customer reports the order was packed but sat in\u2026",
+                  "source": "github/issues",
+                  "ref": "F1",
+                  "is_pivot": true,
+                  "pivot": "first_signal",
+                  "pivot_roles": [
+                    "first_signal",
+                    "change"
+                  ]
+                },
+                {
+                  "time": "2026-03-07T11:33:29",
+                  "value": 2,
+                  "label": "blank shirt inventory low for tri-blend customer reports the order was packed but sat in\u2026",
+                  "source": "github/pull_requests",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-05T18:01:31",
+                  "value": 3,
+                  "label": "customer reports the order was packed but sat in 'unable to ship' status for three days\u2026",
+                  "source": "linear/issues",
+                  "ref": "F2",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:53:08",
+                  "value": 4,
+                  "label": "promotions advertised on site not applied at checkout. customer spent hours loading\u2026",
+                  "source": "jira/issues",
+                  "ref": "F3",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:53:25",
+                  "value": 5,
+                  "label": "key products regularly out of stock when needed. customer unable to run business reliably\u2026",
+                  "source": "jira/issues",
+                  "ref": "F4",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:53:28",
+                  "value": 6,
+                  "label": "multiple customers report the same defects across batches: missing backgrounds, white\u2026",
+                  "source": "jira/issues",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:53:31",
+                  "value": 7,
+                  "label": "promo codes advertised on site fail to apply at checkout. customer-facing messaging\u2026",
+                  "source": "jira/issues",
+                  "ref": "F5",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:53:38",
+                  "value": 8,
+                  "label": "customer switching to bulkapparel.com after repeated shipping delays. named directly in\u2026",
+                  "source": "jira/issues",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:53:51",
+                  "value": 9,
+                  "label": "shipping estimates shown during checkout consistently overpromise. real delivery dates\u2026",
+                  "source": "jira/issues",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:53:57",
+                  "value": 10,
+                  "label": "promotion codes should validate eligibility before customer enters card details. silent\u2026",
+                  "source": "jira/issues",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:54:12",
+                  "value": 11,
+                  "label": "system allowed order to complete checkout despite item being unavailable. no backorder\u2026",
+                  "source": "jira/issues",
+                  "ref": "F6",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:54:30",
+                  "value": 12,
+                  "label": "core value proposition: price + speed. recent 2025-2026 reviews show both speed (delays)\u2026",
+                  "source": "jira/issues",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-04-19T23:54:33",
+                  "value": 13,
+                  "label": "placed order but confirmation email was missing one shirt that was still in cart. emailed\u2026",
+                  "source": "jira/issues",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-20T04:17:32",
+                  "value": 14,
+                  "label": "refactor promo-code validation at checkout promovalidationerror is thrown in the checkout\u2026",
+                  "source": "github/pull_requests",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-20T12:16:14",
+                  "value": 15,
+                  "label": "promo code not applied at checkout after v2.2.1v multiple customers report the discount\u2026",
+                  "source": "github/issues",
+                  "ref": "F7",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-21T01:43:47",
+                  "value": 16,
+                  "label": "multiple customers report the discount code field accepts input but the total never\u2026",
+                  "source": "figma/comments",
+                  "ref": "F8",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-21T05:42:09",
+                  "value": 17,
+                  "label": "checkout button unresponsive after entering promo checkout success rate fell from 92% to\u2026",
+                  "source": "gitlab/commits",
+                  "ref": "F9",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-21T15:30:16",
+                  "value": 18,
+                  "label": "promo eligibility check throwing 500 at checkout promovalidationerror is thrown in the\u2026",
+                  "source": "gitlab/commits",
+                  "ref": "F10",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-21T23:15:29",
+                  "value": 19,
+                  "label": "[incident] after the v2.2.1v deploy on may 20, the promo-code validation step at checkout\u2026",
+                  "source": "slack/messages",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-22T01:46:04",
+                  "value": 20,
+                  "label": "checkout success rate fell from 92% to 61% within hours of the v2.2.1v release. the\u2026",
+                  "source": "datadog/logs",
+                  "ref": "F11",
+                  "is_pivot": true,
+                  "pivot": "impact",
+                  "pivot_roles": [
+                    "impact"
+                  ]
+                },
+                {
+                  "time": "2026-05-22T10:51:30",
+                  "value": 21,
+                  "label": "checkout regression \u2014 promo validation broken in v2.2.1v checkout success rate fell from\u2026",
+                  "source": "github/pull_requests",
+                  "ref": "F12",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-22T14:18:59",
+                  "value": 22,
+                  "label": "customers abandoning cart at promo step",
+                  "source": "github/commits",
+                  "ref": "F13",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-22T19:24:53",
+                  "value": 23,
+                  "label": "payment declined on checkout with valid promo code checkout success rate fell from 92% to\u2026",
+                  "source": "confluence/pages",
+                  "ref": "F14",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-23T00:39:11",
+                  "value": 24,
+                  "label": "checkout button unresponsive after entering promo",
+                  "source": "github/commits",
+                  "ref": "F15",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-23T15:17:56",
+                  "value": 25,
+                  "label": "cart total wrong when promo applied post-v2.2.1v multiple customers report the discount\u2026",
+                  "source": "confluence/blog_posts",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-23T16:13:10",
+                  "value": 26,
+                  "label": "refactor promo-code validation at checkout multiple customers report the discount code\u2026",
+                  "source": "github/pull_requests",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-24T02:48:38",
+                  "value": 27,
+                  "label": "checkout conversion dropped sharply after v2.2.1v deploy multiple customers report the\u2026",
+                  "source": "teams/channel_messages",
+                  "ref": "F16",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-24T09:27:27",
+                  "value": 28,
+                  "label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+                  "source": "gitlab/merge_requests",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-24T10:25:08",
+                  "value": 29,
+                  "label": "multiple customers report the discount code field accepts input but the total never\u2026",
+                  "source": "datadog/events",
+                  "ref": "F17",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-24T10:47:26",
+                  "value": 30,
+                  "label": "multiple customers report the discount code field accepts input but the total never\u2026",
+                  "source": "gitlab/issues",
+                  "ref": "F18",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-24T12:19:31",
+                  "value": 31,
+                  "label": "customers abandoning cart at promo step multiple customers report the discount code field\u2026",
+                  "source": "zendesk/tickets",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-24T15:33:37",
+                  "value": 32,
+                  "label": "checkout regression \u2014 promo validation broken in v2.2.1v promovalidationerror is thrown\u2026",
+                  "source": "github/issues",
+                  "ref": "F19",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-24T21:15:20",
+                  "value": 33,
+                  "label": "postmortem: v2.2.1v checkout promo outage after the v2.2.1v deploy on may 20, the\u2026",
+                  "source": "confluence/pages",
+                  "ref": "F20",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-24T23:26:01",
+                  "value": 34,
+                  "label": "checkout conversion dropped sharply after v2.2.1v deploy checkout success rate fell from\u2026",
+                  "source": "confluence/blog_posts",
+                  "ref": "F21",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-25T01:32:47",
+                  "value": 35,
+                  "label": "promovalidationerror checkout success rate fell from 92% to 61% within hours of the\u2026",
+                  "source": "sentry/events",
+                  "ref": "F22",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-25T01:51:01",
+                  "value": 36,
+                  "label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+                  "source": "linear/issues",
+                  "ref": "F23",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-25T06:02:41",
+                  "value": 37,
+                  "label": "checkout fails with promovalidationerror checkout success rate fell from 92% to 61%\u2026",
+                  "source": "zendesk/tickets",
+                  "ref": "F24",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-25T08:51:31",
+                  "value": 38,
+                  "label": "checkout button unresponsive after entering promo after the v2.2.1v deploy on may 20, the\u2026",
+                  "source": "teams/channel_messages",
+                  "ref": null,
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-25T18:24:57",
+                  "value": 39,
+                  "label": "after the v2.2.1v deploy on may 20, the promo-code validation step at checkout started\u2026",
+                  "source": "datadog/events",
+                  "ref": "F25",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                },
+                {
+                  "time": "2026-05-26T01:30:17",
+                  "value": 40,
+                  "label": "cart total wrong when promo applied post-v2.2.1v",
+                  "source": "datadog/incidents",
+                  "ref": "F26",
+                  "is_pivot": false,
+                  "pivot": null,
+                  "pivot_roles": []
+                }
+              ],
+              "y_label": "Observed events (cumulative)"
+            },
+            "encoding": {
+              "x": "time",
+              "y": "value",
+              "color": "source",
+              "annotations": [
+                {
+                  "at": "2026-03-01T03:52:42",
+                  "label": "bulk discount not showing for b2b buyers customer reports the order was packed but sat in\u2026"
+                },
+                {
+                  "at": "2026-03-07T11:33:29",
+                  "label": "blank shirt inventory low for tri-blend customer reports the order was packed but sat in\u2026"
+                },
+                {
+                  "at": "2026-05-20T04:17:32",
+                  "label": "refactor promo-code validation at checkout promovalidationerror is thrown in the checkout\u2026"
+                },
+                {
+                  "at": "2026-05-20T12:16:14",
+                  "label": "promo code not applied at checkout after v2.2.1v multiple customers report the discount\u2026"
+                },
+                {
+                  "at": "2026-05-22T10:51:30",
+                  "label": "checkout regression \u2014 promo validation broken in v2.2.1v checkout success rate fell from\u2026"
+                },
+                {
+                  "at": "2026-05-22T14:18:59",
+                  "label": "customers abandoning cart at promo step"
+                },
+                {
+                  "at": "2026-05-23T00:39:11",
+                  "label": "checkout button unresponsive after entering promo"
+                },
+                {
+                  "at": "2026-05-23T16:13:10",
+                  "label": "refactor promo-code validation at checkout multiple customers report the discount code\u2026"
+                },
+                {
+                  "at": "2026-05-24T15:33:37",
+                  "label": "checkout regression \u2014 promo validation broken in v2.2.1v promovalidationerror is thrown\u2026"
+                }
+              ]
+            },
+            "territory": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "causal",
+      "kind": "causal_chain",
+      "title": "How it connects",
+      "when": null,
+      "layer": 2,
+      "reason": "The evidence graph links the change to the failures.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [
+        {
+          "id": "act-rollback-causal",
+          "label": "Roll back github deploy",
+          "kind": "danger",
+          "target": "00886143-010f-475c-8683-42c62560481e",
+          "icon": "rotate-ccw"
+        }
+      ],
+      "blocks": [
+        {
+          "id": "causal_chain",
+          "kind": "causal_chain",
+          "title": "How it connects",
+          "reason": "Tracing the verified edges from the change to the failures \u2014 every link is an edge in the evidence graph with its source span.",
+          "citations": [
+            "F1",
+            "F16",
+            "F11",
+            "F23"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 2,
+          "lanes": [
+            {
+              "integration": "github",
+              "events": [
+                {
+                  "id": "00886143-010f-475c-8683-42c62560481e",
+                  "label": "bulk discount not showing for b2b buyers customer reports the order was packed but sat in\u2026",
+                  "time": "2026-03-01T03:52:42",
+                  "time_label": "Mar 1, 2026 \u00b7 03:52",
+                  "ref": "F1"
+                }
+              ]
+            },
+            {
+              "integration": "linear",
+              "events": [
+                {
+                  "id": "540f457e-3f19-47ce-814a-413cf08ba288",
+                  "label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+                  "time": "2026-05-25T01:51:01",
+                  "time_label": "May 25, 2026 \u00b7 01:51",
+                  "ref": "F23"
+                }
+              ]
+            },
+            {
+              "integration": "datadog",
+              "events": [
+                {
+                  "id": "8fc5b232-74f7-48a3-84b9-cae9043e5ac0",
+                  "label": "checkout success rate fell from 92% to 61% within hours of the v2.2.1v release. the\u2026",
+                  "time": "2026-05-22T01:46:04",
+                  "time_label": "May 22, 2026 \u00b7 01:46",
+                  "ref": "F11"
+                },
+                {
+                  "id": "b4679ddd-9f3e-4957-93c6-1a3c3fc23613",
+                  "label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+                  "time": "2026-05-27T17:38:26",
+                  "time_label": "May 27, 2026 \u00b7 17:38",
+                  "ref": null
+                }
+              ]
+            },
+            {
+              "integration": "teams",
+              "events": [
+                {
+                  "id": "ac3e006a-dd41-4654-828c-07574b387fa5",
+                  "label": "checkout conversion dropped sharply after v2.2.1v deploy multiple customers report the\u2026",
+                  "time": "2026-05-24T02:48:38",
+                  "time_label": "May 24, 2026 \u00b7 02:48",
+                  "ref": "F16"
+                }
+              ]
+            }
+          ],
+          "dag": {
+            "nodes": [
+              {
+                "id": "00886143-010f-475c-8683-42c62560481e",
+                "label": "bulk discount not showing for b2b buyers customer reports the order was packed but sat in\u2026",
+                "integration": "github",
+                "time": "2026-03-01T03:52:42",
+                "type": "signal",
+                "ref": "F1"
+              },
+              {
+                "id": "44fc55aa-514e-4825-9f37-ae938c4d2ee4",
+                "label": "tom fischer",
+                "integration": null,
+                "time": null,
+                "type": "entity",
+                "ref": null
+              },
+              {
+                "id": "540f457e-3f19-47ce-814a-413cf08ba288",
+                "label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+                "integration": "linear",
+                "time": "2026-05-25T01:51:01",
+                "type": "signal",
+                "ref": "F23"
+              },
+              {
+                "id": "b4679ddd-9f3e-4957-93c6-1a3c3fc23613",
+                "label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+                "integration": "datadog",
+                "time": "2026-05-27T17:38:26",
+                "type": "signal",
+                "ref": null
+              },
+              {
+                "id": "ac3e006a-dd41-4654-828c-07574b387fa5",
+                "label": "checkout conversion dropped sharply after v2.2.1v deploy multiple customers report the\u2026",
+                "integration": "teams",
+                "time": "2026-05-24T02:48:38",
+                "type": "signal",
+                "ref": "F16"
+              },
+              {
+                "id": "b1a0ac4a-ef92-451f-bff8-987642cdb898",
+                "label": "v2.2.1v",
+                "integration": null,
+                "time": null,
+                "type": null,
+                "ref": null
+              },
+              {
+                "id": "8fc5b232-74f7-48a3-84b9-cae9043e5ac0",
+                "label": "checkout success rate fell from 92% to 61% within hours of the v2.2.1v release. the\u2026",
+                "integration": "datadog",
+                "time": "2026-05-22T01:46:04",
+                "type": "signal",
+                "ref": "F11"
+              }
+            ],
+            "edges": [
+              {
+                "from": "00886143-010f-475c-8683-42c62560481e",
+                "to": "44fc55aa-514e-4825-9f37-ae938c4d2ee4",
+                "edge": "REL_reported_by",
+                "evidence_span": "user",
+                "confidence": null,
+                "style": "solid",
+                "opacity": 0.6
+              },
+              {
+                "from": "44fc55aa-514e-4825-9f37-ae938c4d2ee4",
+                "to": "540f457e-3f19-47ce-814a-413cf08ba288",
+                "edge": "REL_assigned_to",
+                "evidence_span": "assignee",
+                "confidence": null,
+                "style": "solid",
+                "opacity": 0.6
+              },
+              {
+                "from": "540f457e-3f19-47ce-814a-413cf08ba288",
+                "to": "b4679ddd-9f3e-4957-93c6-1a3c3fc23613",
+                "edge": "SHARED_ENTITY",
+                "evidence_span": "4a6026cd-890b-430d-ab17-f46d968a417e",
+                "confidence": null,
+                "style": "solid",
+                "opacity": 0.6
+              },
+              {
+                "from": "ac3e006a-dd41-4654-828c-07574b387fa5",
+                "to": "b1a0ac4a-ef92-451f-bff8-987642cdb898",
+                "edge": "MENTIONS",
+                "evidence_span": "checkout conversion dropped sharply after v2.2.1v deploy multiple customers report the discount code field accepts input but the total never updates and checkout cannot complete.",
+                "confidence": null,
+                "style": "solid",
+                "opacity": 0.6
+              },
+              {
+                "from": "b1a0ac4a-ef92-451f-bff8-987642cdb898",
+                "to": "8fc5b232-74f7-48a3-84b9-cae9043e5ac0",
+                "edge": "MENTIONS",
+                "evidence_span": "checkout success rate fell from 92% to 61% within hours of the v2.2.1v release. the common factor is the promo-code appl",
+                "confidence": null,
+                "style": "solid",
+                "opacity": 0.6
+              },
+              {
+                "from": "00886143-010f-475c-8683-42c62560481e",
+                "to": "44fc55aa-514e-4825-9f37-ae938c4d2ee4",
+                "edge": "MENTIONS",
+                "evidence_span": "person",
+                "confidence": null,
+                "style": "solid",
+                "opacity": 0.6
+              },
+              {
+                "from": "540f457e-3f19-47ce-814a-413cf08ba288",
+                "to": "44fc55aa-514e-4825-9f37-ae938c4d2ee4",
+                "edge": "MENTIONS",
+                "evidence_span": "person",
+                "confidence": null,
+                "style": "solid",
+                "opacity": 0.6
+              },
+              {
+                "from": "540f457e-3f19-47ce-814a-413cf08ba288",
+                "to": "44fc55aa-514e-4825-9f37-ae938c4d2ee4",
+                "edge": "REL_assigned_to",
+                "evidence_span": "assignee",
+                "confidence": 0.95,
+                "style": "solid",
+                "opacity": 0.967
+              }
+            ]
+          },
+          "steps": [
+            {
+              "chain": 0,
+              "hop": 0,
+              "from": "00886143-010f-475c-8683-42c62560481e",
+              "from_label": "bulk discount not showing for b2b buyers customer reports the order was packed but sat in\u2026",
+              "edge": "REL_reported_by",
+              "evidence_span": "user",
+              "to": "44fc55aa-514e-4825-9f37-ae938c4d2ee4",
+              "to_label": "tom fischer",
+              "style": "solid"
+            },
+            {
+              "chain": 0,
+              "hop": 1,
+              "from": "44fc55aa-514e-4825-9f37-ae938c4d2ee4",
+              "from_label": "tom fischer",
+              "edge": "REL_assigned_to",
+              "evidence_span": "assignee",
+              "to": "540f457e-3f19-47ce-814a-413cf08ba288",
+              "to_label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+              "style": "solid"
+            },
+            {
+              "chain": 0,
+              "hop": 2,
+              "from": "540f457e-3f19-47ce-814a-413cf08ba288",
+              "from_label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+              "edge": "SHARED_ENTITY",
+              "evidence_span": "4a6026cd-890b-430d-ab17-f46d968a417e",
+              "to": "b4679ddd-9f3e-4957-93c6-1a3c3fc23613",
+              "to_label": "promovalidationerror is thrown in the checkout flow. stack trace points to the refactored\u2026",
+              "style": "solid"
+            },
+            {
+              "chain": 1,
+              "hop": 0,
+              "from": "ac3e006a-dd41-4654-828c-07574b387fa5",
+              "from_label": "checkout conversion dropped sharply after v2.2.1v deploy multiple customers report the\u2026",
+              "edge": "MENTIONS",
+              "evidence_span": "checkout conversion dropped sharply after v2.2.1v deploy multiple customers report the discount code field accepts input but the total never updates and checkout cannot complete.",
+              "to": "b1a0ac4a-ef92-451f-bff8-987642cdb898",
+              "to_label": "v2.2.1v",
+              "style": "solid"
+            },
+            {
+              "chain": 1,
+              "hop": 1,
+              "from": "b1a0ac4a-ef92-451f-bff8-987642cdb898",
+              "from_label": "v2.2.1v",
+              "edge": "MENTIONS",
+              "evidence_span": "checkout success rate fell from 92% to 61% within hours of the v2.2.1v release. the common factor is the promo-code appl",
+              "to": "8fc5b232-74f7-48a3-84b9-cae9043e5ac0",
+              "to_label": "checkout success rate fell from 92% to 61% within hours of the v2.2.1v release. the\u2026",
+              "style": "solid"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "evidence",
+      "kind": "evidence_table",
+      "title": "Evidence",
+      "when": null,
+      "layer": 2,
+      "reason": "Each claim is shown with its source and entailment check.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [
+        {
+          "id": "act-open-record",
+          "label": "Open F6 record",
+          "kind": "tertiary",
+          "target": "24724edc-a103-484e-becb-203b6fe58491",
+          "icon": "external"
+        }
+      ],
+      "blocks": [
+        {
+          "id": "evidence-table",
+          "kind": "evidence_table",
+          "title": "Evidence",
+          "reason": "Each cited claim is shown with its source and entailment check.",
+          "citations": [
+            "F6",
+            "F12",
+            "F15",
+            "F21",
+            "F26",
+            "F27",
+            "F28",
+            "E2",
+            "E4",
+            "E5"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 2,
+          "rows": [
+            {
+              "ref": "F6",
+              "claim": "The system allowed orders to complete checkout despite items being unavailable, leading to backorders with no notice.",
+              "node_id": "24724edc-a103-484e-becb-203b6fe58491",
+              "integration": "jira",
+              "timestamp": "Apr 19, 2026 \u00b7 23:54",
+              "entail_icon": "insufficient",
+              "nli_score": 0.391
+            },
+            {
+              "ref": "F12",
+              "claim": "Promo validation was broken in the v2.2.1v release.",
+              "node_id": "ffb75ada-c513-4a61-aa01-53c7d26d11de",
+              "integration": "github",
+              "timestamp": "May 22, 2026 \u00b7 10:51",
+              "entail_icon": "confirms",
+              "nli_score": 0.997
+            },
+            {
+              "ref": "F15",
+              "claim": "The checkout button became unresponsive after entering a promo code.",
+              "node_id": "e33749ab-62d1-4a30-9986-39a5e4f0d04c",
+              "integration": "github",
+              "timestamp": "May 23, 2026 \u00b7 00:39",
+              "entail_icon": "confirms",
+              "nli_score": 0.751
+            },
+            {
+              "ref": "F21",
+              "claim": "The checkout success rate fell from 92% to 61% within hours of the v2.2.1v release.",
+              "node_id": "dba07286-e3e9-4ccd-b19a-4f8bc00efa6d",
+              "integration": "confluence",
+              "timestamp": "May 24, 2026 \u00b7 23:26",
+              "entail_icon": "confirms",
+              "nli_score": 0.905
+            },
+            {
+              "ref": "F26",
+              "claim": "The cart total was wrong when a promo was applied post-v2.2.1v.",
+              "node_id": "5eb66b93-8364-45e9-a33c-228f5ae36f56",
+              "integration": "datadog",
+              "timestamp": "May 26, 2026 \u00b7 01:30",
+              "entail_icon": "confirms",
+              "nli_score": 0.996
+            },
+            {
+              "ref": "F27",
+              "claim": "The discount code field accepted input but the total never updated, preventing checkout completion.",
+              "node_id": "f208d964-ed3b-4af2-88fe-5313b8273247",
+              "integration": "gitlab",
+              "timestamp": "May 26, 2026 \u00b7 21:42",
+              "entail_icon": "confirms",
+              "nli_score": 0.984
+            },
+            {
+              "ref": "F28",
+              "claim": "A PromoValidationError was thrown in the checkout flow.",
+              "node_id": "39bc4ead-a125-45f7-b4e6-b491478bb89e",
+              "integration": "sentry",
+              "timestamp": "May 27, 2026 \u00b7 07:46",
+              "entail_icon": "insufficient",
+              "nli_score": 0.259
+            },
+            {
+              "ref": "E2",
+              "claim": "164 distinct users experienced a failed checkout event.",
+              "node_id": "bdc61ea6-ab55-4d87-a429-20277c72624d",
+              "integration": null,
+              "timestamp": null,
+              "entail_icon": "insufficient",
+              "nli_score": 0.001
+            },
+            {
+              "ref": "E4",
+              "claim": "The v2.2.1v release failed 95.7% of 188 version-tagged events.",
+              "node_id": "6962edfd-e61c-407e-9d9c-0025dcd70ae0",
+              "integration": null,
+              "timestamp": null,
+              "entail_icon": "confirms",
+              "nli_score": 0.899
+            },
+            {
+              "ref": "E5",
+              "claim": "The PromoValidationError appeared 62 times.",
+              "node_id": "262b7ace-0a6b-4080-b228-617fd1331948",
+              "integration": null,
+              "timestamp": null,
+              "entail_icon": "confirms",
+              "nli_score": 0.996
+            }
+          ],
+          "columns": [
+            {
+              "key": "ref",
+              "label": "Ref",
+              "type": "ref"
+            },
+            {
+              "key": "claim",
+              "label": "Claim",
+              "type": "text"
+            },
+            {
+              "key": "integration",
+              "label": "Source",
+              "type": "integration"
+            },
+            {
+              "key": "timestamp",
+              "label": "When",
+              "type": "date"
+            },
+            {
+              "key": "entail_icon",
+              "label": "Check",
+              "type": "icon"
+            },
+            {
+              "key": "nli_score",
+              "label": "Score",
+              "type": "score"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "territory-observability",
+      "kind": "chart",
+      "title": "Symptom / telemetry",
+      "when": null,
+      "layer": 2,
+      "reason": "Error and event telemetry from the monitoring tools in scope.",
+      "territory": "observability",
+      "provenance": [],
+      "confidence": {
+        "level": "medium",
+        "score": 0.7,
+        "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+      },
+      "actions": [],
+      "blocks": [
+        {
+          "id": "obs-top-errors",
+          "kind": "chart",
+          "title": "Top errors",
+          "reason": "The error messages that occurred most often across the analyzed events.",
+          "citations": [],
+          "confidence": null,
+          "layer": 2,
+          "chart": {
+            "type": "bar",
+            "alternatives": [
+              "lollipop",
+              "treemap",
+              "table"
+            ],
+            "data_shape": "[entity,value]",
+            "data": {
+              "rows": [
+                {
+                  "label": "PromoValidationError",
+                  "value": 62
+                },
+                {
+                  "label": "Promo validation failed during checkout",
+                  "value": 1
+                }
+              ]
+            },
+            "encoding": {
+              "x": "value",
+              "y": "label",
+              "color": null
+            },
+            "territory": "observability"
+          }
+        },
+        {
+          "id": "obs-version-cohort",
+          "kind": "chart",
+          "title": "Failure rate by release",
+          "reason": "Failure percentage split by version cohort isolates the regressing release.",
+          "citations": [],
+          "confidence": null,
+          "layer": 2,
+          "chart": {
+            "type": "grouped_bar",
+            "alternatives": [
+              "stacked_bar",
+              "bar",
+              "heatmap",
+              "table"
+            ],
+            "data_shape": "[version,outcome,count]",
+            "data": {
+              "rows": [
+                {
+                  "version": "v2.2.0",
+                  "failure_pct": 0.0,
+                  "failures": 0,
+                  "total": 191,
+                  "classified_total": 95
+                },
+                {
+                  "version": "v2.2.1V",
+                  "failure_pct": 95.7,
+                  "failures": 180,
+                  "total": 188,
+                  "classified_total": 180
+                }
+              ]
+            },
+            "encoding": {
+              "x": "version",
+              "y": "failure_pct",
+              "color": "version"
+            },
+            "territory": "observability"
+          }
+        },
+        {
+          "id": "obs-no-timeseries",
+          "kind": "prose",
+          "title": "No reliable time-series",
+          "reason": "Honest gap note \u2014 the sampled failures lack enough timestamps to chart over time.",
+          "citations": [],
+          "confidence": null,
+          "layer": 2,
+          "text": "A failure-volume trend was not drawn: only 2 day(s) of sampled failures carry a timestamp, below the 3 needed to chart a reliable series. Top errors and the per-release failure rate below are shown instead."
+        }
+      ]
+    },
+    {
+      "id": "territory-analytics",
+      "kind": "chart",
+      "title": "User impact",
+      "when": null,
+      "layer": 2,
+      "reason": "Behavioral funnel and cohort data from the analytics tools in scope.",
+      "territory": "analytics",
+      "provenance": [
+        "amplitude",
+        "mixpanel",
+        "posthog"
+      ],
+      "confidence": {
+        "level": "medium",
+        "score": 0.7,
+        "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+      },
+      "actions": [],
+      "blocks": [
+        {
+          "id": "analytics-funnel",
+          "kind": "chart",
+          "title": "Checkout conversion funnel",
+          "reason": "Ordered customer journey (view \u2192 add \u2192 checkout \u2192 purchase) from telemetry event counts, to see where users drop off.",
+          "citations": [
+            "E4"
+          ],
+          "confidence": null,
+          "layer": 2,
+          "chart": {
+            "type": "funnel",
+            "alternatives": [
+              "bar",
+              "sankey",
+              "waterfall"
+            ],
+            "data_shape": "[stage,count]",
+            "data": {
+              "stages": [
+                [
+                  "Product views",
+                  21
+                ],
+                [
+                  "Added to cart",
+                  52
+                ],
+                [
+                  "Reached checkout",
+                  166
+                ],
+                [
+                  "Completed purchase",
+                  61
+                ]
+              ],
+              "steps": [
+                "view",
+                "add",
+                "checkout",
+                "success"
+              ],
+              "labels": [
+                "Product views",
+                "Added to cart",
+                "Reached checkout",
+                "Completed purchase"
+              ],
+              "counts": [
+                21,
+                52,
+                166,
+                61
+              ]
+            },
+            "encoding": {
+              "x": "stage",
+              "y": "count"
+            },
+            "territory": "analytics"
+          }
+        },
+        {
+          "id": "analytics-cohort",
+          "kind": "chart",
+          "title": "Conversion by release cohort",
+          "reason": "Behavioral outcomes split by release: v2.2.0 (0.0% fail) vs v2.2.1V (95.7% fail) \u2014 the cohort that regressed.",
+          "citations": [
+            "E4"
+          ],
+          "confidence": null,
+          "layer": 2,
+          "chart": {
+            "type": "grouped_bar",
+            "alternatives": [
+              "stacked_bar",
+              "bar",
+              "heatmap",
+              "table"
+            ],
+            "data_shape": "[version,outcome,count]",
+            "data": {
+              "cells": [
+                [
+                  "v2.2.0",
+                  "failure",
+                  0
+                ],
+                [
+                  "v2.2.0",
+                  "success",
+                  95
+                ],
+                [
+                  "v2.2.0",
+                  "neutral",
+                  96
+                ],
+                [
+                  "v2.2.1V",
+                  "failure",
+                  180
+                ],
+                [
+                  "v2.2.1V",
+                  "success",
+                  0
+                ],
+                [
+                  "v2.2.1V",
+                  "neutral",
+                  8
+                ]
+              ],
+              "good_version": "v2.2.0",
+              "bad_version": "v2.2.1V",
+              "good_failure_pct": 0.0,
+              "bad_failure_pct": 95.7
+            },
+            "encoding": {
+              "x": "version",
+              "y": "count",
+              "color": "outcome"
+            },
+            "territory": "analytics"
+          }
+        }
+      ]
+    },
+    {
+      "id": "territory-voice",
+      "kind": "chart",
+      "title": "Voice of customer",
+      "when": null,
+      "layer": 2,
+      "reason": "Ticket and message volume from the support tools in scope.",
+      "territory": "voice",
+      "provenance": [],
+      "confidence": {
+        "level": "medium",
+        "score": 0.7,
+        "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+      },
+      "actions": [],
+      "blocks": [
+        {
+          "id": "voice-kpis",
+          "kind": "kpi_row",
+          "title": "Customer voice",
+          "reason": "How many customer/responder signals the investigation pulled from the support channels, across how many tools, and when they first spoke up.",
+          "citations": [
+            "F16",
+            "F24"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 2,
+          "kpis": [
+            {
+              "label": "Customer signals",
+              "value": 6,
+              "delta": null,
+              "unit": null,
+              "intent": "bad",
+              "spark": null
+            },
+            {
+              "label": "Channels reporting",
+              "value": 3,
+              "delta": null,
+              "unit": null,
+              "intent": "neutral",
+              "spark": null
+            },
+            {
+              "label": "First report",
+              "value": "May 21, 2026 \u00b7 23:15",
+              "delta": null,
+              "unit": "slack",
+              "intent": "warn",
+              "spark": null
+            }
+          ]
+        },
+        {
+          "id": "voice-by-source",
+          "kind": "chart",
+          "title": "Where customers spoke up",
+          "reason": "Ticket and message volume per support channel \u2014 which tool carried the most customer reports.",
+          "citations": [
+            "F16",
+            "F24"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 2,
+          "chart": {
+            "type": "donut",
+            "alternatives": [
+              "bar",
+              "column",
+              "lollipop",
+              "treemap",
+              "table"
+            ],
+            "data_shape": "[category,value]",
+            "data": {
+              "series": [
+                {
+                  "source": "zendesk/tickets",
+                  "integration": "zendesk",
+                  "count": 3
+                },
+                {
+                  "source": "teams/channel_messages",
+                  "integration": "teams",
+                  "count": 2
+                },
+                {
+                  "source": "slack/messages",
+                  "integration": "slack",
+                  "count": 1
+                }
+              ],
+              "x_label": "Support channel",
+              "y_label": "Signals"
+            },
+            "encoding": {
+              "x": "source",
+              "y": "count",
+              "color": "integration"
+            },
+            "territory": "voice"
+          }
+        },
+        {
+          "id": "voice-over-time",
+          "kind": "chart",
+          "title": "When customers reported it",
+          "reason": "Cumulative customer/responder signals over time \u2014 how the voice of the customer rose around the change.",
+          "citations": [
+            "F16",
+            "F24"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 2,
+          "chart": {
+            "type": "annotated_line",
+            "alternatives": [
+              "line",
+              "area",
+              "step",
+              "column"
+            ],
+            "data_shape": "[time,value]",
+            "data": {
+              "series": [
+                {
+                  "time": "2026-05-21T23:15:29",
+                  "value": 1,
+                  "source": "slack/messages",
+                  "integration": "slack",
+                  "ref": null
+                },
+                {
+                  "time": "2026-05-24T02:48:38",
+                  "value": 2,
+                  "source": "teams/channel_messages",
+                  "integration": "teams",
+                  "ref": "F16"
+                },
+                {
+                  "time": "2026-05-24T12:19:31",
+                  "value": 3,
+                  "source": "zendesk/tickets",
+                  "integration": "zendesk",
+                  "ref": null
+                },
+                {
+                  "time": "2026-05-25T06:02:41",
+                  "value": 4,
+                  "source": "zendesk/tickets",
+                  "integration": "zendesk",
+                  "ref": "F24"
+                },
+                {
+                  "time": "2026-05-25T08:51:31",
+                  "value": 5,
+                  "source": "teams/channel_messages",
+                  "integration": "teams",
+                  "ref": null
+                }
+              ],
+              "y_label": "Customer signals (cumulative)"
+            },
+            "encoding": {
+              "x": "time",
+              "y": "value",
+              "color": "integration",
+              "annotations": [
+                {
+                  "at": "2026-03-01T03:52:42",
+                  "label": "bulk discount not showing for b2b buyers customer reports the order was packed but sat in\u2026"
+                },
+                {
+                  "at": "2026-03-07T11:33:29",
+                  "label": "blank shirt inventory low for tri-blend customer reports the order was packed but sat in\u2026"
+                },
+                {
+                  "at": "2026-05-20T04:17:32",
+                  "label": "refactor promo-code validation at checkout promovalidationerror is thrown in the checkout\u2026"
+                },
+                {
+                  "at": "2026-05-20T12:16:14",
+                  "label": "promo code not applied at checkout after v2.2.1v multiple customers report the discount\u2026"
+                },
+                {
+                  "at": "2026-05-22T10:51:30",
+                  "label": "checkout regression \u2014 promo validation broken in v2.2.1v checkout success rate fell from\u2026"
+                },
+                {
+                  "at": "2026-05-22T14:18:59",
+                  "label": "customers abandoning cart at promo step"
+                },
+                {
+                  "at": "2026-05-23T00:39:11",
+                  "label": "checkout button unresponsive after entering promo"
+                },
+                {
+                  "at": "2026-05-23T16:13:10",
+                  "label": "refactor promo-code validation at checkout multiple customers report the discount code\u2026"
+                },
+                {
+                  "at": "2026-05-24T15:33:37",
+                  "label": "checkout regression \u2014 promo validation broken in v2.2.1v promovalidationerror is thrown\u2026"
+                }
+              ]
+            },
+            "territory": "voice"
+          }
+        }
+      ]
+    },
+    {
+      "id": "impact",
+      "kind": "chart",
+      "title": "Measured impact",
+      "when": null,
+      "layer": 2,
+      "reason": "Charts quantify who and what was affected.",
+      "territory": null,
+      "provenance": [
+        "amplitude",
+        "mixpanel",
+        "posthog",
+        "stripe"
+      ],
+      "confidence": null,
+      "actions": [],
+      "blocks": [
+        {
+          "id": "impact_version_cohort",
+          "kind": "chart",
+          "title": "Failures by release version",
+          "reason": "Failure vs success per release version \u2014 the cohort split; v2.2.1V carries the failures.",
+          "citations": [
+            "E4"
+          ],
+          "confidence": null,
+          "layer": 2,
+          "chart": {
+            "type": "grouped_bar",
+            "alternatives": [
+              "stacked_bar",
+              "bar",
+              "heatmap",
+              "table"
+            ],
+            "data_shape": "[version,outcome,count]",
+            "data": {
+              "series": [
+                [
+                  "v2.2.0",
+                  "failure",
+                  0
+                ],
+                [
+                  "v2.2.0",
+                  "success",
+                  95
+                ],
+                [
+                  "v2.2.1V",
+                  "failure",
+                  180
+                ],
+                [
+                  "v2.2.1V",
+                  "success",
+                  0
+                ]
+              ],
+              "versions": [
+                "v2.2.0",
+                "v2.2.1V"
+              ]
+            },
+            "encoding": {
+              "x": "version",
+              "y": "count",
+              "color": "outcome",
+              "highlight": "v2.2.1V"
+            },
+            "territory": "analytics"
+          }
+        },
+        {
+          "id": "impact_outcome_split",
+          "kind": "chart",
+          "title": "Outcome split",
+          "reason": "Share of analyzed events that failed, succeeded, or were neutral.",
+          "citations": [],
+          "confidence": null,
+          "layer": 2,
+          "chart": {
+            "type": "donut",
+            "alternatives": [
+              "bar",
+              "column",
+              "lollipop",
+              "treemap",
+              "table"
+            ],
+            "data_shape": "[category,value]",
+            "data": {
+              "series": [
+                [
+                  "failure",
+                  193
+                ],
+                [
+                  "neutral",
+                  112
+                ],
+                [
+                  "success",
+                  100
+                ]
+              ]
+            },
+            "encoding": {
+              "x": "category",
+              "y": "value",
+              "color": "category"
+            },
+            "territory": null
+          }
+        },
+        {
+          "id": "impact_top_events",
+          "kind": "chart",
+          "title": "Most frequent events",
+          "reason": "The event types that dominate the analyzed window, most frequent first.",
+          "citations": [],
+          "confidence": null,
+          "layer": 2,
+          "chart": {
+            "type": "bar",
+            "alternatives": [
+              "lollipop",
+              "treemap",
+              "table"
+            ],
+            "data_shape": "[entity,value]",
+            "data": {
+              "series": [
+                [
+                  "Checkout Failed",
+                  62
+                ],
+                [
+                  "Checkout Error",
+                  62
+                ],
+                [
+                  "charges",
+                  47
+                ],
+                [
+                  "checkout_failed",
+                  42
+                ],
+                [
+                  "Purchase",
+                  33
+                ],
+                [
+                  "Add to Cart",
+                  30
+                ],
+                [
+                  "add_to_cart",
+                  22
+                ],
+                [
+                  "product_view",
+                  21
+                ]
+              ]
+            },
+            "encoding": {
+              "x": "value",
+              "y": "entity",
+              "orientation": "horizontal"
+            },
+            "territory": null
+          }
+        },
+        {
+          "id": "impact_top_errors",
+          "kind": "chart",
+          "title": "Top errors",
+          "reason": "The errors thrown during the failures \u2014 PromoValidationError leads.",
+          "citations": [
+            "E5"
+          ],
+          "confidence": null,
+          "layer": 2,
+          "chart": {
+            "type": "bar",
+            "alternatives": [
+              "lollipop",
+              "treemap",
+              "table"
+            ],
+            "data_shape": "[entity,value]",
+            "data": {
+              "series": [
+                [
+                  "PromoValidationError",
+                  62
+                ],
+                [
+                  "Promo validation failed during checkout",
+                  1
+                ]
+              ]
+            },
+            "encoding": {
+              "x": "value",
+              "y": "entity",
+              "orientation": "horizontal"
+            },
+            "territory": "observability"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ruled-out",
+      "kind": "ruled_out",
+      "title": "Ruled out",
+      "when": null,
+      "layer": 2,
+      "reason": "Showing the discarded theories proves the conclusion was tested.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [],
+      "blocks": [
+        {
+          "id": "ruled-out-list",
+          "kind": "ruled_out",
+          "title": "Ruled out",
+          "reason": "The theories the investigation tested and discarded, with the reasoning.",
+          "citations": [
+            "F6",
+            "F4",
+            "F11",
+            "F12",
+            "F19",
+            "F23",
+            "F10",
+            "E4",
+            "E5"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 2,
+          "items": [
+            {
+              "hypothesis": "Inventory management issues led to checkout failures.",
+              "why": "The primary issue was linked to the promo-code validation in v2.2.1v, not inventory management.",
+              "assessment": "possible",
+              "evidence_for": [
+                "F6",
+                "F4"
+              ],
+              "evidence_against": [
+                "F11",
+                "F12",
+                "F19",
+                "F23"
+              ],
+              "citations": [
+                "F6",
+                "F4",
+                "F11",
+                "F12",
+                "F19",
+                "F23"
+              ]
+            },
+            {
+              "hypothesis": "Server-side errors unrelated to promo codes caused the checkout failures.",
+              "why": "The errors were specifically tied to the promo-code validation process introduced in v2.2.1v.",
+              "assessment": "ruled_out",
+              "evidence_for": [
+                "F10"
+              ],
+              "evidence_against": [
+                "F11",
+                "F12",
+                "F19",
+                "F23",
+                "E4",
+                "E5"
+              ],
+              "citations": [
+                "F10",
+                "F11",
+                "F12",
+                "F19",
+                "F23",
+                "E4",
+                "E5"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "caveats",
+      "kind": "caveats",
+      "title": "Caveats & gaps",
+      "when": null,
+      "layer": 2,
+      "reason": "Stating the limits and missing data keeps the report honest.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [],
+      "blocks": [
+        {
+          "id": "caveats-cards",
+          "kind": "caveats",
+          "title": "Caveats & gaps",
+          "reason": "The limits, missing data and counter-evidence \u2014 stated so the report stays honest.",
+          "citations": [
+            "F6"
+          ],
+          "confidence": {
+            "level": "medium",
+            "score": 0.7,
+            "why": "7 of 10 claims entailed by a cited source; root cause not directly entailed"
+          },
+          "layer": 2,
+          "cards": [
+            {
+              "id": "caveat-causal",
+              "kind": "causal",
+              "severity": "warn",
+              "title": "Causal claim is correlation, not entailment",
+              "body": "The root-cause statement is not directly entailed by a cited source. Confidence is therefore capped at medium \u2014 the causal claim is supported by correlation, not by a source that states it verbatim.",
+              "citations": [],
+              "detail": {
+                "root_cause_entailed": false,
+                "root_cause_score": 0.014
+              }
+            },
+            {
+              "id": "caveat-grounding",
+              "kind": "grounding",
+              "severity": "info",
+              "title": "Grounding strength",
+              "body": "7 of 10 cited claims were entailed by their source (70% pass rate). Unentailed claims are correlated context, not proof.",
+              "citations": [],
+              "detail": {
+                "checked": 10,
+                "entailed": 7,
+                "pass_rate": 0.7
+              }
+            },
+            {
+              "id": "caveat-missing",
+              "kind": "missing_data",
+              "severity": "warn",
+              "title": "Missing data",
+              "body": "Specific data on the number of users affected by the promo-code validation issue, detailed error logs from the promo validation step, and user session recordings to understand the exact user journey and pain points.",
+              "citations": []
+            },
+            {
+              "id": "caveat-counter-0",
+              "kind": "counter_evidence",
+              "severity": "warn",
+              "title": "Counter-evidence",
+              "body": "There is no direct evidence linking the refactored promo-code validation to the checkout failures other than temporal correlation.",
+              "citations": []
+            },
+            {
+              "id": "caveat-counter-1",
+              "kind": "counter_evidence",
+              "severity": "warn",
+              "title": "Counter-evidence",
+              "body": "Some issues were reported before the v2.2.1v release (F1, F2, F3, F4, F5, F6), indicating potential pre-existing problems.",
+              "citations": [
+                "F6"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "actions",
+      "kind": "actions",
+      "title": "Recommended actions",
+      "when": null,
+      "layer": 1,
+      "reason": "Concrete next steps tied to the tools in scope.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [
+        {
+          "id": "act-create-incident",
+          "label": "Create incident ticket in github",
+          "kind": "primary",
+          "target": "github",
+          "icon": "ticket"
+        },
+        {
+          "id": "act-export",
+          "label": "Export report",
+          "kind": "secondary",
+          "target": null,
+          "icon": "download"
+        },
+        {
+          "id": "act-share",
+          "label": "Share report",
+          "kind": "secondary",
+          "target": null,
+          "icon": "share"
+        },
+        {
+          "id": "act-rerun",
+          "label": "Re-run investigation",
+          "kind": "secondary",
+          "target": null,
+          "icon": "refresh"
+        }
+      ],
+      "blocks": [
+        {
+          "id": "actions-list",
+          "kind": "actions",
+          "title": "Next steps",
+          "reason": null,
+          "citations": [],
+          "confidence": null,
+          "layer": 1,
+          "actions": [
+            {
+              "id": "act-create-incident",
+              "label": "Create incident ticket in github",
+              "kind": "primary",
+              "target": "github",
+              "icon": "ticket"
+            },
+            {
+              "id": "act-export",
+              "label": "Export report",
+              "kind": "secondary",
+              "target": null,
+              "icon": "download"
+            },
+            {
+              "id": "act-share",
+              "label": "Share report",
+              "kind": "secondary",
+              "target": null,
+              "icon": "share"
+            },
+            {
+              "id": "act-rerun",
+              "label": "Re-run investigation",
+              "kind": "secondary",
+              "target": null,
+              "icon": "refresh"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "coverage",
+      "kind": "coverage_strip",
+      "title": "Sources",
+      "when": null,
+      "layer": 2,
+      "reason": "Showing which of the 18 sources contributed grounds the answer.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [],
+      "blocks": [
+        {
+          "id": "coverage-strip",
+          "kind": "coverage_strip",
+          "title": "Data coverage",
+          "reason": null,
+          "citations": [],
+          "confidence": null,
+          "layer": 2,
+          "coverage": {
+            "total_tools": 18,
+            "contributed": [
+              {
+                "integration": "jira",
+                "count": 10,
+                "streams": [
+                  "issues"
+                ],
+                "reasons": [
+                  "10 nodes in retrieved subgraph"
+                ]
+              },
+              {
+                "integration": "linear",
+                "count": 2,
+                "streams": [
+                  "issues"
+                ],
+                "reasons": [
+                  "2 nodes in retrieved subgraph"
+                ]
+              },
+              {
+                "integration": "github",
+                "count": 21,
+                "streams": [
+                  "github/commits",
+                  "github/pull_requests",
+                  "github/issues",
+                  "github/comments"
+                ],
+                "reasons": [
+                  "21 records in scoped topics",
+                  "errors & monitoring",
+                  "semantic fit (0.66)"
+                ]
+              },
+              {
+                "integration": "gitlab",
+                "count": 5,
+                "streams": [
+                  "commits",
+                  "issues",
+                  "merge_requests"
+                ],
+                "reasons": [
+                  "5 nodes in retrieved subgraph"
+                ]
+              },
+              {
+                "integration": "zendesk",
+                "count": 4,
+                "streams": [
+                  "zendesk/tickets"
+                ],
+                "reasons": [
+                  "checkout & revenue impact",
+                  "customer voice",
+                  "semantic fit (0.60)"
+                ]
+              },
+              {
+                "integration": "slack",
+                "count": 1,
+                "streams": [
+                  "messages"
+                ],
+                "reasons": [
+                  "1 node in retrieved subgraph"
+                ]
+              },
+              {
+                "integration": "teams",
+                "count": 2,
+                "streams": [
+                  "channel_messages"
+                ],
+                "reasons": [
+                  "2 nodes in retrieved subgraph"
+                ]
+              },
+              {
+                "integration": "confluence",
+                "count": 6,
+                "streams": [
+                  "blog_posts",
+                  "comments",
+                  "pages"
+                ],
+                "reasons": [
+                  "6 nodes in retrieved subgraph"
+                ]
+              },
+              {
+                "integration": "figma",
+                "count": 1,
+                "streams": [
+                  "comments"
+                ],
+                "reasons": [
+                  "1 node in retrieved subgraph"
+                ]
+              },
+              {
+                "integration": "gdrive",
+                "count": 1,
+                "streams": [
+                  "files"
+                ],
+                "reasons": [
+                  "1 node in retrieved subgraph"
+                ]
+              },
+              {
+                "integration": "stripe",
+                "count": 1,
+                "streams": [
+                  "stripe/events",
+                  "stripe/charges",
+                  "stripe/invoices",
+                  "stripe/customers"
+                ],
+                "reasons": [
+                  "checkout & revenue impact",
+                  "behavioral telemetry",
+                  "semantic fit (0.52)"
+                ]
+              },
+              {
+                "integration": "amplitude",
+                "count": 57,
+                "streams": [
+                  "amplitude/events"
+                ],
+                "reasons": [
+                  "57 records in scoped topics",
+                  "checkout & revenue impact",
+                  "behavioral telemetry",
+                  "semantic fit (0.49)"
+                ]
+              },
+              {
+                "integration": "mixpanel",
+                "count": 62,
+                "streams": [
+                  "mixpanel/events"
+                ],
+                "reasons": [
+                  "62 records in scoped topics",
+                  "checkout & revenue impact",
+                  "behavioral telemetry",
+                  "semantic fit (0.61)"
+                ]
+              },
+              {
+                "integration": "posthog",
+                "count": 48,
+                "streams": [
+                  "posthog/events",
+                  "posthog/feature_flags"
+                ],
+                "reasons": [
+                  "48 records in scoped topics",
+                  "checkout & revenue impact",
+                  "behavioral telemetry",
+                  "semantic fit (0.55)"
+                ]
+              },
+              {
+                "integration": "datadog",
+                "count": 14,
+                "streams": [
+                  "datadog/incidents",
+                  "datadog/logs",
+                  "datadog/events"
+                ],
+                "reasons": [
+                  "14 records in scoped topics",
+                  "errors & monitoring",
+                  "semantic fit (0.63)"
+                ]
+              },
+              {
+                "integration": "sentry",
+                "count": 7,
+                "streams": [
+                  "sentry/events",
+                  "sentry/issues"
+                ],
+                "reasons": [
+                  "errors & monitoring",
+                  "semantic fit (0.57)"
+                ]
+              }
+            ],
+            "empty": [
+              "intercom",
+              "notion"
+            ],
+            "trust_line": "Based on data from 16 of 18 connected sources."
+          }
+        }
+      ]
+    },
+    {
+      "id": "appendix",
+      "kind": "prose",
+      "title": "Appendix",
+      "when": null,
+      "layer": 3,
+      "reason": "Supporting detail kept out of the main flow.",
+      "territory": null,
+      "provenance": [],
+      "confidence": null,
+      "actions": [],
+      "blocks": [
+        {
+          "id": "appendix-missing",
+          "kind": "prose",
+          "title": "What we could not see",
+          "reason": null,
+          "citations": [],
+          "confidence": null,
+          "layer": 3,
+          "text": "Specific data on the number of users affected by the promo-code validation issue, detailed error logs from the promo validation step, and user session recordings to understand the exact user journey and pain points."
+        },
+        {
+          "id": "appendix-subq",
+          "kind": "prose",
+          "title": "Sub-questions investigated",
+          "reason": null,
+          "citations": [],
+          "confidence": null,
+          "layer": 3,
+          "items": [
+            "What recent changes were made to the checkout process or related systems?",
+            "Are there any error messages or failures occurring during the checkout process?",
+            "Which customer segments or regions are most affected by the drop in checkouts?",
+            "When did the drop in checkouts begin and what events or trends preceded it?"
+          ]
+        }
+      ]
+    }
+  ]
+}

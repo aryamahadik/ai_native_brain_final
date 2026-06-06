@@ -48,31 +48,33 @@ export default function EffortSelector({ effort, onChange }) {
 
   return (
     <div className="effort-root">
-      <button ref={btnRef} className="effort-btn" onClick={() => setOpen((o) => !o)} title="Thinking effort">
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" className="effort-icon">
-          <path d="M6.5 1L2.5 6.8h2.6L5 11l4.2-5.8H6.6z" fill="currentColor" />
-        </svg>
+      <button
+        ref={btnRef}
+        className={`effort-btn${open ? ' effort-btn--open' : ''}`}
+        onClick={() => setOpen((o) => !o)}
+        title="Thinking effort"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <svg className="ic effort-icon" aria-hidden="true"><use href="#i-bolt" /></svg>
         <span className="effort-label">Effort</span>
-        <span className="effort-sep">·</span>
         <span className="effort-value">{current.label}</span>
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 180ms ease' }}>
-          <path d="M2 6.5l3-3 3 3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <svg className="ic effort-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
       </button>
       {open && mounted && pos && createPortal(
-        <div ref={menuRef} className="effort-menu" style={{ position: 'fixed', bottom: pos.bottom, left: pos.left }}>
+        <div ref={menuRef} className="effort-menu" role="listbox" style={{ position: 'fixed', bottom: pos.bottom, left: pos.left }}>
           {LEVELS.map((l) => (
             <button
               key={l.id}
+              role="option"
+              aria-selected={l.id === effort}
               className={`effort-option${l.id === effort ? ' effort-option--active' : ''}`}
               onClick={() => { onChange(l.id); setOpen(false); }}
             >
               <span className={`effort-dot${l.id === effort ? ' active' : ''}`} />
-              {l.label}
+              <span className="effort-option-label">{l.label}</span>
               {l.id === effort && (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ marginLeft: 'auto' }}>
-                  <path d="M2 6l3 3 5-5" stroke="var(--color-accent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <svg className="ic effort-check" aria-hidden="true"><use href="#i-check" /></svg>
               )}
             </button>
           ))}
