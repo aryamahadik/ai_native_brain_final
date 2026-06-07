@@ -420,32 +420,49 @@ if not MISTRAL_KEYS:                       # fall back to the single shared key
 MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL",
                                  "https://api.mistral.ai/v1/chat/completions")
 
-# ── NVIDIA Nemotron — final/deep reasoning, OpenAI-compatible endpoint ──────────
-# Replaces Mistral-Medium for the DEEP reasoning (R8 hypothesize · R9 debate · R10 synthesize
-# · causal mechanism). A 550B reasoning model with explicit thinking. The read-path LLM client
-# routes any model id starting "nvidia/" (or containing "nemotron") here; on any error it FALLS
-# BACK to SYNTH_FALLBACK_MODEL (Mistral-Medium) so the pipeline never breaks. The key lives in
-# .env (NVIDIA_API_KEY) — never hard-coded; empty → the client auto-falls back to Mistral.
-# NOTE: a thinking model trades some bit-reproducibility for depth — the GROUNDED facts/numbers
-# stay deterministic (ML-computed); only the prose/reasoning wording varies run-to-run.
+# ── Deep-reasoning model (R10 final synthesis only) — OpenAI-compatible endpoint ─
+# A thinking model writes ONLY the final cited narrative (R10) and streams its live reasoning to
+# the UI. Everything that affects the EVIDENCE — R8 hypothesize · R9 debate · causal mechanism —
+# stays on byte-deterministic Mistral-Medium (REASON_MODEL), so the chain, dates, survivor set and
+# confidence are reproducible run-to-run; only the closing prose/thinking wording varies. On ANY
+# provider error the client FALLS BACK to SYNTH_FALLBACK_MODEL (Mistral-Medium) so the pipeline
+# never breaks. Keys live in .env (OPENROUTER_API_KEY / NVIDIA_API_KEY) — never hard-coded.
 USE_NVIDIA_REASONING    = os.environ.get("READ_USE_REASONING",
                                          os.environ.get("READ_USE_NVIDIA", "1")) not in ("0", "false", "")
-# OpenAI-compatible reasoning providers — routed by model prefix: "nvidia/" → NVIDIA endpoint,
-# any other provider-prefixed id (e.g. "qwen/…") → OpenRouter. Bare ids → Mistral.
+# OpenAI-compatible reasoning providers — routed by model id (see llm._provider_for):
+#   • a bare "nvidia/…" id WITH NVIDIA_API_KEY set → NVIDIA's own endpoint (integrate.api.nvidia.com)
+#   • ANY id carrying an OpenRouter variant tag (":free", ":thinking", ":nitro", …) → OpenRouter
+#   • any other provider-prefixed id ("qwen/…") → OpenRouter · bare ids → Mistral.
 NVIDIA_API_KEY          = os.environ.get("NVIDIA_API_KEY", "")
 NVIDIA_BASE_URL         = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_MODEL            = os.environ.get("READ_NVIDIA_MODEL", "nvidia/nemotron-3-super-120b-a12b")
 OPENROUTER_API_KEY      = os.environ.get("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL     = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-# The active deep-reasoning model (R8/R9/R10 + causal mechanism). Default Qwen via OpenRouter.
-REASONING_MODEL         = os.environ.get("READ_REASONING_MODEL", "qwen/qwen3.7-plus")
-# Generic reasoning-provider knobs (apply to NVIDIA or OpenRouter). Temp at the floor.
-NVIDIA_TEMPERATURE      = float(os.environ.get("READ_REASONING_TEMPERATURE",
-                                              os.environ.get("READ_NVIDIA_TEMPERATURE", "0.0")))
-NVIDIA_TOP_P            = float(os.environ.get("READ_NVIDIA_TOP_P", "0.95"))
-NVIDIA_MAX_TOKENS       = int(os.environ.get("READ_NVIDIA_MAX_TOKENS", "16384"))
-NVIDIA_REASONING_BUDGET = int(os.environ.get("READ_NVIDIA_REASONING_BUDGET", "16384"))
-NVIDIA_TIMEOUT          = float(os.environ.get("READ_NVIDIA_TIMEOUT", "240.0"))  # reasoning is slow
+# The active deep-reasoning model — R10 FINAL narration only (its live thinking streams to the UI).
+# Default: NVIDIA Nemotron-3 Ultra 550B via OpenRouter's FREE tier (":free" → $0, no credits needed;
+# 1,000,000-token context, 65,536-token max output, explicit reasoning). Free tier is rate-limited
+# and slower than paid — it serves the single final call per investigation. Override via env.
+REASONING_MODEL         = os.environ.get("READ_REASONING_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free")
+# Generic reasoning-provider knobs (apply to NVIDIA or OpenRouter). Pinned for MAX determinism.
+# Temperature at the ABSOLUTE FLOOR: 0.0 = greedy/argmax decoding — the lowest possible and the most
+# reproducible final answer. max(0.0, …) so a stray env value can never push it negative.
+NVIDIA_TEMPERATURE      = max(0.0, float(os.environ.get("READ_REASONING_TEMPERATURE",
+                                              os.environ.get("READ_NVIDIA_TEMPERATURE", "0.0"))))
+# top_p also pinned LOW — the only OTHER determinism lever this model exposes (it has no top_k). At
+# temp=0 it adds no randomness; it's a belt-and-suspenders guard if a free-tier provider doesn't do
+# exact greedy. 0.05 keeps the argmax token while suppressing tail sampling. Raise via env if the
+# reasoning quality ever dips (READ_NVIDIA_TOP_P).
+NVIDIA_TOP_P            = float(os.environ.get("READ_NVIDIA_TOP_P", "0.05"))
+# Answer-token room (excludes reasoning). For an OpenRouter reasoning model the client REQUESTS
+# max_tokens = this + NVIDIA_REASONING_BUDGET so thinking never starves the answer (clamped to the
+# model's 65,536 output cap). 6000 answer + 16000 thinking = 22,000 ≪ 65,536.
+NVIDIA_MAX_TOKENS       = int(os.environ.get("READ_NVIDIA_MAX_TOKENS", "6000"))
+NVIDIA_REASONING_BUDGET = int(os.environ.get("READ_NVIDIA_REASONING_BUDGET", "16000"))
+NVIDIA_OUTPUT_CAP       = int(os.environ.get("READ_NVIDIA_OUTPUT_CAP", "65536"))  # model max_completion_tokens
+# Free-tier 550B reasoning is SLOW (the synthesis CoT alone can run several minutes). Generous
+# timeout so a deep chain-of-thought completes instead of timing out and wasting the work on a
+# Mistral fallback. If you need faster turns, lower READ_NVIDIA_REASONING_BUDGET (less thinking).
+NVIDIA_TIMEOUT          = float(os.environ.get("READ_NVIDIA_TIMEOUT", "600.0"))
 NVIDIA_ENABLE_THINKING  = os.environ.get("READ_NVIDIA_THINKING", "1") not in ("0", "false", "")
 SYNTH_FALLBACK_MODEL    = os.environ.get("READ_SYNTH_FALLBACK_MODEL", "mistral-medium-2505")
 # Stream the model's live THINKING (reasoning_content) to the frontend during the final
@@ -460,8 +477,14 @@ REASONING_FLUSH_CHARS   = int(os.environ.get("READ_REASONING_FLUSH_CHARS", "48")
 # our own keys). Was mistral-small; medium is stronger but rate-limited → see MISTRAL_CALL_PAUSE.
 READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", "mistral-medium-2505")  # R0 route + R1 decompose
 JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   "ministral-3b-2512")   # R5 node swarm (breadth)
-SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  # R8/R9/R10 (depth) → reasoning model
+SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  # R10 FINAL narration only → Qwen (thinking)
                                    REASONING_MODEL if USE_NVIDIA_REASONING else "mistral-medium-2505")
+# DETERMINISM FIX — evidence-affecting reasoning (R8 hypothesize · R9 debate · causal mechanism)
+# MUST be byte-deterministic: it feeds the agent + the evidence pack + the timeline, so a
+# non-deterministic THINKING model here makes the whole chain+dates vary run-to-run. These run on
+# Mistral-Medium (temp 0 + fixed seed, Mistral's own API). The thinking model (Qwen, SYNTH_MODEL)
+# is reserved for the FINAL narration (R10), which never feeds back into evidence selection.
+REASON_MODEL      = os.environ.get("READ_REASON_MODEL", "mistral-medium-2505")
 
 # ── LLM determinism (the consistency lock the user demanded) ───────────────────
 # temperature=0 + a FIXED random_seed on EVERY call → same input → same output.
@@ -609,7 +632,7 @@ INTEGRATION_PLAN_TOP = int(os.environ.get("READ_INTEGRATION_PLAN_TOP", "8"))  # 
 # small/fast model (was Mistral-Medium — the slowest single front-of-pipeline call) with a
 # tighter token budget so the opening doesn't stall the question-breakdown phase.
 READ_THINK = os.environ.get("READ_THINK", "1") not in ("0", "false", "")
-THINK_MODEL = os.environ.get("READ_THINK_MODEL", "mistral-small-2506")
+THINK_MODEL = os.environ.get("READ_THINK_MODEL", "mistral-medium-2505")  # opening CoT (was mistral-small)
 THINK_MAX_TOKENS = int(os.environ.get("READ_THINK_MAX_TOKENS", "300"))
 
 # ── Inter-stage DIGEST — the per-stage cross-check ledger (anti-hallucination) ──
@@ -627,6 +650,14 @@ EVIDENCE_TIMELINE_LIMIT = int(os.environ.get("READ_EVIDENCE_TIMELINE_LIMIT", "40
 SYNTH_MAX_TOKENS = int(os.environ.get("READ_SYNTH_MAX_TOKENS", "3200"))
 SYNTH_NARRATIVE_MAX_BEATS = int(os.environ.get("READ_SYNTH_NARRATIVE_MAX_BEATS", "10"))
 SYNTH_NARRATIVE_MIN_CHARS = int(os.environ.get("READ_SYNTH_NARRATIVE_MIN_CHARS", "900"))
+# COMPREHENSIVE "What happened" — cover EVERY distinct grounded event (all stages + agents),
+# including multiple events on the SAME DAY, not just ~10 key beats. Echoes/duplicate metrics
+# are still deduped (by content), so it's all DISTINCT data, never repeated. The deterministic
+# fallback narrative covers the full set too → complete + consistent every run. Default ON under
+# TRAVERSAL_V2; flag-off → the concise 10-beat narrative (byte-identical to before).
+COMPREHENSIVE_NARRATIVE        = os.environ.get("READ_COMPREHENSIVE_NARRATIVE", "1") not in ("0", "false", "")
+SYNTH_NARRATIVE_MAX_BEATS_FULL = int(os.environ.get("READ_SYNTH_MAX_BEATS_FULL", "40"))
+SYNTH_MAX_TOKENS_FULL          = int(os.environ.get("READ_SYNTH_MAX_TOKENS_FULL", "6000"))
 SYNTH_DOSSIER_MAX_CHARS = int(os.environ.get("READ_SYNTH_DOSSIER_MAX_CHARS", "90000"))
 DETECTIVE_PATH_PAIRS = int(os.environ.get("READ_DETECTIVE_PATH_PAIRS", "3"))
 DETECTIVE_SAMPLE_EVENTS = int(os.environ.get("READ_DETECTIVE_SAMPLE_EVENTS", "15"))

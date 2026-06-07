@@ -167,10 +167,16 @@ def _is_oai_provider(model):
 
 
 def _provider_for(model):
-    """(kind, base_url, api_key) for a provider-prefixed model. 'nvidia/…' (or *nemotron*) →
-    NVIDIA; anything else with a '/' (qwen/…, openrouter/…) → OpenRouter (it proxies them)."""
+    """(kind, base_url, api_key) for a provider-prefixed model.
+
+    Routing (order matters):
+      • a model carrying an OpenRouter variant TAG (":free", ":thinking", ":nitro", …) → OpenRouter,
+        even if it is an "nvidia/…"/nemotron id — those tags are an OpenRouter-only convention.
+      • a bare "nvidia/…" or *nemotron* id WITH NVIDIA_API_KEY configured → NVIDIA's own endpoint.
+      • anything else with a '/' (qwen/…, openrouter/…, untagged nemotron w/o a NVIDIA key) → OpenRouter.
+    """
     m = (model or "").lower()
-    if m.startswith("nvidia/") or "nemotron" in m:
+    if ":" not in m and (m.startswith("nvidia/") or "nemotron" in m) and config.NVIDIA_API_KEY:
         return ("nvidia", config.NVIDIA_BASE_URL, config.NVIDIA_API_KEY)
     return ("openrouter", config.OPENROUTER_BASE_URL, config.OPENROUTER_API_KEY)
 
@@ -183,12 +189,13 @@ def _oai_headers(provider, api_key):
 
 
 def _oai_body(provider, model, messages, json_mode, max_tokens, stream):
+    answer_room = int(max_tokens or config.NVIDIA_MAX_TOKENS)  # tokens for the ANSWER (ex-thinking)
     b = {
         "model": model,
         "messages": messages,
         "temperature": config.NVIDIA_TEMPERATURE,
         "top_p": config.NVIDIA_TOP_P,
-        "max_tokens": int(max_tokens or config.NVIDIA_MAX_TOKENS),
+        "max_tokens": answer_room,
         "seed": config.LLM_SEED,                # best-effort reproducibility on a thinking model
         "stream": stream,
     }
@@ -197,9 +204,17 @@ def _oai_body(provider, model, messages, json_mode, max_tokens, stream):
             b["chat_template_kwargs"] = {"enable_thinking": True}
             b["reasoning_budget"] = config.NVIDIA_REASONING_BUDGET
         else:                                   # OpenRouter exposes reasoning via `reasoning`
-            b["reasoning"] = {"max_tokens": config.NVIDIA_REASONING_BUDGET}
+            budget = int(config.NVIDIA_REASONING_BUDGET)
+            b["reasoning"] = {"max_tokens": budget}
+            # reasoning + answer SHARE the completion cap on OpenRouter — request room for BOTH so a
+            # long chain-of-thought never starves the answer (clamped to the model's output cap).
+            cap = int(getattr(config, "NVIDIA_OUTPUT_CAP", 65536))
+            b["max_tokens"] = min(answer_room + budget, cap)
     if json_mode:
-        b["response_format"] = {"type": "json_object"}
+        # OpenRouter reasoning models often don't accept response_format (an unsupported param can
+        # 400) — rely on the "Reply ONLY JSON" system prompt + parse_json(). NVIDIA-direct keeps it.
+        if provider != "openrouter":
+            b["response_format"] = {"type": "json_object"}
     return b
 
 

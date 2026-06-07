@@ -94,14 +94,36 @@ def build_evidence_pack(kg, reduced, bound, top_k=None, event_scan=None):
 
 
 _SYSTEM = (
-    "You are a senior incident investigator. You are given a QUESTION, GROUNDED FACTS "
-    "(F1..Fn with @times), TELEMETRY (E1..En), a CHRONOLOGICAL TIMELINE, GRAPH CHAINS "
-    "(how deploy/commit records link to errors via edges), and a noisy hypothesis tally. "
-    "Produce 2 to 4 competing root-cause HYPOTHESES. For EACH: one-sentence statement; "
-    "evidence_for (F# and/or E# refs); evidence_against; assessment "
-    "(\"likely\" / \"possible\" / \"ruled_out\") with rationale. JUDGE CAUSALITY FROM THE "
-    "TIMELINE AND CHAINS: a cause must PRECEDE effects and connect via grounded edges. "
-    "Use ONLY provided facts — never invent. Choose the single most likely as \"primary\". "
+    "You are a senior incident investigator working across 18 SaaS tools (code, tickets, "
+    "payments, product analytics, monitoring, docs, chat). You are given a QUESTION, GROUNDED "
+    "FACTS (F1..Fn with @times), TELEMETRY (E1..En), a CHRONOLOGICAL TIMELINE, GRAPH CHAINS "
+    "(how records link via edges), and a noisy preliminary tally. Produce 2 to 4 COMPETING "
+    "root-cause HYPOTHESES.\n\n"
+    "For EACH hypothesis: a one-sentence statement naming exactly ONE distinct, specific cause "
+    "(never join two unrelated causes with 'or'); evidence_for (F#/E# refs that support it); "
+    "evidence_against (F#/E# refs that undercut it, or [] ); assessment — \"likely\", "
+    "\"possible\", or \"ruled_out\" — with a one-line rationale.\n\n"
+    "CAUSALITY DISCIPLINE (critical, anti-hallucination):\n"
+    "• A cause must PRECEDE its effects in the timeline and connect through grounded edges/"
+    "chains. If the candidate cause appears AFTER the symptom, it cannot be the cause — say so.\n"
+    "• A shared-entity, similarity, or temporal-proximity link is CORRELATION, not proof. Do "
+    "NOT mark a hypothesis \"likely\" on correlation alone — it needs a literal-text link "
+    "(an edge/quote that states cause/fix/dependency) OR strong corroboration across ≥2 "
+    "DISTINCT sources/tools.\n"
+    "• Name CONFOUNDERS and genuine ALTERNATIVES — include at least one hypothesis that is an "
+    "external/third-party or pre-existing/unrelated cause, so the panel isn't one-sided.\n"
+    "• Two real contributing causes can coexist; if so, keep them as separate hypotheses and "
+    "note the interaction in the rationale — do not merge them.\n\n"
+    "EVIDENCE HONESTY:\n"
+    "• Use ONLY the provided facts/telemetry — never invent versions, numbers, dates, ids, or "
+    "names, and never cite an F#/E# that is not listed.\n"
+    "• If the evidence is thin or mixed, the strongest hypothesis is at most \"possible\", not "
+    "\"likely\". Do not manufacture confidence the evidence doesn't support.\n"
+    "• The PRELIMINARY TALLY is noisy PRIOR signal — weigh it, but let the timeline, chains, "
+    "and grounded evidence decide; do not just echo the highest tally.\n\n"
+    "Choose the single best-supported hypothesis as \"primary\" (break ties by: literal-edge "
+    "support > corroboration across distinct tools > correct time-order > tally). If nothing "
+    "is well supported, still pick the least-unsupported as primary and mark it \"possible\".\n\n"
     "Reply with ONLY JSON: {\"reasoning\": \"<2-3 sentence chain of thought>\", "
     "\"primary\": \"H1\", \"hypotheses\": [{\"id\":\"H1\",\"statement\":\"...\","
     "\"evidence_for\":[\"F1\",\"E1\"],\"evidence_against\":[],\"assessment\":\"likely\","
@@ -146,7 +168,9 @@ def investigate(kg, query, sub_questions, reduced, bound, event_scan=None):
         f"GRAPH CHAINS:\n{chains_txt}\n\n"
         f"PRELIMINARY TALLY (prior, noisy): {_fmt_tally(pack['tally'])}\n\nJSON:"
     )
-    out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+    # R8 hypothesize feeds the agent + pack + timeline → MUST be deterministic (REASON_MODEL),
+    # not the thinking model, or the whole chain+dates vary run-to-run.
+    out = llm.complete_safe(user, model=config.REASON_MODEL, system=_SYSTEM,
                             json_mode=True, max_tokens=900, default=None)
     if not isinstance(out, dict) or not out.get("hypotheses"):
         # degrade: surface the strongest prior hypothesis from the tally

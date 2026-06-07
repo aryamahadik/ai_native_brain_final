@@ -8,7 +8,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './Message.css';
 import Timeline from './Timeline';
-import { RjrThinking, LiveVizBuilding } from './Investigation';
+import { RjrThinking, LiveVizBuilding, ReasoningStream } from './Investigation';
 import { InvestigationViz } from './InvestigationViz';
 import InvestigationAnswer from './InvestigationAnswer';
 import InvestigationFlow from './InvestigationFlow';
@@ -241,6 +241,15 @@ export default function Message({
   // keep their CURRENT rendering exactly — zero regression.
   const hasReport = isRjr && !!rjrResult?.report;
   const useFlow = hasReport && rjrResult?.route !== 'lookup';
+  // The R10 reasoning model's live chain-of-thought (Nemotron via OpenRouter, or whichever
+  // REASONING_MODEL is configured) is captured on the synthesize stage's `reasoning` field.
+  // Surface it directly on the final answer (collapsed) so the reasoning behind the case file
+  // is one click away — not buried inside the "Thought for Xs" stage list.
+  const synthReasoning = useMemo(() => {
+    if (!isRjr) return '';
+    const st = (message.investigation?.stages || []).find((s) => s.stage === 'synthesize');
+    return st && st.reasoning ? String(st.reasoning).trim() : '';
+  }, [isRjr, message.investigation]);
   // ReportView's cite handles fire onOpenCitation(node_id|ref, ref). Adapt to the
   // existing CitationDetailPanel, which expects a citation object. Look the ref up
   // in the evidence-citation map; fall back to a minimal object so a click still opens.
@@ -300,6 +309,18 @@ export default function Message({
                     id: r.external_id || r.id, claim: r.label, node_id: r.id, timestamp: r.timestamp,
                   })}
                 />
+              )}
+              {/* The reasoning model's thinking behind the case file — collapsed by
+                  default, shown once the answer has finished typing. */}
+              {isRjr && !typing && synthReasoning && (
+                <div className="message-reasoning-panel">
+                  <ReasoningStream
+                    text={synthReasoning}
+                    live={false}
+                    label="Model reasoning"
+                    defaultOpen={false}
+                  />
+                </div>
               )}
               {/* The answer. For RJR + a structured report → ONE woven flow
                   (prose spine + report visuals inline + caret). Otherwise the

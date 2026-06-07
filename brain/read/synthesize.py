@@ -13,34 +13,47 @@ from . import llm, detective as detective_mod, grounding
 _SYSTEM = (
     "You are a senior investigator writing the FINAL ANSWER for a product manager.\n\n"
     "The user asked a specific question — OPEN by answering THAT question directly in "
-    "2-3 sentences (mirror their wording). Then walk the evidence chronologically.\n\n"
+    "2-3 sentences (mirror their wording). Then give the COMPLETE chronological account.\n\n"
     "FORMAT (markdown, exactly these sections):\n"
     "1) Opening paragraph — direct answer to the user's question.\n"
-    "2) ## What happened — 3-5 flowing PROSE paragraphs (NOT bullet lists). Walk "
-    "oldest→newest. Each paragraph connects the dots: early signal → code change/deploy "
-    "→ failure mode → customer impact. Open each beat with the READABLE event time "
-    "from MANDATORY ANCHORS (copy exactly, e.g. \"On April 19, 2026 at 11:53 PM UTC, "
-    "customers reported…\") and end the claim with (F#). Walk oldest→newest.\n"
-    "3) ## Measured impact — 1-2 prose paragraphs quantifying users affected, version "
-    "split, top errors. Cite (E#) telemetry facts.\n"
+    "2) ## What happened — a COMPLETE, flowing chronological account. This is the core of the "
+    "answer, so be THOROUGH, not brief:\n"
+    "   • Write a beat for EVERY item in MANDATORY ANCHORS — do NOT summarize several events "
+    "into one line, do NOT skip any, and when multiple events fall on the SAME DAY narrate each "
+    "distinctly (a reader must see every dated event).\n"
+    "   • Open each beat with the READABLE event time from the anchors (copy exactly, e.g. "
+    "\"On May 20, 2026 at 11:24 PM UTC, …\") and end the claim with its (F#).\n"
+    "   • LEAD WITH THE CORE INCIDENT — the deploy/change and the measurable failure (the "
+    "success-rate drop, the first promo error). Signals that PREDATE the incident and are only "
+    "loosely related (e.g. earlier inventory or unrelated complaints) are brief PRIOR CONTEXT — "
+    "mention them as background, never as the opening beat.\n"
+    "   • Group the story into stages: prior context → the change/deploy → the failure mode → "
+    "customer + telemetry impact → confirmation/root-cause finding. Within each stage cover "
+    "every relevant anchor in time order.\n"
+    "3) ## Measured impact — quantify ALL the telemetry: users affected, the version split, top "
+    "errors, $ at risk (label it sampled if it is). Cite (E#) for each figure.\n"
     "4) ## Verdict — one crisp root-cause sentence.\n\n"
     "RULES:\n"
-    "• You MUST include EVERY mandatory anchor listed below — do not skip any.\n"
-    "• Minimum 14 sentences total. Write like a clear analyst, not a novelist — no "
-    "\"plot thickened\", no vague summaries.\n"
-    "• Use ONLY provided facts — never invent versions, numbers, or user ids.\n"
+    "• You MUST narrate EVERY mandatory anchor below as its own beat — completeness over brevity.\n"
+    "• Write like a clear analyst — no \"plot thickened\", no vague summaries, no merging events.\n"
+    "• Use ONLY provided facts — never invent versions, numbers, dates, or user ids.\n"
     "• Use readable UTC datetimes from the anchors — never raw ISO like 2026-04-19T11:53:00.\n"
     "• If a timestamp is missing, write \"time unknown\" and still cite (F#).\n"
-    "• evidence_chain: one row per major claim, chronological, each with cite F# or E#.\n\n"
+    "• A shared-entity / temporal link is CORRELATION, not proof — say \"correlates with\", never "
+    "assert cause unless a source literally states it.\n"
+    "• evidence_chain: one row per anchor (every F#/E#), chronological — mirror the narrative.\n\n"
     "Reply ONLY JSON:\n"
     '{"root_cause":"...", "narrative":"...", "evidence_chain":[{"claim":"...","cite":"F1"}], '
     '"ruled_out":[{"hypothesis":"...","why":"..."}]}'
 )
 
 _Ruled_SYSTEM = (
-    "Given grounded hypotheses already assessed, write brief ruled_out explanations. "
-    "Use ONLY provided hypothesis text — do not invent. Reply ONLY JSON: "
-    '{"ruled_out": [{"hypothesis": "...", "why": "..."}]}'
+    "Given competing hypotheses that were already assessed and NOT chosen as the primary cause, "
+    "write a brief, concrete reason each was set aside — e.g. the evidence didn't support it, "
+    "the timing was wrong (it came after the effect), it lacked a grounding link, or another "
+    "hypothesis was better corroborated. Use ONLY the provided hypothesis text and assessments "
+    "— do not invent facts, numbers, or new hypotheses, and keep each 'why' to one sentence. "
+    "Reply ONLY JSON: {\"ruled_out\": [{\"hypothesis\": \"...\", \"why\": \"...\"}]}"
 )
 
 
@@ -136,8 +149,13 @@ def _nli_gate_chain(chain, pack, kg):
 
 
 def _narrative_quality_ok(text, pack, query):
-    """Reject LLM output that is too short or under-cited."""
-    if not text or len(text) < config.SYNTH_NARRATIVE_MIN_CHARS:
+    """Reject LLM output that is too short or under-cited. In COMPREHENSIVE mode the bar is
+    higher (longer + must cover ~70% of anchors) — a compressed narrative fails and we fall back
+    to the deterministic expanded narrative, which covers EVERY beat. So 'What happened' is always
+    complete: either a comprehensive LLM write-up or the full deterministic one."""
+    comp = config.TRAVERSAL_V2 and config.COMPREHENSIVE_NARRATIVE
+    if not text or len(text) < (config.SYNTH_NARRATIVE_MIN_CHARS * 2 if comp
+                                else config.SYNTH_NARRATIVE_MIN_CHARS):
         return False
     if "## What happened" not in text:
         return False
@@ -149,7 +167,8 @@ def _narrative_quality_ok(text, pack, query):
     refs = re.findall(r"\(F\d+\)", anchor_text)
     if refs:
         hit = sum(1 for r in refs if r in text)
-        if hit < max(3, len(refs) // 2):
+        frac = 0.7 if comp else 0.5
+        if hit < max(3, int(len(refs) * frac)):
             return False
     return True
 
@@ -180,7 +199,10 @@ def _canonical_spine(pack):
     (numbered_block, ordered_refs) or ('', []) when there's no timeline."""
     rows = [r for r in (pack.get("timeline") or []) if isinstance(r, dict)]
     rows = sorted(rows, key=lambda r: (r.get("time") or "~", str(r.get("id") or "")))
-    rows = rows[: int(getattr(config, "TIMELINE_SPINE_MAX", 14))]
+    cap = (config.SYNTH_NARRATIVE_MAX_BEATS_FULL
+           if (config.TRAVERSAL_V2 and config.COMPREHENSIVE_NARRATIVE)
+           else int(getattr(config, "TIMELINE_SPINE_MAX", 14)))
+    rows = rows[:cap]
     lines, refs = [], []
     for i, r in enumerate(rows, 1):
         ref = r.get("ref") or "?"
@@ -224,12 +246,21 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         if config.TRAVERSAL_V2 and config.TIMELINE_NARRATE_SPINE:
             spine_block, _spine_refs = _canonical_spine(pack)
             if spine_block:
-                spine_instr = (
-                    "CANONICAL TIMELINE — narrate the 'what happened' / timeline in EXACTLY this "
-                    "order, starting at item 1. Do NOT add, drop, reorder, or change the starting "
-                    "event; describe each item in sequence (you may add grounded detail from the "
-                    "dossier, but introduce no new dates):\n"
-                    f"{spine_block}\n\n")
+                if config.COMPREHENSIVE_NARRATIVE:
+                    spine_instr = (
+                        "CANONICAL TIMELINE — your 'what happened' MUST cover EVERY item below "
+                        "(do not skip, merge, or summarize away any; when several share a day, "
+                        "give each its own beat). Keep each event on its OWN date (introduce no "
+                        "new dates/events beyond this list). You MAY lead with the core incident "
+                        "and treat pre-incident items as brief prior context — but include them "
+                        "all:\n"
+                        f"{spine_block}\n\n")
+                else:
+                    spine_instr = (
+                        "CANONICAL TIMELINE — narrate the timeline in EXACTLY this order, starting "
+                        "at item 1. Do NOT add, reorder, or change the starting event; describe "
+                        "each item in sequence (introduce no new dates):\n"
+                        f"{spine_block}\n\n")
         if config.TRAVERSAL_V2 and config.FACTS_LEDGER:
             # WS4 numbers discipline — pin every figure to the single source of truth.
             spine_instr += ("NUMBERS — cite ONLY counts/dates/amounts that appear in TELEMETRY "
@@ -253,13 +284,16 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
             f"FULL DOSSIER:\n{dossier}\n\n"
             f"Write the JSON answer now."
         )
+        _synth_max = (config.SYNTH_MAX_TOKENS_FULL
+                      if (config.TRAVERSAL_V2 and config.COMPREHENSIVE_NARRATIVE)
+                      else config.SYNTH_MAX_TOKENS)   # room for the full-coverage narrative
         if on_reasoning is not None:   # stream the model's live thinking to the card
             out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
-                                      json_mode=True, max_tokens=config.SYNTH_MAX_TOKENS,
+                                      json_mode=True, max_tokens=_synth_max,
                                       on_reasoning=on_reasoning, default=None)
         else:
             out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
-                                    json_mode=True, max_tokens=config.SYNTH_MAX_TOKENS,
+                                    json_mode=True, max_tokens=_synth_max,
                                     default=None)
         if isinstance(out, dict):
             cand = str(out.get("narrative") or "").strip()

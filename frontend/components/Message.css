@@ -58,6 +58,15 @@
    cause a layout jump as text fills in. */
 .message-content--streaming { min-height: 1.7em; }
 
+/* Model-reasoning panel on the final answer — sits above the case file, subtle. */
+.message-reasoning-panel {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline-soft, #e6e6e6);
+  border-radius: 10px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.04));
+}
+
 /* ─── Streaming cursor ─── */
 .streaming-cursor {
   display: inline-block;

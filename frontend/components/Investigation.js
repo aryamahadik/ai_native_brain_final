@@ -685,15 +685,18 @@ function ThinkText({ stage, live, onThinkComplete }) {
   );
 }
 
-// Live chain-of-thought from the reasoning model (NVIDIA Nemotron `reasoning_content`),
-// streamed during synthesis. Auto-scrolls while live; collapsible.
-function ReasoningStream({ text, live }) {
+// Live chain-of-thought from the R10 reasoning model — streamed during synthesis via the
+// OpenRouter `reasoning` field (Nemotron/Qwen) or NVIDIA `reasoning_content`. Auto-scrolls
+// while live; collapsible. `label` overrides the header text and `defaultOpen` controls the
+// initial collapsed state (persisted views start closed).
+export function ReasoningStream({ text, live, label, defaultOpen }) {
   const ref = useRef(null);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(defaultOpen ?? true);
   useEffect(() => {
     if (live && open && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [text, live, open]);
   if (!text) return null;
+  const head = label || (live ? 'Model reasoning · live' : 'Model reasoning');
   return (
     <div className="inv-reason">
       <button
@@ -705,7 +708,7 @@ function ReasoningStream({ text, live }) {
       >
         <span style={{ width: 6, height: 6, borderRadius: '50%',
                        background: live ? 'var(--accent, #3b6cff)' : 'var(--ink-3)' }} />
-        {live ? 'Model reasoning · live' : 'Model reasoning'}
+        {head}{!open ? ' ▸' : ''}
       </button>
       {open && (
         <div

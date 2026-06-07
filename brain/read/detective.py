@@ -389,6 +389,15 @@ def _relevance_score(f, query_tokens):
     return score
 
 
+def _beat_cap():
+    """How many beats 'What happened' may cover. COMPREHENSIVE mode covers EVERY distinct event
+    (all stages/agents, same-day multiples) — echoes are still deduped downstream; only the cap
+    rises. Flag-off → the concise default."""
+    if config.TRAVERSAL_V2 and getattr(config, "COMPREHENSIVE_NARRATIVE", False):
+        return config.SYNTH_NARRATIVE_MAX_BEATS_FULL
+    return config.SYNTH_NARRATIVE_MAX_BEATS
+
+
 def _pick_key_beats(beats, query, max_beats=None):
     """Select diverse, high-signal facts — one per kind where possible, no near-dupes."""
     max_beats = max_beats or config.SYNTH_NARRATIVE_MAX_BEATS
@@ -554,8 +563,9 @@ def polish_narrative_cites(narrative, pack):
 
 
 def build_mandatory_anchors(pack, query):
-    """Key facts the narrative MUST cite — passed to the synthesis LLM."""
-    beats = _pick_key_beats(_ordered_fact_beats(pack), query)
+    """Key facts the narrative MUST cite — passed to the synthesis LLM. In COMPREHENSIVE mode
+    this is EVERY distinct event so the narrative covers all the data, not a sampled subset."""
+    beats = _pick_key_beats(_ordered_fact_beats(pack), query, max_beats=_beat_cap())
     return "\n".join(
         f"  • {format_readable_time(f.get('time')) or 'time unknown'} "
         f"[{f.get('source', '?')}] {_fact_body(f)} ({f['ref']})"
@@ -627,8 +637,10 @@ def _opening_for_query(query, root_cause):
 
 
 def build_expanded_narrative(pack, query, root_cause):
-    """Rich prose narrative — used as LLM fallback; structured but not bullet-sparse."""
-    beats = _pick_key_beats(_ordered_fact_beats(pack), query)
+    """Rich prose narrative — used as LLM fallback; structured but not bullet-sparse. In
+    COMPREHENSIVE mode it enumerates EVERY distinct event → the deterministic guarantee that
+    'What happened' covers all the data even if the LLM under-covers."""
+    beats = _pick_key_beats(_ordered_fact_beats(pack), query, max_beats=_beat_cap())
     if not beats:
         return root_cause or "Insufficient grounded evidence."
 
@@ -644,7 +656,13 @@ def build_expanded_narrative(pack, query, root_cause):
         else:
             phases["early"].append(f)
 
+    # COMPREHENSIVE mode covers EVERY beat per phase (no per-phase cap) so 'What happened'
+    # contains all the data; otherwise the concise per-phase caps apply.
+    _full = config.TRAVERSAL_V2 and getattr(config, "COMPREHENSIVE_NARRATIVE", False)
+
     def prose(fs, max_n=3):
+        if _full:
+            max_n = len(fs)
         sents = []
         for f in fs[:max_n]:
             t, ref, body = f.get("time"), f["ref"], _fact_body(f)
@@ -657,14 +675,10 @@ def build_expanded_narrative(pack, query, root_cause):
 
     parts = [_opening_for_query(query, root_cause), "", "## What happened", ""]
     body_parts = []
-    if phases["early"]:
-        body_parts.append(
-            "The earliest relevant signal in scope was: " + prose(phases["early"], 1)
-        )
+    # Lead with the INCIDENT (change → failure → impact); pre-incident signals are brief context.
     if phases["change"]:
         body_parts.append(
-            "The turning point aligns with a code change in the v2.2.1v window — "
-            + prose(phases["change"], 3)
+            "The change that triggered it — " + prose(phases["change"], 3)
         )
     if phases["break"]:
         body_parts.append(
@@ -672,7 +686,11 @@ def build_expanded_narrative(pack, query, root_cause):
             + prose(phases["break"], 3)
         )
     if phases["impact"]:
-        body_parts.append("Measured product impact followed quickly: " + prose(phases["impact"], 2))
+        body_parts.append("Measured product impact: " + prose(phases["impact"], 2))
+    if phases["early"]:
+        body_parts.append(
+            "Prior context (signals predating the incident): " + prose(phases["early"], 1 if not _full else len(phases["early"]))
+        )
 
     parts.append("\n\n".join(body_parts))
 

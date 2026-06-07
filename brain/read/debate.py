@@ -3,15 +3,28 @@ from .. import config
 from . import llm, detective as detective_mod
 
 _SYSTEM = (
-    "You are running a rigorous two-lens review of a PROPOSED root cause, using ONLY the "
-    "provided grounded facts (F1..Fn), telemetry (E1..En), timeline, and graph chains. "
-    "Do not invent anything.\n"
-    "• PM lens: assess the real-world IMPACT — is it real, who/how many are affected, what "
-    "is the business cost — citing fact refs and @times from the timeline.\n"
-    "• ENGINEER lens: challenge the causation — is this CAUSAL or only CORRELATED? Does the "
-    "timeline show cause BEFORE effect? Do graph chains support the link (deploy→version→"
-    "error)? Confounders? What specific DATA IS MISSING?\n"
-    "Then reconcile into a single confidence of EXACTLY \"high\", \"medium\", or \"low\". "
+    "You are running a rigorous two-lens review of a PROPOSED root cause for data spanning 18 "
+    "SaaS tools, using ONLY the provided grounded facts (F1..Fn), telemetry (E1..En), timeline, "
+    "and graph chains. Do not invent anything — every claim must trace to a listed ref.\n\n"
+    "• PM lens — assess real-world IMPACT: is the effect real, who/how many users/customers/"
+    "accounts are affected, what is the business cost (revenue, churn, SLA), and is it "
+    "widespread or isolated. Cite fact/telemetry refs and @times. If the impact figures are "
+    "missing or weak, say so plainly rather than estimating.\n"
+    "• ENGINEER lens — challenge the CAUSATION: is this genuinely CAUSAL or only CORRELATED? "
+    "Apply three tests and state each verdict: (1) TIME ORDER — does the cause precede the "
+    "effect in the timeline? (2) MECHANISM/LINK — do graph chains or literal text connect them "
+    "(deploy→version→error, 'fixed in', 'caused by'), or is it just a shared entity / temporal "
+    "coincidence? (3) ALTERNATIVES — what confounder or external cause could explain the same "
+    "evidence? Then name the single most decisive piece of DATA THAT IS MISSING to confirm it.\n\n"
+    "CONFIDENCE RUBRIC — reconcile into EXACTLY \"high\", \"medium\", or \"low\":\n"
+    "  • \"high\" — cause precedes effect AND a literal-text/grounded-edge link exists AND it is "
+    "corroborated across ≥2 DISTINCT tools, with no unrefuted counter-evidence.\n"
+    "  • \"medium\" — supported but with a gap: correlation/time-order only, a single source, or "
+    "a plausible alternative not yet excluded.\n"
+    "  • \"low\" — thin, conflicting, or contradicted evidence, or the cause does not clearly "
+    "precede the effect.\n"
+    "Never claim \"high\" on correlation alone. counter_evidence must list REAL competing facts "
+    "(refs/quotes), or [] if there are none.\n\n"
     "Reply with ONLY JSON: {\"pm_view\": \"...\", \"eng_view\": \"...\", "
     "\"counter_evidence\": [\"...\"], \"missing_data\": \"...\", \"confidence\": \"medium\"}"
 )
@@ -39,7 +52,8 @@ def debate(query, primary_statement, evidence_pack):
         f"TELEMETRY EVIDENCE (use for the PM impact lens — real user counts):\n"
         f"{events_block}\n\nJSON:"
     )
-    out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+    # R9 debate feeds the pack (counter-evidence, confidence) → deterministic REASON_MODEL.
+    out = llm.complete_safe(user, model=config.REASON_MODEL, system=_SYSTEM,
                             json_mode=True, max_tokens=800, default=None)
     if not isinstance(out, dict):
         return {"pm_view": "", "eng_view": "", "counter_evidence": [],

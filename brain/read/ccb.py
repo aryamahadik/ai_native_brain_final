@@ -246,13 +246,18 @@ def _ai_mechanisms(query, steps, primary_statement):
                      f'[{s["to"]["label"]}]' + (f' "{s["evidence_span"]}"' if s["evidence_span"] else ""))
     sys = ("You explain a CAUSAL chain that has ALREADY been assembled from a knowledge graph. "
            "You may ONLY describe the steps given by index — never invent a node, edge, number, "
-           "or step. For each step write a short plain-English MECHANISM (how the left side "
-           "leads to / relates to the right side), and one overall one-sentence STORY. If a "
-           "step is only a time/similarity link, say 'correlates with' — do not assert cause.")
+           "or step, and never add a step that isn't listed. For each step write a short "
+           "plain-English MECHANISM (how the left side leads to / relates to the right side), and "
+           "one overall one-sentence STORY grounded only in these steps. Match the wording to the "
+           "edge: a 'fixes'/'caused_by'/'references' edge may state the relationship directly; a "
+           "shared-entity link means the two records 'both involve <that entity>' (NOT that one "
+           "caused the other); a time/similarity link 'correlates with' — never assert cause for "
+           "those.")
     user = (f"QUESTION: {query}\nWORKING HYPOTHESIS: {primary_statement}\n\nSTEPS:\n"
             + "\n".join(lines) +
             '\n\nReturn JSON: {"story":"...","mechanisms":{"0":"...","1":"..."}}')
-    out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=sys, json_mode=True,
+    # causal mechanism labels feed the causal-chain artifact → deterministic REASON_MODEL.
+    out = llm.complete_safe(user, model=config.REASON_MODEL, system=sys, json_mode=True,
                             max_tokens=600, default=None)
     if not isinstance(out, dict):
         return None, {}

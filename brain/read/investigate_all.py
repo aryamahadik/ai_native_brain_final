@@ -132,11 +132,19 @@ def run(query, context="", stream=True, emit=None):
             "e.g. if the prior investigation said 164 distinct users were affected, answer 164. "
             "Do NOT invent a different number, and do NOT claim you lack access to previous "
             "messages — the whole thread is right here.\n"
-            "If the user greets you or asks what you can do, reply briefly and helpfully. If they "
-            "ask about ANYTHING not in your connected data or this conversation — general "
-            "knowledge, invented terms, out-of-scope domains (payroll, weather, world facts) — "
-            "DO NOT invent an answer; say you can only investigate their connected tools and invite "
-            "a question about that data. Never speculate about things not in the data or memory.")
+            "If the user greets you or asks what you can do (or 'what data do you have'), reply "
+            "briefly and helpfully: you investigate questions across their connected tools — code "
+            "(GitHub/GitLab), tickets (Jira/Linear/Zendesk/Intercom), payments (Stripe), product "
+            "analytics (Amplitude/Mixpanel/PostHog), monitoring (Sentry/Datadog), docs, and chat "
+            "— and can trace why something is happening, who's affected, and what changed.\n"
+            "If a FOLLOW-UP is ambiguous or the memory does not actually contain the answer, ask one "
+            "short clarifying question or say what you'd need to investigate next — do NOT guess a "
+            "number or fact that isn't in the memory.\n"
+            "If they ask about ANYTHING not in your connected data or this conversation — general "
+            "knowledge, invented/unknown terms, out-of-scope domains (payroll, taxes, HR, weather, "
+            "world facts) — DO NOT invent an answer; say you can only investigate their connected "
+            "tools and invite a question about that data. Never speculate about, estimate, or "
+            "fabricate anything not present in the data or memory.")
         ctx_block = f"RECENT CONVERSATION (your memory):\n{context}\n\n" if context else ""
         ans = llm.complete_safe(f"{ctx_block}Latest message: {query}",
                                 model=config.SYNTH_MODEL, system=chat_sys, max_tokens=400,

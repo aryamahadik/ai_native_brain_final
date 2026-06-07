@@ -38,10 +38,20 @@ reduce (`ml≥floor AND ≥2/3 consensus AND span`) · R6 consensus frontier (in
 PCST bound · R8 hypothesize (Mistral-Medium, reasons from the query-time TIMELINE) · R9
 PM⚔Engineer debate · R10 cited synthesis · R11 DeBERTa-NLI gate.
 
-**Models:** ministral-3b-2512 (jury swarm; 3 keys ≈ 37 RPS) · mistral-small-2506
-(router/decompose/prelim) · mistral-medium-2505 (R8/R9/R10). **temp=0 + fixed random_seed on
-EVERY call** (verified byte-identical across votes & keys). All knobs at the end of
-`brain/config.py` (`READ_*`/`JURY_*`) — nothing hardcoded.
+**Models (current, 2026-06-07):** ministral-3b-2512 (jury swarm; 3 keys ≈ 37 RPS) ·
+**mistral-medium-2505** on Mistral's OWN API for ALL deterministic stages — router · decompose ·
+prelim · program-compile · causal-verify · ruled-out · **R8 hypothesize · R9 debate · causal
+mechanism (REASON_MODEL) · R8.5 agent · think** (was mistral-small; bumped to medium, paced by
+`MISTRAL_CALL_PAUSE`) · **R10 final synthesis ONLY = a thinking model** (`SYNTH_MODEL`):
+**`nvidia/nemotron-3-ultra-550b-a55b:free` via OpenRouter** (FREE tier → $0/no-credits; 1M context,
+65 536 max output, explicit reasoning streamed live to the UI). Any provider error → auto-fallback
+to `mistral-medium-2505` (`SYNTH_FALLBACK_MODEL`) so the pipeline never breaks. **Determinism by
+design:** every evidence-affecting call is byte-deterministic Mistral (temp=0 + fixed seed) so the
+chain/dates/survivor-set/confidence are reproducible run-to-run; only the closing R10 prose +
+its reasoning wording varies (the thinking model is downstream of all evidence selection). LLM
+routing in `brain/read/llm.py::_provider_for`: a `:free`/`:thinking` variant tag → OpenRouter even
+for `nvidia/…` ids; bare `nvidia/…`+NVIDIA key → NVIDIA-direct; bare ids → Mistral. All knobs at
+the end of `brain/config.py` (`READ_*`/`JURY_*`/`NVIDIA_*`/`REASONING_*`) — nothing hardcoded.
 
 **Decisions (measured, not guessed):** cached bge-reranker collapsed to ~0 separation via the
 sentence-transformers head → **EmbeddingGemma cosine** is the deterministic scorer (relevant
