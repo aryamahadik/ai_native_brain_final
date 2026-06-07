@@ -4,36 +4,57 @@ import CiteChip from '../CiteChip';
 import { cleanLabel } from '@/components/viz/vizTheme';
 
 /* ───────────────────────────────────────────────────────────────
-   Caveats — the honesty block. Each caveat is an ACCENTED NOTE, not a
-   bordered card: a LEFT accent + faint tint only (no full box).
-     severity "warn"  → 2px amber (--warning) left-accent + --warning-weak tint
-     severity "info"  → neutral hairline left-accent + pearl tint
-   The causal caveat (card.kind === "causal") is the most prominent —
-   the mandatory "this is correlation, not entailment" note (heavier
-   3px accent + an eyebrow). Amber, never red: honest, not alarming.
+   Caveats — the honesty block. Compact HAIRLINE-DIVIDED ROWS (no
+   per-block cards, no left rails, no accent stripes, no tint boxes —
+   per the redesign's hard rules). Each caveat is a quiet, DENSE row:
+     • a small severity STATUS PILL (the shared .rb-pill family)
+         warn → amber (--warning) pill;  info → neutral pill
+     • the title (.rb-title) inline on the same line as the pill, then
+       a compact body (.rb-body) + any detail chips + per-row cites.
 
-   This LEFT-accent + weak tint is the ONE sanctioned accent in the
-   report (semantic, used once here). Everything else coheres with the
-   shared report design layer (report.css): title → .rb-title, body →
-   .rb-body, the causality micro-eyebrow → .eyebrow, detail chips →
-   .rb-pill, the closing "Sources" row → .rb-foot + .rb-foot-label, and
-   citations → .rb-cite (via CiteChip). First-load motion → the shared
-   .rb-rise. ALL look lives in the co-located <style jsx> under the
-   .rb-caveat-* namespace — ZERO inline style objects; inline `style`
-   is used ONLY for the one data-driven value (the per-card stagger
-   delay). Apple design tokens only.
-   ─────────────────────────────────────────────────────────────── */
+   DENSITY: same-kind caveats (e.g. the two "Counter-evidence" cards)
+   collapse into ONE labeled row with a tight sub-list (one pill +
+   title, then a compact bulleted list of every grounded body + its
+   cites) — never two repeated bloated cards, never a dropped fact.
+   The causal note (card.kind === "causal") leads the list; its
+   prominence comes from the amber warning pill alone (no extra
+   eyebrow line — that just cost vertical space). Amber, never red:
+   honest, not alarming.
 
-/* Shared sprite icon (#i-*) with a graceful no-op fallback. Styling
-   (size, color, layout) is owned by the scoped .rb-caveat-ic rule —
-   color follows the card via currentColor, size via a data attribute. */
-function Icon({ name }) {
-  if (!name) return null;
-  return (
-    <svg className="rb-caveat-ic" aria-hidden="true">
-      <use href={`#i-${name}`} />
-    </svg>
-  );
+   Cohesion comes ENTIRELY from the shared report layer (report.css):
+   title → .rb-title, body → .rb-body, status + detail chips → .rb-pill,
+   the closing "Sources" row → .rb-foot + .rb-foot-label, citations →
+   .rb-cite (via CiteChip). First-load motion → the shared .rb-rise.
+   The only co-located CSS is this block's compact row rhythm.
+
+   STYLES: a single GLOBAL <style> namespaced under .rb-caveats (the
+   RuledOut / ActionBar pattern). This block renders its rows through a
+   CHILD component (CaveatRow); Next's per-component `<style jsx>`
+   scoping does NOT reach a child component's elements, so a scoped block
+   would leave the rows unstyled. The namespaced global rule reaches the
+   children and the look stays entirely in CSS. Inline `style` is used
+   ONLY for the one data-driven value (the per-row stagger delay).
+   Apple tokens only. ─────────────────────────────────────────────── */
+
+/* The severity status pill — the shared .rb-pill family, so it reads as the same
+   chip as every confidence/status tag in the report. warn → amber; info →
+   neutral. A short human label so the kind reads at a glance. */
+const SEVERITY_PILL = {
+  warn: { tone: 'warning', label: 'Caveat' },
+  info: { tone: 'neutral', label: 'Note' },
+};
+/* a per-kind label refines the generic one when the kind is known. */
+const KIND_PILL_LABEL = {
+  causal: 'Causality',
+  grounding: 'Grounding',
+  missing_data: 'Missing data',
+  counter_evidence: 'Counter-evidence',
+};
+
+function SeverityPill({ severity, kind }) {
+  const s = SEVERITY_PILL[severity] || SEVERITY_PILL.warn;
+  const label = KIND_PILL_LABEL[kind] || s.label;
+  return <span className={`rb-pill rb-pill--${s.tone} rb-caveat-pill`}>{label}</span>;
 }
 
 /* Pretty label for a known detail key; unknown keys fall back to a
@@ -71,8 +92,8 @@ function detailValue(key, value) {
 /* The subtle detail strip (pass_rate, root_cause_score, …). Only the
    keys actually present render; nothing is fabricated. Each entry is a
    light label:value chip on the report's shared neutral pill shape
-   (.rb-pill rb-pill--neutral) — it sits quietly on the accented note
-   without competing with the body copy. */
+   (.rb-pill rb-pill--neutral) — it sits quietly beside the body without
+   competing with it. */
 function CardDetail({ detail }) {
   if (!detail || typeof detail !== 'object') return null;
   const entries = Object.entries(detail).filter(
@@ -95,49 +116,79 @@ function CardDetail({ detail }) {
   );
 }
 
-/* One caveat card. `warn` = amber rail + tint; `info` = neutral hairline
-   rail + pearl. The causal card gets the strongest emphasis (heavier
-   rail + an eyebrow) — all driven by data-attributes so the look lives
-   in CSS, never inline. */
-function CaveatCard({ card, index, onOpenCitation }) {
-  const severity = card?.severity === 'info' ? 'info' : 'warn';
-  const isCausal = card?.kind === 'causal';
-  const iconName = severity === 'warn' ? 'warn' : 'info';
+/* A row of per-item citation chips (used by both the single-card body and
+   each entry of a grouped sub-list). */
+function CiteRow({ citations, onOpenCitation }) {
+  const list = Array.isArray(citations) ? citations.filter(Boolean) : [];
+  if (!list.length) return null;
+  return (
+    <span className="rb-caveat-cites">
+      {list.map((ref, i) => (
+        <CiteChip key={`${ref}-${i}`} refId={ref} onOpen={onOpenCitation} />
+      ))}
+    </span>
+  );
+}
 
-  const title = cleanLabel(card?.title);
-  const body = cleanLabel(card?.body);
-  const citations = Array.isArray(card?.citations) ? card.citations.filter(Boolean) : [];
+/* One caveat ROW. `cards` is a group of one-or-more same-kind caveats:
+   a single status pill + title lead the head line (pill inline with the
+   title, not stacked); then either ONE body, or — when the group has 2+
+   members — a compact sub-list so repeated kinds never become repeated
+   bloated cards. Detail chips + cites stay attached to their fact. The
+   list draws the hairlines between rows; this row carries no box chrome. */
+function CaveatRow({ cards, index, onOpenCitation }) {
+  const lead = cards[0] || {};
+  const severity = lead?.severity === 'info' ? 'info' : 'warn';
+  const isCausal = lead?.kind === 'causal';
+  const title = cleanLabel(lead?.title);
+
+  // each member's grounded body + its own detail + cites (defensive ?.).
+  const items = cards.map((c) => ({
+    body: cleanLabel(c?.body),
+    detail: c?.detail,
+    citations: Array.isArray(c?.citations) ? c.citations.filter(Boolean) : [],
+  }));
+  const isGroup = items.length > 1;
 
   return (
     <div
-      className="rb-caveat-card rb-rise"
+      className="rb-caveat-row rb-rise"
       data-severity={severity}
       data-causal={isCausal ? 'true' : undefined}
-      /* per-card stagger via the shared rise (reduced-motion guarded by
-         the .rb-rise rule in report.css), capped so it never drifts.
-         This is the ONE data-driven inline value the brief permits. */
-      style={{ animationDelay: `${Math.min(index * 70, 420)}ms` }}
+      /* per-row stagger via the shared rise (reduced-motion guarded by the
+         .rb-rise rule in report.css), capped so it never drifts. This is the ONE
+         data-driven inline value the brief permits. */
+      style={{ animationDelay: `${Math.min(index * 60, 360)}ms` }}
     >
-      <Icon name={iconName} />
-      <div className="rb-caveat-main">
-        {isCausal ? (
-          // a true micro-eyebrow (.eyebrow): uppercase --t-2xs label,
-          // tinted to the card's amber so it stays semantically honest.
-          <span className="eyebrow rb-caveat-eyebrow">Causality note</span>
-        ) : null}
+      <div className="rb-caveat-head">
+        <SeverityPill severity={severity} kind={lead?.kind} />
         {title ? <p className="rb-title rb-caveat-title">{title}</p> : null}
-        {body ? <p className="rb-body rb-caveat-body">{body}</p> : null}
-
-        <CardDetail detail={card?.detail} />
-
-        {citations.length ? (
-          <div className="rb-caveat-cites">
-            {citations.map((ref, i) => (
-              <CiteChip key={`${ref}-${i}`} refId={ref} onOpen={onOpenCitation} />
-            ))}
-          </div>
-        ) : null}
       </div>
+
+      {isGroup ? (
+        // grouped same-kind caveats → one tight sub-list; every grounded
+        // body kept, each with its own cites/detail. No repeated pill/title.
+        <ul className="rb-caveat-list">
+          {items.map((it, i) =>
+            it.body ? (
+              <li key={i} className="rb-caveat-list-item">
+                <span className="rb-body rb-caveat-body">{it.body}</span>
+                <CardDetail detail={it.detail} />
+                <CiteRow citations={it.citations} onOpenCitation={onOpenCitation} />
+              </li>
+            ) : null,
+          )}
+        </ul>
+      ) : (
+        // single caveat → body + detail + cites, no list chrome.
+        <>
+          {items[0]?.body ? (
+            <p className="rb-body rb-caveat-body">{items[0].body}</p>
+          ) : null}
+          <CardDetail detail={items[0]?.detail} />
+          <CiteRow citations={items[0]?.citations} onOpenCitation={onOpenCitation} />
+        </>
+      )}
     </div>
   );
 }
@@ -155,132 +206,30 @@ export default function Caveats({ block, onOpenCitation }) {
     return ac - bc;
   });
 
+  // Collapse same-kind caveats into ONE row (a tight sub-list) so repeated
+  // kinds — the two "Counter-evidence" cards — never render as two bloated
+  // repeated cards. Grouped by kind, first-seen order preserved; nothing dropped.
+  const groups = [];
+  const byKind = new Map();
+  for (const card of ordered) {
+    const key = card?.kind || `_${groups.length}`;
+    if (byKind.has(key)) {
+      byKind.get(key).push(card);
+    } else {
+      const g = [card];
+      byKind.set(key, g);
+      groups.push(g);
+    }
+  }
+
   return (
     <div className="rb-caveats">
-      {/* Scoped styles: only this block's bespoke needs — the LEFT-accent
-          note frame (the ONE sanctioned accent, by severity), the icon,
-          the detail-chip rhythm. ALL type/footer/chip vocabulary comes
-          from the shared .rb-* layer (report.css); nothing here redefines
-          it. Mirrors ProseBlock's co-located <style jsx>. */}
-      <style jsx>{`
-        .rb-caveats {
-          display: flex;
-          flex-direction: column;
-          /* notes stack on whitespace — no dividers, no boxes; each note
-             carries only its own left accent. Generous gap so each note
-             reads as its own honest beat, not a jammed list. */
-          gap: var(--s-3);
-        }
+      <CaveatStyles />
 
-        /* ── the accented note ─────────────────────────────────────
-           A LEFT accent + faint tint, NOT a full box: no top/right/
-           bottom border, asymmetric radius (square on the accent edge).
-           Asymmetric padding (14px 18px, more left to clear the rail) keeps
-           it from reading as a uniform card while giving the copy room. */
-        .rb-caveat-card {
-          position: relative;
-          display: flex;
-          align-items: flex-start;
-          gap: var(--s-3);
-          padding: var(--s-4) var(--s-4) var(--s-4) var(--s-5);
-          border-radius: 0 var(--r-sm) var(--r-sm) 0;
-          /* warn (default): the ONE sanctioned accent — 2px amber + a
-             faint --warning-weak tint over pearl. */
-          border-left: 2px solid var(--warning);
-          background: color-mix(in srgb, var(--warning-weak) 60%, var(--pearl));
-        }
-        /* info: a quiet neutral hairline rail + plain pearl — NO amber,
-           so the accent stays semantic (warnings only). */
-        .rb-caveat-card[data-severity='info'] {
-          border-left-color: var(--hairline-strong);
-          background: var(--pearl);
-        }
-        /* causal: the most prominent note — a heavier 3px amber rail and
-           a touch more air. Prominence comes from the eyebrow + rail,
-           never a bigger title (siblings keep one title size). */
-        .rb-caveat-card[data-causal='true'] {
-          border-left-width: 3px;
-          padding: var(--s-5) var(--s-4) var(--s-5) var(--s-5);
-        }
-
-        /* ── icon ──────────────────────────────────────────────────
-           Inherits the card's accent via currentColor; nudged to sit on
-           the title's baseline. Slightly larger on the causal note. */
-        .rb-caveat-ic {
-          width: 15px;
-          height: 15px;
-          flex: none;
-          margin-top: 1px;
-          color: var(--warning);
-        }
-        .rb-caveat-card[data-severity='info'] .rb-caveat-ic {
-          color: var(--ink-3);
-        }
-        .rb-caveat-card[data-causal='true'] .rb-caveat-ic {
-          width: 17px;
-          height: 17px;
-        }
-
-        .rb-caveat-main {
-          flex: 1;
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-        }
-
-        /* the causality micro-eyebrow: keep the shared .eyebrow shape
-           (uppercase --t-2xs/600) but tint it amber to match the note. */
-        .rb-caveat-eyebrow {
-          color: var(--warning);
-          margin-bottom: var(--s-1);
-        }
-        /* the title already carries its own line-height; give the body a
-           comfortable line of separation when both are present. */
-        .rb-caveat-title + .rb-caveat-body {
-          margin-top: 6px;
-        }
-        /* the note body reads relaxed in a narrow column. */
-        .rb-caveat-body {
-          line-height: 1.6;
-        }
-
-        /* ── detail chips ──────────────────────────────────────────
-           A wrap row of neutral label:value pills under the body. */
-        .rb-caveat-detail {
-          display: flex;
-          flex-wrap: wrap;
-          gap: var(--s-1);
-          margin-top: var(--s-2);
-        }
-        /* the chip sits on the shared .rb-pill shape; only baseline-align
-           its two spans and let the value read a touch darker. */
-        .rb-caveat-chip {
-          align-items: baseline;
-          font-weight: 500;
-        }
-        .rb-caveat-chip-key {
-          text-transform: capitalize;
-        }
-        .rb-caveat-chip-val {
-          font-weight: 600;
-          color: var(--ink-2);
-        }
-
-        /* ── per-card citation chips ───────────────────────────────
-           distinct from the block-level Sources row below. */
-        .rb-caveat-cites {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: var(--s-1);
-          margin-top: var(--s-2);
-        }
-      `}</style>
-
-      {ordered.map((card, i) => (
-        <CaveatCard
-          key={card?.id || `caveat-${i}`}
-          card={card}
+      {groups.map((group, i) => (
+        <CaveatRow
+          key={group[0]?.id || `caveat-${i}`}
+          cards={group}
           index={i}
           onOpenCitation={onOpenCitation}
         />
@@ -298,5 +247,100 @@ export default function Caveats({ block, onOpenCitation }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/* Co-located styles — Apple tokens only, a single GLOBAL <style> namespaced
+   under .rb-caveats so the rules reach the CHILD CaveatRow's elements (a
+   per-component `<style jsx>` would not — see the header note). ALL type /
+   footer / chip vocabulary comes from the shared .rb-* layer (report.css);
+   this owns ONLY this block's compact-row rhythm. NO cards, rails, tints or
+   boxes (the redesign's hard rule) — cohesion is type + spacing + hairlines. */
+function CaveatStyles() {
+  return (
+    <style
+      // eslint-disable-next-line react/no-danger
+      dangerouslySetInnerHTML={{
+        __html: `
+/* rows divided by a single hairline — no boxes, no rails, no gaps-as-boxes.
+   Mirrors the RuledOut list so the report's "list of beats" reads one way. */
+.rb-caveats { display: flex; flex-direction: column; }
+
+/* ── the caveat ROW ─────────────────────────────────────────────────
+   A DENSE stacked row: the [pill · title] head line, then the body (or a
+   grouped sub-list), detail chips, cites. Tight vertical padding (s-2) so
+   rows are compact; the list draws the hairline between them. */
+.rb-caveats .rb-caveat-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-2) 0;
+}
+.rb-caveats .rb-caveat-row:first-child { padding-top: 0; }
+.rb-caveats .rb-caveat-row + .rb-caveat-row { border-top: 1px solid var(--hairline); }
+
+/* ── head line: the small status pill + the title, inline on one line ──
+   The pill keeps its width beside a long, wrapping title; baseline-aligned. */
+.rb-caveats .rb-caveat-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-2);
+}
+.rb-caveats .rb-caveat-pill { flex: none; align-self: flex-start; }
+/* the title sits beside the pill, wrapping in a narrow column rather than
+   clipping; one title size across siblings (prominence is the amber pill,
+   not size). Tight leading to keep multi-line titles compact. */
+.rb-caveats .rb-caveat-title { flex: 1 1 12ch; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
+
+/* the note body reads in a narrow column, a touch tighter than the shared
+   default so the honesty block stays dense without feeling cramped. Margin
+   reset so a <p>'s default block margin never re-bloats the gap-based rhythm. */
+.rb-caveats .rb-caveat-body { display: block; margin: 0; line-height: 1.45; }
+
+/* ── grouped sub-list (same-kind caveats, e.g. two Counter-evidence) ──
+   A compact bulleted list: one quiet hairline-tone marker, tight rows.
+   Each item keeps its own body + detail + cites — nothing is dropped. */
+.rb-caveats .rb-caveat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.rb-caveats .rb-caveat-list-item {
+  position: relative;
+  padding-left: var(--s-3);
+}
+/* a small dot marker in the muted ink tone — quiet, not a bullet glyph. */
+.rb-caveats .rb-caveat-list-item::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.62em;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+
+/* ── detail chips ───────────────────────────────────────────────────
+   A wrap row of neutral label:value pills under the body. Tight, hugs
+   the body it qualifies. */
+.rb-caveats .rb-caveat-detail { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-top: var(--s-1); }
+/* the chip sits on the shared .rb-pill shape; only baseline-align its two
+   spans and let the value read a touch darker. */
+.rb-caveats .rb-caveat-chip { align-items: baseline; font-weight: 500; }
+.rb-caveats .rb-caveat-chip-key { text-transform: capitalize; }
+.rb-caveats .rb-caveat-chip-val { font-weight: 600; color: var(--ink-2); }
+
+/* ── per-item citation chips ────────────────────────────────────────
+   distinct from the block-level Sources row below. inline-flex so a short
+   cite list trails the body/detail without claiming its own block. */
+.rb-caveats .rb-caveat-cites { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); margin-top: var(--s-1); }
+`,
+      }}
+    />
   );
 }

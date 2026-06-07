@@ -261,8 +261,8 @@ function axes(c, rows, opts = {}) {
         tick={{ fill: c.axis, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }}
         axisLine={false}
         tickLine={false}
-        width={34}
-        tickMargin={6}
+        width={28}
+        tickMargin={5}
       />
     </>
   );
@@ -285,10 +285,10 @@ function PivotDots({ rows, c }) {
         key={`pivot-${r.i}`}
         x={r.t}
         y={r.value}
-        r={4.5}
+        r={3.5}
         fill={c.accent}
         stroke={c.canvas}
-        strokeWidth={2}
+        strokeWidth={1.75}
         isFront
       />
     ));
@@ -327,9 +327,11 @@ function AnnotationLines({ annotations, c }) {
 }
 
 /* Roomy margins: top for pivot/annotation labels, right so the last tick + curve
-   end aren't clipped, modest left/bottom (the y-gutter width lives on the YAxis). */
-const MARGIN = { top: 14, right: 14, bottom: 2, left: 0 };
-const CHART_H = 248; // comfortable, not tall — keeps the narrow report scannable
+   end aren't clipped, modest left/bottom (the y-gutter width lives on the YAxis).
+   Top is just enough for the activeDot/pivot halo — kept tight so a sparse or
+   time-clustered curve doesn't leave a hollow band above it. */
+const MARGIN = { top: 8, right: 12, bottom: 2, left: 0 };
+const CHART_H = 152; // small + supporting — a curve that reads quieter than the prose
 
 /* Show the clock on the x-axis only when the whole series fits inside ~3 days;
    over a longer span, dates alone are clearer and pack more ticks. */
@@ -355,13 +357,17 @@ function LineShell({ yLabel, height = CHART_H, children }) {
   );
 }
 
+/* The curve renders FULLY on mount (no recharts draw-on animation). The draw-on
+   (stroke-dasharray) animation is fragile here — inside the woven flow the chart
+   re-renders mid-animation (parent rise + canvas key), which froze the curve as an
+   11px stub and left the plot looking empty. The entrance motion comes from the
+   canvas fade + the section rise; the line itself is always whole = CERTAIN. */
 const LINE_CURVE = {
   type: 'monotone',
   dataKey: 'value',
-  strokeWidth: 2.25,
+  strokeWidth: 1.75,
   dot: false,
-  isAnimationActive: true,
-  animationDuration: 460,
+  isAnimationActive: false,
 };
 
 export function LineChartView({ data }) {
@@ -375,7 +381,7 @@ export function LineChartView({ data }) {
         <Line
           {...LINE_CURVE}
           stroke={c.accent}
-          activeDot={{ r: 4.5, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
+          activeDot={{ r: 3.5, fill: c.accent, stroke: c.canvas, strokeWidth: 1.75 }}
         />
         <PivotDots rows={rows} c={c} />
       </LineChart>
@@ -387,15 +393,15 @@ export function AnnotatedLineChartView({ data, encoding }) {
   const rows = useSeries(data);
   const c = chartPalette();
   return (
-    <LineShell yLabel={data?.y_label} height={CHART_H + 14}>
-      <LineChart data={rows} margin={{ ...MARGIN, top: 24 }}>
+    <LineShell yLabel={data?.y_label} height={CHART_H + 10}>
+      <LineChart data={rows} margin={{ ...MARGIN, top: 14 }}>
         {axes(c, rows, { showTime: spansHours(rows) })}
         <Tooltip content={<CurveTooltip c={c} />} {...tooltipProps(c)} />
         <AnnotationLines annotations={encoding?.annotations} c={c} />
         <Line
           {...LINE_CURVE}
           stroke={c.accent}
-          activeDot={{ r: 4.5, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
+          activeDot={{ r: 3.5, fill: c.accent, stroke: c.canvas, strokeWidth: 1.75 }}
         />
         <PivotDots rows={rows} c={c} />
       </LineChart>
@@ -423,7 +429,7 @@ export function AreaChartView({ data }) {
           {...LINE_CURVE}
           stroke={c.accent}
           fill={`url(#${fillId})`}
-          activeDot={{ r: 4.5, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
+          activeDot={{ r: 3.5, fill: c.accent, stroke: c.canvas, strokeWidth: 1.75 }}
         />
         <PivotDots rows={rows} c={c} />
       </AreaChart>
@@ -443,7 +449,7 @@ export function StepChartView({ data }) {
           {...LINE_CURVE}
           type="stepAfter"
           stroke={c.accent}
-          activeDot={{ r: 4.5, fill: c.accent, stroke: c.canvas, strokeWidth: 2 }}
+          activeDot={{ r: 3.5, fill: c.accent, stroke: c.canvas, strokeWidth: 1.75 }}
         />
         <PivotDots rows={rows} c={c} />
       </LineChart>
@@ -455,9 +461,11 @@ export function StepChartView({ data }) {
 const LINE_STYLE_ID = 'rb-linecharts-style';
 const LINE_STYLE_CSS = `
 .rb-linechart { width: 100%; }
+/* the y-axis caption sits at the EXACT prose/title left edge (margin-left 0) so
+   nothing reads offset by a hair; a small bottom gap separates it from the plot. */
 .rb-line-ycap {
-  font-size: var(--t-2xs, 11px); font-weight: 500; color: var(--ink-3);
-  letter-spacing: -0.004em; margin: 0 0 var(--s-2, 8px) 2px; line-height: 1.3;
+  font-size: 10px; font-weight: 500; color: var(--ink-4);
+  letter-spacing: -0.002em; margin: 0 0 var(--s-1, 4px) 0; line-height: 1.25;
 }
 /* recharts focus outlines off — the report drives focus from its own controls. */
 .rb-linechart .recharts-surface:focus,

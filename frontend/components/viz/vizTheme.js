@@ -108,6 +108,7 @@ export function chartPalette() {
   return {
     accent: t.accent,
     fail: t.danger,
+    warning: t.warning,
     success: t.success,
     neutral: t.ink4,
     grid: withAlpha(t.ink3, 0.16),
@@ -120,6 +121,23 @@ export function chartPalette() {
   };
 }
 
+/* Map an OUTCOME / status category label to its semantic tone so a slice or bar
+   named "failure" is the danger red, "success" the green, "neutral" the warning
+   amber — never an arbitrary palette index (the old bug: failure rendered blue,
+   neutral red). Returns null for an unknown label so the caller falls back to the
+   neutral categorical palette. Pure lookup on a normalized label; nothing invented. */
+const FAIL_WORDS = ['fail', 'failed', 'failure', 'error', 'errored', 'rejected', 'broken', 'down', 'lost', 'churn', 'churned', 'abandoned', 'declined', 'dropped'];
+const OK_WORDS = ['success', 'successful', 'succeeded', 'ok', 'passed', 'pass', 'completed', 'complete', 'healthy', 'resolved', 'recovered', 'active', 'retained'];
+const WARN_WORDS = ['neutral', 'pending', 'partial', 'warning', 'warn', 'unknown', 'other', 'in_progress', 'in progress', 'open', 'unclassified'];
+export function categoryColor(label, c) {
+  const s = String(label || '').trim().toLowerCase();
+  if (!s) return null;
+  if (FAIL_WORDS.includes(s)) return c.fail;
+  if (OK_WORDS.includes(s)) return c.success;
+  if (WARN_WORDS.includes(s)) return c.warning || c.neutral;
+  return null;
+}
+
 export function intColor(integration) {
   return INT_COLORS[integration] || 'hsl(212 47% 62%)';
 }
@@ -129,15 +147,19 @@ export function intColor(integration) {
    exactly like color via chartPalette — the chart type sizes are resolved to the
    app's scale ONCE here, and both chart files (lineCharts + catCharts) import this
    so axis ticks, axis labels, the legend and the tooltip read at one size across
-   the whole report. Pinned to the app's --t-2xs (11) / --t-xs (12) / --t-sm (13)
-   so nothing falls below the smallest sanctioned size; numerics carry tabular-nums
-   wherever a figure appears so digits align in the narrow chat column. */
+   the whole report. A SUPPORTING visual must read SMALLER and lighter than a
+   paragraph of body text (the redesign's #1 rule), so the chart furniture sits
+   BELOW --t-2xs (11): ~10–10.5px ticks/labels/legend, still crisp at ~520px in
+   dark + light. The tooltip (a hover-only popover, not part of the resting chart
+   weight) keeps the readable --t-xs/--t-sm so the figure under the cursor is
+   legible. Numerics carry tabular-nums wherever a figure appears so digits align
+   in the narrow chat column. */
 export const CHART_FONTS = {
-  tick: 11.5,     // axis ticks — a hair over --t-2xs for crispness in a 480px col
-  axisLabel: 11,  // the y-axis title (e.g. "Records")
-  legend: 12,     // legend entries (--t-xs)
-  tipLabel: 11,   // tooltip header (timestamp / category)
-  tipBody: 13,    // tooltip value (--t-sm) — the figure the reader is after
+  tick: 10.5,     // axis ticks — below --t-2xs so the chart reads quieter than body copy
+  axisLabel: 10,  // the y-axis title (e.g. "Records") — quietest label on the chart
+  legend: 10.5,   // legend entries — small + light, never competes with the prose
+  tipLabel: 11,   // tooltip header (timestamp / category) — hover-only, kept legible
+  tipBody: 12.5,  // tooltip value — the figure the reader hovers for, kept readable
 };
 export const CHART_TNUM = 'tabular-nums';
 

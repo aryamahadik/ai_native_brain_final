@@ -124,9 +124,9 @@ export default function CoverageStrip({ block, onOpenCitation }) {
         .rb-cov {
           display: flex;
           flex-direction: column;
-          /* generous step between the caption and the chip field, and between the
-             field and the cites — this block is a calm summary, give it room. */
-          gap: var(--s-4);
+          /* DENSITY A: one tight step between the caption, the chip field, and the
+             cites. Calm but compact — a summary strip, not a roomy panel. */
+          gap: var(--s-3);
         }
         /* ONE muted caption (matches the shared .rb-reason rhythm) — the
            trust sentence and its lit count read as a single quiet thought,
@@ -139,26 +139,32 @@ export default function CoverageStrip({ block, onOpenCitation }) {
           color: var(--ink-3);
           letter-spacing: -0.004em;
         }
+        /* the figures in the fallback sentence are the meaningful part — keep
+           them at the sentence's ink (not fainter) and tabular so they read as
+           the anchor, not an afterthought. */
         .rb-cov-count {
-          color: var(--ink-4);
-          font-weight: inherit;
+          color: var(--ink-2);
+          font-weight: 500;
           font-variant-numeric: tabular-nums;
         }
-        /* the 18 chips wrap freely with real breathing room between them so the
-           grid never reads as a cramped wall of pills. */
+        /* the 18 chips wrap freely with tight gaps — a touch more air between
+           wrapped ROWS than between neighbours in a row (asymmetric, so the
+           multi-row grid never reads as a cramped wall of pills) but both pulled
+           in for DENSITY A. */
         .rb-cov-grid {
           display: flex;
           flex-wrap: wrap;
-          gap: var(--s-2) var(--s-2);
+          gap: var(--s-2) 6px;
         }
         /* Light chips — no heavy border; a subtle tint fill carries the shape.
-           Lit = faint neutral tint + full ink; dim = barely-there, muted. */
+           Lit = faint neutral tint + full ink + colored dot + count; dim = a
+           fainter tint + muted ink + hollow dot + no count (still legible). */
         .rb-cov-chip {
           display: inline-flex;
           align-items: center;
-          gap: 7px;
-          height: 28px;
-          padding: 0 11px 0 9px;
+          gap: 6px;
+          height: 26px;
+          padding: 0 10px 0 8px;
           border-radius: var(--r-pill);
           background: color-mix(in srgb, var(--ink) 6%, transparent);
           font-size: var(--t-xs);
@@ -177,20 +183,22 @@ export default function CoverageStrip({ block, onOpenCitation }) {
         .rb-cov-chip--lit {
           color: var(--ink);
         }
-        /* queried-no-data — barely-there, hollow dot, no count. A clear step
-           dimmer than a lit chip so the contrast reads at a glance. */
+        /* queried-no-data — a clear, deliberate step dimmer than a lit chip:
+           muted ink + a fainter tint + a hollow dot + no count. NO blanket
+           opacity (that double-muted ink-4 into an unreadable, unfinished-
+           looking smudge) — the ink level + tint carry the "secondary" read
+           while the name stays legible. */
         .rb-cov-chip--dim {
           color: var(--ink-4);
-          background: color-mix(in srgb, var(--ink) 3%, transparent);
-          opacity: 0.7;
+          background: color-mix(in srgb, var(--ink) 4%, transparent);
         }
         .rb-cov-chip--dim:hover {
-          opacity: 1;
-          background: color-mix(in srgb, var(--ink) 6%, transparent);
+          color: var(--ink-3);
+          background: color-mix(in srgb, var(--ink) 7%, transparent);
         }
         .rb-cov-dot {
-          width: 8px;
-          height: 8px;
+          width: 7px;
+          height: 7px;
           border-radius: 50%;
           flex: none;
         }

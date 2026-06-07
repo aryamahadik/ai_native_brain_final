@@ -86,7 +86,7 @@ export default function ReportPreviewPage() {
               shown={PREVIEW_PROSE}
               typing={false}
               citations={buildEvidenceCitations(fixture)}
-              onOpenCitation={(meta) => console.log('cite', meta)}
+              onOpenCitation={(nodeIdOrRef, ref) => console.log('cite', ref || nodeIdOrRef, '→', nodeIdOrRef)}
             />
           </div>
         ) : (

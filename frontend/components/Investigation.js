@@ -25,6 +25,15 @@ const ICON_PATHS = {
   clock: <><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.8" /></>,
   flow: <><path d="M3.5 4h6M3.5 8h4M3.5 12h6" /><circle cx="12.5" cy="4" r="1.2" fill="currentColor" stroke="none" /><circle cx="10.5" cy="8" r="1.2" fill="currentColor" stroke="none" /><circle cx="12.5" cy="12" r="1.2" fill="currentColor" stroke="none" /></>,
   'chart-bar': <><path d="M3 12V8M6 12V5M9 12V9M12 12V4" /></>,
+  // ── Traversal V2 stage logos (Phase 0 prep) — the card is already resilient to new
+  //    stages (unknown icon → `default`); these give the V2 stages a proper logo the
+  //    moment they stream (Phase 2+). The backend Emitter.stage(...) `icon` for each new
+  //    stage is the key here: plan→"map", verify→"shield-check", execute→"network"
+  //    (existing), coverage→"list-check", causal→"sitemap". Unused until V2 is on.
+  map: <><path d="M2 4 6 2.5 10 4l4-1.5v9.5L10 13.5 6 12 2 13.5Z" /><path d="M6 2.5v9.5M10 4v9.5" /></>,
+  'shield-check': <><path d="M8 2 3 4v4c0 3 2.2 5 5 6 2.8-1 5-3 5-6V4Z" /><path d="M5.8 8.2 7.3 9.7 10.6 6.4" /></>,
+  'list-check': <><path d="M6 4.5h7M6 8h7M6 11.5h7" /><path d="M2.6 4.2 3.4 5 4.8 3.4M2.6 7.7 3.4 8.5 4.8 6.9" /></>,
+  sitemap: <><rect x="6" y="2" width="4" height="3" rx="0.6" /><rect x="2" y="11" width="4" height="3" rx="0.6" /><rect x="10" y="11" width="4" height="3" rx="0.6" /><path d="M8 5v3M4 11V8h8v3" /></>,
   default: <circle cx="8" cy="8" r="1.6" />,
 };
 
@@ -182,8 +191,19 @@ function Bar({ value, max = 1 }) {
 }
 
 // ── shared renderers for the telemetry scan + agent exploration ──────────────
+// Phase 5: the active grounding backend → a display name (the answer gate is pluggable now).
+const GROUNDING_LABEL = { lettucedetect: 'LettuceDetect', minicheck: 'MiniCheck', hhem: 'HHEM', nli: 'NLI' };
+function groundingLabel(backend) { return GROUNDING_LABEL[backend] || 'NLI'; }
+
+function fmtMoney(n, cur) {
+  if (n == null || isNaN(Number(n))) return '';
+  const sym = (!cur || cur === 'USD') ? '$' : `${cur} `;
+  return sym + Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 function EventBreakdown({ ev }) {
   if (!ev || !ev.total_events) return null;
+  const money = ev.money || null;
   return (
     <div className="inv-ev">
       <div className="inv-ev-stats">
@@ -193,7 +213,22 @@ function EventBreakdown({ ev }) {
         <span className="inv-ev-stat ok"><b>{ev.success_events}</b> succeeded</span>
         {ev.failure_actor_count > 0 &&
           <span className="inv-ev-stat bad"><b>{ev.failure_actor_count}</b> users hit a failure</span>}
+        {money?.failed?.total > 0 &&
+          <span className="inv-ev-stat bad"><b>{fmtMoney(money.failed.total, money.currency)}</b> at risk</span>}
       </div>
+
+      {money?.failed?.by_reason?.length > 0 && (
+        <>
+          <div className="inv-sub">$ at risk by decline reason</div>
+          {money.failed.by_reason.slice(0, 5).map((r, i) => (
+            <div className="inv-row" key={i}>
+              <span className="inv-row-label">{r.reason}</span>
+              <Bar value={r.amount} max={money.failed.total} />
+              <span className="inv-num">{fmtMoney(r.amount, money.currency)} · {r.count}×</span>
+            </div>
+          ))}
+        </>
+      )}
 
       {ev.version_breakdown?.length > 0 && (
         <>
@@ -343,12 +378,166 @@ function StageDetail({ stage }) {
           <div className="inv-dim">{d.scope_size} records in scope</div>
         </div>
       );
+    case 'traversal_plan':
+      return (
+        <div>
+          <div className="inv-kv">intent <b>{d.intent || '—'}</b>
+            {d.source ? <> · <span className="inv-dim">{d.source === 'default' ? 'deterministic plan' : 'AI-planned'}</span></> : null}</div>
+          {d.entry?.rationale && <div className="inv-dim" style={{ margin: '4px 0 6px' }}>{d.entry.rationale}</div>}
+          <div className="inv-sub">Entry point</div>
+          <div className="inv-chips">
+            {d.entry?.umbrella && <span className="inv-chip">⛁ {d.entry.umbrella}</span>}
+            {(d.entry?.topics || []).map((t, i) => <span className="inv-chip" key={`t${i}`}>{t}</span>)}
+            {(d.entry?.entity_pivots || []).map((p, i) => <span className="inv-chip" key={`p${i}`}>⟡ {p}</span>)}
+          </div>
+          <div className="inv-sub">Planned traversal steps</div>
+          {(d.clauses || []).map((c, i) => (
+            <div className="inv-row" key={i}>
+              <span className="inv-tag">{c.lens || c.id}</span>
+              <span className="inv-row-label">
+                {c.via || 'SEED'}{c.integration ? ` · ${c.integration}${c.stream ? '/' + c.stream : ''}` : ''}
+                {(c.where || []).length ? ` · where ${(c.where || []).map((w) => `${w.field} ${w.op} ${w.value ?? ''}`.trim()).join(', ')}` : ''}
+              </span>
+            </div>
+          ))}
+        </div>
+      );
+    case 'verify': {
+      const fw = d.firewall || {};
+      const rew = fw.rewrote_via || [];
+      const df = fw.dropped_fields || [];
+      const di = fw.dropped_integrations || [];
+      const clean = !rew.length && !df.length && !di.length;
+      return (
+        <div>
+          <div className="inv-kv">✓ {d.gathered} records gathered deterministically · <span className="inv-dim">no LLM picked any node</span></div>
+          {clean ? (
+            <div className="inv-dim">Every planned step uses a real edge · field · integration — nothing dropped.</div>
+          ) : (
+            <>
+              <div className="inv-sub">Firewall — ungrounded steps removed</div>
+              {rew.map((r, i) => { const [k, v] = Object.entries(r)[0]; return (
+                <div className="inv-row" key={`r${i}`}><span className="inv-tag">rewrote</span>
+                  <span className="inv-row-label">{k}: {v.from} → {v.to || '(dropped)'}</span></div>); })}
+              {df.map((r, i) => { const [k, v] = Object.entries(r)[0]; return (
+                <div className="inv-row" key={`f${i}`}><span className="inv-tag">bad field</span>
+                  <span className="inv-row-label">{k}: {v}</span></div>); })}
+              {di.map((x, i) => (
+                <div className="inv-row" key={`i${i}`}><span className="inv-tag">bad source</span>
+                  <span className="inv-row-label">{x}</span></div>))}
+            </>
+          )}
+          {(d.exec_stats || []).length ? (
+            <>
+              <div className="inv-sub">What each step found</div>
+              {(d.exec_stats || []).map((s, i) => (
+                <div className="inv-row" key={`s${i}`}>
+                  <span className="inv-tag">{s.lens || 'step'}</span>
+                  <span className="inv-row-label">{s.clause}</span>
+                  <span className="inv-num">{s.count}</span>
+                </div>
+              ))}
+            </>
+          ) : null}
+        </div>
+      );
+    }
+    case 'causal':
+      return (
+        <div>
+          {d.story && <div className="inv-dim" style={{ marginBottom: 6 }}>{d.story}</div>}
+          <div className="inv-kv">confidence <b>{d.confidence}</b> · {d.stats?.hard ?? 0} asserted ·
+            {' '}{d.stats?.correlational ?? 0} correlational · <span className="inv-dim">derived at query time</span></div>
+          <div className="inv-sub">Cause → effect</div>
+          {(d.steps || []).map((s, i) => (
+            <div key={i} style={{ marginBottom: 5 }}>
+              <div className="inv-row">
+                <span className={`inv-tag${s.kind === 'hard' ? '' : ' dim'}`}>
+                  {s.kind === 'hard' ? s.relation : `~ ${s.relation}`}</span>
+                <span className="inv-row-label">{s.from?.label} → {s.to?.label}</span>
+                <span className="inv-num">{s.confidence?.toFixed?.(2)}</span>
+              </div>
+              {s.mechanism && <div className="inv-dim" style={{ paddingLeft: 4 }}>{s.mechanism}</div>}
+              {s.evidence_span && <span className="inv-quote">“{s.evidence_span}”</span>}
+            </div>
+          ))}
+          {(d.counter_evidence || []).length > 0 && (
+            <>
+              <div className="inv-sub">Counter-evidence</div>
+              {d.counter_evidence.map((c, i) => (
+                <div className="inv-row" key={i}>
+                  <span className="inv-tag dim">{c.source}</span>
+                  <span className="inv-row-label">{c.note}</span>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      );
+    case 'coverage':
+      return (
+        <div>
+          <div className="inv-sub">Grounded sources ({d.diversity}/{d.integrations_total}
+            {d.distinct_content != null && <span className="inv-dim"> · {d.distinct_content} distinct finding{d.distinct_content === 1 ? '' : 's'}</span>})</div>
+          <div className="inv-chips">
+            {Object.entries(d.survivors_by_integration || {}).map(([ix, n], i) => (
+              <span className="inv-chip" key={i}>{ix} · {n}</span>
+            ))}
+          </div>
+          {(d.gaps || []).length > 0 ? (
+            <>
+              <div className="inv-sub">Coverage gaps</div>
+              {(d.gaps || []).map((g, i) => (
+                <div className="inv-row" key={i}>
+                  <span className="inv-tag">{g.kind}</span>
+                  <span className="inv-row-label">{g.integration} — {g.note}</span>
+                </div>
+              ))}
+            </>
+          ) : (
+            <div className="inv-dim">
+              No priority coverage gaps · {d.n_candidates} candidates gathered across {d.candidate_diversity} sources.
+            </div>
+          )}
+        </div>
+      );
     case 'hypotheses_prelim':
       return (
         <ul className="inv-list">
           {(d.hypotheses || []).map((h) => <li key={h.id}><b>{h.id}</b> {h.text}</li>)}
         </ul>
       );
+    case 'critic': {
+      const subqGaps = d.subquestion_gaps || [];
+      const otherGaps = (d.gaps_remaining || []).filter((g) => g.kind !== 'subquestion');
+      return (
+        <div>
+          <div className="inv-kv">folded <b>{d.added}</b> more grounded record(s) over {d.rounds} round(s)</div>
+          {subqGaps.length > 0 ? (
+            <>
+              <div className="inv-sub">Sub-questions still without grounded evidence</div>
+              {subqGaps.map((g, i) => (
+                <div className="inv-row" key={i}>
+                  <span className="inv-tag dim">no evidence</span>
+                  <span className="inv-row-label">{g.label}</span>
+                  {g.best != null && <span className="inv-num">{g.best?.toFixed?.(2)}</span>}
+                </div>
+              ))}
+            </>
+          ) : (
+            <div className="inv-dim">Every sub-question now has grounded support.</div>
+          )}
+          {otherGaps.length > 0 && (
+            <>
+              <div className="inv-sub">Uncovered sources / entities</div>
+              <div className="inv-chips">
+                {otherGaps.map((g, i) => <span className="inv-chip" key={i}>{g.kind}: {g.label}</span>)}
+              </div>
+            </>
+          )}
+        </div>
+      );
+    }
     case 'recall':
       return (
         <div>
@@ -419,7 +608,7 @@ function StageDetail({ stage }) {
       );
     case 'synthesize': {
       const g = d.grounding || {};
-      return <div className="inv-kv">confidence <b>{d.confidence}</b> · NLI grounding {g.entailed}/{g.checked}
+      return <div className="inv-kv">confidence <b>{d.confidence}</b> · {groundingLabel(g.backend)} grounding {g.entailed}/{g.checked}
         {g.pass_rate != null && ` (${Math.round(g.pass_rate * 100)}%)`}</div>;
     }
     case 'visualize':
@@ -471,19 +660,20 @@ function StageDetail({ stage }) {
 }
 
 // Plain thinking prose — no timeline node, just the text above the stage list.
-function ThinkText({ stage, live, onThinkBusy }) {
-  const running = stage.status === 'running';
+function ThinkText({ stage, live, onThinkComplete }) {
   const cot = stage.cot || '';
   const isPlaceholder = !cot || cot === THINK_PLACEHOLDER;
   const hasRealCot = !isPlaceholder;
   const animate = live && hasRealCot;
   const { shown, typing } = useTypewriter(cot, animate);
-  const stillActive = running || (live && hasRealCot && typing);
+  // The opening COT is "complete" once it has fully typed out (shown === cot, no longer
+  // typing). The pipeline timeline is HELD until this latches, so the COT animates ALONE
+  // first — never the racy "busy" flag, which had a gap on arrival that leaked the timeline.
+  const complete = hasRealCot && !typing && shown === cot;
 
   useEffect(() => {
-    if (!live) return;
-    onThinkBusy?.(stillActive);
-  }, [live, stillActive, onThinkBusy]);
+    if (live && complete) onThinkComplete?.();
+  }, [live, complete, onThinkComplete]);
 
   if (!hasRealCot) return null;
 
@@ -491,6 +681,42 @@ function ThinkText({ stage, live, onThinkBusy }) {
     <div className="inv-think-text">
       <MD text={animate ? shown : cot} />
       {typing && <span className="inv-stream-cursor" />}
+    </div>
+  );
+}
+
+// Live chain-of-thought from the reasoning model (NVIDIA Nemotron `reasoning_content`),
+// streamed during synthesis. Auto-scrolls while live; collapsible.
+function ReasoningStream({ text, live }) {
+  const ref = useRef(null);
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    if (live && open && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [text, live, open]);
+  if (!text) return null;
+  return (
+    <div className="inv-reason">
+      <button
+        className="inv-reason-head"
+        onClick={() => setOpen((o) => !o)}
+        style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none',
+                 padding: 0, cursor: 'pointer', color: 'var(--ink-3)', fontSize: 'var(--t-2xs, 11px)',
+                 textTransform: 'uppercase', letterSpacing: '0.04em' }}
+      >
+        <span style={{ width: 6, height: 6, borderRadius: '50%',
+                       background: live ? 'var(--accent, #3b6cff)' : 'var(--ink-3)' }} />
+        {live ? 'Model reasoning · live' : 'Model reasoning'}
+      </button>
+      {open && (
+        <div
+          ref={ref}
+          style={{ marginTop: 4, maxHeight: 220, overflowY: 'auto', fontSize: 'var(--t-xs, 12px)',
+                   lineHeight: 1.5, color: 'var(--ink-2)', whiteSpace: 'pre-wrap',
+                   borderLeft: '2px solid var(--hairline-soft, #e6e6e6)', paddingLeft: 10 }}
+        >
+          {text}{live && <span className="inv-stream-cursor" />}
+        </div>
+      )}
     </div>
   );
 }
@@ -547,6 +773,7 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
             {animate && sumTyping && <span className="inv-stream-cursor" />}
           </div>
         )}
+        {stage.reasoning && <ReasoningStream text={stage.reasoning} live={running} />}
         {open && hasDetail && <div className="inv-detail"><StageDetail stage={stage} /></div>}
       </div>
     </div>
@@ -558,7 +785,7 @@ function EvidenceItem({ c }) {
   const state = c.entailed === true ? 'ok' : c.entailed === false ? 'bad' : 'dim';
   return (
     <li className="inv-evi">
-      <VerdictMark state={state} cls={state} title={c.nli_score != null ? `NLI ${c.nli_score}` : undefined} />
+      <VerdictMark state={state} cls={state} title={c.nli_score != null ? `support ${c.nli_score}` : undefined} />
       <span className="inv-evi-claim">{c.claim}</span>
       {c.cite && (
         <button className={`inv-cite${open ? ' open' : ''}`}
@@ -692,15 +919,20 @@ const PIPELINE = [
   ['load', 'Loading the knowledge graph'],
   ['decompose', 'Breaking down the question'],
   ['scope', 'Picking the relevant topics'],
+  ['traversal_plan', 'Planning the traversal path'],
+  ['verify', 'Verifying the plan against the graph'],
   ['hypotheses_prelim', 'Forming candidate explanations'],
-  ['recall', 'Recalling connected evidence'],
+  ['recall', 'Gathering connected evidence'],
   ['score', 'Scoring relevance'],
   ['jury', 'Convening the node jury'],
+  ['coverage', 'Checking source coverage'],
   ['events', 'Scanning behavioral & payment events'],
+  ['critic', 'Re-querying for evidence gaps'],
   ['bound', 'Bounding the evidence subgraph'],
   ['hypothesize', 'Reasoning over the evidence'],
   ['agent', 'Exploring the graph with tools'],
   ['debate', 'Pressure-testing the verdict'],
+  ['causal', 'Tracing the causal chain'],
   ['synthesize', 'Writing the cited answer'],
 ];
 
@@ -731,16 +963,24 @@ function RjrTimeline({ stages = [], live = false, hidePending = false, onFlowCom
   const thinkStage = visible.find((s) => s.stage === 'think');
   const pipelineStages = visible.filter((s) => s.stage !== 'think');
   const pipelineLen = pipelineStages.length;
-  const [thinkBusy, setThinkBusy] = useState(false);
+  const [thinkDone, setThinkDone] = useState(false);
   const [revealed, setRevealed] = useState(live ? 0 : pipelineLen);
   const [frontierIdle, setFrontierIdle] = useState(!live);
   const revealedAtRef = useRef(0);
   const advanceTimerRef = useRef(null);
   const flowDoneRef = useRef(false);
+  const markThinkComplete = useCallback(() => setThinkDone(true), []);
   const hasThink = !!thinkStage;
   const routeKnown = visible.some((s) => ['decompose', 'retrieve', 'think'].includes(s.stage));
   const isInvestigation = visible.some((s) => s.stage === 'decompose');
-  const waitingForThink = live && isInvestigation && (!hasThink || thinkBusy);
+  // Safety net: if the opening COT never arrives but the pipeline has clearly moved on,
+  // stop waiting so the timeline can never hang forever.
+  const thinkSkipped = isInvestigation && !hasThink &&
+    pipelineStages.some((s) => ['scope', 'traversal_plan', 'recall', 'score', 'jury'].includes(s.stage));
+  // Hold the ENTIRE pipeline (incl. "Knowledge graph ready") until the opening COT has fully
+  // typed out — the AI writing animation plays ALONE first, then the timeline starts. Uses a
+  // latching thinkDone (not a per-render busy flag) so there's no arrival gap to leak through.
+  const waitingForThink = live && isInvestigation && !thinkDone && !thinkSkipped;
   const blockReveal = !routeKnown || waitingForThink;
 
   // Non-live: show every stage immediately (collapsed Thought dropdown).
@@ -809,7 +1049,7 @@ function RjrTimeline({ stages = [], live = false, hidePending = false, onFlowCom
 
   return (
     <>
-      {thinkStage && <ThinkText stage={thinkStage} live={live} onThinkBusy={setThinkBusy} />}
+      {thinkStage && <ThinkText stage={thinkStage} live={live} onThinkComplete={markThinkComplete} />}
       <div className={`inv-timeline${live ? ' inv-timeline--live' : ''}`}>
         {shownPipeline.map((s, i) => (
           <StageCard
@@ -1127,7 +1367,7 @@ export function RjrDetails({ result }) {
 
       {result.grounding && result.grounding.checked > 0 && (
         <div className="inv-grounding">
-          NLI ground-check: {result.grounding.entailed}/{result.grounding.checked} claims entailed by their sources
+          {groundingLabel(result.grounding.backend)} ground-check: {result.grounding.entailed}/{result.grounding.checked} claims supported by their sources
           {result.caveat && <span className="inv-caveat"> · {result.caveat}</span>}
         </div>
       )}

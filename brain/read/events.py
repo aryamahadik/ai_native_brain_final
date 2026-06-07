@@ -104,6 +104,64 @@ def _event_signal_ids(kg):
     return out
 
 
+# ── money (Phase 3): derive $ from charge AMOUNT fields at query time. Integrations in
+# TELEMETRY_CENTS_INTEGRATIONS (e.g. stripe) store MINOR units (cents) → /100; *_usd/
+# *_dollars fields are already dollars. Fully grounded — real field values, nothing invented.
+# UNAMBIGUOUS money fields (always $); AMBIGUOUS fields (amount/value) count ONLY in a payment
+# context (a cents-integration or a row carrying a currency) so a Datadog/Amplitude metric
+# `value` is never mistaken for dollars (18-integration safety).
+_MONEY_FIELDS_STRICT = ["amountusd", "amountdollars", "revenue", "mrr", "gross", "net",
+                        "totalamount", "grandtotal"]
+_MONEY_FIELDS_AMBIG = ["amount", "amountcaptured", "value"]
+_CURRENCY_KEYS = ["currency", "curr", "currencycode"]
+
+
+def _num_money(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        s = v.strip().replace(",", "")
+        if s[:1] in "$€£":
+            s = s[1:].strip()
+        try:
+            return float(s) if s else None
+        except Exception:
+            return None
+    return None
+
+
+def _money_amount(integration, flat):
+    """Canonical DOLLAR amount for a row from its first amount-bearing field, or None.
+    Cents integrations are converted /100 (unless the field is *_usd/*_dollars). Ambiguous
+    fields (amount/value) require a payment context so non-money metrics aren't summed as $."""
+    cents = (integration or "").strip().lower() in {
+        c.strip().lower() for c in config.TELEMETRY_CENTS_INTEGRATIONS}
+    payment_ctx = cents or any(_canon(k) in flat for k in _CURRENCY_KEYS)
+
+    def _take(k):
+        n = _num_money(flat[k])
+        if n is None or n <= 0:
+            return None
+        if cents and not (k.endswith("usd") or k.endswith("dollars")):
+            n = n / 100.0
+        return round(n, 2)
+
+    for k in _MONEY_FIELDS_STRICT:        # unambiguous money — always counts
+        if k in flat:
+            v = _take(k)
+            if v is not None:
+                return v
+    if payment_ctx:                        # ambiguous fields only in a payment context
+        for k in _MONEY_FIELDS_AMBIG:
+            if k in flat:
+                v = _take(k)
+                if v is not None:
+                    return v
+    return None
+
+
 def _record(kg, sid):
     s = kg.signals.get(sid) or {}
     sf = s.get("structured_fields") or {}
@@ -115,6 +173,8 @@ def _record(kg, sid):
     promo = _first(flat, _PROMO_KEYS)
     err = _first(flat, _ERROR_KEYS)
     outcome = _classify(name, flat)
+    amount = _money_amount(s.get("integration"), flat)
+    currency = _first(flat, _CURRENCY_KEYS)
     ts = kg.signal_timestamp(sid)
     return {
         "id": sid, "integration": s.get("integration"), "stream": s.get("stream"),
@@ -123,7 +183,44 @@ def _record(kg, sid):
         "promo": (str(promo) if promo not in (None, "") else None),
         "error": (str(err)[:120] if _is_truthy_error(err) else None),
         "outcome": outcome,
+        "amount": amount,
+        "currency": (str(currency).upper()[:8] if currency else None),
         "time": ts.isoformat()[:19] if ts else None,
+    }
+
+
+def _money_summary(recs):
+    """Derive a grounded $ rollup from records carrying a real amount, or None. Groups
+    failed-charge dollars by decline reason + totals; counts are NOT money (only amount-
+    bearing rows contribute). DERIVED at query time — the KG stores no money totals."""
+    from collections import Counter, defaultdict
+    rows = [r for r in recs if r.get("amount") is not None]
+    if not rows:
+        return None
+    cur = Counter(r["currency"] for r in rows if r.get("currency"))
+    currency = cur.most_common(1)[0][0] if cur else "USD"
+    failed = [r for r in rows if r["outcome"] == "failure"]
+    succ = [r for r in rows if r["outcome"] == "success"]
+    by_reason = defaultdict(lambda: [0.0, 0])
+    for r in failed:
+        reason = r.get("error") or "Unspecified"
+        by_reason[reason][0] += r["amount"]
+        by_reason[reason][1] += 1
+    by_reason_rows = sorted(
+        ({"reason": k, "amount": round(v[0], 2), "count": v[1]} for k, v in by_reason.items()),
+        key=lambda x: (-x["amount"], x["reason"]))
+    by_int = defaultdict(lambda: [0.0, 0])
+    for r in failed:
+        by_int[r["integration"]][0] += r["amount"]
+        by_int[r["integration"]][1] += 1
+    failed_total = round(sum(r["amount"] for r in failed), 2)
+    return {
+        "currency": currency,
+        "at_risk_total": failed_total,
+        "failed": {"count": len(failed), "total": failed_total, "by_reason": by_reason_rows},
+        "succeeded": {"count": len(succ), "total": round(sum(r["amount"] for r in succ), 2)},
+        "by_integration": [{"integration": k, "total": round(v[0], 2), "count": v[1]}
+                           for k, v in sorted(by_int.items(), key=lambda kv: -kv[1][0])],
     }
 
 
@@ -336,14 +433,20 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
     fails = [r for r in recs if r["outcome"] == "failure"]
     fails.sort(key=lambda r: (-(bool(r["actor"]) + bool(r["version"]) + bool(r["error"])),
                               r["time"] or ""))
-    sample_failures = [
-        {"id": r["id"], "integration": r["integration"], "stream": r["stream"],
-         "name": r["name"], "actor": r["actor"], "version": r["version"],
-         "error": r["error"], "time": r["time"]}
-        for r in fails[:8]
-    ]
+    # Phase 3: surface the $ (cents→dollars) on each sampled failure + a full money rollup —
+    # both gated under TRAVERSAL_V2·TELEMETRY_MONEY so flag-off output is byte-identical.
+    _money_on = config.TRAVERSAL_V2 and config.TELEMETRY_MONEY
+    sample_failures = []
+    for r in fails[:8]:
+        row = {"id": r["id"], "integration": r["integration"], "stream": r["stream"],
+               "name": r["name"], "actor": r["actor"], "version": r["version"],
+               "error": r["error"], "time": r["time"]}
+        if _money_on and r.get("amount") is not None:
+            row["amount"] = r["amount"]          # already dollars (cents converted in _record)
+            row["currency"] = r.get("currency")
+        sample_failures.append(row)
 
-    return {
+    out = {
         "total_events": total,
         "distinct_actors": len(actors),
         "failure_events": by_outcome.get("failure", 0),
@@ -366,6 +469,11 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
             "priority_integrations": list(priority_integrations or [])[:6],
         },
     }
+    if _money_on:
+        ms = _money_summary(recs)
+        if ms:
+            out["money"] = ms
+    return out
 
 
 def evidence_lines(scan_result):
@@ -381,6 +489,13 @@ def evidence_lines(scan_result):
     if s["failure_actor_count"]:
         lines.append(f"{s['failure_actor_count']} distinct users/customers experienced a "
                      f"FAILED event.")
+    m = s.get("money")
+    if m and m.get("failed", {}).get("count"):
+        cur, f = m.get("currency", "USD"), m["failed"]
+        top = (f"; top decline \"{f['by_reason'][0]['reason']}\" = "
+               f"{cur} {f['by_reason'][0]['amount']:,.2f}") if f.get("by_reason") else ""
+        lines.append(f"{cur} {f['total']:,.2f} at risk across {f['count']} failed "
+                     f"charge(s){top}.")
     for v in s["version_breakdown"][:4]:
         cls = v.get("classified_total", v["failure"] + v["success"])
         lines.append(

@@ -17,11 +17,11 @@
    ──────────────────────────────────────────────────────────────────────── */
 
 import {
-  Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Pie, PieChart,
+  Bar, BarChart, CartesianGrid, Cell, LabelList,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  chartPalette, intColor, withAlpha, cleanLabel,
+  chartPalette, intColor, categoryColor, withAlpha, cleanLabel,
   CHART_FONTS, CHART_TNUM, fmtCompact, truncLabel,
 } from '@/components/viz/vizTheme';
 
@@ -33,69 +33,119 @@ const STYLE_CSS = `
    inside .rb-chart-canvas — matching the lineCharts renderers. Tabular numerics +
    the app type scale (--t-sm/--t-xs) everywhere figures or labels appear. */
 .rb-chart-empty {
-  color: var(--ink-4); font-size: var(--t-sm, 14px);
-  padding: var(--s-6, 32px) var(--s-4, 16px); text-align: center;
+  color: var(--ink-4); font-size: var(--t-xs, 12px);
+  padding: var(--s-4, 16px) var(--s-3, 12px); text-align: center;
 }
-/* ── donut: plot (with center total) + a values key, side-by-side, stacking in a
-   very narrow column so the legend never crushes the ring. ── */
+/* ── donut: a bespoke SVG ring (NOT recharts — recharts v3's <Pie> in a flex
+   ResponsiveContainer renders an EMPTY surface here, so the ring was a smudge).
+   The hand-rolled ring fills its box at any width, draws crisp arcs with semantic
+   slice colors, and carries the TOTAL in the hole. Plot + values key sit
+   side-by-side, stacking in a very narrow column so the key never crushes the
+   ring. ── */
 .rb-donut {
   display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s-4, 16px) var(--s-5, 24px); padding: var(--s-1, 4px) 0;
+  gap: var(--s-3, 12px) var(--s-4, 16px);
+  /* fill the figure measure so the donut aligns with the text + the other woven
+     visuals on ONE right edge (no narrow cluster stranded with dead space to its
+     right). The ring stays small (a supporting donut, not a hero); the key takes
+     the remaining width with its values/percent right-aligned into a clean column
+     at the shared right edge. */
+  width: 100%;
 }
-.rb-donut-plot { position: relative; flex: 1 1 200px; min-width: 180px; }
+.rb-donut-plot {
+  position: relative; flex: 0 1 124px; min-width: 104px;
+  /* hug the LEFT of the plot box (not centered) so the ring's left edge sits on
+     the prose/figure left edge — no stray gap before the donut. */
+  display: flex; align-items: center; justify-content: flex-start;
+}
+.rb-donut-svg { display: block; width: 100%; height: auto; max-width: 124px; overflow: visible; }
+.rb-donut-arc { transform-origin: center; animation: rb-donut-in var(--dur-3, .42s) var(--ease-out, ease) both; }
+@keyframes rb-donut-in { from { opacity: 0; } to { opacity: 1; } }
 .rb-donut-center {
   position: absolute; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; pointer-events: none; gap: 1px;
 }
 .rb-donut-total {
-  font-size: var(--t-subtitle, 21px); font-weight: 700; color: var(--ink);
+  font-size: var(--t-lead, 19px); font-weight: 700; color: var(--ink);
   letter-spacing: -0.018em; font-variant-numeric: tabular-nums; line-height: 1.05;
 }
-.rb-donut-totlbl { font-size: var(--t-2xs, 11px); color: var(--ink-4); font-weight: 500; }
+.rb-donut-totlbl { font-size: 10px; color: var(--ink-4); font-weight: 500; }
 .rb-donut-key {
-  flex: 1 1 160px; min-width: 150px; list-style: none; margin: 0; padding: 0;
-  display: flex; flex-direction: column; gap: var(--s-2, 8px);
+  flex: 1 1 132px; min-width: 124px; list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: var(--s-1, 4px);
 }
-.rb-donut-keyrow { display: flex; align-items: center; gap: var(--s-2, 8px); min-width: 0; }
-.rb-donut-swatch { width: 9px; height: 9px; border-radius: 3px; flex: 0 0 auto; }
+.rb-donut-keyrow { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.rb-donut-swatch {
+  width: 8px; height: 8px; border-radius: 2px; flex: 0 0 auto;
+  position: relative; top: 1px;
+}
 .rb-donut-keylbl {
-  flex: 1 1 auto; min-width: 0; color: var(--ink-2); font-size: var(--t-sm, 14px);
+  flex: 1 1 auto; min-width: 0; color: var(--ink-2); font-size: var(--t-xs, 12px);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .rb-donut-keyval {
-  flex: 0 0 auto; color: var(--ink); font-size: var(--t-sm, 14px); font-weight: 600;
+  flex: 0 0 auto; color: var(--ink); font-size: var(--t-xs, 12px); font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.rb-donut-keypct {
+  flex: 0 0 auto; color: var(--ink-4); font-size: 10px;
+  font-variant-numeric: tabular-nums; min-width: 28px; text-align: right;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rb-donut-arc { animation: none; }
+}
 
-/* bespoke SVG funnel */
+/* ── cohort bars + a bespoke legend row (recharts <Legend> collapses the v3
+   ResponsiveContainer surface to ~8px, so we draw our own). ── */
+.rb-cohort { display: flex; flex-direction: column; gap: var(--s-1, 4px); }
+.rb-legend {
+  display: flex; flex-wrap: wrap; justify-content: center;
+  gap: var(--s-1, 4px) var(--s-3, 12px); list-style: none; margin: 0; padding: 0;
+}
+.rb-legend-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--ink-4); font-size: 10.5px; line-height: 1.25;
+}
+.rb-legend-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+
+/* bespoke SVG funnel — compact bars so it reads as a supporting strip, not a hero */
 .rb-funnel { display: flex; flex-direction: column; gap: var(--s-1, 4px); padding: var(--s-1, 4px) 0; }
-.rb-funnel-row { display: flex; align-items: center; gap: var(--s-3, 12px); }
-.rb-funnel-bar-wrap { flex: 1; min-width: 0; position: relative; height: 34px; }
+.rb-funnel-row { display: flex; align-items: center; gap: var(--s-2, 8px); }
+/* the bar TRACK fills the row; the bar + its drop% sit INSIDE it as a flex pair so
+   the delta hugs the END of the bar (aligned with the bar) instead of floating at
+   the figure's far-right edge with a dead gap. The unused track to the right of a
+   short stage is plain whitespace — the funnel's natural taper, no orphan number. */
+.rb-funnel-bar-wrap { flex: 1; min-width: 0; height: 22px; display: flex; align-items: center; gap: var(--s-2, 8px); }
 .rb-funnel-bar {
-  height: 100%; border-radius: var(--r-sm, 8px); display: flex; align-items: center;
-  padding: 0 var(--s-3, 12px); color: #fff; font-variant-numeric: tabular-nums;
-  font-size: var(--t-sm, 14px); font-weight: 600; white-space: nowrap;
+  height: 100%; border-radius: var(--r-xs, 5px); display: flex; align-items: center;
+  padding: 0 var(--s-2, 8px); color: #fff; font-variant-numeric: tabular-nums;
+  font-size: var(--t-xs, 12px); font-weight: 600; white-space: nowrap;
+  flex: 0 0 auto; min-width: 26px; box-sizing: border-box;
+  /* never fill the whole track: reserve room for the drop% that sits after the
+     longest bar so it can hug the bar without spilling past the figure edge. */
+  max-width: calc(100% - 60px);
   transform-origin: left center; animation: rb-funnel-grow var(--dur-3, .42s) var(--ease-out, ease) both;
 }
 @keyframes rb-funnel-grow { from { transform: scaleX(.4); opacity: 0; } to { transform: none; opacity: 1; } }
-.rb-funnel-label { width: 30%; min-width: 88px; max-width: 200px; color: var(--ink-2); font-size: var(--t-sm, 14px); line-height: 1.3; }
+.rb-funnel-label { width: 30%; min-width: 80px; max-width: 180px; color: var(--ink-2); font-size: var(--t-xs, 12px); line-height: 1.25; }
 .rb-funnel-drop {
-  width: 56px; text-align: right; font-size: var(--t-xs, 12px);
+  flex: 0 0 auto; font-size: 10px; white-space: nowrap;
   color: var(--ink-4); font-variant-numeric: tabular-nums;
 }
 .rb-funnel-drop b { color: var(--danger); font-weight: 600; }
-/* universal small table — sentence-case muted heads (.rb-label rhythm), ink-2 body. */
+/* universal small table — sentence-case muted heads (.rb-label rhythm), ink-2 body.
+   Compact + quiet: a supporting data grid that reads smaller than the prose. */
 .rb-table-wrap { overflow-x: auto; }
-.rb-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm, 14px); font-variant-numeric: tabular-nums; }
+.rb-table { width: 100%; border-collapse: collapse; font-size: var(--t-xs, 12px); font-variant-numeric: tabular-nums; }
 .rb-table th, .rb-table td {
-  text-align: left; padding: 7px var(--s-3, 12px);
+  text-align: left; padding: 5px var(--s-3, 12px);
   border-bottom: 1px solid var(--hairline); white-space: nowrap;
 }
-.rb-table th { color: var(--ink-3); font-weight: 600; font-size: var(--t-xs, 12px); letter-spacing: -0.005em; }
-.rb-table td { color: var(--ink); }
+.rb-table th { color: var(--ink-4); font-weight: 600; font-size: 10.5px; letter-spacing: -0.003em; }
+.rb-table td { color: var(--ink-2); }
 .rb-table td.rb-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .rb-table tr:last-child td { border-bottom: none; }
-.rb-table-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: -1px; }
+.rb-table-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
 @media (prefers-reduced-motion: reduce) {
   .rb-funnel-bar { animation: none !important; }
 }
@@ -139,13 +189,6 @@ function tooltipProps(c) {
     itemStyle: { color: c.text, fontSize: FONT.tipBody },
   };
 }
-
-/* shared legend → app type scale + theme ink, tabular for any numeric label, with
-   a little top breathing room so it doesn't kiss the plot in the narrow column. */
-const legendStyle = (c) => ({
-  fontSize: FONT.legend, color: c.muted, fontVariantNumeric: TNUM,
-  paddingTop: 6, lineHeight: 1.4,
-});
 
 const num = (v) => {
   const n = Number(v);
@@ -192,6 +235,12 @@ function Empty() {
 // It mounts a cat renderer BARE inside .rb-chart-canvas — exactly like the lineCharts
 // renderers. So Frame only injects the one-shot stylesheet; no outer card, no nested
 // .rb-chart, and NO citation row here (that would double the chips ChartBlock draws).
+//
+// NOTE: every recharts <Bar> here sets isAnimationActive={false}. Inside the woven
+// flow the chart re-renders mid-animation (parent section rise + the canvas `key`),
+// which left recharts v3 bars stuck as empty `recharts-inactive-bar` groups (an
+// empty plot) and the line frozen as an 11px dasharray stub. Rendering marks fully
+// on mount is CERTAIN; the entrance motion comes from the section rise + canvas fade.
 function Frame({ children }) {
   return (
     <>
@@ -204,6 +253,13 @@ function Frame({ children }) {
 /* ════════════════════════════════════════════════════════════════════════
    BAR — sorted horizontal bars. data.rows[{label,value}] / series tuples.
    ════════════════════════════════════════════════════════════════════════ */
+/* Currency symbol for a chart `data.unit` (USD/$/EUR/…), or '' for non-money units. */
+const CURRENCY_SYMBOL = { USD: '$', EUR: '€', GBP: '£', $: '$', '€': '€', '£': '£' };
+function moneyFmt(unit) {
+  const sym = CURRENCY_SYMBOL[String(unit || '').trim()];
+  return sym ? (v) => `${sym}${fmtCompact(v)}` : fmtCompact;
+}
+
 export function BarChartView({ data, encoding, citations, onOpenCitation }) {
   const rows = toCatRows(data, encoding)
     .slice()
@@ -211,17 +267,19 @@ export function BarChartView({ data, encoding, citations, onOpenCitation }) {
   if (!rows.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const tip = tooltipProps(c);
-  // comfortable per-row height (bar + breathing room) so bars never crush together.
-  const h = Math.max(132, rows.length * 44 + 16);
-  // label gutter sized to the content but capped so the bars keep most of the width
-  // in a slim column; long names ellipsize and the full text lives in the tooltip.
+  const vfmt = moneyFmt(data && data.unit);   // $-prefix when the bar carries money
+  // tight per-row height — a supporting strip that reads smaller than a paragraph,
+  // never a wall of fat bars (thin bar + a little breathing room per row).
+  const h = Math.max(92, rows.length * 28 + 8);
+  // label gutter sized to the content but capped tighter so the small bars keep
+  // most of the slim column; long names ellipsize, full text lives in the tooltip.
   const longest = rows.reduce((m, r) => Math.max(m, r.label.length), 0);
-  const labelW = Math.min(168, Math.max(76, longest * 6.6 + 8));
-  const maxChars = Math.max(10, Math.round((labelW - 8) / 6.6));
+  const labelW = Math.min(132, Math.max(64, longest * 5.8 + 6));
+  const maxChars = Math.max(10, Math.round((labelW - 6) / 5.8));
   return (
     <Frame>
       <ResponsiveContainer width="100%" height={h}>
-        <BarChart data={rows} layout="vertical" margin={{ left: 2, right: 28, top: 4, bottom: 2 }} barCategoryGap="28%">
+        <BarChart data={rows} layout="vertical" margin={{ left: 2, right: 24, top: 2, bottom: 2 }} barCategoryGap="34%">
           <CartesianGrid strokeDasharray="1 6" stroke={c.grid} horizontal={false} />
           <XAxis
             type="number"
@@ -229,7 +287,7 @@ export function BarChartView({ data, encoding, citations, onOpenCitation }) {
             axisLine={false}
             tickLine={false}
             allowDecimals={false}
-            tickFormatter={fmtCompact}
+            tickFormatter={vfmt}
             tickMargin={6}
           />
           <YAxis
@@ -239,19 +297,19 @@ export function BarChartView({ data, encoding, citations, onOpenCitation }) {
             tick={{ fill: c.text, fontSize: FONT.tick }}
             axisLine={false}
             tickLine={false}
-            tickMargin={6}
+            tickMargin={5}
             tickFormatter={(s) => truncLabel(s, maxChars)}
           />
-          <Tooltip {...tip} cursor={{ fill: withAlpha(c.muted, 0.06) }} />
-          <Bar dataKey="value" name="Count" fill={c.accent} radius={[0, 5, 5, 0]} barSize={16} isAnimationActive>
+          <Tooltip {...tip} cursor={{ fill: withAlpha(c.muted, 0.06) }} formatter={(v) => vfmt(v)} />
+          <Bar dataKey="value" name="Count" fill={c.accent} radius={[0, 4, 4, 0]} barSize={11} isAnimationActive={false}>
             <LabelList
               dataKey="value"
               position="right"
-              offset={8}
+              offset={6}
               fill={c.muted}
               fontSize={FONT.tick}
               style={{ fontVariantNumeric: TNUM }}
-              formatter={(v) => fmtCompact(v)}
+              formatter={(v) => vfmt(v)}
             />
           </Bar>
         </BarChart>
@@ -270,23 +328,23 @@ export function LollipopChartView({ data, encoding, citations, onOpenCitation })
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
     <Frame>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s-2, 8px)', padding: '2px 0' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s-1, 4px)', padding: '1px 0' }}>
         {rows.map((r) => (
-          <div key={r.label} style={{ display: 'flex', alignItems: 'center', gap: 'var(--s-3, 12px)' }}>
+          <div key={r.label} style={{ display: 'flex', alignItems: 'center', gap: 'var(--s-2, 8px)' }}>
             <div
               style={{
-                width: '32%', minWidth: 96, maxWidth: 200, color: 'var(--ink-2)', fontSize: 'var(--t-sm, 14px)',
+                width: '32%', minWidth: 88, maxWidth: 180, color: 'var(--ink-2)', fontSize: 'var(--t-xs, 12px)',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}
               title={r.label}
             >
               {r.label}
             </div>
-            <div style={{ flex: 1, position: 'relative', height: 14, display: 'flex', alignItems: 'center' }}>
+            <div style={{ flex: 1, position: 'relative', height: 11, display: 'flex', alignItems: 'center' }}>
               <div style={{ height: 2, width: `${(r.value / max) * 100}%`, background: withAlpha(c.accent, 0.45), borderRadius: 2 }} />
-              <span style={{ width: 11, height: 11, borderRadius: '50%', background: c.accent, marginLeft: -2, flex: '0 0 auto', boxShadow: `0 0 0 3px ${withAlpha(c.accent, 0.16)}` }} />
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: c.accent, marginLeft: -2, flex: '0 0 auto', boxShadow: `0 0 0 2.5px ${withAlpha(c.accent, 0.16)}` }} />
             </div>
-            <div style={{ width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--ink)', fontSize: 'var(--t-sm, 14px)', fontWeight: 600 }}>
+            <div style={{ width: 40, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--ink)', fontSize: 'var(--t-xs, 12px)', fontWeight: 600 }}>
               {r.value}
             </div>
           </div>
@@ -305,8 +363,8 @@ export function ColumnChartView({ data, encoding, citations, onOpenCitation }) {
   const angled = rows.length > 4;
   return (
     <Frame>
-      <ResponsiveContainer width="100%" height={248}>
-        <BarChart data={rows} margin={{ left: 0, right: 10, top: 12, bottom: angled ? 6 : 4 }} barCategoryGap="24%">
+      <ResponsiveContainer width="100%" height={160}>
+        <BarChart data={rows} margin={{ left: 0, right: 8, top: 10, bottom: angled ? 4 : 2 }} barCategoryGap="30%">
           <CartesianGrid strokeDasharray="1 6" stroke={c.grid} vertical={false} />
           <XAxis
             dataKey="label"
@@ -316,8 +374,8 @@ export function ColumnChartView({ data, encoding, citations, onOpenCitation }) {
             interval={0}
             angle={angled ? -22 : 0}
             textAnchor={angled ? 'end' : 'middle'}
-            height={angled ? 54 : 26}
-            tickMargin={8}
+            height={angled ? 44 : 20}
+            tickMargin={6}
             tickFormatter={(s) => truncLabel(s, angled ? 12 : 16)}
           />
           <YAxis
@@ -326,15 +384,15 @@ export function ColumnChartView({ data, encoding, citations, onOpenCitation }) {
             tickLine={false}
             allowDecimals={false}
             tickFormatter={fmtCompact}
-            width={32}
-            tickMargin={6}
+            width={28}
+            tickMargin={5}
           />
           <Tooltip {...tip} cursor={{ fill: withAlpha(c.muted, 0.06) }} />
-          <Bar dataKey="value" name="Count" fill={c.accent} radius={[5, 5, 0, 0]} maxBarSize={52} isAnimationActive>
+          <Bar dataKey="value" name="Count" fill={c.accent} radius={[4, 4, 0, 0]} maxBarSize={34} isAnimationActive={false}>
             <LabelList
               dataKey="value"
               position="top"
-              offset={6}
+              offset={5}
               fill={c.muted}
               fontSize={FONT.tick}
               style={{ fontVariantNumeric: TNUM }}
@@ -417,7 +475,7 @@ function toCohort(data) {
     .filter((r) => r && r.version !== '');
 }
 
-function CohortBars({ data, encoding, citations, onOpenCitation, stacked }) {
+function CohortBars({ data, stacked }) {
   const rows = toCohort(data);
   if (!rows.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
@@ -425,24 +483,40 @@ function CohortBars({ data, encoding, citations, onOpenCitation, stacked }) {
   // the worst release (highest failure %) gets the danger emphasis.
   const worstPct = Math.max(...rows.map((r) => r.failPct));
   const stackId = stacked ? 'cohort' : undefined;
+  // A BESPOKE legend below the plot (NOT recharts <Legend>): in recharts v3 the
+  // <Legend> reserves layout inside the ResponsiveContainer and collapsed this
+  // plot's SVG surface to ~8px (an empty chart). Our own row is token-styled,
+  // collision-free, and lets the plot own its full height. Swatches carry the
+  // SEMANTIC tones so "Failures" reads red and "Successful" green.
   return (
     <Frame>
-      <ResponsiveContainer width="100%" height={Math.max(212, rows.length * 60 + 56)}>
-        <BarChart data={rows} margin={{ left: 0, right: 12, top: 12, bottom: 4 }} barCategoryGap="26%">
-          <CartesianGrid strokeDasharray="1 6" stroke={c.grid} vertical={false} />
-          <XAxis dataKey="version" tick={{ fill: c.text, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }} axisLine={false} tickLine={false} interval={0} tickMargin={8} />
-          <YAxis tick={{ fill: c.axis, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }} axisLine={false} tickLine={false} allowDecimals={false} tickFormatter={fmtCompact} width={32} tickMargin={6} />
-          <Tooltip {...tip} cursor={{ fill: withAlpha(c.muted, 0.06) }} />
-          <Legend wrapperStyle={legendStyle(c)} iconType="circle" iconSize={8} />
-          <Bar dataKey="failures" name="Failures" stackId={stackId} radius={stacked ? [0, 0, 0, 0] : [5, 5, 0, 0]} maxBarSize={46} isAnimationActive>
-            {rows.map((r) => (
-              // the worst release's failure bar is the loud red; the rest a calmer danger tint.
-              <Cell key={r.version} fill={r.failPct >= worstPct && worstPct > 0 ? c.fail : withAlpha(c.fail, 0.55)} />
-            ))}
-          </Bar>
-          <Bar dataKey="successes" name="Successful" stackId={stackId} fill={c.success} radius={[5, 5, 0, 0]} maxBarSize={46} isAnimationActive />
-        </BarChart>
-      </ResponsiveContainer>
+      <div className="rb-cohort">
+        <ResponsiveContainer width="100%" height={Math.max(132, rows.length * 40 + 24)}>
+          <BarChart data={rows} margin={{ left: 0, right: 8, top: 10, bottom: 2 }} barCategoryGap="30%">
+            <CartesianGrid strokeDasharray="1 6" stroke={c.grid} vertical={false} />
+            <XAxis dataKey="version" tick={{ fill: c.text, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }} axisLine={false} tickLine={false} interval={0} tickMargin={6} />
+            <YAxis tick={{ fill: c.axis, fontSize: FONT.tick, style: { fontVariantNumeric: TNUM } }} axisLine={false} tickLine={false} allowDecimals={false} tickFormatter={fmtCompact} width={28} tickMargin={5} />
+            <Tooltip {...tip} cursor={{ fill: withAlpha(c.muted, 0.06) }} />
+            <Bar dataKey="failures" name="Failures" stackId={stackId} fill={c.fail} radius={stacked ? [0, 0, 0, 0] : [4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false}>
+              {rows.map((r) => (
+                // the worst release's failure bar is the loud red; the rest a calmer danger tint.
+                <Cell key={r.version} fill={r.failPct >= worstPct && worstPct > 0 ? c.fail : withAlpha(c.fail, 0.55)} />
+              ))}
+            </Bar>
+            <Bar dataKey="successes" name="Successful" stackId={stackId} fill={c.success} radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />
+          </BarChart>
+        </ResponsiveContainer>
+        <ul className="rb-legend" aria-hidden="true">
+          <li className="rb-legend-item">
+            <span className="rb-legend-dot" style={{ background: c.fail }} />
+            Failures
+          </li>
+          <li className="rb-legend-item">
+            <span className="rb-legend-dot" style={{ background: c.success }} />
+            Successful
+          </li>
+        </ul>
+      </div>
     </Frame>
   );
 }
@@ -476,58 +550,125 @@ function toDonut(data, encoding) {
     .filter((d) => d && d.name !== '' && d.value > 0);
 }
 
-const DONUT_PALETTE = (c) => [c.accent, c.fail, c.success, c.neutral, c.muted];
+/* Slice color, descending trust: an integration slice keeps its source hue; a
+   semantic outcome (failure/neutral/success) gets its status tone; everything
+   else walks a calm categorical palette. So a "failure" slice is danger-red and
+   "success" green — never an arbitrary index (the old bug). */
+const DONUT_PALETTE = (c) => [c.accent, c.warning, c.success, c.neutral, c.muted, c.fail];
 
-export function DonutChartView({ data, encoding, citations, onOpenCitation }) {
+/* One donut arc as an SVG path (outer arc CW, inner arc CCW) for a value's
+   angular span. Angles in radians, 0 at 12 o'clock, clockwise. A tiny gap
+   between slices reads as the recharts paddingAngle did. A near-full span (one
+   slice = the whole ring) is drawn as two arcs so it doesn't collapse to a point. */
+function arcPath(cx, cy, rOuter, rInner, a0, a1) {
+  const pt = (r, a) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+  const sweep = a1 - a0;
+  // a full ring: stack two 180° arcs (a single 360° arc degenerates).
+  if (sweep >= Math.PI * 2 - 1e-3) {
+    const mid = a0 + Math.PI;
+    return `${arcPath(cx, cy, rOuter, rInner, a0, mid)} ${arcPath(cx, cy, rOuter, rInner, mid, a1)}`;
+  }
+  const large = sweep > Math.PI ? 1 : 0;
+  const [ox0, oy0] = pt(rOuter, a0);
+  const [ox1, oy1] = pt(rOuter, a1);
+  const [ix1, iy1] = pt(rInner, a1);
+  const [ix0, iy0] = pt(rInner, a0);
+  return [
+    `M ${ox0.toFixed(2)} ${oy0.toFixed(2)}`,
+    `A ${rOuter} ${rOuter} 0 ${large} 1 ${ox1.toFixed(2)} ${oy1.toFixed(2)}`,
+    `L ${ix1.toFixed(2)} ${iy1.toFixed(2)}`,
+    `A ${rInner} ${rInner} 0 ${large} 0 ${ix0.toFixed(2)} ${iy0.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
+
+export function DonutChartView({ data, encoding }) {
   const slices = toDonut(data, encoding);
   if (!slices.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
-  const tip = tooltipProps(c);
   const pal = DONUT_PALETTE(c);
-  const colorOf = (s, idx) => (s.integration ? intColor(s.integration) : pal[idx % pal.length]);
-  const total = slices.reduce((sum, s) => sum + (s.value || 0), 0);
-  // Donut on the left, a clean key with values on the right — wrapping to a stacked
-  // layout in a very narrow column. The hole carries the TOTAL so the chart answers
-  // "how many" at a glance without reading the legend.
+  let palIdx = 0;
+  const colorOf = (s) => {
+    if (s.integration) return intColor(s.integration);
+    const sem = categoryColor(s.name, c);
+    if (sem) return sem;
+    const col = pal[palIdx % pal.length];
+    palIdx += 1;
+    return col;
+  };
+  const colored = slices.map((s) => ({ ...s, color: colorOf(s) }));
+  const total = colored.reduce((sum, s) => sum + (s.value || 0), 0);
+
+  // Bespoke SVG ring on a 0..200 viewBox (scales to fill the plot at any width).
+  // Geometry tuned small + supporting: a slimmer ring (thinner band) so the donut
+  // reads quieter than the prose, with the total still legible in the hole.
+  // viewBox sized TIGHT to the ring (no 0..200 box that left a ~10% empty band on
+  // each side and pushed the ring off the figure's left edge — the "space on the
+  // left" the woven donut showed). With cxy = rOuter the ring fills its SVG, so its
+  // left edge sits flush with the prose/figure/bar-label left edge.
+  const VB = 160;
+  const cxy = VB / 2;
+  const rOuter = 78;
+  const rInner = 54;
+  const GAP = colored.length > 1 ? 0.045 : 0; // small radian gap between slices
+  const TWO_PI = Math.PI * 2;
+  let angle = 0;
+  const arcs = total > 0
+    ? colored.map((s, i) => {
+      const span = (s.value / total) * TWO_PI;
+      const a0 = angle + GAP / 2;
+      const a1 = angle + span - GAP / 2;
+      angle += span;
+      // a sliver that's narrower than the gap would invert — guard it.
+      const d = a1 > a0
+        ? arcPath(cxy, cxy, rOuter, rInner, a0, a1)
+        : arcPath(cxy, cxy, rOuter, rInner, angle - span, angle);
+      return { d, color: s.color, name: s.name, i, delay: Math.min(i * 70, 280) };
+    })
+    : [];
+
+  // Donut on the left, a clean key with values + share on the right — wrapping to a
+  // stacked layout in a very narrow column. The hole carries the TOTAL so the chart
+  // answers "how many" at a glance without reading the key.
   return (
     <Frame>
       <div className="rb-donut">
         <div className="rb-donut-plot">
-          <ResponsiveContainer width="100%" height={188}>
-            <PieChart>
-              <Pie
-                data={slices}
-                dataKey="value"
-                nameKey="name"
-                cx="50%"
-                cy="50%"
-                innerRadius={54}
-                outerRadius={82}
-                paddingAngle={slices.length > 1 ? 2 : 0}
+          <svg
+            className="rb-donut-svg"
+            viewBox={`0 0 ${VB} ${VB}`}
+            role="img"
+            aria-label={`Donut: ${colored.map((s) => `${s.name} ${s.value}`).join(', ')}`}
+          >
+            {arcs.map((a) => (
+              <path
+                key={`${a.name}-${a.i}`}
+                className="rb-donut-arc"
+                d={a.d}
+                fill={a.color}
                 stroke={c.canvas}
-                strokeWidth={2}
-                isAnimationActive
-              >
-                {slices.map((s, idx) => (
-                  <Cell key={`${s.name}-${idx}`} fill={colorOf(s, idx)} />
-                ))}
-              </Pie>
-              <Tooltip {...tip} />
-            </PieChart>
-          </ResponsiveContainer>
+                strokeWidth={1.75}
+                style={{ animationDelay: `${a.delay}ms` }}
+              />
+            ))}
+          </svg>
           <div className="rb-donut-center" aria-hidden="true">
             <span className="rb-donut-total">{fmtCompact(total)}</span>
             <span className="rb-donut-totlbl">total</span>
           </div>
         </div>
         <ul className="rb-donut-key">
-          {slices.map((s, idx) => (
-            <li key={`${s.name}-${idx}`} className="rb-donut-keyrow">
-              <span className="rb-donut-swatch" style={{ background: colorOf(s, idx) }} />
-              <span className="rb-donut-keylbl" title={s.name}>{s.name}</span>
-              <span className="rb-donut-keyval">{fmtCompact(s.value)}</span>
-            </li>
-          ))}
+          {colored.map((s, idx) => {
+            const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
+            return (
+              <li key={`${s.name}-${idx}`} className="rb-donut-keyrow">
+                <span className="rb-donut-swatch" style={{ background: s.color }} />
+                <span className="rb-donut-keylbl" title={s.name}>{s.name}</span>
+                <span className="rb-donut-keyval">{fmtCompact(s.value)}</span>
+                <span className="rb-donut-keypct">{pct}%</span>
+              </li>
+            );
+          })}
         </ul>
       </div>
     </Frame>
@@ -583,12 +724,12 @@ export function FunnelChartView({ data, encoding, citations, onOpenCitation }) {
                 >
                   {s.value}
                 </div>
-              </div>
-              <span className="rb-funnel-drop">
                 {drop != null ? (
-                  drop > 0 ? <><b>−{drop}%</b></> : <span style={{ color: 'var(--success)' }}>+{Math.abs(drop)}%</span>
-                ) : '—'}
-              </span>
+                  <span className="rb-funnel-drop">
+                    {drop > 0 ? <b>−{drop}%</b> : <span style={{ color: 'var(--success)' }}>+{Math.abs(drop)}%</span>}
+                  </span>
+                ) : null}
+              </div>
             </div>
           );
         })}

@@ -15,6 +15,13 @@
   width: 100%;
 }
 .message-row--user { flex-direction: row-reverse; }
+/* An investigation answer carries a full report (tables, charts, KPI rows, timelines).
+   It sits in the SAME column as the composer's TEXT below, and its woven content FILLS
+   that column — so the report's left AND right edges line up exactly with where you type:
+   no stranded gap on the right, nothing poking out (or clipping) on the left. Width =
+   the composer textarea's text width: 760 − 2×(--s-5 .composer pad + --s-4 textarea pad
+   + 1px box border) = 678px. The blocks inside fill this one shared measure. */
+.message-row--report { max-width: calc(760px - 2 * var(--s-5) - 2 * var(--s-4) - 2px); }
 
 .message-bubble { flex: 1; min-width: 0; }
 .message-bubble--user {

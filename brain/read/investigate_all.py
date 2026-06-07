@@ -22,7 +22,9 @@ from . import (router, decompose, scope as scope_mod, ppr, score, jury,
                debate as debate_mod, synthesize as synth, graph as graph_mod, llm,
                events as events_mod, agent as agent_mod, digest as digest_mod,
                think as think_mod, detective as detective_mod, viz as viz_mod,
-               integration_plan as ip_mod)
+               integration_plan as ip_mod, coverage as coverage_mod, invariants,
+               schema_card as schema_mod, traversal_program as tprog_mod,
+               program_exec as pexec_mod, ccb as ccb_mod, reconcile as reconcile_mod)
 
 FRONTIER_MIN_SURVIVORS = 8   # only spend a 2nd PPR wave if the first recall came up thin
 
@@ -48,6 +50,11 @@ class Emitter:
 
     def note(self, text):
         self._send({"type": "note", "text": text, "t": round(time.time() - self.t0, 2)})
+
+    def reasoning(self, stage, delta, kind="thinking"):
+        """Stream a chunk of the model's LIVE chain-of-thought for `stage` to the frontend."""
+        self._send({"type": "reasoning", "stage": stage, "kind": kind, "delta": delta,
+                    "t": round(time.time() - self.t0, 2)})
 
     def final(self, result):
         self._send({"type": "final", "result": result,
@@ -197,19 +204,67 @@ def run(query, context="", stream=True, emit=None):
                              "named_integration": sc.get("named_integration"),
                              "search_priority": [p["integration"] for p in int_plan.get("integrations", [])[:5]]}))
 
+    # ── Phase 2 (V2): AI PLANS the path → firewall VERIFIES → ML EXECUTES it ───────────
+    # The planner compiles a TYPED program against the grounded menu (it can only NAME
+    # umbrellas/entities/edges/fields that exist); the firewall drops/rewrites anything the KG
+    # lacks; the executor runs deterministic typed primitives — ZERO LLM in node selection. Its
+    # signals UNION into the R4 candidate pool (a strict superset; the gates still decide). The
+    # field-predicate clause is the Stripe-$/version reach the Phase-1 lenses can't do. Flag-off
+    # → none of this runs and node_ids is byte-identical to today.
+    program, program_ids, prog_report = None, set(), None
+    if config.TRAVERSAL_V2 and config.TRAVERSAL_PROGRAM:
+        menu = schema_mod.build_menu(kg, sc["query_emb"])
+        program, prog_report = tprog_mod.compile_program(kg, query, menu, subs)
+        invariants.assert_program_grounded(program, menu)
+        entry = program.get("entry") or {}
+        clz = program.get("clauses") or []
+        piv = ", ".join((entry.get("entity_pivots") or [])[:4]) or "—"
+        em.stage("traversal_plan", "Planning the traversal path", "map", cot=(
+            f"The planner chose an entry — umbrella “{entry.get('umbrella') or '—'}”, pivots on "
+            f"{piv} — and {len(clz)} typed step(s) to walk. It names WHERE to look; the ML "
+            f"executor does the walking, so nothing is invented."),
+            detail={"intent": program.get("intent"), "entry": entry, "clauses": clz,
+                    "source": (prog_report or {}).get("source")})
+        program_ids, exec_stats = pexec_mod.execute(kg, program, sc["query_emb"])
+        invariants.assert_nodes_exist(program_ids, kg)
+        drops = sum(len((prog_report or {}).get(k) or []) for k in
+                    ("dropped_clauses", "dropped_fields", "dropped_integrations", "rewrote_via"))
+        em.stage("verify", "Verifying the plan against the graph", "shield-check", cot=(
+            f"Firewall check — every step must use a real edge·field·integration. "
+            f"{drops} ungrounded part(s) dropped or rewritten; the surviving step(s) gathered "
+            f"{len(program_ids)} record(s) deterministically (no LLM picked any node)."),
+            detail={"exec_stats": exec_stats, "firewall": prog_report, "gathered": len(program_ids)})
+
     # R3.5 preliminary hypotheses (stance targets for the jury)
     hyps = scope_mod.prelim_hypotheses(query, subs, topic_labels, anchor_labels)
     em.stage("hypotheses_prelim", "Forming candidate explanations", "lightbulb", cot=(
         f"Before looking closely, I have {len(hyps)} competing theories to test."),
         detail={"hypotheses": hyps})
 
-    # R4 recall (PPR)
+    # R4 recall — V2: PPR RANKS a WIDE gather (the lens union feeds the candidate pool); it
+    # no longer GATES recall. Flag-off → the PPR pool only (today's path, byte-identical).
     pool, per = ppr.ppr_recall(kg, sc)
     node_ids = [nid for nid, _ in pool]
-    em.stage("recall", "Recalling connected evidence", "network", cot=(
-        f"Personalized PageRank surfaced {len(node_ids)} candidate records connected to the "
-        f"anchors — by structure, not yet by meaning."),
-        detail={"candidates": len(node_ids), "per_subquestion": per})
+    ppr_n = len(node_ids)
+    if config.TRAVERSAL_V2:
+        _seen0 = set(node_ids)
+        _extra = (sc.get("recall_universe") or set()) | program_ids
+        node_ids = node_ids + [s for s in _extra
+                               if s not in _seen0 and kg.is_signal(s)]
+    if config.TRAVERSAL_V2:
+        em.stage("recall", "Gathering connected evidence (wide)", "network", cot=(
+            f"Gathered {len(node_ids)} candidate records: {ppr_n} via Personalized PageRank, "
+            f"plus the wide multi-lens recall (entity · text · integration · time) and "
+            f"{len(program_ids)} from the planned traversal (typed steps + field reads) — so no "
+            f"relevant source is missed. PPR now RANKS; the grounding gates still decide who survives."),
+            detail={"candidates": len(node_ids), "ppr_candidates": ppr_n,
+                    "program_candidates": len(program_ids),
+                    "lens_stats": sc.get("lens_stats"), "per_subquestion": per})
+    else:
+        em.stage("recall", "Recalling connected evidence", "network", cot=(
+            f"Personalized PageRank surfaced {len(node_ids)} candidate records connected to the "
+            f"anchors — by structure, not yet by meaning."),
+            detail={"candidates": len(node_ids), "per_subquestion": per})
 
     # R5 score (deterministic ML) + jury (LLM swarm) + reduce (code funnel)
     ml = score.score_nodes(query, sc["query_emb"], node_ids, kg)
@@ -224,6 +279,14 @@ def run(query, context="", stream=True, emit=None):
         base = set(jury_ids)
         base.update(sorted(node_ids, key=lambda n: -ml.get(n, 0.0))[:config.RECALL_PREFILTER_TOPK])
         jury_ids = [nid for nid in node_ids if nid in base]
+    # V2 per-integration QUOTA — guarantee each source a fair seat in the jury pool (anti-
+    # monopoly: a flooded telemetry source can't crowd out a thin narrative one). A strict
+    # SUPERSET of the prefilter (only ADDS), capped to bound jury cost; the reduce gate still
+    # decides survivors. Flag-off → untouched.
+    if config.TRAVERSAL_V2:
+        jury_ids = coverage_mod.per_integration_quota(
+            kg, node_ids, ml, jury_ids,
+            config.COVERAGE_PER_INTEGRATION_QUOTA, config.COVERAGE_JURY_POOL_CAP)
     em.stage("score", "Scoring relevance (deterministic)", "ruler", cot=(
         f"A reproducible ML scorer ({score.scorer_kind()}) rated all {len(node_ids)} candidates; "
         f"{len(jury_ids)} clear the relevance floor and go to the jury — the rest can't pass the "
@@ -295,6 +358,22 @@ def run(query, context="", stream=True, emit=None):
         node_ids = node_ids + new_ids
         wave += 1
 
+    # ── Coverage ledger (V2) — prove every priority source/entity was reached, or record
+    #    the gap EXPLICITLY (never a silent drop). Pure code; the "AI never picks a node" +
+    #    coverage invariants are asserted under TEST_MODE (no-op otherwise). ──
+    coverage_ledger = None
+    if config.TRAVERSAL_V2:
+        _surv_ids = [s["id"] for s in red["survivors"]]
+        coverage_ledger = coverage_mod.build_ledger(kg, node_ids, _surv_ids, int_plan)
+        invariants.assert_ml_only_selection(_surv_ids, node_ids, stage="reduce")
+        invariants.assert_coverage(coverage_ledger)
+        em.stage("coverage", "Checking source coverage", "list-check", cot=(
+            f"Grounded evidence spans {coverage_ledger['diversity']} of "
+            f"{coverage_ledger['integrations_total']} connected sources; "
+            f"{len(coverage_ledger['gaps'])} priority gap(s) recorded — coverage is MEASURED, "
+            f"so nothing relevant is dropped without it being visible."),
+            detail=coverage_ledger)
+
     # ── Honest NO-DATA exit ── If the jury found NO grounded survivors, there is nothing
     # to reason over — say so rather than fabricate a story from an off-topic match (closes
     # the gibberish / off-domain / thin-telemetry fabrication paths).
@@ -317,6 +396,11 @@ def run(query, context="", stream=True, emit=None):
                   "grounding": {"checked": 0, "entailed": 0, "pass_rate": None},
                   "stats": {"candidates": len(node_ids), "survivors": 0,
                             "judged": red["stats"]["judged"], "scorer": score.scorer_kind()}}
+        if coverage_ledger is not None:
+            result["coverage"] = coverage_ledger
+        if program is not None:
+            result["traversal"] = {"program": program, "firewall": prog_report,
+                                   "gathered": len(program_ids)}
         em.final(result)
         return result
 
@@ -368,7 +452,8 @@ def run(query, context="", stream=True, emit=None):
     # Completeness critic (Phase 6, flag-gated) — pull grounded evidence for any anchor entity
     # or priority integration with zero survivor coverage; loop-until-dry. Purely additive
     # (each pull goes through the same jury→reduce gate), so it only ever adds grounded records.
-    if config.READ_CRITIC:
+    subquestion_gaps = []   # WS9b — captured here, reconciled against the final answer post-synthesis
+    if config.READ_CRITIC or (config.TRAVERSAL_V2 and config.ADAPTIVE_REQUERY):
         from . import critic
         crit = critic.fill_gaps(kg, query, red["survivors"], hyps, ml, sc, int_plan,
                                 on_round=lambda r: em.progress("critic", r, config.CRITIC_MAX_ROUNDS))
@@ -376,11 +461,17 @@ def run(query, context="", stream=True, emit=None):
             red["survivors"] = red["survivors"] + crit["added"]
             red["stats"]["survivors"] = len(red["survivors"])
             bd = bound_mod.bound(kg, red["survivors"])
-        em.stage("critic", "Checking coverage", "magnifying-glass", cot=(
-            f"Checked for uncovered anchors/tools over {crit['rounds']} round(s); folded "
-            f"{len(crit['added'])} additional grounded record(s) into the evidence."),
+        subquestion_gaps = crit.get("subquestion_gaps", [])
+        subq_open = [g.get("label") for g in subquestion_gaps]
+        em.stage("critic", "Re-querying for evidence gaps", "magnifying-glass", cot=(
+            f"Checked every angle for grounded coverage over {crit['rounds']} round(s) — "
+            f"uncovered anchors/tools AND unanswered sub-questions — and folded "
+            f"{len(crit['added'])} more grounded record(s) in. "
+            + (f"{len(subq_open)} sub-question(s) still have no grounded evidence — kept honest, "
+               "not fabricated." if subq_open else "Every sub-question now has grounded support.")),
             detail={"added": len(crit["added"]), "rounds": crit["rounds"],
-                    "gaps_remaining": crit["gaps_remaining"]})
+                    "gaps_remaining": crit["gaps_remaining"],
+                    "subquestion_gaps": crit.get("subquestion_gaps", [])})
 
     # R8 hypothesize (abductive, Mistral-Medium, reasons from the timeline + telemetry)
     r8 = inv.investigate(kg, query, subs, red, bd, event_scan=event_scan)
@@ -447,13 +538,45 @@ def run(query, context="", stream=True, emit=None):
                               "missing_data": dbt["missing_data"],
                               "counter_evidence": dbt["counter_evidence"][:4]}))
 
-    # R10/R11 synthesize + NLI gate — full detective dossier → Mistral-Medium
+    # R8.6 CAUSAL CHAIN (Phase 4) — the ordered, cited cause→effect chain backing the primary
+    # hypothesis, assembled from GROUNDED artifacts (ML picks steps), AI-labeled, confidence
+    # capped by the firewall. Derived at query time, never stored. Flag-off → not built.
+    causal_chain = None
+    if config.TRAVERSAL_V2 and config.CAUSAL_CHAIN:
+        causal_chain = ccb_mod.build(kg, query, r8["evidence_pack"], bd, red, r8, dbt, event_scan,
+                                     query_emb=sc.get("query_emb"))
+        if causal_chain:
+            cs = causal_chain["stats"]
+            cap = causal_chain["confidence"]
+            em.stage("causal", "Tracing the causal chain", "sitemap", cot=(
+                f"Assembled a {cs['steps']}-step cause→effect chain from grounded edges "
+                f"({cs['hard']} asserted · {cs['correlational']} correlational) — every link is "
+                f"a real edge with its source. Causal confidence capped at {cap.upper()} "
+                f"(a chain of correlations isn't proof); "
+                f"{len(causal_chain['counter_evidence'])} counter-point(s) kept in view."),
+                detail=causal_chain,
+                summary=dg("causal", {"steps": cs["steps"], "hard": cs["hard"],
+                                      "confidence": cap}))
+
+    # R10/R11 synthesize + NLI gate — full detective dossier → NVIDIA Nemotron (deep reasoning)
+    # Stream the model's LIVE thinking to the card (buffered to ~FLUSH_CHARS so SSE isn't flooded).
+    _rbuf = []
+    def _emit_reason(d):
+        _rbuf.append(d)
+        if sum(len(x) for x in _rbuf) >= config.REASONING_FLUSH_CHARS:
+            em.reasoning("synthesize", "".join(_rbuf))
+            _rbuf.clear()
+    _on_reason = _emit_reason if config.STREAM_REASONING else None
     case = synth.synthesize(kg, query, r8, dbt, stage_digests=digests,
-                              bound=bd, agent_out=agent_out)
+                              bound=bd, agent_out=agent_out, on_reasoning=_on_reason)
+    if _rbuf:
+        em.reasoning("synthesize", "".join(_rbuf))   # flush the tail
     g = case["grounding"]
+    _gbname = {"lettucedetect": "LettuceDetect", "minicheck": "MiniCheck",
+               "hhem": "HHEM"}.get(g.get("backend"), "NLI")
     em.stage("synthesize", "Writing the cited answer", "file-pen", cot=(
-        f"Composed the answer and NLI-checked every claim against its source — "
-        f"{g['entailed']}/{g['checked']} entailed"
+        f"Composed the answer and grounding-checked every claim against its source with "
+        f"{_gbname} — {g['entailed']}/{g['checked']} supported"
         f"{' (' + str(int(g['pass_rate']*100)) + '% grounded)' if g['pass_rate'] is not None else ''}."),
         detail={"grounding": g, "confidence": case["confidence"]})
 
@@ -480,9 +603,56 @@ def run(query, context="", stream=True, emit=None):
     if extra_caveat:
         case["caveat"] = ((case.get("caveat") + " ") if case.get("caveat") else "") + extra_caveat
 
+    # WS9a — deterministic consistency reconciler (honest caveats only): e.g. don't let the
+    # answer imply a single connected chain when the subgraph splits into >1 cluster.
+    recon = {"components": 0, "caveats": []}
+    if config.TRAVERSAL_V2 and config.CONSISTENCY_RECONCILE:
+        recon = reconcile_mod.check(bd)
+        for note in recon["caveats"]:
+            case["caveat"] = ((case["caveat"] + " ") if case.get("caveat") else "") + note
+
     # assemble the case file
     sub_nodes = [_brief(kg, nid) for nid in bd["nodes"]]
     pack = r8["evidence_pack"]
+    # WS4 — the FACTS LEDGER: the single source of truth for derived numbers, computed once so
+    # every surface reads the same figures (no contradictory counts).
+    facts_ledger = None
+    if config.TRAVERSAL_V2 and config.FACTS_LEDGER:
+        es = event_scan or {}
+        tl = sorted((r for r in (pack.get("timeline") or []) if isinstance(r, dict) and r.get("time")),
+                    key=lambda r: r["time"])
+        vb = es.get("version_breakdown") or []
+        money = es.get("money") or {}
+        facts_ledger = {
+            "telemetry": {k: es.get(k) for k in ("total_events", "failure_events",
+                          "success_events", "distinct_actors", "failure_actor_count")},
+            # ONE canonical version failure rate (audit #6b: stop quoting two denominators).
+            "version_failure": ({"version": vb[0].get("version"),
+                                 "failure_pct": vb[0].get("failure_pct"),
+                                 "of_events": vb[0].get("total")} if vb else None),
+            # $ scope is explicit (audit #6c: it's sampled declines, not the full total).
+            "money_at_risk": money.get("at_risk_total"),
+            "money_scope": ("sampled failed charges" if money.get("at_risk_total") is not None else None),
+            "currency": money.get("currency"),
+            "grounded_records": len(pack.get("facts") or []),
+            "survivors": red["stats"]["survivors"],
+            "subgraph_components": recon.get("components", 0),
+            "timeline_span": ({"first": tl[0]["time"], "last": tl[-1]["time"]} if tl else None),
+        }
+
+    # WS9b — reconcile flagged sub-question gaps against the FINAL answer: clear the ones the
+    # answer actually addresses (telemetry/timeline/$ or semantic match) so coverage and the
+    # answer can't contradict (audit #5). Only the still-open gaps remain as honest gaps.
+    coverage_reconciled = None
+    if config.TRAVERSAL_V2 and config.COVERAGE_RECONCILE and subquestion_gaps:
+        from .. import embedder
+        rc = reconcile_mod.reconcile_coverage(subquestion_gaps, case.get("narrative", ""),
+                                              facts_ledger, embedder.embed)
+        coverage_reconciled = {
+            "still_open": [g.get("label") for g in rc["still_open"]],
+            "cleared": [g.get("label") for g in rc["cleared"]],
+        }
+
     viz_result = {
         "route": "investigation", "query": query,
         "root_cause": case["root_cause"],
@@ -492,6 +662,8 @@ def run(query, context="", stream=True, emit=None):
         "timeline": pack.get("timeline"),
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
         "events": event_scan,
+        "causal_chain": causal_chain,
+        "facts_ledger": facts_ledger,
     }
     partial = {
         "route": "investigation", "query": query,
@@ -508,6 +680,9 @@ def run(query, context="", stream=True, emit=None):
         "hypotheses": r8["hypotheses"],
         "timeline": pack.get("timeline"),
         "graph_chains": pack.get("graph_chains"),
+        "causal_chain": causal_chain,
+        "facts_ledger": facts_ledger,
+        "coverage_reconciled": coverage_reconciled,
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
         "grounding": case["grounding"],
         "events": event_scan,
@@ -521,6 +696,11 @@ def run(query, context="", stream=True, emit=None):
         "stats": {"candidates": len(node_ids), "survivors": red["stats"]["survivors"],
                   "judged": red["stats"]["judged"], "scorer": score.scorer_kind()},
     }
+    if coverage_ledger is not None:
+        partial["coverage"] = coverage_ledger
+    if program is not None:
+        partial["traversal"] = {"program": program, "firewall": prog_report,
+                                "gathered": len(program_ids)}
     em.answer_ready(partial)
 
     _VIZ_META = {

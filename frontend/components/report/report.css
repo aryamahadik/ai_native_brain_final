@@ -15,14 +15,31 @@
   line-height: 1.62;
   letter-spacing: -0.005em;
   /* One rhythm dial the whole report breathes by. Tuned NARROW-FIRST for the
-     chat column (~560px) where "too compact" was the loudest complaint:
-     generous air between sections, comfortable space between blocks — but no
-     wasteful voids. A single value (no viewport media query) keeps the rhythm
-     honest in a narrow column that lives inside a wide screen — a container
-     can't widen these the way a viewport query would. 40/24 reads premium and
-     airy at both ~560px and full width. */
-  --rb-section-gap: 40px;     /* whitespace + the one hairline between sections */
-  --rb-block-gap: var(--s-5); /* 24px between blocks inside a section */
+     chat column (~520-560px) where the loudest complaint became "too much
+     scrolling / floating space". Pulled to a tighter, more CERTAIN scale:
+     deliberate air between sections, snug space between blocks — compact, not
+     cramped, no wasteful voids. A single value (no viewport media query) keeps
+     the rhythm honest in a narrow column that lives inside a wide screen — a
+     container can't widen these the way a viewport query would. 28/16 reads
+     premium and decisive at both ~520-560px and full width. */
+  --rb-section-gap: 28px;     /* whitespace between sections (tight, deliberate) */
+  --rb-block-gap: var(--s-4); /* 16px between blocks inside a section */
+}
+
+/* ── ONE RHYTHM, TWO SURFACES. ────────────────────────────────────
+   The dials above live on .report-view (the standalone report). But a
+   report SECTION also renders woven INSIDE the chat flow (InvestigationFlow),
+   where there is NO .report-view ancestor — so var(--rb-block-gap) used to
+   fall back to `gap: normal` and a multi-block section collapsed (charts
+   touching, the kpi footer floating in an accidental void). That was THE
+   "uncertain spacing" tell. Re-declare the same dials on .report-section so
+   every section carries the rhythm itself, regardless of wrapper — identical
+   deliberate spacing whether the section sits in the report or the flow.
+   (.report-view's own values still win there via the cascade; this is the
+   floor, never a second source of truth.) ── */
+.report-section {
+  --rb-section-gap: 28px;
+  --rb-block-gap: var(--s-4); /* 16px between blocks inside a section */
 }
 
 /* ── First-load reveal: calm staggered settle, verdict first.
@@ -49,9 +66,10 @@
 .report-section {
   position: relative;
   /* WHITESPACE alone separates sections — no hairline rule between every one.
-     The repeated lines read as noise/clutter; generous space is calmer and the
-     answer flows instead of being chopped into boxes. */
-  padding: var(--rb-section-gap) 0 0;
+     The repeated lines read as noise/clutter; deliberate space is calmer and the
+     answer flows instead of being chopped into boxes. The 28px fallback keeps
+     the rhythm tight even in any context that lost the dial. */
+  padding: var(--rb-section-gap, 28px) 0 0;
   scroll-margin-top: var(--s-7);
 }
 .report-section:first-child {
@@ -63,7 +81,7 @@
   align-items: flex-start;
   flex-wrap: wrap;
   gap: var(--s-2) var(--s-3);
-  margin-bottom: var(--s-4);
+  margin-bottom: var(--s-3);
 }
 /* keep the title block at a workable width; when the actions can't fit beside it,
    they WRAP to their own line instead of squeezing the title one-word-per-line. */
@@ -195,12 +213,27 @@
 .report-section-action--danger { color: var(--danger); }
 .report-section-action--danger:hover { background: var(--danger-weak); color: var(--danger); }
 
-/* the blocks well — comfortable air between sibling blocks (charts, prose, KPI),
-   driven by the shared rhythm dial so the whole report breathes consistently. */
+/* the blocks well — snug, deliberate air between sibling blocks (charts, prose,
+   KPI), driven by the shared rhythm dial so the whole report breathes
+   consistently. This flex `gap` is the SINGLE source of truth for inter-block
+   rhythm. (The 16px fallback guards any context that lost the dial — e.g. before
+   the .report-section floor cascades — so blocks never collapse to `gap: normal`,
+   and it matches the dial so the fallback can't read looser than the live value.) */
 .report-section-blocks {
   display: flex;
   flex-direction: column;
-  gap: var(--rb-block-gap);
+  gap: var(--rb-block-gap, var(--s-4));
+}
+/* CERTAINTY: every block root carries `margin: 0` and lets the well's `gap`
+   space it — EXCEPT .rb-chart, which ships its own outer margin (16/24) for
+   when it's used standalone. As a direct child of the well that margin STACKS
+   on top of the gap (24 + 24 + 16 = a 64px accidental void between charts, and
+   a lonely gap around a chart-led section's footer). Neutralize it here so the
+   one `gap` governs ALL block types uniformly — the deliberate, even rhythm the
+   redesign wants, identical in the report and the woven chat flow. */
+.report-section-blocks > .rb-chart {
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 /* ════════════════════════════════════════════════════════════════
@@ -264,7 +297,7 @@
 .report-accordion-toggle:hover .report-accordion-chevron { color: var(--ink-3); }
 .report-section--open .report-accordion-chevron { transform: rotate(90deg); }
 .report-accordion-body {
-  margin-top: var(--s-4);
+  margin-top: var(--s-3);
   animation: rb-rise var(--dur-2) var(--ease-out) both;
 }
 
@@ -290,8 +323,8 @@
    METHODOLOGY & APPENDIX (layer 3) — one quiet toggle at the bottom.
    ════════════════════════════════════════════════════════════════ */
 .report-appendix {
-  margin-top: var(--rb-section-gap);
-  padding-top: var(--s-5);
+  margin-top: var(--rb-section-gap, 28px);
+  padding-top: var(--s-4);
   border-top: 1px solid var(--hairline);
 }
 .report-appendix-toggle {
@@ -320,7 +353,7 @@
 }
 .report-appendix-toggle[aria-expanded='true'] .report-appendix-chevron { transform: rotate(90deg); }
 .report-appendix-body {
-  margin-top: var(--s-4);
+  margin-top: var(--s-3);
   animation: rb-rise var(--dur-2) var(--ease-out) both;
 }
 /* inside the appendix group, the first revealed section shouldn't draw its own
@@ -456,7 +489,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--s-2);
-  margin-top: var(--s-3);
+  margin-top: var(--s-2);
   padding-top: var(--s-2);
   border-top: 1px solid var(--hairline);
 }

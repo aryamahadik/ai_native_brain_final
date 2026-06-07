@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from 'react';
 import './IntegrationsPage.css';
+import './integrations/integrations.css';
+import ControlPanel from './integrations/ControlPanel';
 import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/chatApi';
 
 function fmt(n) {
@@ -158,6 +160,13 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
 
       <div className="intg-scroll">
         <div className="intg-content">
+          <ControlPanel />
+
+          <div className="intg-pipeline">
+            <div className="intg-pipeline-head">
+              <span className="ig-eyebrow">Knowledge graph · write path</span>
+            </div>
+
           <div className="intg-hero">
             <div className="intg-hero-text">
               <span className="intg-hero-eyebrow">Write path · knowledge graph</span>
@@ -243,21 +252,6 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
             </div>
           )}
 
-          <div className="intg-section-head">
-            <span className="intg-section-label">Sources</span>
-            <span className="intg-section-meta">{(data?.integrations?.length ?? 18)} integrations · raw payloads</span>
-          </div>
-          <div className="intg-grid">
-            {(data?.integrations || []).map((i, idx) => (
-              <div key={i.slug} className="intg-card" style={{ animationDelay: `${Math.min(idx, 12) * 22}ms` }}>
-                <span className="intg-card-logo" aria-hidden="true">{(i.slug || '?').charAt(0).toUpperCase()}</span>
-                <span className="intg-card-body">
-                  <span className="intg-card-name">{i.slug}</span>
-                  <span className="intg-card-count">{fmt(i.raw_count)} records</span>
-                </span>
-                <span className="intg-card-dot" title="Synced" />
-              </div>
-            ))}
           </div>
         </div>
       </div>

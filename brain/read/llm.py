@@ -38,6 +38,24 @@ _KEYS = list(config.MISTRAL_KEYS)
 _rr_lock = threading.Lock()
 _rr = itertools.count()
 
+# Rate-limit pace for BLOCKING Mistral calls (reasoning/traversal stages now on Mistral-Medium).
+_mistral_last = [0.0]
+_mistral_pause_lock = threading.Lock()
+
+
+def _mistral_throttle():
+    """Space out blocking Mistral calls by config.MISTRAL_CALL_PAUSE so the more rate-limited
+    Mistral-Medium reasoning stages don't trip 429s. No-op when the pause is 0; never touches
+    the async jury (own limiter) or the Qwen/OpenRouter path."""
+    pause = getattr(config, "MISTRAL_CALL_PAUSE", 0.0) or 0.0
+    if pause <= 0:
+        return
+    with _mistral_pause_lock:
+        wait = _mistral_last[0] + pause - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        _mistral_last[0] = time.time()
+
 
 def have_keys():
     return bool(_KEYS)
@@ -133,13 +151,119 @@ def _content(resp_json):
         raise LLMError(f"Unexpected Mistral response shape: {str(resp_json)[:200]}") from e
 
 
+# ── NVIDIA Nemotron (OpenAI-compatible) — final/deep reasoning, Mistral fallback ─
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def _strip_think(text):
+    """A reasoning model may inline its <think>…</think> in content — keep only the answer."""
+    return _THINK.sub("", text or "").strip()
+
+
+def _is_oai_provider(model):
+    """A provider-prefixed model id (contains '/') uses an OpenAI-compatible endpoint
+    (NVIDIA / OpenRouter). Bare ids (e.g. mistral-medium-2505) → the Mistral path."""
+    return "/" in (model or "")
+
+
+def _provider_for(model):
+    """(kind, base_url, api_key) for a provider-prefixed model. 'nvidia/…' (or *nemotron*) →
+    NVIDIA; anything else with a '/' (qwen/…, openrouter/…) → OpenRouter (it proxies them)."""
+    m = (model or "").lower()
+    if m.startswith("nvidia/") or "nemotron" in m:
+        return ("nvidia", config.NVIDIA_BASE_URL, config.NVIDIA_API_KEY)
+    return ("openrouter", config.OPENROUTER_BASE_URL, config.OPENROUTER_API_KEY)
+
+
+def _oai_headers(provider, api_key):
+    h = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    if provider == "openrouter":
+        h["X-Title"] = "Atmos"                  # OpenRouter app attribution (optional)
+    return h
+
+
+def _oai_body(provider, model, messages, json_mode, max_tokens, stream):
+    b = {
+        "model": model,
+        "messages": messages,
+        "temperature": config.NVIDIA_TEMPERATURE,
+        "top_p": config.NVIDIA_TOP_P,
+        "max_tokens": int(max_tokens or config.NVIDIA_MAX_TOKENS),
+        "seed": config.LLM_SEED,                # best-effort reproducibility on a thinking model
+        "stream": stream,
+    }
+    if config.NVIDIA_ENABLE_THINKING:
+        if provider == "nvidia":
+            b["chat_template_kwargs"] = {"enable_thinking": True}
+            b["reasoning_budget"] = config.NVIDIA_REASONING_BUDGET
+        else:                                   # OpenRouter exposes reasoning via `reasoning`
+            b["reasoning"] = {"max_tokens": config.NVIDIA_REASONING_BUDGET}
+    if json_mode:
+        b["response_format"] = {"type": "json_object"}
+    return b
+
+
+def _complete_oai(user, *, model, system, json_mode, max_tokens):
+    """Blocking call to an OpenAI-compatible reasoning endpoint (NVIDIA / OpenRouter). Raises
+    LLMError on hard failure (the caller falls back to Mistral). Reasoning is slow → long timeout."""
+    provider, base_url, api_key = _provider_for(model)
+    if not api_key:
+        raise LLMError(f"No API key configured for {provider}")
+    messages = _messages(user, system)
+    url = base_url.rstrip("/") + "/chat/completions"
+    headers = _oai_headers(provider, api_key)
+    use_json = json_mode
+    last_err = None
+    for attempt in range(config.LLM_MAX_RETRIES):
+        try:
+            with httpx.Client(timeout=config.NVIDIA_TIMEOUT) as c:
+                r = c.post(url, headers=headers,
+                           json=_oai_body(provider, model, messages, use_json, max_tokens, False))
+        except (httpx.TimeoutException, httpx.TransportError) as e:
+            last_err = e
+            time.sleep(_backoff(attempt))
+            continue
+        if r.status_code == 429:
+            last_err = LLMError("429 rate-limited")
+            time.sleep(_retry_after(r, attempt))
+            continue
+        if r.status_code == 400 and use_json:
+            use_json = False           # endpoint rejected response_format → drop, lean on parse_json
+            continue
+        if r.status_code >= 500:
+            last_err = LLMError(f"{provider} {r.status_code}")
+            time.sleep(_backoff(attempt))
+            continue
+        if r.status_code >= 400:
+            raise LLMError(f"{provider} {r.status_code}: {r.text[:300]}")
+        text = _strip_think(_content(r.json()))     # message.content (reasoning ignored)
+        if json_mode:
+            parsed = parse_json(text)
+            if parsed is None:
+                last_err = LLMError(f"unparseable JSON: {str(text)[:160]}")
+                continue
+            return parsed
+        return text
+    raise LLMError(f"_complete_oai({provider}) exhausted {config.LLM_MAX_RETRIES} attempts: {last_err}")
+
+
 # ── blocking single call (low-volume stages) ────────────────────────────────────
 def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=None):
     """One blocking chat completion.
 
     Returns parsed dict/list when json_mode=True, else the raw text string.
     Retries on 429 (rotates key) / 5xx / timeout / unparseable-JSON. Raises LLMError
-    only after all retries are exhausted."""
+    only after all retries are exhausted. NVIDIA-model ids route to the Nemotron endpoint
+    and fall back to Mistral (SYNTH_FALLBACK_MODEL) if it errors, so a call never hard-fails."""
+    if _is_oai_provider(model):
+        try:
+            return _complete_oai(user, model=model, system=system,
+                                 json_mode=json_mode, max_tokens=max_tokens)
+        except LLMError:
+            if not _KEYS:
+                raise                       # no Mistral fallback available → surface the error
+            model = config.SYNTH_FALLBACK_MODEL   # provider down → Mistral-Medium, continue below
+    _mistral_throttle()                     # pace the rate-limited Mistral-Medium reasoning calls
     messages = _messages(user, system)
     use_json = json_mode
     last_err = None
@@ -187,6 +311,77 @@ def complete_safe(user, *, model, system=None, json_mode=False, max_tokens=None,
     try:
         return complete(user, model=model, system=system, json_mode=json_mode,
                         max_tokens=max_tokens)
+    except LLMError:
+        return default
+
+
+# ── streaming completion (live reasoning) ───────────────────────────────────────
+def _stream_oai(user, *, model, system, json_mode, max_tokens, on_reasoning, on_content):
+    """Stream an OpenAI-compatible reasoning endpoint (NVIDIA / OpenRouter), invoking
+    on_reasoning(delta)/on_content(delta) as chunks arrive. NVIDIA streams thinking under
+    `reasoning_content`, OpenRouter under `reasoning` — both handled. Returns the final
+    parsed result (json) or text. Raises LLMError on failure."""
+    provider, base_url, api_key = _provider_for(model)
+    if not api_key:
+        raise LLMError(f"No API key configured for {provider}")
+    messages = _messages(user, system)
+    url = base_url.rstrip("/") + "/chat/completions"
+    headers = _oai_headers(provider, api_key)
+    body = _oai_body(provider, model, messages, json_mode, max_tokens, True)
+    parts = []
+    with httpx.Client(timeout=config.NVIDIA_TIMEOUT) as c:
+        with c.stream("POST", url, headers=headers, json=body) as r:
+            if r.status_code >= 400:
+                raise LLMError(f"{provider} stream {r.status_code}")
+            for line in r.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    delta = (json.loads(data).get("choices") or [{}])[0].get("delta") or {}
+                except Exception:
+                    continue
+                rc = delta.get("reasoning_content") or delta.get("reasoning")
+                if rc and on_reasoning:
+                    try:
+                        on_reasoning(rc)
+                    except Exception:
+                        pass
+                cc = delta.get("content")
+                if cc:
+                    parts.append(cc)
+                    if on_content:
+                        try:
+                            on_content(cc)
+                        except Exception:
+                            pass
+    text = _strip_think("".join(parts))
+    if json_mode:
+        parsed = parse_json(text)
+        if parsed is None:
+            raise LLMError(f"unparseable JSON stream: {str(text)[:160]}")
+        return parsed
+    return text
+
+
+def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=None,
+                    on_reasoning=None, on_content=None, default=None):
+    """Like complete_safe, but STREAMS a reasoning model's live thinking via the callbacks.
+    NVIDIA models stream reasoning_content + content; non-NVIDIA models (or a NVIDIA failure)
+    fall back to one blocking complete() (no live tokens). Never raises — returns `default`."""
+    if _is_oai_provider(model):
+        try:
+            return _stream_oai(user, model=model, system=system, json_mode=json_mode,
+                               max_tokens=max_tokens, on_reasoning=on_reasoning,
+                               on_content=on_content)
+        except LLMError:
+            if not _KEYS:
+                return default
+            model = config.SYNTH_FALLBACK_MODEL   # provider stream failed → Mistral, no live tokens
+    try:
+        return complete(user, model=model, system=system, json_mode=json_mode, max_tokens=max_tokens)
     except LLMError:
         return default
 

@@ -13,10 +13,12 @@ const PIVOT_LABEL = {
   impact: 'IMPACT',
 };
 
-/* Default cap: even when the section is expanded, a 40-row wall buries the
-   answer. Show the most-significant slice first (every pivot + chronological
-   context up to the cap), with a quiet "Show all N events" toggle. */
-const DEFAULT_CAP = 9;
+/* Default cap: a 40-row wall buries the answer in the woven flow, so the block
+   is collapsed by default to a tight, most-significant slice (every pivot + the
+   span endpoints + a little evenly-spaced context), with a quiet "Show all N
+   events" toggle for the genuinely raw detail (brief rule 4). Kept small so the
+   timeline reads compact, never a wall. */
+const DEFAULT_CAP = 7;
 
 /* Word-boundary truncation so a label never ends mid-word (mirrors the graph
    explorer's shortLabel hygiene). Defensive: empty/short → cleaned as-is. */
@@ -230,16 +232,15 @@ const styles = `
     padding: 0;
   }
 
-  /* Each row = [rail | body]. The rail is a fixed 18px column so EVERY date,
+  /* Each row = [rail | body]. The rail is a fixed 16px column so EVERY date,
      marker, label, cite and source hangs off one shared left edge — the spine
      is dead-centre of that column and the body column starts at the same x for
-     every row. Generous row spacing (s-5) gives the airy feel; the last row
-     drops it. */
+     every row. Compact-but-airy row spacing (s-4); the last row drops it. */
   .rb-tl-row {
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr);
+    grid-template-columns: 16px minmax(0, 1fr);
     column-gap: var(--s-3);
-    padding-bottom: var(--s-5);
+    padding-bottom: var(--s-4);
     animation: rb-tl-in var(--dur-3) var(--ease-out) both;
   }
   .rb-tl-row:last-child { padding-bottom: 0; }
@@ -256,7 +257,7 @@ const styles = `
 
   .rb-tl-rail {
     position: relative;
-    width: 18px;
+    width: 16px;
   }
   /* The spine spans the FULL row (top:0 → bottom:0) so abutting rows join into
      one unbroken line regardless of row height — no gaps at tall/wrapped rows. */

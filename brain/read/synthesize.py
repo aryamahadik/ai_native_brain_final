@@ -7,8 +7,8 @@ expanded prose if the LLM output is too short or missing citations.
 """
 import re
 
-from .. import config, verifier
-from . import llm, detective as detective_mod
+from .. import config
+from . import llm, detective as detective_mod, grounding
 
 _SYSTEM = (
     "You are a senior investigator writing the FINAL ANSWER for a product manager.\n\n"
@@ -73,8 +73,47 @@ def _downgrade(conf):
     return {"high": "medium", "medium": "low", "low": "low"}.get(conf, "low")
 
 
+# ── WS2: deterministic confidence ceiling ───────────────────────────────────────
+_CONF_RANK = {"low": 0, "medium": 1, "high": 2}
+_CONF_NAME = {0: "low", 1: "medium", 2: "high"}
+
+
+def _min_conf(a, b):
+    return _CONF_NAME[min(_CONF_RANK.get(a, 1), _CONF_RANK.get(b, 1))]
+
+
+def _confidence_ceiling(pass_rate, n_evidence, rc_grounded):
+    """Deterministic cap: confidence can NEVER exceed what the evidence supports. '0/10
+    grounding + high' is structurally impossible. 'high' requires strong grounding AND enough
+    grounded evidence AND a grounded root cause."""
+    pr = pass_rate if pass_rate is not None else 0.0
+    if pr < config.CONF_MED_MIN_PASS:
+        return "low"
+    if (pr >= config.CONF_HIGH_MIN_PASS and n_evidence >= config.CONF_HIGH_MIN_SURV and rc_grounded):
+        return "high"
+    return "medium"
+
+
+def _grounding_pool(pack, kg):
+    """WS2 multi-premise: a pooled premise from the top-K grounded facts (+ telemetry lines) so
+    a faithfully-AGGREGATED claim ("17 charges across 164 users") — which no single source
+    entails — can still be grounded against the union. Real premises only; nothing invented."""
+    prem = []
+    for f in (pack.get("facts") or [])[:config.GROUNDING_POOL_K]:
+        p = _premise_for(f.get("ref"), pack, kg)
+        if p:
+            prem.append(p)
+    for line in (pack.get("event_premise") or {}).values():
+        if line:
+            prem.append(str(line))
+    return " ".join(prem)[:2000] if prem else None
+
+
 def _nli_gate_chain(chain, pack, kg):
     valid = set(pack["ref_to_id"]) | set(pack.get("event_premise") or {})
+    multi = config.TRAVERSAL_V2 and config.GROUNDING_MULTI_PREMISE
+    pool = _grounding_pool(pack, kg) if multi else None
+    floor = grounding.min_score()
     out, checked, entailed = [], 0, 0
     for c in chain:
         ref = c.get("cite")
@@ -84,8 +123,10 @@ def _nli_gate_chain(chain, pack, kg):
         ok, score = None, None
         if ref in valid:
             checked += 1
-            score = round(verifier.entailment_score(_premise_for(ref, pack, kg), claim), 3)
-            ok = score >= config.ANSWER_NLI_ENTAIL_MIN
+            score = round(grounding.score(_premise_for(ref, pack, kg), claim), 3)
+            if score < floor and pool:           # aggregate/paraphrased → check vs pooled premise
+                score = max(score, round(grounding.score(pool, claim), 3))
+            ok = score >= floor
             entailed += int(ok)
         out.append({"claim": claim, "cite": ref if ref in valid else None,
                     "node_id": pack["ref_to_id"].get(ref), "entailed": ok, "nli_score": score,
@@ -132,7 +173,25 @@ def _ruled_out_llm(ruled, primary_statement):
             for h in ruled]
 
 
-def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_out=None):
+def _canonical_spine(pack):
+    """WS4 — the DETERMINISTIC ordered timeline the narrative MUST follow. Stable sort by
+    (derived timestamp, signal id) so it's identical run-to-run and model-to-model; the LLM
+    narrates this exact spine instead of choosing its own start/order (the D5 fix). Returns
+    (numbered_block, ordered_refs) or ('', []) when there's no timeline."""
+    rows = [r for r in (pack.get("timeline") or []) if isinstance(r, dict)]
+    rows = sorted(rows, key=lambda r: (r.get("time") or "~", str(r.get("id") or "")))
+    rows = rows[: int(getattr(config, "TIMELINE_SPINE_MAX", 14))]
+    lines, refs = [], []
+    for i, r in enumerate(rows, 1):
+        ref = r.get("ref") or "?"
+        refs.append(ref)
+        lines.append(f"  {i}. [{ref}] {r.get('time') or 'time-unknown'} · "
+                     f"{r.get('source') or '?'} — {str(r.get('label') or '')[:90]}")
+    return "\n".join(lines), refs
+
+
+def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_out=None,
+               on_reasoning=None):
     pack = r8["evidence_pack"]
     primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
                    r8["hypotheses"][0] if r8["hypotheses"] else None)
@@ -159,19 +218,49 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         )
         anchors = detective_mod.build_mandatory_anchors(pack, query)
         tel = detective_mod._telemetry_prose(pack)  # noqa: SLF001 — shared formatter
+        # WS4 — pin the chain+dates to a deterministic spine so the narrative is consistent
+        # across any model/run (it may not reselect/reorder/restart the timeline).
+        spine_instr = ""
+        if config.TRAVERSAL_V2 and config.TIMELINE_NARRATE_SPINE:
+            spine_block, _spine_refs = _canonical_spine(pack)
+            if spine_block:
+                spine_instr = (
+                    "CANONICAL TIMELINE — narrate the 'what happened' / timeline in EXACTLY this "
+                    "order, starting at item 1. Do NOT add, drop, reorder, or change the starting "
+                    "event; describe each item in sequence (you may add grounded detail from the "
+                    "dossier, but introduce no new dates):\n"
+                    f"{spine_block}\n\n")
+        if config.TRAVERSAL_V2 and config.FACTS_LEDGER:
+            # WS4 numbers discipline — pin every figure to the single source of truth.
+            spine_instr += ("NUMBERS — cite ONLY counts/dates/amounts that appear in TELEMETRY "
+                            "SUMMARY or the CANONICAL TIMELINE above; never introduce a different "
+                            "number, total, or date.\n\n")
+        if config.TRAVERSAL_V2 and config.METRIC_DISCIPLINE:
+            # WS9c — keep distinct metrics distinct + label $ scope (audit #6c/#6d).
+            spine_instr += ("TERMINOLOGY — keep these distinct, never interchangeable: 'success "
+                            "rate' (succeeded ÷ total) ≠ 'conversion' (completed ÷ started) ≠ "
+                            "'abandonment' (dropped ÷ started). Quote the version failure rate with "
+                            "its ONE denominator from TELEMETRY SUMMARY. Any $ figure is SAMPLED "
+                            "failed charges unless stated as the full total — say 'sampled' if unsure.\n\n")
         user = (
             f"USER QUESTION: {query}\n\n"
             f"MANDATORY ANCHORS (every one must appear in your narrative with its ref):\n"
             f"{anchors}\n\n"
             f"TELEMETRY SUMMARY:\n{tel or '(none)'}\n\n"
+            f"{spine_instr}"
             f"PRIMARY HYPOTHESIS: {root_cause}\n"
             f"RULE OUT: {', '.join(h['id'] for h in ruled) or 'none'}\n\n"
             f"FULL DOSSIER:\n{dossier}\n\n"
             f"Write the JSON answer now."
         )
-        out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
-                                json_mode=True, max_tokens=config.SYNTH_MAX_TOKENS,
-                                default=None)
+        if on_reasoning is not None:   # stream the model's live thinking to the card
+            out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+                                      json_mode=True, max_tokens=config.SYNTH_MAX_TOKENS,
+                                      on_reasoning=on_reasoning, default=None)
+        else:
+            out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+                                    json_mode=True, max_tokens=config.SYNTH_MAX_TOKENS,
+                                    default=None)
         if isinstance(out, dict):
             cand = str(out.get("narrative") or "").strip()
             if _narrative_quality_ok(cand, pack, query):
@@ -196,17 +285,29 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         for ref in rc_refs:
             prem = _premise_for(ref, pack, kg)
             if prem:
-                rc_score = max(rc_score, verifier.entailment_score(prem, root_cause))
+                rc_score = max(rc_score, grounding.score(prem, root_cause))
 
-    rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN
+    rc_grounded = rc_score >= grounding.min_score()
     caveat = None
-    if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE:
-        confidence = _downgrade(confidence)
-        caveat = "Grounding is weak — several claims could not be verified against their sources."
-    if root_cause and not rc_grounded and confidence == "high":
-        confidence = "medium"
-        caveat = (caveat + " " if caveat else "") + \
-            "The root-cause statement is not directly entailed by a cited source."
+    if config.TRAVERSAL_V2 and config.CONF_CEILING:
+        # WS2 — deterministic ceiling: confidence = min(LLM verdict, what evidence supports).
+        n_evidence = len(pack.get("facts") or [])
+        ceiling = _confidence_ceiling(pass_rate, n_evidence, rc_grounded)
+        capped = _min_conf(confidence, ceiling)
+        if capped != confidence:
+            caveat = (f"Confidence capped at {capped} — grounding "
+                      f"{int((pass_rate or 0) * 100)}% over {n_evidence} grounded record(s)"
+                      f"{'' if rc_grounded else ', root cause not directly entailed'}.")
+        confidence = capped
+    else:
+        # legacy single-downgrade path (flag-off → byte-identical)
+        if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE:
+            confidence = _downgrade(confidence)
+            caveat = "Grounding is weak — several claims could not be verified against their sources."
+        if root_cause and not rc_grounded and confidence == "high":
+            confidence = "medium"
+            caveat = (caveat + " " if caveat else "") + \
+                "The root-cause statement is not directly entailed by a cited source."
 
     return {
         "root_cause": root_cause,
@@ -218,5 +319,6 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         "counter_evidence": debate_out["counter_evidence"],
         "caveat": caveat,
         "grounding": {"checked": checked, "entailed": entailed, "pass_rate": pass_rate,
-                      "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3)},
+                      "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3),
+                      "backend": grounding.backend_name()},
     }

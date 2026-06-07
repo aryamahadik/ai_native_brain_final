@@ -364,14 +364,20 @@ def build(result, ctx):
     reason = ("Tracing the verified edges from the change to the failures — every link is "
               "an edge in the evidence graph with its source span.")
 
+    # Phase 4: attach the ordered, cited cause→effect NARRATIVE (ccb) when present — the DAG
+    # shows WHO connects, the narrative tells the cause→effect STORY (mechanism per link +
+    # hard/correlational + capped confidence + counter-evidence). Additive; grounded.
+    narrative = result.get("causal_chain") if isinstance(result.get("causal_chain"), dict) else None
+
     return C.block(
         "causal_chain", "causal_chain",
         title="How it connects",
         reason=reason,
         citations=cites,
-        confidence=ctx.get("conf"),
+        confidence=ctx.get("conf"),     # the case confidence dict {level,score,why} (frontend footer)
         layer=2,
         lanes=lanes,
         dag=dag,
         steps=steps,
+        narrative=narrative,            # ccb cause→effect story (its own capped string conf inside)
     )

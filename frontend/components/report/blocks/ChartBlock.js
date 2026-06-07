@@ -179,11 +179,15 @@ export default function ChartBlock({ block, onOpenCitation }) {
   const citations = Array.isArray(block?.citations) ? block.citations : [];
   const hasTitle = !!block?.title;
   const hasReason = !!block?.reason;
+  // BARE = no in-block title/caption (e.g. the woven time-series, whose title is on
+  // the section header). Then the switcher pins to the chart's top-right corner
+  // instead of stranding itself on an empty row, and the canvas reserves clearance.
+  const bare = !hasTitle && !hasReason;
 
   return (
-    <div className="rb-chart">
+    <div className={`rb-chart${bare ? ' rb-chart--bare' : ''}`}>
       <ChartChromeStyle />
-      <div className={`rb-chart-head${hasTitle || hasReason ? '' : ' rb-chart-head--bare'}`}>
+      <div className={`rb-chart-head${bare ? ' rb-chart-head--bare' : ''}`}>
         {(hasTitle || hasReason) ? (
           <div className="rb-chart-headtext">
             {hasTitle ? <h4 className="rb-title">{cleanLabel(block.title)}</h4> : null}
@@ -229,22 +233,43 @@ export default function ChartBlock({ block, onOpenCitation }) {
 const CHROME_STYLE_ID = 'rb-chartblock-chrome';
 const CHROME_CSS = `
 .rb-chart {
-  /* on-canvas: no box. Generous vertical rhythm so it breathes without a frame. */
-  margin: var(--s-4, 16px) 0 var(--s-5, 24px);
+  /* on-canvas: no box. A tight, supporting vertical rhythm so a small chart never
+     opens a dead band around itself (in the woven flow the section/beat owns the
+     spacing; this margin only governs the standalone report). position context so
+     a BARE chart's switcher can pin to the top-right corner instead of stranding
+     itself on its own row above a void. */
+  position: relative;
+  margin: var(--s-3, 12px) 0 var(--s-4, 16px);
 }
 /* The head is a single non-wrapping row: the title/caption flex and wrap WITHIN
    their own column, while the switcher stays pinned top-right and travels with its
    popover. nowrap guarantees the trigger never drops to a separate line (which is
-   what split the trigger from its menu before). At a bare chart (no title) the head
-   still reserves the row so the switcher keeps its top-right home. */
+   what split the trigger from its menu before). */
 .rb-chart-head {
   display: flex;
   flex-wrap: nowrap;
   align-items: flex-start;
   gap: var(--s-3, 12px);
-  margin-bottom: var(--s-4, 16px);
+  margin-bottom: var(--s-3, 12px);
 }
-.rb-chart-head--bare { justify-content: flex-end; }
+/* BARE head (no title — e.g. the woven time-series, whose title lives on the
+   section header): don't reserve a whole empty row with a lonely switcher floating
+   over a void. Pin the head itself into the chart's top-right corner (we position
+   the HEAD, not the inner .rb-switcher, because styled-jsx scopes the switcher's
+   own position:relative and would beat a plain override). The canvas reserves a
+   little top clearance so the pill never sits on a mark. */
+.rb-chart-head--bare {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  justify-content: flex-end;
+  margin-bottom: 0;
+  z-index: 2;
+}
+/* clearance = just the switcher's own height (a tight band, not a 16px void) so
+   content starts right below the control and nothing reads stranded. */
+.rb-chart--bare .rb-chart-canvas { padding-top: 24px; }
 .rb-chart-headtext {
   flex: 1 1 auto;
   min-width: 0;
@@ -267,10 +292,10 @@ const CHROME_CSS = `
   .rb-chart-canvas { animation: none; }
 }
 .rb-chart-empty {
-  padding: var(--s-6, 32px) var(--s-4, 16px);
+  padding: var(--s-4, 16px) var(--s-3, 12px);
   text-align: center;
   color: var(--ink-4);
-  font-size: var(--t-sm, 14px);
+  font-size: var(--t-xs, 12px);
 }
 
 /* ── fallback table (last-resort when no typed renderer / catCharts table is
@@ -281,22 +306,22 @@ const CHROME_CSS = `
 .rb-chart-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--t-sm, 14px);
+  font-size: var(--t-xs, 12px);
   font-variant-numeric: tabular-nums;
 }
 .rb-chart-table th {
   text-align: left;
-  font-size: var(--t-xs, 12px);
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: -0.005em;
-  color: var(--ink-3);
-  padding: 9px var(--s-3, 12px);
+  letter-spacing: -0.003em;
+  color: var(--ink-4);
+  padding: 6px var(--s-3, 12px);
   border-bottom: 1px solid var(--hairline-strong);
   white-space: nowrap;
 }
 .rb-chart-table td {
   color: var(--ink-2);
-  padding: 9px var(--s-3, 12px);
+  padding: 6px var(--s-3, 12px);
   border-bottom: 1px solid var(--hairline);
   vertical-align: top;
 }

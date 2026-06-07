@@ -187,15 +187,15 @@ function ActionBarStyles() {
       // eslint-disable-next-line react/no-danger
       dangerouslySetInnerHTML={{
         __html: `
-.rb-actions { display: flex; flex-direction: column; gap: var(--s-4); }
+.rb-actions { display: flex; flex-direction: column; gap: var(--s-3); }
 .rb-actions-head { display: flex; flex-direction: column; gap: var(--s-1); }
-/* the button row wraps cleanly; a comfortable gap (both axes) so a second row of
-   wrapped buttons keeps the same rhythm as the first — never jammed. */
+/* the button row wraps cleanly; a tight gap (both axes) so a second row of
+   wrapped buttons keeps the same rhythm as the first — never jammed, DENSITY A. */
 .rb-actions-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--s-2) var(--s-3);
+  gap: var(--s-2);
   max-width: 100%;
 }
 /* wraps allow shrink so a long button never forces horizontal page overflow in a
@@ -207,9 +207,9 @@ function ActionBarStyles() {
 .rb-act {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 var(--s-4);
+  gap: 6px;
+  height: 32px;
+  padding: 0 var(--s-3);
   max-width: 100%;
   min-width: 0;
   border-radius: var(--r-pill);
@@ -228,7 +228,7 @@ function ActionBarStyles() {
 .rb-act:hover { transform: translateY(-1px); }
 .rb-act:active { transform: translateY(0) scale(0.98); }
 .rb-act:focus-visible { outline: none; box-shadow: var(--ring); }
-.rb-act-ic { width: 15px; height: 15px; flex: none; }
+.rb-act-ic { width: 14px; height: 14px; flex: none; }
 /* the label truncates gracefully only when a button is wider than the column;
    short labels are untouched, and the full text stays in the button's title. */
 .rb-act-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

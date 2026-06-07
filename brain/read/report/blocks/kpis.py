@@ -45,16 +45,36 @@ def _failure_pct(events):
     return None
 
 
-def _dollars_at_risk(events, ctx):
-    """Sum of real dollar figures on sampled failures — ONLY when stripe is scoped.
+def _stripe_scoped(ctx, result):
+    """True if stripe is in scope — via ctx.scoped_tools OR the plan's integrations (mirrors
+    finance.py, so the $ tile fires even when ctx was assembled without stripe in scope)."""
+    if "stripe" in ((ctx or {}).get("scoped_tools") or set()):
+        return True
+    plan = (result or {}).get("integration_plan") or {}
+    plan_ints = {contract._clean(i.get("integration"))
+                 for i in contract.safe(plan.get("integrations")) if isinstance(i, dict)}
+    plan_ints |= set(contract.safe(plan.get("telemetry_tools")))
+    return "stripe" in plan_ints
 
-    Returns a number (>0) or None. Pulls the first money-typed field present on each
-    sample_failures row; if none of the rows carry a dollar value, returns None so the
-    tile never renders on invented data (the case on this fixture).
+
+def _dollars_at_risk(events, ctx, result=None):
+    """Failed-charge dollars at risk — ONLY when stripe is scoped. Returns a number (>0) or
+    None.
+
+    Phase 3: prefers the full derived money rollup (events.money — all failed charges, cents
+    already converted to dollars). Falls back to summing amount fields on the sampled failures.
+    Never renders on invented data — None when no real dollar value exists.
     """
-    scoped = (ctx or {}).get("scoped_tools") or set()
-    if "stripe" not in scoped:
+    if not _stripe_scoped(ctx, result):
         return None
+    # Preferred: the grounded full rollup (accurate over ALL failed charges).
+    money = events.get("money") or {}
+    at_risk = _num((money.get("failed") or {}).get("total"))
+    if at_risk is None:
+        at_risk = _num(money.get("at_risk_total"))
+    if at_risk and at_risk > 0:
+        return round(at_risk, 2)
+    # Fallback: sum amount-bearing sampled failures.
     total = 0.0
     found = False
     for s in contract.safe(events.get("sample_failures")):
@@ -75,7 +95,7 @@ def build(result, ctx):
     events = result.get("events") or {}
 
     total = _num(events.get("total_events"))
-    dollars = _dollars_at_risk(events, ctx)
+    dollars = _dollars_at_risk(events, ctx, result)
 
     # Gate: nothing to show unless we have a real event count (or a real $ figure).
     if not total and not dollars:

@@ -226,16 +226,15 @@ function RuledOutStyles() {
 .rb-ruled-row { overflow: hidden; }
 .rb-ruled-row + .rb-ruled-row { border-top: 1px solid var(--hairline); }
 
-/* the accordion header. Asymmetric padding (14px 4px) — taller than wide, so the
-   rows breathe vertically without the boxy look of even padding. The list draws
-   its own row hairlines; the header sits flush-left to the block edge (no inner
-   left pad) so titles align with the rest of the report's left margin. */
+/* the accordion header. Compact vertical padding (s-3) — rows breathe but don't
+   waste space; flush-left to the block edge (no inner left pad) so titles align
+   with the rest of the report's left margin; the list draws its own row hairlines. */
 .rb-ruled-head {
   display: flex;
   align-items: flex-start;
   gap: var(--s-3);
   width: 100%;
-  padding: var(--s-4) var(--s-1);
+  padding: var(--s-3) var(--s-1);
   background: transparent;
   border: none;
   text-align: left;

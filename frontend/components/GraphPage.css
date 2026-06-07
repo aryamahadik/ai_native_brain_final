@@ -239,6 +239,24 @@
 /* ── canvas ──────────────────────────────────────────────────────────────── */
 .graph-canvas { flex: 1; position: relative; min-width: 0; overflow: hidden; background: var(--canvas); }
 
+/* the force-graph canvas lives here; hidden (opacity 0) while the layout settles so the
+   user never sees the physics animate — only the finished, static graph is revealed. */
+.graph-stage { position: absolute; inset: 0; }
+
+/* centered "laying out" indicator shown over the hidden canvas during the settle */
+.graph-laying-out {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  font-size: var(--t-sm);
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
 /* floating glass chrome shared look */
 .graph-canvas-bar {
   position: absolute;

@@ -27,6 +27,7 @@ through ``pick_viz``.
 
 from .. import contract
 from ..viz_select import pick_viz
+from .... import config
 
 # The behavioral-telemetry tools this panel speaks for. stripe is grouped under
 # telemetry_tools upstream but it is a payments source (the finance panel's job),
@@ -122,6 +123,16 @@ def _ordered_sequence(stages):
     return len(stages) >= 2
 
 
+def _is_monotonic(stages):
+    """True iff stage counts are monotonically NON-INCREASING in funnel order — the physical
+    invariant of a real conversion funnel (each step ≤ the one before it; you can't reach
+    checkout more than you viewed). Raw event volumes that violate this (a later stage > an
+    earlier one — the 166>52 bug) are NOT a sequential funnel and must not be drawn as one.
+    """
+    counts = [s["count"] for s in stages]
+    return all(counts[i] >= counts[i + 1] for i in range(len(counts) - 1))
+
+
 def _funnel_block(events, citations):
     """The conversion-funnel (or fallback stage-bar) chart block, or None.
 
@@ -135,7 +146,13 @@ def _funnel_block(events, citations):
 
     series = [[s["label"], s["count"]] for s in stages]
 
-    if _ordered_sequence(stages):
+    # A funnel is only honest when the counts monotonically DECREASE down the stages. Under
+    # the Phase-3 gate, non-monotonic raw volumes (a later stage exceeding an earlier one)
+    # degrade to a magnitude bar instead of an impossible funnel (the 166>52 fix).
+    monotonic = (not (config.TRAVERSAL_V2 and config.FUNNEL_MONOTONIC_GATE)
+                 or _is_monotonic(stages))
+
+    if _ordered_sequence(stages) and monotonic:
         primary, alts = pick_viz("[stage,count]", "flow", "analytics",
                                   cardinality=len(stages))
         if primary is None:
@@ -160,7 +177,15 @@ def _funnel_block(events, citations):
             layer=2,
         )
 
-    # Fallback: unordered stage bar (O1 caption).
+    # Fallback: magnitude stage bar. Caption explains WHY it isn't a funnel — either the
+    # ordered ladder couldn't be recovered (O1) or the counts aren't monotonic (Phase-3).
+    if not _ordered_sequence(stages):
+        caption = "ordered steps unavailable"
+        why = "the ordered step sequence couldn't be derived from the event names"
+    else:
+        caption = "event volumes — not a sequential funnel"
+        why = ("the stage counts aren't monotonically decreasing (a later stage exceeds an "
+               "earlier one), so these are raw event volumes, not a sequential conversion funnel")
     primary, alts = pick_viz("[category,value]", "ranking", "analytics",
                              cardinality=len(stages))
     if primary is None:
@@ -173,13 +198,13 @@ def _funnel_block(events, citations):
         data_shape="[category,value]",
         data={
             "stages": series,
-            "caption": "ordered steps unavailable",
+            "caption": caption,
         },
         encoding={"x": "stage", "y": "count"},
         territory="analytics",
         title="Checkout event volume by stage",
-        reason="Event counts per checkout stage. ordered steps unavailable, so shown as "
-               "a magnitude bar rather than a conversion funnel.",
+        reason=f"Event counts per checkout stage; {why}, so shown as a magnitude bar "
+               "rather than a conversion funnel.",
         citations=citations,
         layer=2,
     )

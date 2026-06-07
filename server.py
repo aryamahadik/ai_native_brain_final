@@ -418,6 +418,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ── Ingestion (ETL) control plane — connect/sync the 18 integrations into integration_raw.
+# Lives in ingest/ (sibling of brain/, never imports it). Lightweight router; the actual sync
+# runs as a detached `ingest.run_sync` subprocess in BRAIN_PYTHON (which has dlt). Wrapped so a
+# missing ingest dep can never brick the chat server.
+try:
+    from ingest.api import router as ingest_router
+    app.include_router(ingest_router)
+except Exception as _e:  # pragma: no cover
+    print(f"[server] ingestion router not mounted: {_e}", flush=True)
+
 
 class ChatReq(BaseModel):
     messages: list
@@ -799,14 +809,16 @@ def _node_label(r):
 @app.get("/api/graph")
 def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
           edge_types: str = "", search: str = "", limit: int = 350):
-    """Bounded {nodes, links} subgraph with ONE consistent FOCUS+CONNECT model, so every
-    filter yields a CONNECTED view (no orphan dust, no silent no-ops):
-      • no filter        → topic layer + top-`limit` nodes by degree (the overview).
-      • node_type / entity_type / integration / search → SEED the nodes that AFFIRMATIVELY
-        match, then NEIGHBOR-EXPAND 1-hop to pull the connectors that hold them together.
-      • edge_type        → seed the endpoints of those edges; show only those edges.
-    Filters compose. Every node added past the seed respects the entity-type + integration
-    guards (the old code leaked: completion/expand ignored entity_type entirely)."""
+    """Bounded {nodes, links} subgraph.
+      • no filter        → topic layer + top-`limit` nodes by degree (the overview, which
+        DOES connectivity-complete so topics show their members).
+      • node_type / entity_type / integration / search → STRICT: show ONLY the nodes that
+        match the selection — nothing else. Selecting "topic" shows topics only; selecting
+        "customer" shows customer entities only; etc. (No neighbor-expansion: the user asked
+        for exactly what they picked, even if that leaves isolated nodes.)
+      • edge_type        → show only edges of that type + the endpoints they connect.
+    Filters compose (faceted AND across groups, OR within a group). Edges shown are only
+    those among the selected nodes (and, if an edge_type is picked, only that type)."""
     limit = max(20, min(int(limit or 350), 5000))
     integ = _split_csv(integrations)
     ntypes = _split_csv(node_types)
@@ -844,17 +856,6 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
                 print("graph fetch_node_rows failed:", e)
         return rows
 
-    # A node pulled in by EXPANSION must still honor the active entity-type / integration
-    # filters: a person-focused view shouldn't sprout feature entities, and an integration
-    # view shouldn't drag in every other tool's signals via shared entities. Entities/topics
-    # carry no integration and ARE the cross-integration glue, so they pass the integ guard.
-    def expand_ok(r):
-        if etypes and r.get("node_type") == "entity" and r.get("entity_type") not in etypes:
-            return False
-        if integ and r.get("node_type") == "signal" and r.get("integration") not in integ:
-            return False
-        return True
-
     has_node_filter = bool(integ or ntypes or etypes or search)
     truncated = False
 
@@ -883,7 +884,6 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
                     break
                 add_row(r)
         else:
-            seed_ids = []
             # ── (a) node-scoping seed: nodes that AFFIRMATIVELY match the filters ──
             if has_node_filter:
                 targeted = set(ntypes)
@@ -902,14 +902,13 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
                     wparts.append("label.toLowerCase() LIKE :q")
                     params["q"] = f"%{search}%"
                 wsql = (" WHERE " + " AND ".join(wparts)) if wparts else ""
-                # reserve ~25% of the budget for the connectors the expand pulls in below,
-                # so the total honors "max nodes" while the view stays connected.
-                seed_cap = max(int(limit * 0.75), 60)
+                # STRICT: show up to the full budget of MATCHING nodes — no expansion, so the
+                # view contains exactly what was selected and nothing else.
+                seed_cap = limit
                 seed_rows = arcade_kg(NODE_COLS + wsql + f" ORDER BY degree DESC LIMIT {seed_cap}", params)
                 truncated = len(seed_rows) >= seed_cap
                 for r in seed_rows:
                     add_row(r)
-                seed_ids = [r.get("node_id") for r in seed_rows if r.get("node_id")]
             # ── (b) pure edge filter (no node filter): seed the endpoints of those edges ──
             elif edtypes:
                 ew = " WHERE (" + " OR ".join(f"edge_type=:ed{i}" for i in range(len(edtypes))) + ")"
@@ -929,44 +928,15 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
                         skip += 10000
                 except Exception as e:
                     print("graph edge-seed failed:", e)
-                seed_cap = max(int(limit * 0.75), 60)
+                seed_cap = limit
                 for r in fetch_node_rows(endpoint_ids):
                     if len(nodes_by_id) >= seed_cap:
                         truncated = True
                         break
                     add_row(r)
-                seed_ids = list(nodes_by_id.keys())
-            # ── (c) EXPAND seed → 1-hop connectors so the view is CONNECTED. Follow only the
-            #     selected edge types when an edge filter is active (so every node has a visible
-            #     edge). Bounded by `limit` total (the seed reserved room above). ──
-            ceiling = limit
-            if seed_ids and len(nodes_by_id) < ceiling:
-                sids = seed_ids[:1500]
-                idlist = _ql(sids)
-                ed_clause, ecp = "", {}
-                if edtypes:
-                    ed_clause = " AND (" + " OR ".join(f"edge_type=:ec{i}" for i in range(len(edtypes))) + ")"
-                    ecp = {f"ec{i}": t for i, t in enumerate(edtypes)}
-                nbr = set()
-                try:
-                    erows = arcade_kg("SELECT outV().node_id as a, inV().node_id as b FROM kg_edges"
-                                      " WHERE (outV().node_id IN [" + idlist + "] OR inV().node_id IN ["
-                                      + idlist + "])" + ed_clause + " LIMIT 100000", ecp)
-                    sset = set(sids)
-                    for e in erows:
-                        a, b = e.get("a"), e.get("b")
-                        if a in sset and b and b not in nodes_by_id:
-                            nbr.add(b)
-                        if b in sset and a and a not in nodes_by_id:
-                            nbr.add(a)
-                except Exception as e:
-                    print("graph expand failed:", e)
-                for r in fetch_node_rows(list(nbr)):
-                    if len(nodes_by_id) >= ceiling:
-                        truncated = True
-                        break
-                    if expand_ok(r):
-                        add_row(r)
+            # STRICT: NO neighbor-expansion. The view is exactly the matching nodes (for a node
+            # filter) or the endpoints of the selected edges (for an edge filter). Edges among
+            # the selected nodes are added below.
     except Exception as e:
         print("graph nodes query failed:", e)
 
@@ -1524,7 +1494,11 @@ def investigate(req: InvestigateReq):
             logf = open(INVESTIGATE_LOG, "ab")
             proc = subprocess.Popen(
                 cmd, cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=logf,
-                text=True, bufsize=1, env={**os.environ, "BRAIN_DB": ARCADE_KG_DB},
+                text=True, bufsize=1,
+                # TRAVERSAL_V2 (read-path redesign) defaults ON for the frontend; an explicit
+                # READ_TRAVERSAL_V2=0 in the server env still forces the frozen path.
+                env={**os.environ, "BRAIN_DB": ARCADE_KG_DB,
+                     "READ_TRAVERSAL_V2": os.environ.get("READ_TRAVERSAL_V2", "1")},
             )
         except Exception as e:
             yield sse({"type": "error",

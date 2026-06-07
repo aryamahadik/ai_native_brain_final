@@ -566,7 +566,10 @@ export default function App() {
     };
     const upsert = (evt) => {
       const i = stages.findIndex((s) => s.stage === evt.stage);
-      if (i >= 0) stages[i] = evt; else stages.push(evt);
+      // preserve any live reasoning already streamed for this stage (it arrives before the
+      // stage's own 'done' event, so a naive replace would wipe it).
+      if (i >= 0) stages[i] = { ...evt, reasoning: stages[i].reasoning ?? evt.reasoning };
+      else stages.push(evt);
       const run = invRunsRef.current[runId];
       if (run) run.stages = stages;
     };
@@ -613,6 +616,19 @@ export default function App() {
           }
           if (isVizStage({ stage: evt.stage })) flushViz();
           else flush();
+        }
+        else if (evt.type === 'reasoning') {
+          // live chain-of-thought from the reasoning model, streamed during synthesis
+          const i = stages.findIndex((s) => s.stage === evt.stage);
+          if (i >= 0) {
+            stages[i] = { ...stages[i], reasoning: (stages[i].reasoning || '') + (evt.delta || '') };
+          } else {
+            stages.push({ type: 'stage', stage: evt.stage, title: 'Writing the cited answer',
+                          icon: 'brain', status: 'running', cot: '', detail: {},
+                          reasoning: (evt.delta || '') });
+          }
+          run.stages = stages;
+          flush();
         }
         else if (evt.type === 'answer_ready') {
           const result = evt.result || {};

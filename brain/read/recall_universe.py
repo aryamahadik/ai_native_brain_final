@@ -114,9 +114,10 @@ def _cap_by_cosine(kg, qvec, u, keep, maxn):
 def build(kg, query, qvec, scope_signals, named_integration, anchors=None, per_subq=None):
     """Return (universe: set[signal_id], lens_stats: dict).
 
-    Flag-OFF (config.RECALL_WIDE False): returns (scope_signals, {}) UNCHANGED — today's
-    topic-bounded set, byte-identical. Flag-ON: the union of the 5 lenses (a superset)."""
-    if not config.RECALL_WIDE:
+    Flag-OFF (RECALL_WIDE False AND TRAVERSAL_V2 False): returns (scope_signals, {})
+    UNCHANGED — today's topic-bounded set, byte-identical. Flag-ON (either flag): the union
+    of the 5 lenses (a strict superset). TRAVERSAL_V2 turns the wide gather on by default."""
+    if not (config.RECALL_WIDE or config.TRAVERSAL_V2):
         return set(scope_signals), {}
     u = set(scope_signals)
     stats = {"topic": len(scope_signals)}

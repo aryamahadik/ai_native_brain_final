@@ -440,11 +440,21 @@ class KG:
         scalars = {}
         _collect_scalars(sf, scalars, depth=0, max_depth=2)
         dt = None
-        for key in _TS_PRIORITY:
-            if key in scalars:
-                dt = _to_dt(scalars[key])
-                if dt is not None:
-                    break
+        # WS5 — per-integration EVENT-time clock first (when it HAPPENED, not when it synced),
+        # so the timeline uses one consistent clock (e.g. sentry firstSeen, not dateCreated).
+        if config.TRAVERSAL_V2 and getattr(config, "EVENT_TIME_CANON", False):
+            integ = (self.signals.get(signal_id, {}) or {}).get("integration")
+            for ck in config.EVENT_TIME_REGISTRY.get(integ, []):
+                if ck in scalars:
+                    dt = _to_dt(scalars[ck])
+                    if dt is not None:
+                        break
+        if dt is None:                       # fallback: global priority (legacy / unmapped fields)
+            for key in _TS_PRIORITY:
+                if key in scalars:
+                    dt = _to_dt(scalars[key])
+                    if dt is not None:
+                        break
         self._ts_cache[signal_id] = dt
         return dt
 

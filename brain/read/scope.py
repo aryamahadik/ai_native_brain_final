@@ -185,18 +185,21 @@ def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels):
             f"Relevant entities: {al}\nJSON:")
     out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_HYP_SYSTEM,
                             json_mode=True, max_tokens=320, default=None)
+    # WS7 — namespace preliminary theories P# (vs the FINAL verdict's H#) so jury stance tags
+    # ("P1 refuted") can never collide with the conclusion ("H1 likely"). Flag-off → legacy H#.
+    pfx = "P" if (config.TRAVERSAL_V2 and config.STABLE_HYP_IDS) else "H"
     hyps = []
     if isinstance(out, dict):
         for i, h in enumerate(out.get("hypotheses") or []):
             text = str(h.get("text") if isinstance(h, dict) else h).strip()
             if len(text) >= 8:
-                hyps.append({"id": f"H{i + 1}", "text": text})
+                hyps.append({"id": f"{pfx}{i + 1}", "text": text})
     if not hyps:   # deterministic fallback frame
         q = query.rstrip("?")
         hyps = [
-            {"id": "H1", "text": f"A recent internal change (deploy/config/release) caused {q}."},
-            {"id": "H2", "text": f"An external or third-party factor (provider/integration) caused {q}."},
-            {"id": "H3", "text": f"A pre-existing or unrelated issue is being mistaken for {q}."},
+            {"id": f"{pfx}1", "text": f"A recent internal change (deploy/config/release) caused {q}."},
+            {"id": f"{pfx}2", "text": f"An external or third-party factor (provider/integration) caused {q}."},
+            {"id": f"{pfx}3", "text": f"A pre-existing or unrelated issue is being mistaken for {q}."},
         ]
     return hyps[:4]
 

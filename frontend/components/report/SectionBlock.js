@@ -138,6 +138,10 @@ export default function SectionBlock({
   onOpenCitation,
   onAction,
   forceOpen = false,
+  bare = false, // woven inline in the flow: the prose heading already introduces
+                // it, so drop this section's OWN head (title/reason/provenance/
+                // actions) — that duplicate heading + repeated source-chip row was
+                // the "says it twice" tell. Render just the blocks.
   style,
 }) {
   const layer = section?.layer;
@@ -241,7 +245,7 @@ export default function SectionBlock({
       data-layer={layer || 1}
       style={style}
     >
-      {head}
+      {bare ? null : head}
       {isCollapsible
         ? open && <div className="report-accordion-body">{renderBlocks()}</div>
         : renderBlocks()}

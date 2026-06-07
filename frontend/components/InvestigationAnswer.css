@@ -1,20 +1,31 @@
 /* ───────────────────────────────────────────────────────────────
    RJR answer — the cited root-cause "case file" prose.
 
-   This is the NARRATIVE that opens the investigation; the structured
-   ReportView renders directly beneath it. The two must read as ONE
-   document, so this prose adopts the report's shared rhythm exactly
-   (report.css `.rb-*`):
+   This is the SPINE of the woven investigation flow (InvestigationFlow)
+   AND the whole answer in the non-woven fallback (InvestigationAnswer,
+   used on the lookup / pre-R12 path). It must read like premium AI-chat
+   body copy: comfortable line-height, deliberate paragraph spacing, a
+   clean restrained heading, tidy inline cite chips. The prose column
+   sets the ONE left edge + measure the woven visuals align to.
+
+   It adopts the report's shared rhythm (report.css `.rb-*`) so prose and
+   report read as one document:
      · lead  → matches .rb-body--lead  (16px / 1.62 / --ink)
      · body  → matches .rb-body        (14px / 1.6  / --ink-2)
-     · heads → match  .rb-title voice  (600 / -0.014em / --ink), but
-               sentence-case at --t-sm so they sit a step under the
-               report's 21px section titles (prose sub-heads, not
-               full sections) — NO all-caps eyebrow, NO hairline chrome.
+     · heads → the report's title voice (600 / -0.014em / --ink), sentence
+               -case at --t-sm so they sit a step under the report's 21px
+               section titles (prose sub-heads, not full sections) — NO
+               all-caps eyebrow, NO hairline chrome.
      · cites → byte-identical to .rb-cite (mono 10px/600, r-xs tints).
-   Separation is whitespace, never a box or a left rail. A measured
-   --s-6 gap closes the narrative before the report's first (ruleless)
-   section — the prose→exhibits transition reads as deliberate.
+
+   TWO SPACING CONTEXTS, one feel:
+     · Inside .iflow (woven flow): InvestigationFlow's .iflow-seg rhythm
+       is the SINGLE authority for inter-element space (prose↔visual↔prose
+       on ONE 32px beat). So the structural margins below are scoped to
+       .case-file and DELIBERATELY left off here — a stray lead-margin
+       stacking on the flow's beat was the "uncertain / floating" gap.
+     · Inside .case-file (standalone answer): whitespace alone separates
+       the passage — never a box, never a left rail.
    Tokens only; 8px rhythm; one accent.
    ─────────────────────────────────────────────────────────────── */
 .case-file {
@@ -22,58 +33,63 @@
   line-height: 1.6;
   color: var(--ink-2);
   letter-spacing: -0.005em;
-  /* Close the narrative, then hand off to the report below with the
-     report's own between-sections breathing room (--s-6). When this is
-     the whole answer (no report follows) the trailing margin is
-     harmless — it collapses against the message padding. */
+  /* Close the narrative, then hand off below with the report's own
+     between-sections breathing room. When this is the whole answer (no
+     report follows) the trailing margin collapses against the message
+     padding — harmless. Scoped to the standalone path only. */
   margin-bottom: var(--s-6);
 }
 
 /* ── Lead: the headline answer. Mirrors .rb-body--lead so the first
-   thing the eye reads is set identically to the report's lede. ── */
+   thing the eye reads is set identically to the report's lede. The
+   16/1.62/--ink voice gives the opening line confident weight without
+   any chrome. ── */
 .case-lead {
-  margin: 0 0 var(--s-4);
-  max-width: 74ch;
+  max-width: 70ch;
 }
 .case-lead .case-p {
-  margin: 0 0 var(--s-2);
+  margin: 0 0 var(--s-3);
   font-size: var(--t-body);
   line-height: 1.62;
   color: var(--ink);
-  letter-spacing: -0.005em;
+  letter-spacing: -0.006em;
 }
 .case-lead .case-p:last-child { margin-bottom: 0; }
-
-/* ── Sections: separated by whitespace only — never a box, never a
-   rule. Tighter than the report's --s-6 BETWEEN sections so the whole
-   narrative still reads as one connected passage; the larger gap is
-   reserved for the prose→report boundary (.case-file margin-bottom). ── */
-.case-section { margin-top: var(--s-5); }
 
 /* ── Section head: the report's title voice (sentence-case, 600,
    -0.014em, --ink), one step quieter at --t-sm so it reads as a prose
    sub-head sitting under the report's 21px section titles. No eyebrow,
-   no uppercase, no growing hairline — that chrome doesn't exist in the
-   report and was the loudest "different stylesheet" tell. ── */
+   no uppercase, no growing hairline — that chrome was the loudest
+   "different stylesheet" tell. A deliberate --s-3 gap below lets the
+   heading clearly OWN the passage that follows (8px read as cramped). ── */
 .case-heading {
-  margin: 0 0 var(--s-2);
-  font-size: var(--t-sm);
+  margin: 0 0 var(--s-3);
+  /* The narrative's own sub-heads ("What happened" / "Measured impact" /
+     "Verdict") are the document STRUCTURE — they must lead the eye. Sized above
+     the woven chart titles (16px) + body (14px) so the spine reads as the
+     hierarchy, not the subordinate artifacts woven under it. */
+  font-size: var(--t-lead);
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.014em;
   color: var(--ink);
 }
 
-/* narrative body — matches .rb-body exactly (--ink-2 / 1.6 / 74ch) so
-   a paragraph here and a paragraph in the report are indistinguishable. */
-.case-section-body { color: var(--ink-2); max-width: 74ch; }
+/* narrative body — matches .rb-body exactly (--ink-2 / 1.6 / 70ch) so a
+   paragraph here and a paragraph in the report are indistinguishable.
+   70ch is the comfortable reading measure; the woven visuals share the
+   column's full width while the prose holds this measure for legibility. */
+.case-section-body { color: var(--ink-2); max-width: 70ch; }
 
 .case-p {
   margin: 0 0 var(--s-3);
   color: inherit;
+  line-height: 1.6;
   /* every figure in the narrative aligns like the report's numbers
      (the brief: all numbers tabular) without restyling prose. */
   font-variant-numeric: tabular-nums;
+  /* never let a long id / url blow out the narrow chat measure. */
+  overflow-wrap: anywhere;
 }
 .case-p:last-child { margin-bottom: 0; }
 
@@ -86,10 +102,20 @@
    box (the user rejected rails). Same head voice as the other sections;
    the body sits at full --ink (vs --ink-2 elsewhere) so it reads as the
    resolved answer without any added chrome. ── */
-.case-verdict { margin-top: var(--s-5); }
-.case-verdict-body { color: var(--ink); max-width: 74ch; }
-.case-verdict-body .case-p { margin: 0 0 var(--s-2); color: inherit; }
+.case-verdict-body { color: var(--ink); max-width: 70ch; }
+.case-verdict-body .case-p { margin: 0 0 var(--s-3); color: inherit; }
 .case-verdict-body .case-p:last-child { margin: 0; }
+
+/* ════════════════════════════════════════════════════════════════
+   STRUCTURAL RHYTHM — scoped to the STANDALONE .case-file only.
+   In the woven flow the InvestigationFlow owns inter-element space so
+   the whole answer breathes on ONE beat; these margins would stack on
+   that beat (the 48/24 mismatch that felt "floating / uncertain"), so
+   they live here, under .case-file, where .case-file IS the rhythm.
+   ════════════════════════════════════════════════════════════════ */
+.case-file .case-lead { margin: 0 0 var(--s-5); }
+.case-file .case-section { margin-top: var(--s-5); }
+.case-file .case-verdict { margin-top: var(--s-5); }
 
 /* ── Inline timestamp chip — tabular, sunken, quiet. Sits inline with
    --t-sm prose; mono + tnum so dates align with the report's ids. ── */
@@ -111,12 +137,14 @@
 
 /* ── Citation chips — provenance handles. Kept byte-identical to the
    report's .rb-cite (mono 10px/600, r-xs, accent-/warning-weak tints)
-   so a cite in the prose and a cite in the report are the same chip. ── */
+   so a cite in the prose and a cite in the report are the same chip.
+   `baseline` + a hair of negative translate seats the chip cleanly on
+   the 1.6 body line — `middle` floated it slightly high. ── */
 .case-cite {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin: 0 1px;
+  margin: 0 0.5px;
   padding: 0.06em var(--s-1);
   font-family: var(--font-mono);
   font-size: 10px;
@@ -124,7 +152,9 @@
   letter-spacing: 0.01em;
   border: 1px solid transparent;
   border-radius: var(--r-xs);
-  vertical-align: middle;
+  vertical-align: baseline;
+  position: relative;
+  top: -0.04em;
   line-height: 1.4;
   white-space: nowrap;
   transition: color var(--dur-1) var(--ease),
@@ -154,7 +184,8 @@
 
 /* ── First-load reveal: the SAME calm settle as the report (shared
    `rb-rise` keyframe semantics, 8px). Streaming uses the typewriter, so
-   it opts OUT of this. ── */
+   it opts OUT of this. (Only the standalone .case-file rises its own
+   children; the woven flow plays its own per-cluster rise.) ── */
 .case-file:not(.case-file--streaming) > * {
   animation: case-rise var(--dur-3) var(--ease-out) both;
 }

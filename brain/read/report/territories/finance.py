@@ -240,6 +240,43 @@ def _decline_breakdown_block(failed_rows):
     )
 
 
+def _decline_breakdown_from_money(money):
+    """Failed-charge $ by decline reason from the FULL money rollup (events.money) — accurate
+    totals over ALL failed charges (cents already converted to dollars upstream), not just the
+    8 sampled failures. Preferred over _decline_breakdown_block when events.money is present."""
+    failed = (money or {}).get("failed") or {}
+    rows = [
+        {"label": (r.get("reason") or "Unspecified"),
+         "value": round(float(r.get("amount") or 0), 2), "count": int(r.get("count") or 0)}
+        for r in contract.safe(failed.get("by_reason"))
+        if isinstance(r, dict) and _num(r.get("amount"))
+    ]
+    if not rows:
+        return None
+    rows.sort(key=lambda x: (-x["value"], x["label"]))
+    total = round(float(failed.get("total") or sum(x["value"] for x in rows)), 2)
+    n_charges = int(failed.get("count") or sum(x["count"] for x in rows))
+    cur = (money or {}).get("currency", "USD")
+
+    primary, alts = pick_viz("[category,value]", "composition", _STRIPE,
+                             n_series=1, cardinality=len(rows))
+    if primary is None:
+        return None
+    return contract.chart_block(
+        "fin-failed-charges",
+        type=primary,
+        alternatives=alts,
+        data_shape="[category,value]",
+        title="Failed-charge $ by decline reason",
+        reason=(f"${total:,.2f} at risk across {n_charges} failed charge(s), grouped by the "
+                "decline reason on each stripe charge."),
+        data={"rows": rows, "total": total, "unit": cur, "n_charges": n_charges},
+        encoding={"x": "value", "y": "label", "color": "label"},
+        territory=_STRIPE,
+        layer=2,
+    )
+
+
 def _source_money_block(source_rows):
     """A bar of stripe $ per source stream, or None (only if amounts exist)."""
     if not source_rows:
@@ -333,11 +370,13 @@ def build(result, ctx):
     # --- Gate part 2: real $ amount fields present. ----------------------
     # Money must come from an explicit amount field — event COUNTS (by_source
     # count / by_event_name count for stripe/charges) are NOT dollars (O1).
+    money = events.get("money") or {}          # Phase 3: the full derived $ rollup
     failed_rows = _failed_charge_rows(events)
     source_rows = _by_source_stripe_money(events)
     moves = _mrr_movements(events)
 
-    if not failed_rows and not source_rows and not moves:
+    money_has_failed = bool((money.get("failed") or {}).get("by_reason"))
+    if not failed_rows and not source_rows and not moves and not money_has_failed:
         # Stripe is scoped, but the events carry no charge/amount/$ field — the
         # expected outcome on the checkout fixture. Do NOT fabricate a "$ impact"
         # panel from charge counts.
@@ -345,8 +384,9 @@ def build(result, ctx):
 
     blocks = []
 
-    # 1) Failed-charge $ bars / decline breakdown (primary money story).
-    db = _decline_breakdown_block(failed_rows)
+    # 1) Failed-charge $ bars / decline breakdown (primary money story). Prefer the FULL
+    #    money rollup (all failed charges, dollars) over the 8-row sample fallback.
+    db = _decline_breakdown_from_money(money) or _decline_breakdown_block(failed_rows)
     if db is not None:
         blocks.append(db)
 

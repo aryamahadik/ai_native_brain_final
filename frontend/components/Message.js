@@ -266,7 +266,7 @@ export default function Message({
 
   return (
     <div className={`message-wrapper message-wrapper--${isUser ? 'user' : 'ai'}`} style={{ animationDelay: `${delay}ms` }}>
-      <div className={`message-row${isUser ? ' message-row--user' : ''}`}>
+      <div className={`message-row${isUser ? ' message-row--user' : ''}${useFlow ? ' message-row--report' : ''}`}>
         <div className={`message-bubble message-bubble--${isUser ? 'user' : 'ai'}${message.isError ? ' message-bubble--error' : ''}`}>
           {isUser ? (
             <>

@@ -1,24 +1,35 @@
 'use client';
 
 /**
- * CausalChain — the detective centerpiece.
+ * CausalChain — the COMPACT relationship graphic ("how it connects").
  *
- * Renders a `causal_chain` block as a hybrid of three honest views of the SAME
- * verified edges (it never invents a link — everything is drawn from block.lanes
- * / block.dag / block.steps):
+ * THE REPETITION FIX. The prose already narrates the chain in words; this block
+ * must NOT re-list the same signal-text snippets (the user's complaint: "the
+ * evidence graph just repeats the prose"). So it renders the STRUCTURE only —
+ * who connects to whom, by which grounded edge — as a small SVG node-link
+ * diagram that reads SMALLER and lighter than a paragraph of body text:
  *
- *   1. SWIMLANE  — block.lanes as horizontal lanes (labeled by integration, dot
- *                  in intColor), events placed left→right on a shared time axis.
- *   2. CAUSAL DAG — block.dag drawn as an SVG node-link: nodes colored by
- *                  integration, edges as arrows styled by edge.style
- *                  (solid|dashed|dotted) + edge.opacity, labeled with the
- *                  humanized edge type, evidence_span on hover. Deterministic
- *                  layered layout (longest-path topological order, time tiebreak).
- *   3. STEPS     — block.steps as ordered "from → [edge: span] → to" reveal cards.
+ *   • SIGNAL nodes (have an integration + a cite ref, but their `label` is the
+ *     full prose snippet) collapse to a tiny chip: integration dot · integration
+ *     name · cite chip. The prose snippet is DROPPED from the face — it's the
+ *     repetition — and kept only on hover (title) for the curious; the cite chip
+ *     is the click-through to the full claim.
+ *   • ENTITY nodes (`v2.2.1v`, a person — short real names, NOT prose) show that
+ *     name: it's the structural glue the diagram exists to surface, and it never
+ *     duplicates the prose.
  *
- * Apple tokens only; charts/colors via vizTheme. Citations via <CiteChip>. All
- * label text passes through cleanLabel. Tasteful, reduced-motion-safe motion
- * (the global guard collapses every animation/transition; nothing extra needed).
+ *   Edges: arrows styled by edge.style (solid|dashed|dotted) + edge.opacity,
+ *   labeled with the humanized edge type (REFERENCES / SHARED_ENTITY / …) in
+ *   --ink-3 (legible, never accent), evidence_span on hover. Deterministic
+ *   layered layout (longest-path topological order, time tiebreak); every
+ *   coordinate snapped to a crisp integer pixel. Parallel predicates between the
+ *   same pair are fanned apart so their labels don't collide. Fits the narrow
+ *   column or scrolls horizontally — never clips, never a void.
+ *
+ * It never invents a link — every node/edge is drawn straight from `block.dag`.
+ * Apple tokens only; colors via vizTheme. Citations via <CiteChip>. All label
+ * text passes through cleanLabel. The drawing is static (no per-node motion) —
+ * the section shell handles the reveal; the SVG renders byte-identical SSR↔client.
  */
 
 import { useId, useMemo } from 'react';
@@ -30,6 +41,17 @@ function humanizeEdge(edge) {
   const raw = String(edge || 'link');
   const stripped = raw.replace(/^REL_/i, '');
   return stripped.replace(/_/g, ' ').toLowerCase();
+}
+
+/* Entity-name face for a node chip: word-boundary truncation so a long entity
+   name (a person, a service) fits the small chip without ever ending mid-word
+   (mirrors the graph explorer's shortLabel hygiene). Defensive on empty/short. */
+function truncFace(s, max = 22) {
+  const t = String(s || '').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const sp = cut.lastIndexOf(' ');
+  return `${(sp > max * 0.55 ? cut.slice(0, sp) : cut).trim()}…`;
 }
 
 /* The end-of-block confidence pill — same shape/vocabulary the shell uses at the
@@ -56,128 +78,15 @@ const MS = (iso) => {
   return Number.isNaN(t) ? null : t;
 };
 
-/* Locale-independent "Mon D" so the SSR HTML matches the client byte-for-byte
-   (toLocaleDateString varies by the runtime's locale → hydration mismatch). */
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const fmtAxis = (ms) => {
-  if (ms == null) return '';
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
-};
+/* How far a pill label is lifted above its edge point. Folded into the canvas
+   PAD_Y so a label on a top-row edge is never clipped by the viewBox. */
+const LABEL_LIFT = 4;
 
 /* ────────────────────────────────────────────────────────────────
-   SWIMLANE — every source's events on the same vertical spine.
-
-   The brief's #1 narrow-column bug: with events positioned absolutely on a
-   horizontal time axis (left: %), two timestamps that cluster in time — e.g.
-   two datadog events five days apart inside an 88-day span — land on top of
-   each other and CLIP. The fix is to stop placing cards by horizontal time
-   coordinate altogether: each lane stacks its events as a clean vertical list
-   on a shared spine (time · dot · wrapping label · cite). Nothing can overlap;
-   text wraps instead of truncating; every column aligns at any width.
-
-   Order is deterministic: events within a lane are sorted by timestamp (dated
-   first, then undated in source order) — same input → same output, always.
-   The shared lo→hi window still rides in the header as the time CONTEXT.
-   ──────────────────────────────────────────────────────────────── */
-function Swimlane({ lanes, onOpenCitation }) {
-  const rows = Array.isArray(lanes) ? lanes.filter((l) => l && Array.isArray(l.events)) : [];
-
-  // Shared time domain across every event that has a timestamp (header context).
-  const { lo, hi, hasTime } = useMemo(() => {
-    let mn = Infinity;
-    let mx = -Infinity;
-    for (const lane of rows) {
-      for (const ev of lane.events || []) {
-        const t = MS(ev?.time);
-        if (t == null) continue;
-        if (t < mn) mn = t;
-        if (t > mx) mx = t;
-      }
-    }
-    const ok = mn !== Infinity && mx !== -Infinity;
-    return { lo: mn, hi: mx, hasTime: ok };
-  }, [rows]);
-
-  if (!rows.length) return null;
-
-  const loLabel = hasTime ? fmtAxis(lo) : '';
-  const hiLabel = hasTime ? fmtAxis(hi) : '';
-
-  return (
-    <div className="cc-swim cc-view">
-      <div className="cc-swim-head">
-        <h4 className="rb-title rb-title--sub">By source, over time</h4>
-        {hasTime && loLabel !== hiLabel ? (
-          <span className="cc-swim-axis rb-mono">
-            <span>{loLabel}</span>
-            <span className="cc-swim-axis-line" aria-hidden="true" />
-            <span>{hiLabel}</span>
-          </span>
-        ) : null}
-      </div>
-
-      <div className="cc-swim-lanes">
-        {rows.map((lane, li) => {
-          const color = intColor(lane.integration);
-          // deterministic chronological order; undated sink to the bottom in
-          // their original source order (stable since we never re-key on time).
-          const events = (lane.events || [])
-            .filter(Boolean)
-            .map((ev, i) => ({ ev, i }))
-            .sort((a, b) => {
-              const ta = MS(a.ev.time);
-              const tb = MS(b.ev.time);
-              if (ta != null && tb != null && ta !== tb) return ta - tb;
-              if (ta != null && tb == null) return -1;
-              if (ta == null && tb != null) return 1;
-              return a.i - b.i;
-            })
-            .map((x) => x.ev);
-          return (
-            <div className="cc-lane" key={`${lane.integration || 'lane'}-${li}`}>
-              <div className="cc-lane-label" title={lane.integration || ''}>
-                <span className="cc-lane-dot" style={{ background: color }} />
-                <span className="cc-lane-name">{cleanLabel(lane.integration) || '—'}</span>
-                {events.length > 1 ? (
-                  <span className="cc-lane-count rb-tnum">{events.length}</span>
-                ) : null}
-              </div>
-              <ol className="cc-lane-events">
-                {events.map((ev, ei) => (
-                  <li
-                    className="cc-event"
-                    key={ev.id || `${li}-${ei}`}
-                    style={{ '--cc-ev-i': ei + li }}
-                  >
-                    <span className="cc-event-dot" style={{ background: color }} aria-hidden="true" />
-                    <div className="cc-event-body">
-                      <div className="cc-event-top">
-                        {ev.time_label ? (
-                          <span className="cc-event-time">{cleanLabel(ev.time_label)}</span>
-                        ) : null}
-                        {ev.ref ? (
-                          <span className="cc-event-cite">
-                            <CiteChip refId={ev.ref} onOpen={onOpenCitation} />
-                          </span>
-                        ) : null}
-                      </div>
-                      <span className="cc-event-label">{cleanLabel(ev.label)}</span>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────
-   DAG — deterministic layered layout, SVG node-link.
+   DAG — deterministic layered layout, SVG node-link. This is the SOLE
+   view of the block now: the swimlane ("by source, over time") and the
+   "Step by step" reveal both restated what this graph already shows and
+   were removed. The node-link drawing alone carries "how it connects".
    ──────────────────────────────────────────────────────────────── */
 function layoutDag(nodes, edges) {
   const ids = nodes.map((n) => n.id);
@@ -228,25 +137,33 @@ function layoutDag(nodes, edges) {
     });
   }
 
-  // geometry — column pitch leaves a comfortable gap between node boxes for the
-  // edge labels to breathe; the canvas scrolls horizontally in a narrow column.
-  const COL_W = 212;
-  const ROW_H = 104;
-  const PAD_X = 14;
-  const PAD_Y = 30;
-  const NODE_W = 164;
-  const NODE_H = 58;
+  // geometry — COMPACT. The nodes are now small chips (no prose snippet), so the
+  // boxes shrink hard and the whole diagram reads smaller than a body paragraph.
+  // The column pitch is widened enough that an edge label (a small pill) sits in
+  // open space between two columns instead of crowding the next node — and the
+  // row pitch is opened so edges that converge on one hub node fan into clear
+  // air. The canvas scrolls horizontally in a narrow column.
+  const COL_W = 196;
+  const ROW_H = 74;
+  const PAD_X = 6;
+  const PAD_Y = 22;
+  const NODE_W = 112;
+  const NODE_H = 34;
   const maxRows = Math.max(1, ...layers.map((d) => byLayer.get(d).length));
 
+  // Each column is vertically CENTERED within the tallest column so the graph
+  // reads as a converging flow (roots → cause). The centering offset is snapped
+  // to a clean half-row and every coordinate is rounded to an integer pixel:
+  // a half-pixel cx/cy is the quiet "uncertainty" — a box that looks a touch
+  // off / blurry. Crisp integer coords make every node sit on a deliberate grid.
   const pos = new Map();
   layers.forEach((d, col) => {
     const colNodes = byLayer.get(d);
     const n = colNodes.length;
-    // vertically center each column within the tallest column.
-    const offset = (maxRows - n) / 2;
+    const offset = Math.round(((maxRows - n) / 2) * 2) / 2; // snap to half-row
     colNodes.forEach((node, row) => {
-      const cx = PAD_X + col * COL_W + NODE_W / 2;
-      const cy = PAD_Y + (offset + row) * ROW_H + NODE_H / 2;
+      const cx = Math.round(PAD_X + col * COL_W + NODE_W / 2);
+      const cy = Math.round(PAD_Y + (offset + row) * ROW_H + NODE_H / 2);
       pos.set(node.id, { x: cx, y: cy, node });
     });
   });
@@ -254,7 +171,12 @@ function layoutDag(nodes, edges) {
   const width = PAD_X * 2 + Math.max(1, layers.length) * COL_W - (COL_W - NODE_W);
   const height = PAD_Y * 2 + maxRows * ROW_H - (ROW_H - NODE_H);
 
-  return { pos, safeEdges, width: Math.max(width, NODE_W + PAD_X * 2), height, NODE_W, NODE_H };
+  return {
+    pos, safeEdges,
+    width: Math.max(width, NODE_W + PAD_X * 2),
+    height: Math.max(height, NODE_H + PAD_Y * 2),
+    NODE_W, NODE_H,
+  };
 }
 
 function CausalDag({ dag, onOpenCitation }) {
@@ -266,34 +188,118 @@ function CausalDag({ dag, onOpenCitation }) {
 
   const { pos, safeEdges, width, height, NODE_W, NODE_H } = layout;
 
-  // collapse duplicate parallel edges (same from→to→type) for a clean drawing;
-  // keep the richest (highest confidence/opacity) representative — never invent.
+  // collapse duplicate edges for a clean drawing — keying UNDIRECTED on the
+  // node-pair + predicate so a relationship the backend recorded both ways
+  // (A assigned_to B AND B assigned_to A) draws ONCE, not as two stacked labels
+  // (the "uncertain duplication" read). Keep the richest (highest confidence/
+  // opacity) representative, preserving ITS direction for the arrowhead — never
+  // invent. Then FAN whatever genuinely-distinct predicates remain on the same
+  // pair (e.g. "reported by" AND "mentions"): each gets a signed lane index so
+  // its curve + label bow clear of its sibling instead of overlapping.
   // NB: kept above the early-return so the hook order is stable when a report
   // arrives with an empty dag (Rules of Hooks).
   const drawnEdges = useMemo(() => {
     const seen = new Map();
     for (const e of safeEdges) {
-      const key = `${e.from}|${e.to}|${e.edge}`;
+      const pair = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`;
+      const key = `${pair}|${e.edge}`;
       const prev = seen.get(key);
       if (!prev || (e.confidence ?? e.opacity ?? 0) > (prev.confidence ?? prev.opacity ?? 0)) {
         seen.set(key, e);
       }
     }
-    return [...seen.values()];
+    // deterministic draw order (stable across SSR↔client): by pair, then label.
+    const list = [...seen.values()].sort((p, q) => {
+      const pp = p.from < p.to ? `${p.from}|${p.to}` : `${p.to}|${p.from}`;
+      const qq = q.from < q.to ? `${q.from}|${q.to}` : `${q.to}|${q.from}`;
+      return pp === qq ? String(p.edge).localeCompare(String(q.edge)) : pp.localeCompare(qq);
+    });
+    // count siblings per undirected node-pair, then fan them symmetrically.
+    const pairTotal = new Map();
+    for (const e of list) {
+      const pk = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`;
+      pairTotal.set(pk, (pairTotal.get(pk) || 0) + 1);
+    }
+    const pairSeen = new Map();
+    return list.map((e) => {
+      const pk = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`;
+      const total = pairTotal.get(pk) || 1;
+      const k = pairSeen.get(pk) || 0;
+      pairSeen.set(pk, k + 1);
+      // symmetric lane index centred on 0: 0; -0.5,+0.5; -1,0,+1 …
+      const lane = total > 1 ? k - (total - 1) / 2 : 0;
+      // along-edge slot for the label: when a pair carries siblings, push each
+      // sibling's label to a DIFFERENT point along the edge (not all at the
+      // midpoint) so the two pills never stack on the same coordinate. Single
+      // edges keep their label centred. Spread is symmetric around t=0.5.
+      const labelT = total > 1
+        ? 0.5 + (k - (total - 1) / 2) * (0.34 / total)
+        : 0.5;
+      return { ...e, lane, labelT };
+    });
   }, [safeEdges]);
 
   if (!nodes.length) return null;
 
+  // Only legend the edge STYLES actually drawn — a key for an absent style is
+  // noise (and bloats this compact figure). Most graphs are all hard edges, so
+  // the legend then collapses to one quiet entry (or vanishes when only one
+  // style is present and it's the obvious solid). Deterministic from the data.
+  const styleSet = new Set(
+    drawnEdges.map((e) => (e.style === 'dashed' || e.style === 'dotted' ? e.style : 'solid')),
+  );
+  const showLegend = styleSet.size > 1; // a single uniform style needs no key
+
+  // Per-edge text labels collide when several DIFFERENT edges converge on one hub
+  // node (a person every signal "mentions", say) — the same-pair fan can't help
+  // cross-pair convergence. So when the graph is crowded — any node of degree >=3,
+  // or more than 4 drawn edges — DROP the inline edge labels and name the
+  // relationship vocabulary ONCE in a compact key instead. The arrows still carry
+  // the structure; hover still gives the exact type per edge. A small, simple
+  // graph keeps its clean inline labels.
+  const degree = new Map();
+  for (const e of drawnEdges) {
+    degree.set(e.from, (degree.get(e.from) || 0) + 1);
+    degree.set(e.to, (degree.get(e.to) || 0) + 1);
+  }
+  const crowded = drawnEdges.length > 4 || [...degree.values()].some((d) => d >= 3);
+  const showEdgeLabels = !crowded;
+  const edgeTypeList = crowded
+    ? [...new Set(drawnEdges.map((e) => humanizeEdge(e.edge)))].slice(0, 6)
+    : [];
+
   return (
     <div className="cc-dag cc-view">
-      <div className="cc-dag-head">
-        <h4 className="rb-title rb-title--sub">Evidence graph</h4>
-        <span className="cc-dag-legend">
-          <span className="cc-leg"><i className="cc-leg-line cc-leg-solid" />hard edge</span>
-          <span className="cc-leg"><i className="cc-leg-line cc-leg-dashed" />similar</span>
-          <span className="cc-leg"><i className="cc-leg-line cc-leg-dotted" />temporal</span>
-        </span>
-      </div>
+      {/* No internal "Evidence graph" heading — the woven lead-in already
+          introduces this figure (and in the standalone report the section title
+          does). A quiet one-line key carries the edge-STYLE encoding (only when
+          styles mix) and, for a crowded graph, the relationship VOCABULARY (since
+          the colliding inline labels are dropped). An all-solid simple graph shows
+          nothing here — no orphaned chrome. */}
+      {(showLegend || edgeTypeList.length > 0) ? (
+        <div className="cc-dag-legend">
+          {edgeTypeList.length > 0 ? (
+            <span className="cc-dag-types">
+              {edgeTypeList.map((t) => (
+                <span key={t} className="cc-type-chip">{t}</span>
+              ))}
+            </span>
+          ) : null}
+          {showLegend ? (
+            <span className="cc-dag-styles">
+              {styleSet.has('solid') ? (
+                <span className="cc-leg"><i className="cc-leg-line cc-leg-solid" />hard edge</span>
+              ) : null}
+              {styleSet.has('dashed') ? (
+                <span className="cc-leg"><i className="cc-leg-line cc-leg-dashed" />similar</span>
+              ) : null}
+              {styleSet.has('dotted') ? (
+                <span className="cc-leg"><i className="cc-leg-line cc-leg-dotted" />temporal</span>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="cc-dag-scroll">
         <svg
@@ -342,17 +348,42 @@ function CausalDag({ dag, onOpenCitation }) {
               y2 = b.y - dir * (NODE_H / 2);
             }
 
-            // gentle cubic so crossing edges read apart
-            const mx = (x1 + x2) / 2;
-            const d = sameCol
+            // FAN siblings: bow the control point perpendicular to the edge by
+            // the lane index so parallel predicates (and their labels) separate
+            // cleanly instead of stacking on one line. 22px per lane pulls the
+            // two curves (and their pills) well apart on a hub-converging pair
+            // without crossing into a neighbour. The perpendicular is taken in a
+            // CANONICAL orientation (always from the lexicographically-smaller
+            // node toward the larger) so the two directions of one pair (A→B and
+            // B→A) bow to OPPOSITE sides — otherwise the normal flips with the
+            // edge direction and both labels land on the same point.
+            const lane = e.lane || 0;
+            const bow = lane * 22;
+            const mx0 = (x1 + x2) / 2;
+            const my0 = (y1 + y2) / 2;
+            const canon = e.from < e.to; // true → endpoints already in canon order
+            const cdx = (canon ? x2 - x1 : x1 - x2);
+            const cdy = (canon ? y2 - y1 : y1 - y2);
+            const len = Math.hypot(cdx, cdy) || 1;
+            const nx = -cdy / len;
+            const ny = cdx / len;
+            const cxp = mx0 + nx * bow;
+            const cyp = my0 + ny * bow;
+            const d = bow === 0 && sameCol
               ? `M ${x1} ${y1} L ${x2} ${y2}`
-              : `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
-            const lx = (x1 + x2) / 2;
-            const ly = (y1 + y2) / 2;
+              : `M ${x1} ${y1} Q ${cxp} ${cyp} ${x2} ${y2}`;
+            // label rides the quadratic at the edge's assigned slot (labelT) —
+            // siblings on one pair sit at DIFFERENT points so their pills don't
+            // stack. B(t) = (1-t)²P0 + 2(1-t)t·C + t²P2 (the path is the same Q).
+            const t = typeof e.labelT === 'number' ? e.labelT : 0.5;
+            const mt = 1 - t;
+            const lx = mt * mt * x1 + 2 * mt * t * cxp + t * t * x2;
+            const ly = mt * mt * y1 + 2 * mt * t * cyp + t * t * y2;
 
+            const text = humanizeEdge(e.edge);
             return (
               <g key={`${e.from}-${e.to}-${e.edge}-${i}`} className="cc-edge" style={{ opacity: op }}>
-                <title>{`${humanizeEdge(e.edge)}${e.evidence_span ? ` — ${cleanLabel(e.evidence_span)}` : ''}`}</title>
+                <title>{`${text}${e.evidence_span ? ` — ${cleanLabel(e.evidence_span)}` : ''}`}</title>
                 <path
                   d={d}
                   fill="none"
@@ -361,33 +392,61 @@ function CausalDag({ dag, onOpenCitation }) {
                   strokeDasharray={dash}
                   markerEnd={`url(#cc-arrow-${uid})`}
                 />
-                <text className="cc-edge-label" x={lx} y={ly - 5} textAnchor="middle">
-                  {humanizeEdge(e.edge)}
-                </text>
+                {/* The label as a small PILL on a subtle background — so where
+                    two edges still pass close, the pill occludes the line and
+                    its neighbour and the text stays legible (no bare-text
+                    collisions). A foreignObject lets the pill size to its text
+                    and round cleanly; it's centred on the curve point + nudged
+                    up. width/height are generous + overflow visible so a longer
+                    predicate ("shared entity") is never clipped. */}
+                {showEdgeLabels ? (
+                  <foreignObject
+                    className="cc-edge-label-fo"
+                    x={lx - 60}
+                    y={ly - 9 - LABEL_LIFT}
+                    width="120"
+                    height="18"
+                  >
+                    <div className="cc-edge-label-wrap">
+                      <span className="cc-edge-label">{text}</span>
+                    </div>
+                  </foreignObject>
+                ) : null}
               </g>
             );
           })}
 
-          {/* nodes on top */}
+          {/* nodes on top — COMPACT chips. A signal shows its integration + cite
+             (NOT its prose label — that's the repetition); an entity shows its
+             short real name (the structural glue). Either way the full text rides
+             on the title for the curious, and the cite chip is the click-through. */}
           {[...pos.values()].map(({ x, y, node }) => {
             const isEntity = node.type === 'entity' || !node.integration;
             const color = node.integration ? intColor(node.integration) : 'var(--ink-3)';
-            const label = cleanLabel(node.label);
+            const fullLabel = cleanLabel(node.label);
+            // entity face = its name; signal face = the integration (the prose
+            // snippet is intentionally dropped). Truncate the face only — never
+            // mid-word — so a long entity name fits the small chip.
+            const face = isEntity
+              ? truncFace(fullLabel)
+              : (cleanLabel(node.integration) || 'signal');
             const left = x - NODE_W / 2;
             const top = y - NODE_H / 2;
             return (
               <g key={node.id} className="cc-node">
-                <title>{label}</title>
+                <title>{fullLabel || face}</title>
                 <foreignObject x={left} y={top} width={NODE_W} height={NODE_H}>
-                  <div className="cc-node-box">
-                    <span className="cc-node-top">
-                      <span className="cc-node-dot" style={{ background: color }} />
-                      <span className="cc-node-kind">
-                        {isEntity ? 'entity' : cleanLabel(node.integration)}
+                  <div
+                    className="cc-node-box"
+                    data-kind={isEntity ? 'entity' : 'signal'}
+                  >
+                    <span className="cc-node-dot" style={{ background: color }} />
+                    <span className="cc-node-face" title={fullLabel || face}>{face}</span>
+                    {node.ref ? (
+                      <span className="cc-node-cite">
+                        <CiteChip refId={node.ref} onOpen={onOpenCitation} />
                       </span>
-                      {node.ref ? <CiteChip refId={node.ref} onOpen={onOpenCitation} /> : null}
-                    </span>
-                    <span className="cc-node-label" title={label}>{label}</span>
+                    ) : null}
                   </div>
                 </foreignObject>
               </g>
@@ -399,70 +458,50 @@ function CausalDag({ dag, onOpenCitation }) {
   );
 }
 
-/* ────────────────────────────────────────────────────────────────
-   STEPS — ordered "from → [edge: span] → to" reveal cards.
-   ──────────────────────────────────────────────────────────────── */
-function StepCards({ steps, onOpenCitation }) {
-  const rows = Array.isArray(steps) ? steps.filter(Boolean) : [];
+/* ──────────────────────────────────────────────────────────────── */
+/* The cause→effect NARRATIVE (Phase 4 ccb) — NOT a repeat of the DAG's labels: it leads
+   with the plain-English MECHANISM of each link and an honesty marker (asserted vs merely
+   correlational), plus the counter-evidence. The DAG shows WHO connects; this says WHY/HOW
+   and how sure. Rendered only when the backend assembled a grounded chain. */
+function shortNode(s) {
+  const t = cleanLabel(s || '');
+  return t.length > 48 ? `${t.slice(0, 47)}…` : t;
+}
 
-  // group hops into chains so multiple causal threads read as separate stacks.
-  // Kept above the early-return so the hook order stays stable when a report has
-  // no steps (Rules of Hooks).
-  const chains = useMemo(() => {
-    const m = new Map();
-    rows.forEach((s, i) => {
-      const c = s.chain ?? 0;
-      if (!m.has(c)) m.set(c, []);
-      m.get(c).push({ s, i });
-    });
-    return [...m.entries()].sort((a, b) => a[0] - b[0]);
-  }, [rows]);
-
-  if (!rows.length) return null;
-
-  let globalI = -1;
+function CausalNarrative({ narr, onOpenCitation }) {
+  const steps = Array.isArray(narr?.steps) ? narr.steps : [];
+  const counter = Array.isArray(narr?.counter_evidence) ? narr.counter_evidence : [];
+  if (!steps.length && !counter.length) return null;
   return (
-    <div className="cc-steps cc-view">
-      <h4 className="rb-title rb-title--sub">Step by step</h4>
-      <div className="cc-steps-wrap">
-        {chains.map(([cid, hops], ci) => (
-          <ol className="cc-chain" key={`chain-${cid}`}>
-            {chains.length > 1 ? <li className="cc-chain-tag">Thread {ci + 1}</li> : null}
-            {hops.map(({ s }) => {
-              globalI += 1;
-              const span = cleanLabel(s.evidence_span);
-              const isUuidSpan = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(span); // resolved-entity id, not prose
-              const showSpan = span && !isUuidSpan;
-              return (
-                <li
-                  className="cc-step"
-                  key={`${cid}-${s.hop}-${globalI}`}
-                  style={{ '--cc-step-i': globalI }}
-                >
-                  {/* A vertical hop: from → [edge] → to, stacked top-to-bottom so
-                      nothing clips in a narrow column and every line wraps freely.
-                      The connector rail down the left binds the three rows into
-                      one hop without a bordered card. */}
-                  <span className="cc-step-rail" aria-hidden="true" />
-                  <span className="cc-step-node cc-step-from">{cleanLabel(s.from_label) || '—'}</span>
-                  <span className={`cc-step-edge cc-step-edge--${s.style || 'solid'}`}>
-                    <span className="cc-step-edge-name">{humanizeEdge(s.edge)}</span>
-                    {showSpan ? (
-                      <span className="cc-step-span" title={span}>“{span}”</span>
-                    ) : null}
-                  </span>
-                  <span className="cc-step-node cc-step-to">{cleanLabel(s.to_label) || '—'}</span>
-                </li>
-              );
-            })}
-          </ol>
-        ))}
-      </div>
+    <div className="cc-narr">
+      {narr.story ? <p className="cc-narr-story">{narr.story}</p> : null}
+      {steps.map((s, i) => (
+        <div className="cc-narr-step" key={i}>
+          <span className={`cc-narr-dot cc-narr-dot--${s.kind === 'hard' ? 'hard' : 'corr'}`} aria-hidden="true" />
+          <div className="cc-narr-body">
+            <div className="cc-narr-head">
+              <span className="cc-narr-nodes">{shortNode(s.from?.label)}<span className="cc-narr-arrow"> → </span>{shortNode(s.to?.label)}</span>
+              {s.kind !== 'hard' ? <span className="cc-narr-tag">correlational</span> : null}
+              {(s.cites || []).filter(Boolean).map((r) => (
+                <CiteChip key={r} refId={r} onOpen={onOpenCitation} />
+              ))}
+            </div>
+            <div className="cc-narr-mech">{s.mechanism || s.relation}</div>
+          </div>
+        </div>
+      ))}
+      {counter.length ? (
+        <div className="cc-narr-counter">
+          <span className="cc-narr-counter-h">What could break this</span>
+          {counter.map((c, i) => (
+            <div className="cc-narr-counter-row" key={i}>{cleanLabel(c.note || c)}</div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-/* ──────────────────────────────────────────────────────────────── */
 export default function CausalChain({ block, onOpenCitation }) {
   if (!block) return null;
   const title = cleanLabel(block.title);
@@ -477,21 +516,32 @@ export default function CausalChain({ block, onOpenCitation }) {
   const confScore = typeof conf?.score === 'number' ? conf.score : null;
   const hasFoot = !!confLabel || citations.length > 0;
 
+  // Does the graph actually have anything to draw? CausalDag returns null on an
+  // empty/absent dag — without this guard the block would render a lonely head +
+  // a footer hairline floating over a void (the exact "off-feeling empty space"
+  // the brief rejects). When there is no graph AND no head AND no foot, render
+  // nothing at all; when there's no graph but a head/foot, the --s-4 gap closes
+  // cleanly because the empty <CausalDag/> contributes no box.
+  const hasGraph = Array.isArray(block.dag?.nodes) && block.dag.nodes.some((n) => n && n.id);
+  if (!hasGraph && !title && !reason && !hasFoot) return null;
+
   return (
     <div className="cc">
       <Styles />
-      {title || reason ? (
-        <div className="cc-blockhead">
-          {title ? <h3 className="rb-title">{title}</h3> : null}
-          {reason ? <p className="rb-reason">{reason}</p> : null}
-        </div>
-      ) : null}
+      {/* No block title/reason render: the woven lead-in is the title now (and
+          the standalone report section supplies its own header). The graphic
+          carries "how it connects" on its own. `title`/`reason` are still read
+          above solely for the empty-state guard. */}
 
       {/* The swimlane ("by source, over time") and the "Step by step" view were
           BOTH removed: the swimlane just restated the main Timeline's chronology,
           and the steps repeated the same long labels — both said what the Evidence
           graph already shows. The DAG alone carries "how it connects". */}
       <CausalDag dag={block.dag} onOpenCitation={onOpenCitation} />
+
+      {/* Phase 4: the cause→effect narrative (mechanism + asserted/correlational + counter-
+          evidence) — only when the backend assembled a grounded chain. */}
+      {block.narrative ? <CausalNarrative narr={block.narrative} onOpenCitation={onOpenCitation} /> : null}
 
       {/* The consistent "end of block" moment: confidence + provenance, the one
           sanctioned in-block hairline. Mirrors how every other block closes. */}
@@ -527,214 +577,152 @@ export default function CausalChain({ block, onOpenCitation }) {
 function Styles() {
   return (
     <style jsx global>{`
-      .cc { display: flex; flex-direction: column; gap: var(--s-7); }
-      .cc-blockhead { display: flex; flex-direction: column; gap: var(--s-1); }
+      /* Only the Evidence graph remains (the swimlane + step views were removed
+         as redundant; the internal heading + block title/reason were removed too
+         — the woven lead-in / report section title introduce the figure now). So
+         the block is now ONE movement: the graph and its closing footer, parted
+         by a single deliberate --s-4 rhythm. No floating air; the graph IS the
+         block. */
+      .cc { display: flex; flex-direction: column; gap: var(--s-4); }
 
-      /* Each of the three views is one quiet movement of the same case file:
-         a sentence-case sub-heading (shared .rb-title--sub demotes it to --ink-2,
-         systematically — every in-block sub-heading shares that one rule) over its
-         content, spaced with whitespace — no eyebrow, no box, no rule between them.
-         The view→content gap (--s-4) is wider than the swimlane-row gap so the
-         heading reads as the parent, while the 48px .cc gap parts the three views
-         generously (the brief's loudest note: be generous between sections). */
-      .cc-view { display: flex; flex-direction: column; gap: var(--s-4); }
+      /* The graph view: an optional one-line edge-style legend sits a tight --s-3
+         above the drawing — close enough to read as one captioned figure, never a
+         caption marooned over a void. With no legend (the common all-solid case)
+         the view is just the drawing, and the gap collapses cleanly. */
+      .cc-view { display: flex; flex-direction: column; gap: var(--s-3); }
 
       /* The footer pill's percentage echoes the shell conf-pill: quieter, tnum. */
       .cc-conf-pct { opacity: 0.72; font-variant-numeric: tabular-nums; }
       .cc-foot-cites { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); }
 
-      /* ── SWIMLANE (stacked spine — never overlaps) ──────────────
-         No absolute time placement: each lane stacks its events vertically on a
-         shared spine, so clustered timestamps simply stack instead of clipping.
-         Lanes are parted by whitespace; the dot-spine IS the only structure. */
-      .cc-swim-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; }
-      .cc-swim-axis {
-        display: inline-flex; align-items: center; gap: var(--s-2);
-        font-size: var(--t-2xs); color: var(--ink-4);
+      /* ── cause→effect narrative (Phase 4): mechanism + asserted/correlational honesty.
+         Compact + prose-aligned; leads with the mechanism, not repeated labels. ── */
+      .cc-narr { display: flex; flex-direction: column; gap: var(--s-2); }
+      .cc-narr-story { margin: 0 0 var(--s-1); color: var(--ink-2); font-size: var(--t-sm, 13px); line-height: 1.45; }
+      .cc-narr-step { display: flex; gap: var(--s-2); align-items: flex-start; }
+      .cc-narr-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; }
+      .cc-narr-dot--hard { background: var(--accent, #3b6cff); box-shadow: 0 0 0 3px var(--accent-soft, rgba(59,108,255,0.14)); }
+      .cc-narr-dot--corr { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+      .cc-narr-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+      .cc-narr-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+      .cc-narr-nodes { font-size: var(--t-xs, 12px); color: var(--ink-2); font-weight: 560; }
+      .cc-narr-arrow { color: var(--ink-3); }
+      .cc-narr-tag {
+        font-size: var(--t-2xs); color: var(--ink-3); padding: 0 6px; border-radius: var(--r-pill);
+        background: var(--pearl); box-shadow: inset 0 0 0 1px var(--hairline-soft); white-space: nowrap;
       }
-      .cc-swim-axis-line { width: 56px; height: 1px; background: var(--hairline-strong); }
-      .cc-swim-lanes { display: flex; flex-direction: column; gap: var(--s-5); }
-
-      /* a lane = its label row + a vertical event list. */
-      .cc-lane { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
-      .cc-lane-label { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
-      .cc-lane-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-      .cc-lane-name {
-        font-size: var(--t-xs); font-weight: 600; color: var(--ink-2);
-        text-transform: capitalize; letter-spacing: 0.01em;
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+      .cc-narr-mech { font-size: var(--t-sm, 13px); color: var(--ink-1, var(--ink-2)); line-height: 1.4; }
+      .cc-narr-counter {
+        margin-top: var(--s-1); padding-top: var(--s-2); border-top: 1px solid var(--hairline-soft);
+        display: flex; flex-direction: column; gap: 3px;
       }
-      .cc-lane-count {
-        font-size: var(--t-2xs); font-weight: 600; color: var(--ink-4);
-        background: var(--sunken); border-radius: var(--r-pill);
-        min-width: 17px; height: 16px; padding: 0 5px;
-        display: inline-flex; align-items: center; justify-content: center; flex: none;
-      }
-
-      /* the vertical event list — a hairline spine threads the dots; each event
-         is a row with generous vertical rhythm so nothing reads cramped. The
-         list is inset by the lane-label dot width so events sit under the source. */
-      .cc-lane-events {
-        list-style: none; margin: 0;
-        padding: 0 0 0 2px;
-        display: flex; flex-direction: column; gap: var(--s-3);
-        position: relative;
-      }
-      /* the spine: a single hairline behind the dots, threaded through the dot
-         centre (2px list pad + 4.5px to the centre of the 9px dot column). */
-      .cc-lane-events::before {
-        content: ''; position: absolute; top: 9px; bottom: 9px;
-        left: 6px; width: 1px; background: var(--hairline);
-      }
-      .cc-event {
-        position: relative;
-        display: grid; grid-template-columns: 9px 1fr; align-items: start;
-        gap: var(--s-3);
-        animation: cc-rise var(--dur-2) var(--ease-out) both;
-        animation-delay: calc(var(--cc-ev-i, 0) * 45ms);
-      }
-      .cc-event-dot {
-        width: 9px; height: 9px; border-radius: 50%;
-        box-shadow: 0 0 0 3px var(--canvas);
-        margin-top: 5px; position: relative; z-index: 1; flex: none;
-      }
-      .cc-event-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-      .cc-event-top { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-width: 0; }
-      /* the per-event time pin — mono/tnum, held at the --t-2xs floor. */
-      .cc-event-time {
-        font-family: var(--font-mono); font-size: var(--t-2xs);
-        color: var(--ink-4); font-feature-settings: 'tnum'; white-space: nowrap;
-      }
-      .cc-event-label {
-        font-size: var(--t-xs); line-height: 1.5; color: var(--ink-2);
-        overflow-wrap: anywhere;
-        display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-      }
-      .cc-event-cite { display: inline-flex; }
+      .cc-narr-counter-h { font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
+      .cc-narr-counter-row { font-size: var(--t-xs, 12px); color: var(--ink-2); line-height: 1.4; }
 
       /* ── DAG ────────────────────────────────────────────────── */
-      .cc-dag-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-3); flex-wrap: wrap; }
-      .cc-dag-legend { display: inline-flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
-      .cc-leg { display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-2xs); color: var(--ink-3); white-space: nowrap; }
-      .cc-leg-line { width: 18px; height: 0; border-top: 1.5px solid var(--ink-4); }
+      /* The trust legend — a quiet one-line key shown ONLY when the graph mixes
+         edge styles (most graphs are all-solid → it's absent). It sits on the
+         prose left edge; the .cc-view --s-3 gap parts it from the drawing, so
+         it reads as a small caption, never floating chrome. */
+      .cc-dag-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+      /* the relationship VOCABULARY key (shown for a crowded graph, in place of
+         colliding inline labels): small quiet mono chips, never accent. */
+      .cc-dag-types { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+      .cc-type-chip {
+        display: inline-flex; align-items: center; white-space: nowrap;
+        padding: 1px 7px; border-radius: var(--r-pill);
+        background: var(--pearl); box-shadow: inset 0 0 0 1px var(--hairline-soft);
+        font-size: var(--t-2xs); line-height: 1.4; color: var(--ink-3);
+        font-family: var(--font-mono); letter-spacing: 0.01em;
+      }
+      .cc-dag-styles { display: inline-flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
+      .cc-leg { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-2xs); color: var(--ink-3); white-space: nowrap; }
+      .cc-leg-line { width: 18px; height: 0; border-top: 1.5px solid var(--ink-3); }
       .cc-leg-dashed { border-top-style: dashed; }
       .cc-leg-dotted { border-top-style: dotted; }
       /* The DAG sits directly on the canvas — no card, no dotted-grid fill. The
          node-link drawing itself + the edge encoding carry the structure. It
-         scrolls horizontally in a narrow column; -webkit-overflow-scrolling for
-         momentum, and overscroll-behavior so the page doesn't rubber-band. */
+         scrolls horizontally ONLY when it can't fit (overflow-x:auto with the SVG
+         block-level + max-content), so a graph that fits leaves no floating gutter
+         and a wide one scrolls cleanly. overscroll-behavior stops page rubber-band;
+         no top/bottom padding — OUR --s-3 view gap above + the foot below own the
+         vertical rhythm, so there's zero dead air around the drawing. */
       .cc-dag-scroll {
         overflow-x: auto;
         overscroll-behavior-x: contain;
         -webkit-overflow-scrolling: touch;
-        padding: var(--s-1) 0 var(--s-2);
         /* stay WITHIN the report column — no full-bleed negative margin that
            pokes past the content edge (the scroll affordance lives inside). */
         margin: 0;
         max-width: 100%;
       }
-      .cc-dag-svg { display: block; }
+      /* the svg keeps its NATURAL width so it never scales its node text below
+         the legibility floor. The global \`svg { max-width: 100% }\` would shrink
+         it to the column (squishing the 11px labels to ~8px) — override that so a
+         graph wider than the column scrolls cleanly inside .cc-dag-scroll instead,
+         and a graph that fits sits at full size with no scrollbar. flex-shrink:0
+         stops a flex parent from compressing it either. */
+      .cc-dag-svg { display: block; max-width: none; flex: none; }
       .cc-edge { transition: opacity var(--dur-1) var(--ease); }
       .cc-edge:hover { opacity: 1 !important; }
-      /* SVG edge label — mono graph token, held at the app's smallest sanctioned
-         size (--t-2xs) so it never dips below the type floor. */
-      .cc-edge-label {
-        font-size: var(--t-2xs); fill: var(--ink-4);
-        font-family: var(--font-mono); letter-spacing: 0.01em;
-        paint-order: stroke; stroke: var(--canvas); stroke-width: 3px; stroke-linejoin: round;
+      /* edge label as a tiny PILL (foreignObject) — the overlap fix. A subtle
+         --canvas fill + --hairline-soft ring lifts the text off the lines AND
+         off any neighbouring label it passes near, so converging edges around a
+         hub stay legible instead of colliding into mush. The fO box is wide +
+         overflow-visible so a longer predicate is never clipped; the pill
+         hugs its text (inline-flex, auto width) and centres on the edge point.
+         Mono graph token at --ink-3 — never accent, never the too-faint --ink-4. */
+      .cc-edge-label-fo { overflow: visible; }
+      .cc-edge-label-wrap {
+        display: flex; align-items: center; justify-content: center;
+        width: 100%; height: 100%; overflow: visible;
       }
-      /* The DAG node outline is LOAD-BEARING — this is a node-link diagram, the box
-         IS the node — so it stays (unlike the step view, which drops its boxes). But
-         it whispers: --hairline-soft, not the full hairline, so the drawing reads as
-         quiet structure, never boxed chrome. Within the node, structure still comes
-         from the integration dot + whitespace, never a colored stripe or fill; entity
-         nodes share the outline and recede via their muted dot. */
+      .cc-edge-label {
+        display: inline-flex; align-items: center; white-space: nowrap;
+        padding: 1px 5px; border-radius: var(--r-pill);
+        background: var(--canvas);
+        box-shadow: inset 0 0 0 1px var(--hairline-soft);
+        font-size: var(--t-2xs); line-height: 1.3; color: var(--ink-3);
+        font-family: var(--font-mono); letter-spacing: 0.01em;
+      }
+      /* The DAG node is now a COMPACT single-row chip — the box IS the node (this
+         is a node-link diagram) but it whispers: --hairline-soft, not the full
+         hairline, so the drawing reads as quiet structure, never boxed chrome.
+         One tidy row: dot · face · cite. Structure comes from the integration dot
+         + whitespace, never a colored fill. An entity chip recedes a touch (pearl
+         fill, mono face) so the SIGNAL→ENTITY→SIGNAL glue reads at a glance. */
       .cc-node-box {
         box-sizing: border-box;
         width: 100%; height: 100%;
-        display: flex; flex-direction: column; gap: 3px;
-        padding: 7px 10px;
+        display: flex; align-items: center; gap: 5px;
+        padding: 0 8px;
         background: var(--canvas);
         box-shadow: inset 0 0 0 1px var(--hairline-soft);
         border-radius: var(--r-sm);
         overflow: hidden;
       }
-      .cc-node-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+      /* entity chip = the structural glue; a quiet pearl fill + a stronger hairline
+         set it apart from the integration signal chips without any accent color. */
+      .cc-node-box[data-kind='entity'] {
+        background: var(--pearl);
+        box-shadow: inset 0 0 0 1px var(--hairline);
+      }
       .cc-node-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-      .cc-node-kind {
-        font-size: var(--t-2xs); line-height: 1.2; font-weight: 600; letter-spacing: 0.02em;
-        color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;
-        text-transform: capitalize;
+      /* the chip face: a signal's integration name, or an entity's short name.
+         One line, ellipsis on overflow, never wraps (the chip is small). */
+      .cc-node-face {
+        font-size: var(--t-2xs); line-height: 1.2; color: var(--ink); font-weight: 500;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;
       }
-      .cc-node-label {
-        font-size: var(--t-2xs); line-height: 1.35; color: var(--ink);
-        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      /* a signal chip's face is its integration → capitalize + quieter ink, so the
+         entity NAMES (the actual nouns) read as the prominent text in the diagram. */
+      .cc-node-box[data-kind='signal'] .cc-node-face {
+        text-transform: capitalize; color: var(--ink-2); font-weight: 600; letter-spacing: 0.01em;
       }
-
-      /* ── STEPS (vertical hops — wrap freely, never clip) ────────
-         The old 3-column grid (from | edge | to) squeezed every label into a
-         third of a ~440px track and clipped. Each hop now stacks top-to-bottom:
-         from → [edge + span] → to, every line free to wrap. A hairline rail down
-         the left binds the three rows into one hop without a bordered card. */
-      .cc-steps-wrap { display: flex; flex-direction: column; gap: var(--s-5); }
-      .cc-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-4); }
-      /* a true micro-eyebrow (only to split multiple threads) — matches .eyebrow. */
-      .cc-chain-tag { font-size: var(--t-2xs); font-weight: 600; color: var(--ink-4); text-transform: uppercase; letter-spacing: 0.06em; }
-      .cc-step {
-        position: relative;
-        display: flex; flex-direction: column;
-        gap: var(--s-2);
-        padding-left: var(--s-4);
-        animation: cc-rise var(--dur-2) var(--ease-out) both;
-        animation-delay: calc(var(--cc-step-i, 0) * 60ms);
+      .cc-node-box[data-kind='entity'] .cc-node-face {
+        font-family: var(--font-mono); letter-spacing: 0;
       }
-      /* the connector rail — one hairline binding from→edge→to (no box chrome). */
-      .cc-step-rail {
-        position: absolute; left: 3px; top: 4px; bottom: 4px; width: 1px;
-        background: var(--hairline);
-      }
-      /* from/to endpoints carry NO resting box (the brief reserves the
-         inset-hairline for active state and rejects "a box around every element").
-         from = quiet --ink-2; to = the resolved endpoint, a touch darker/heavier. */
-      .cc-step-node {
-        font-size: var(--t-xs); line-height: 1.5; color: var(--ink-2);
-        overflow-wrap: anywhere;
-        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-      }
-      .cc-step-to { font-weight: 600; color: var(--ink); }
-      /* the edge band: the predicate token + its verbatim span, indented a hair
-         and led by a small caret so the eye reads "...via this link...". */
-      .cc-step-edge {
-        display: flex; flex-direction: column; gap: 3px;
-        padding-left: var(--s-3); position: relative;
-      }
-      .cc-step-edge::before {
-        content: ''; position: absolute; left: 0; top: 6px;
-        width: 5px; height: 5px; border-right: 1.5px solid var(--ink-4); border-bottom: 1.5px solid var(--ink-4);
-        transform: rotate(45deg);
-      }
-      /* dashed/dotted edge styles tint the caret quieter so weak links read soft. */
-      .cc-step-edge--dashed::before, .cc-step-edge--dotted::before { opacity: 0.6; }
-      /* The edge token (the predicate "shared entity" / "references"). The mono
-         treatment already marks it as a graph token, so it reads as a quiet caption
-         in --ink-3 — accent stays reserved for the CiteChips / links in the block
-         (the brief: accent for actions/links/focus, never decorative text). */
-      .cc-step-edge-name {
-        font-family: var(--font-mono); font-size: var(--t-2xs); font-weight: 600;
-        color: var(--ink-3); letter-spacing: 0.01em; text-transform: lowercase;
-      }
-      /* the verbatim source span — quoted (the “…” marks it verbatim), quiet ink;
-         no italic (quotes already signal the quote — italic + quotes reads canned). */
-      .cc-step-span {
-        font-size: var(--t-2xs); line-height: 1.5; color: var(--ink-3);
-        overflow-wrap: anywhere;
-        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-      }
-
-      @keyframes cc-rise {
-        from { opacity: 0; transform: translateY(8px); }
-        to   { opacity: 1; transform: translateY(0); }
-      }
+      .cc-node-cite { flex: none; display: inline-flex; }
     `}</style>
   );
 }

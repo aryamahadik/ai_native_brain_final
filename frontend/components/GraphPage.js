@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import './GraphPage.css';
 import { getGraph, getGraphMeta, getGraphNode } from '@/lib/graphApi';
 
-// react-force-graph-2d touches window → load client-only
+// react-force-graph-2d touches window → load client-only.
 const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
 
 // ── palette ────────────────────────────────────────────────────────────────
@@ -47,6 +47,30 @@ function signalColor(integration) {
   if (!integration) return INTEGRATION_COLOR;
   return INTEGRATION_COLORS[integration] || `hsl(${hashHue(integration)} 47% 62%)`;
 }
+
+// ── layout / spacing ─────────────────────────────────────────────────────────
+// Goal: a wide, EVENLY-SPREAD field (like a star map), not a dense hairball — even though
+// this graph is edge-heavy (~25k edges). The mechanism is COLLIDE-DOMINATED spacing:
+//   • forceCollide gives every node a fixed personal-space radius → nodes pack EVENLY with a
+//     guaranteed gap between them (this is the spread + the "margin", not a few nodes flung far).
+//   • GENTLE, LOCAL repulsion → nudges clusters apart without exploding the field to infinity.
+//   • short, moderate links → connected nodes stay near; collide supplies the gap.
+// The whole field scales ~√N; you zoom out to see it all. Nodes are small & near-uniform.
+const NODE_REL_SIZE = 3;            // small dots
+const CHARGE_STRENGTH = -90;        // GENTLE repulsion — collide does the spacing, charge just separates
+const CHARGE_DISTANCE_MAX = 360;    // LOCAL reach → even fill (no nodes flung to infinity → no tiny smudge)
+const LINK_DISTANCE = 60;           // short edges; connected nodes sit close, collide keeps them apart
+const LINK_STRENGTH = 0.22;         // loose pull → the field can spread wide without clumping
+const NODE_GAP = 34;                // forceCollide padding = a BIG guaranteed gap around EVERY node (max spread)
+const MIN_SPREAD_ZOOM = 0.42;       // initial framing never zooms out past this → nodes stay SEPARATED on
+                                    // screen (the graph overflows; pan/wheel to roam) instead of collapsing
+                                    // a dense graph into a fit-to-everything haze.
+const LIVE_SETTLE_MAX = 1100;       // ≤ this many nodes lays out LIVE (instant, so filters feel responsive);
+                                    // only bigger graphs hide behind the spinner while they settle.
+// gentle degree scaling → mostly-uniform small nodes (only big hubs read a touch larger).
+const nodeVal = (n) => 1 + Math.sqrt(n.degree || 1) * 0.5;
+const nodeRadiusPx = (n) => Math.sqrt(Math.max(0, nodeVal(n))) * NODE_REL_SIZE;
+
 function nodeColor(n) {
   if (n.node_type === 'entity') return ENTITY_COLORS[n.entity_type] || '#9aa0a6';
   if (n.node_type === 'topic' || n.node_type === 'umbrella') return ENTITY_COLORS[n.node_type];
@@ -55,29 +79,23 @@ function nodeColor(n) {
 // Per-theme canvas palette. The React DOM uses CSS vars, but the <canvas> can't —
 // so we resolve concrete colors here from the active theme.
 // Canvas palette resolved to concrete values (the <canvas> can't read CSS vars). bg matches
-// --canvas so the graph blends into the page; edges stay quiet neutral with the single blue
-// accent reserved for the cross-integration backbone + the focused neighborhood.
+// --canvas so the graph blends into the page. EDGES ARE A SINGLE QUIET NEUTRAL — color
+// encodes NODES (entity type / integration), never edges (matches the airy reference look).
+// The only non-neutral edges are the focused neighborhood when a node is clicked.
 const THEME = {
   dark: {
     bg: '#161617', label: '#f5f5f7', dimNode: 'rgba(152,152,157,0.16)',
-    edgeMentions: 'rgba(152,152,157,0.18)', edgeShared: 'rgba(41,151,255,0.17)',
-    edgeRel: 'rgba(86,184,110,0.30)', edgeBase: 'rgba(152,152,157,0.15)',
-    edgeFocus: 'rgba(41,151,255,0.92)', edgeFade: 'rgba(152,152,157,0.045)',
+    edgeBase: 'rgba(180,180,186,0.07)',
+    edgeFocus: 'rgba(41,151,255,0.92)', edgeFade: 'rgba(152,152,157,0.035)',
   },
   light: {
     bg: '#ffffff', label: '#1d1d1f', dimNode: 'rgba(110,110,115,0.18)',
-    edgeMentions: 'rgba(110,110,115,0.26)', edgeShared: 'rgba(0,113,227,0.20)',
-    edgeRel: 'rgba(29,138,78,0.42)', edgeBase: 'rgba(110,110,115,0.22)',
-    edgeFocus: 'rgba(0,113,227,0.92)', edgeFade: 'rgba(150,150,155,0.10)',
+    edgeBase: 'rgba(120,122,130,0.14)',
+    edgeFocus: 'rgba(0,113,227,0.92)', edgeFade: 'rgba(150,150,155,0.08)',
   },
 };
-function edgeColor(e, t) {
-  const et = e.edge_type || '';
-  if (et === 'MENTIONS') return t.edgeMentions;
-  if (et === 'SHARED_ENTITY') return t.edgeShared;
-  if (et.startsWith('REL_')) return t.edgeRel;
-  return t.edgeBase;
-}
+// Every edge is the same neutral hairline (the focused neighborhood is recolored inline).
+function edgeColor(_e, t) { return t.edgeBase; }
 
 function fmt(n) { return n == null ? '…' : n.toLocaleString(); }
 // strip leaked markdown (**bold**, `code`) from any label — LLM topic names carried it.
@@ -97,6 +115,7 @@ export default function GraphPage() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);     // node detail + focus highlight
   const [detail, setDetail] = useState(null);
+  const [laidOut, setLaidOut] = useState(false);      // false while the layout settles HIDDEN → no visible animation
 
   // filters
   const [fInteg, setFInteg] = useState([]);
@@ -162,12 +181,13 @@ export default function GraphPage() {
       edgeTypes: fEdgeTypes, search, limit,
     });
     // react-force-graph mutates nodes; give it fresh objects
+    const nodes = (g.nodes || []).map((n) => ({ ...n }));
+    const links = (g.links || []).map((l) => ({ ...l }));
     fittedRef.current = false;   // new data → allow exactly one auto-fit
-    setData({
-      nodes: (g.nodes || []).map((n) => ({ ...n })),
-      links: (g.links || []).map((l) => ({ ...l })),
-      truncated: g.truncated,
-    });
+    // Small graphs settle in a blink, so let them lay out LIVE — a filter change then updates the
+    // view instantly (responsive). Only the big, slow-to-animate graph hides behind the spinner.
+    setLaidOut(nodes.length <= LIVE_SETTLE_MAX);
+    setData({ nodes, links, truncated: g.truncated });
     setLoading(false);
   }, [fInteg, fNodeTypes, fEntityTypes, fEdgeTypes, search, limit]);
 
@@ -180,6 +200,31 @@ export default function GraphPage() {
     setDetail(d);
   }, []);
 
+  // Frame the WHOLE spread graph in view, INSTANTLY (no zoom animation). It fits a near-full
+  // bbox (drops only the most extreme ~1% fliers so a single stray node can't shrink everything
+  // to a dot) and centers on it. The graph is large by design — you zoom out to see it all and
+  // pan/wheel to roam. Default ms=0 keeps it animation-free.
+  const frameView = useCallback((ms = 0) => {
+    const fg = fgRef.current;
+    if (!fg) return;
+    const ns = (data.nodes || []).filter((n) => Number.isFinite(n.x) && Number.isFinite(n.y));
+    if (ns.length < 8) { fg.zoomToFit?.(ms, 60); return; }
+    const xs = ns.map((n) => n.x).sort((a, b) => a - b);
+    const ys = ns.map((n) => n.y).sort((a, b) => a - b);
+    const q = (arr, p) => arr[Math.min(arr.length - 1, Math.max(0, Math.round(p * (arr.length - 1))))];
+    const x0 = q(xs, 0.01), x1 = q(xs, 0.99), y0 = q(ys, 0.01), y1 = q(ys, 0.99);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+    const pad = 70;
+    const fit = Math.min((dims.w - pad) / w, (dims.h - pad) / h);
+    // Never zoom out past MIN_SPREAD_ZOOM: fitting a dense graph to the whole viewport scales
+    // the spread away into a haze. Keeping a floor leaves nodes visibly separated and lets the
+    // graph overflow (pan/wheel to roam). Small graphs (fit > floor) still just fit.
+    const z = Math.min(2, Math.max(fit, MIN_SPREAD_ZOOM));
+    fg.centerAt(cx, cy, ms);
+    fg.zoom(z, ms);
+  }, [data.nodes, dims.w, dims.h]);
+
   // ANTI-OVERLAP + spread. The dense ball isn't just close spacing — nodes physically
   // STACK on top of each other because d3 has no size/collision by default. Fix:
   //  • forceCollide — gives every node a real radius (its visual size + padding) so two
@@ -191,29 +236,29 @@ export default function GraphPage() {
     const fg = fgRef.current;
     if (!fg || !data.nodes.length) return;
     const charge = fg.d3Force && fg.d3Force('charge');
-    if (charge) charge.strength(-95).distanceMax(560);
+    if (charge) charge.strength(CHARGE_STRENGTH).distanceMax(CHARGE_DISTANCE_MAX);
     const link = fg.d3Force && fg.d3Force('link');
-    if (link) link.distance(42);
-    // collision radius ≈ the node's drawn radius (nodeRelSize 4 × nodeVal) + breathing room
+    if (link) link.distance(LINK_DISTANCE).strength(LINK_STRENGTH);
+    // collision radius = the node's drawn radius + a generous MARGIN → every node keeps a
+    // clear gap around it, so the field spreads evenly instead of stacking into a ball.
     import('d3-force-3d').then(({ forceCollide }) => {
       if (!fgRef.current) return;
       fgRef.current.d3Force('collide',
-        forceCollide((n) => 4 * (1 + Math.sqrt(n.degree || 1)) * 0.55 + 2.5).iterations(2));
+        forceCollide((n) => nodeRadiusPx(n) + NODE_GAP).iterations(2));
       fgRef.current.d3ReheatSimulation && fgRef.current.d3ReheatSimulation();
     }).catch(() => { fg.d3ReheatSimulation && fg.d3ReheatSimulation(); });
   }, [data]);
 
-  // Fit the view after a fresh data load. An interim fit at 500ms keeps the UI
-  // responsive; the AUTHORITATIVE fit happens at onEngineStop once the (now slower,
-  // more spread-out) simulation settles — and only that one locks `fittedRef`, so the
-  // ResizeObserver / mid-sim ticks can't snap the user's zoom back later.
+  // Safety net: the layout settles HIDDEN and is revealed on engine-stop (below). If that
+  // signal is ever missed, reveal + fit anyway after a few seconds so the canvas can't get
+  // stuck behind the spinner.
   useEffect(() => {
-    if (loading || !data.nodes.length) return undefined;
+    if (loading || laidOut || !data.nodes.length) return undefined;
     const id = setTimeout(() => {
-      if (!fittedRef.current) fgRef.current?.zoomToFit(400, 70);   // interim, does NOT lock
-    }, 500);
+      if (!fittedRef.current) { frameView(0); fittedRef.current = true; setLaidOut(true); }
+    }, 12000);
     return () => clearTimeout(id);
-  }, [data.nodes.length, loading]);
+  }, [loading, laidOut, data.nodes.length, frameView]);
 
   // neighbor highlight set — driven by the CLICKED (selected) node, not hover.
   const focusId = selected?.id || null;
@@ -344,21 +389,27 @@ export default function GraphPage() {
               <svg className="ic"><use href={themeName === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
               {themeName === 'dark' ? 'Light' : 'Dark'}
             </button>
-            <button onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit to view">
+            <button onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit whole graph in view">
               <svg className="ic"><use href="#i-target" /></svg>
               Fit
             </button>
           </div>
         </div>
         {dims.w > 0 && (
+          <div className="graph-stage" style={{ opacity: laidOut ? 1 : 0 }}>
           <ForceGraph2D
             ref={fgRef}
             graphData={data}
             width={dims.w}
             height={dims.h}
             backgroundColor={t.bg}
-            nodeRelSize={4}
-            nodeVal={(n) => 1 + Math.sqrt(n.degree || 1)}
+            nodeRelSize={NODE_REL_SIZE}
+            nodeVal={nodeVal}
+            enableNodeDrag={false}
+            d3VelocityDecay={0.5}
+            d3AlphaDecay={0.038}
+            warmupTicks={30}
+            linkVisibility={() => laidOut}
             nodeLabel={(n) => `${cleanLabel(n.label)}  ·  ${n.node_type === 'entity' ? n.entity_type : n.integration || 'signal'}`}
             nodeColor={(n) => {
               if (neighbors && !neighbors.has(n.id)) return t.dimNode;
@@ -377,16 +428,21 @@ export default function GraphPage() {
               if (neighbors) {
                 const a = typeof l.source === 'object' ? l.source.id : l.source;
                 const b = typeof l.target === 'object' ? l.target.id : l.target;
-                return (neighbors.has(a) && neighbors.has(b)) ? 2 : 0.5;
+                return (neighbors.has(a) && neighbors.has(b)) ? 1.6 : 0.4;
               }
-              return (l.edge_type && l.edge_type.startsWith('REL_')) ? 1.6 : 1.1;
+              return 0.5;   // thin, uniform neutral hairline
             }}
             linkDirectionalParticles={0}
             onNodeHover={(n) => { if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default'; }}
             onNodeClick={openNode}
             onBackgroundClick={() => { setSelected(null); setDetail(null); }}
-            cooldownTicks={200}
-            onEngineStop={() => { fgRef.current?.zoomToFit(450, 70); fittedRef.current = true; }}
+            cooldownTicks={Math.min(240, Math.max(70, Math.round(data.nodes.length / 14)))}
+            onEngineStop={() => {
+              if (fittedRef.current) return;   // settle is done → fit the whole graph instantly + reveal
+              frameView(0);
+              fittedRef.current = true;
+              setLaidOut(true);
+            }}
             nodeCanvasObjectMode={() => 'after'}
             nodeCanvasObject={(n, ctx, scale) => {
               // Labels only when zoomed IN (scale ≥ 3) → clean when zoomed out to the
@@ -400,10 +456,17 @@ export default function GraphPage() {
               ctx.fillStyle = t.label;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'top';
-              const r = 1 + Math.sqrt(n.degree || 1);
+              const r = nodeRadiusPx(n);
               ctx.fillText(shortLabel(n.label, 30), n.x, n.y + r + 2 / scale);
             }}
           />
+          </div>
+        )}
+        {dims.w > 0 && !loading && !laidOut && (
+          <div className="graph-laying-out">
+            <span className="spin spin--sm" aria-hidden="true" />
+            Spreading {data.nodes.length.toLocaleString()} nodes…
+          </div>
         )}
         {/* legend — three classes: topics, entity types, integrations (signals) */}
         <div className="graph-legend">

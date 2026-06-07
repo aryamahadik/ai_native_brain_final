@@ -420,10 +420,48 @@ if not MISTRAL_KEYS:                       # fall back to the single shared key
 MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL",
                                  "https://api.mistral.ai/v1/chat/completions")
 
+# ── NVIDIA Nemotron — final/deep reasoning, OpenAI-compatible endpoint ──────────
+# Replaces Mistral-Medium for the DEEP reasoning (R8 hypothesize · R9 debate · R10 synthesize
+# · causal mechanism). A 550B reasoning model with explicit thinking. The read-path LLM client
+# routes any model id starting "nvidia/" (or containing "nemotron") here; on any error it FALLS
+# BACK to SYNTH_FALLBACK_MODEL (Mistral-Medium) so the pipeline never breaks. The key lives in
+# .env (NVIDIA_API_KEY) — never hard-coded; empty → the client auto-falls back to Mistral.
+# NOTE: a thinking model trades some bit-reproducibility for depth — the GROUNDED facts/numbers
+# stay deterministic (ML-computed); only the prose/reasoning wording varies run-to-run.
+USE_NVIDIA_REASONING    = os.environ.get("READ_USE_REASONING",
+                                         os.environ.get("READ_USE_NVIDIA", "1")) not in ("0", "false", "")
+# OpenAI-compatible reasoning providers — routed by model prefix: "nvidia/" → NVIDIA endpoint,
+# any other provider-prefixed id (e.g. "qwen/…") → OpenRouter. Bare ids → Mistral.
+NVIDIA_API_KEY          = os.environ.get("NVIDIA_API_KEY", "")
+NVIDIA_BASE_URL         = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
+NVIDIA_MODEL            = os.environ.get("READ_NVIDIA_MODEL", "nvidia/nemotron-3-super-120b-a12b")
+OPENROUTER_API_KEY      = os.environ.get("OPENROUTER_API_KEY", "")
+OPENROUTER_BASE_URL     = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+# The active deep-reasoning model (R8/R9/R10 + causal mechanism). Default Qwen via OpenRouter.
+REASONING_MODEL         = os.environ.get("READ_REASONING_MODEL", "qwen/qwen3.7-plus")
+# Generic reasoning-provider knobs (apply to NVIDIA or OpenRouter). Temp at the floor.
+NVIDIA_TEMPERATURE      = float(os.environ.get("READ_REASONING_TEMPERATURE",
+                                              os.environ.get("READ_NVIDIA_TEMPERATURE", "0.0")))
+NVIDIA_TOP_P            = float(os.environ.get("READ_NVIDIA_TOP_P", "0.95"))
+NVIDIA_MAX_TOKENS       = int(os.environ.get("READ_NVIDIA_MAX_TOKENS", "16384"))
+NVIDIA_REASONING_BUDGET = int(os.environ.get("READ_NVIDIA_REASONING_BUDGET", "16384"))
+NVIDIA_TIMEOUT          = float(os.environ.get("READ_NVIDIA_TIMEOUT", "240.0"))  # reasoning is slow
+NVIDIA_ENABLE_THINKING  = os.environ.get("READ_NVIDIA_THINKING", "1") not in ("0", "false", "")
+SYNTH_FALLBACK_MODEL    = os.environ.get("READ_SYNTH_FALLBACK_MODEL", "mistral-medium-2505")
+# Stream the model's live THINKING (reasoning_content) to the frontend during the final
+# synthesis (R10) — the chain-of-thought shown in real time. Buffered to FLUSH_CHARS so the
+# SSE stream isn't flooded token-by-token. Off → no live reasoning (answer still streams).
+STREAM_REASONING        = os.environ.get("READ_STREAM_REASONING", "1") not in ("0", "false", "")
+REASONING_FLUSH_CHARS   = int(os.environ.get("READ_REASONING_FLUSH_CHARS", "48"))
+
 # ── Models per stage (the cost principle: cheap breadth, strong depth) ─────────
-READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", "mistral-small-2506")  # R0 route + R1 decompose
+# Reasoning / traversal utility calls (R0 route · R1 decompose · prelim · program-compile ·
+# causal-verify · ruled-out) → Mistral-Medium on MISTRAL'S OWN API (bare id, no "/" → direct,
+# our own keys). Was mistral-small; medium is stronger but rate-limited → see MISTRAL_CALL_PAUSE.
+READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", "mistral-medium-2505")  # R0 route + R1 decompose
 JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   "ministral-3b-2512")   # R5 node swarm (breadth)
-SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  "mistral-medium-2505") # R8/R9/R10 (depth)
+SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  # R8/R9/R10 (depth) → reasoning model
+                                   REASONING_MODEL if USE_NVIDIA_REASONING else "mistral-medium-2505")
 
 # ── LLM determinism (the consistency lock the user demanded) ───────────────────
 # temperature=0 + a FIXED random_seed on EVERY call → same input → same output.
@@ -434,6 +472,11 @@ LLM_SEED        = int(os.environ.get("READ_LLM_SEED", "0"))
 LLM_MAX_RETRIES = int(os.environ.get("READ_LLM_MAX_RETRIES", "3"))   # 429/5xx/parse retries
 LLM_TIMEOUT     = float(os.environ.get("READ_LLM_TIMEOUT", "30.0"))  # per-call cap (was 60 → up to 4min hang)
 LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
+# Min seconds between BLOCKING Mistral calls (the reasoning/traversal stages now on Mistral-
+# Medium, which is more rate-limited than Small). A small pause spaces R0/R1/prelim/program/
+# verify/ruled-out so they don't trip 429s. 0 disables. Does NOT touch the async jury swarm
+# (its own per-key limiter) or the Qwen/OpenRouter calls.
+MISTRAL_CALL_PAUSE = float(os.environ.get("READ_MISTRAL_CALL_PAUSE", "0.6"))
 
 # ── R5 Node-Jury ───────────────────────────────────────────────────────────────
 JURY_PER_KEY_RPS  = float(os.environ.get("JURY_PER_KEY_RPS", "12"))   # under the 12.5 ceiling
@@ -692,3 +735,192 @@ READ_CRITIC            = os.environ.get("READ_CRITIC", "0") not in ("0", "false"
 CRITIC_MAX_ROUNDS      = int(os.environ.get("READ_CRITIC_MAX_ROUNDS", "3"))
 CRITIC_STOP_DRY_ROUNDS = int(os.environ.get("READ_CRITIC_STOP_DRY_ROUNDS", "2"))
 CRITIC_GAP_PULL_K      = int(os.environ.get("READ_CRITIC_GAP_PULL_K", "12"))
+
+# Phase 6 — ADAPTIVE RE-QUERY: extend the completeness critic to also fill per-SUB-QUESTION
+# answerability gaps. An angle with NO grounded survivor (best survivor cosine < floor) is
+# re-queried via semantic search WITHIN scope → the SAME jury→reduce gate → loop-until-dry.
+# Anti-overfit: bounded rounds + stop-when-dry + per-subq cap; an unfillable gap is RECORDED
+# (honest "no evidence for this angle"), never fabricated. Default ON under TRAVERSAL_V2 (the
+# critic loop runs when READ_CRITIC OR this is set). Flag-off → critic stays off (today).
+# Default ON; only takes effect when the critic loop runs (READ_CRITIC OR TRAVERSAL_V2), so
+# flag-off (V2 off + critic off) is unchanged. (No forward-ref to TRAVERSAL_V2 — defined below.)
+ADAPTIVE_REQUERY     = os.environ.get("READ_ADAPTIVE_REQUERY", "1") not in ("0", "false", "")
+SUBQ_COVERAGE_COSINE = float(os.environ.get("READ_SUBQ_COVERAGE_COSINE", "0.55"))
+SUBQ_GAP_TOPK        = int(os.environ.get("READ_SUBQ_GAP_TOPK", "12"))
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PHASE 7a — ACCURACY HARDENING (read-path scoring/gating/consistency; KG frozen).
+# All gated under TRAVERSAL_V2 + their own default-ON sub-flag → flag-off byte-identical.
+# ══════════════════════════════════════════════════════════════════════════════
+# WS1 — relevance-weighted CAUSAL edge scoring. Flat EDGE_TRUST made an irrelevant
+# SHARED_ENTITY (0.9) outrank a relevant MENTIONS (0.7). Score now =
+#   type_trust × (REL_FLOOR + (1-REL_FLOOR)·endpoint_relevance) × hub_factor × temporal
+# so query-relevance dominates and a generic hub entity is down-weighted (but a relevant
+# hub like promo-code is rescued by its high relevance). Kind (hard/correlational) stays
+# keyed on edge TYPE; only the confidence/ranking is reweighted.
+CAUSAL_RELEVANCE    = os.environ.get("READ_CAUSAL_RELEVANCE", "1") not in ("0", "false", "")
+CAUSAL_HUB_PENALTY  = os.environ.get("READ_CAUSAL_HUB_PENALTY", "1") not in ("0", "false", "")
+CAUSAL_REL_FLOOR    = float(os.environ.get("READ_CAUSAL_REL_FLOOR", "0.1"))   # min relevance weight
+CAUSAL_HUB_FLOOR    = float(os.environ.get("READ_CAUSAL_HUB_FLOOR", "0.5"))   # min hub factor
+# WS1+ (audit #3): a link is "asserted/hard" ONLY when the text literally asserts it (REFERENCES
+# or an extracted causal REL_ predicate); SHARED_ENTITY/MENTIONS/TEMPORAL/SIMILAR are
+# CORRELATIONAL. And drop clearly OFF-QUERY links BEFORE time-ordering so an unrelated early
+# event can't lead the chain (keep ≥ MIN_SCORE and ≥ REL_FRACTION × the top link's score).
+CAUSAL_MIN_SCORE    = float(os.environ.get("READ_CAUSAL_MIN_SCORE", "0.22"))
+CAUSAL_REL_FRACTION = float(os.environ.get("READ_CAUSAL_REL_FRACTION", "0.4"))
+# WS9a (audit #6): a deterministic post-synthesis reconciler — honest caveats only, never
+# fabricates (e.g. don't imply "connected" when the subgraph splits into >1 cluster).
+CONSISTENCY_RECONCILE = os.environ.get("READ_CONSISTENCY_RECONCILE", "1") not in ("0", "false", "")
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PHASE 7b — causal correctness, stable hypotheses, honest grounding/coverage.
+# All gated under TRAVERSAL_V2 + their own default-ON sub-flag → flag-off byte-identical.
+# ══════════════════════════════════════════════════════════════════════════════
+# WS3 — per-link causal VERIFY: classify each chain link causal|correlational|coincidental;
+# DROP coincidental; never promote to causal without a literal-text edge (REFERENCES / causal
+# REL_). A cheap batched LLM call (router model). Default to correlational when unsure.
+CAUSAL_VERIFY      = os.environ.get("READ_CAUSAL_VERIFY", "1") not in ("0", "false", "")
+CAUSAL_VERIFY_MAX  = int(os.environ.get("READ_CAUSAL_VERIFY_MAX", "8"))   # links sent to the verifier
+# WS7 — stable hypothesis IDs: preliminary theories are namespaced P# (vs final H#) so the jury
+# stance tags ("P1 refuted") never collide with the verdict ("H1 likely"); a strongly-confirmed
+# prelim is SURFACED (stance counts attached), never silently dropped.
+STABLE_HYP_IDS     = os.environ.get("READ_STABLE_HYP_IDS", "1") not in ("0", "false", "")
+# WS8 — separate claim-grounding from causal confidence + count DISTINCT corroborating sources
+# (dedupe echoes of the same canned sentence so "18/18 sources" isn't inflated).
+GROUNDING_DISTINCT = os.environ.get("READ_GROUNDING_DISTINCT", "1") not in ("0", "false", "")
+# WS9b — coverage reconciler: clear/relabel a flagged sub-question gap that the FINAL evidence
+# (telemetry / timeline / answer) actually addresses (audit #5: don't flag a gap then answer it).
+COVERAGE_RECONCILE = os.environ.get("READ_COVERAGE_RECONCILE", "1") not in ("0", "false", "")
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PHASE 7c — one canonical clock + metric discipline + regression lock.
+# ══════════════════════════════════════════════════════════════════════════════
+# WS5 — per-integration EVENT-time field: the WHEN-IT-HAPPENED clock, not when a tool synced
+# the record. Fixes mixed clocks (audit #1b: sentry firstSeen=event vs dateCreated=report → the
+# "same event, two dates" bug). READ-TIME derivation only (KG frozen). Flag-off → legacy global
+# priority. The registry is canon LEAF keys (graph._canon_key), tried in order; falls back to the
+# global priority for any integration/field not covered (all 18 mapped below).
+EVENT_TIME_CANON = os.environ.get("READ_EVENT_TIME_CANON", "1") not in ("0", "false", "")
+EVENT_TIME_REGISTRY = {
+    "stripe":    ["created"],
+    "github":    ["committeddate", "authoreddate", "createdat", "mergedat", "closedat"],
+    "gitlab":    ["committeddate", "authoreddate", "createdat", "mergedat"],
+    "sentry":    ["firstseen", "lastseen", "datecreated"],
+    "datadog":   ["datehappened", "timestamp", "created", "createdat"],
+    "amplitude": ["eventtime", "clienteventtime", "time"],
+    "mixpanel":  ["time", "created"],
+    "posthog":   ["timestamp", "createdat"],
+    "zendesk":   ["createdat"],
+    "intercom":  ["createdat"],
+    "jira":      ["created", "createddate"],
+    "linear":    ["createdat", "startsat"],
+    "slack":     ["ts", "threadts"],
+    "teams":     ["createddatetime"],
+    "notion":    ["createdtime"],
+    "confluence": ["createdat", "created"],
+    "figma":     ["createdat"],
+    "gdrive":    ["createdtime", "modifiedtime"],
+}
+# WS9c — terminology + $-scope discipline in the synthesis narrative (audit #6c/#6d).
+METRIC_DISCIPLINE = os.environ.get("READ_METRIC_DISCIPLINE", "1") not in ("0", "false", "")
+
+# WS2 — deterministic confidence CEILING (final = min(LLM, ceiling)) + multi-premise grounding.
+# "high" REQUIRES pass_rate ≥ HIGH_MIN_PASS AND ≥ HIGH_MIN_SURV survivors AND a grounded
+# root cause → "high + 0/10 grounding" becomes impossible.
+CONF_CEILING            = os.environ.get("READ_CONF_CEILING", "1") not in ("0", "false", "")
+CONF_HIGH_MIN_PASS      = float(os.environ.get("READ_CONF_HIGH_MIN_PASS", "0.67"))
+CONF_MED_MIN_PASS       = float(os.environ.get("READ_CONF_MED_MIN_PASS", "0.34"))
+CONF_HIGH_MIN_SURV      = int(os.environ.get("READ_CONF_HIGH_MIN_SURV", "4"))
+GROUNDING_MULTI_PREMISE = os.environ.get("READ_GROUNDING_MULTI_PREMISE", "1") not in ("0", "false", "")
+GROUNDING_POOL_K        = int(os.environ.get("READ_GROUNDING_POOL_K", "6"))   # facts in the pooled premise
+
+# WS4 — canonical timeline SPINE + facts ledger. The chain+dates are CODE-determined (stable
+# sort by derived timestamp, tie-break by signal_id, capped) and the synthesizer NARRATES that
+# fixed spine — it may not reselect/reorder/restart it. Makes the chain+dates identical across
+# any model/run (only prose wording varies). The agent reads the canonical telemetry counts
+# instead of re-counting (no contradictory numbers).
+FACTS_LEDGER            = os.environ.get("READ_FACTS_LEDGER", "1") not in ("0", "false", "")
+TIMELINE_NARRATE_SPINE  = os.environ.get("READ_TIMELINE_SPINE", "1") not in ("0", "false", "")
+TIMELINE_SPINE_MAX      = int(os.environ.get("READ_TIMELINE_SPINE_MAX", "14"))
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TRAVERSAL V2 — the read-path redesign (LLM-plans → ML-executes → LLM-cites).
+# MASTER FLAG, DEFAULT-OFF: with TRAVERSAL_V2=0 the read path runs the frozen R0–R12
+# pipeline byte-for-byte. Every V2 stage gates on this (plus its own sub-flag), so the
+# current behavior is untouched until you flip it on. Phase 0 ships ONLY the foundation
+# below (schema card + TEST_MODE invariants + baseline) — it adds NO runtime behavior.
+# ══════════════════════════════════════════════════════════════════════════════
+TRAVERSAL_V2 = os.environ.get("READ_TRAVERSAL_V2", "0") not in ("0", "false", "")
+
+# TEST_MODE turns the structural-invariant assertions ON (the "AI never picks a node"
+# guarantee, coverage + no-fabricated-node asserts, determinism gate). OFF in production
+# (zero overhead); ON in eval/CI. It NEVER changes outputs — it only raises if an
+# invariant is violated. See brain/read/invariants.py.
+READ_TEST_MODE = os.environ.get("READ_TEST_MODE", "0") not in ("0", "false", "")
+
+# Schema card (P2 "ground the menu") — the deterministic schema slice a planner SELECTS
+# FROM (it cannot invent a node/edge/field that isn't here). Computed from the in-memory
+# KG, no new I/O. All knobs additive. See brain/read/schema_card.py.
+SCHEMA_CARD_TOP_UMBRELLAS   = int(os.environ.get("READ_SCHEMA_CARD_TOP_UMBRELLAS", "9"))
+SCHEMA_CARD_TOP_HUBS        = int(os.environ.get("READ_SCHEMA_CARD_TOP_HUBS", "12"))
+SCHEMA_CARD_FIELD_MAX_DEPTH = int(os.environ.get("READ_SCHEMA_CARD_FIELD_MAX_DEPTH", "2"))
+
+# Phase 1 — coverage ledger + per-integration jury quota (anti-monopoly). Additive; only
+# used when TRAVERSAL_V2 is on (strict SUPERSET of the prefilter → flag-off is unchanged).
+COVERAGE_PER_INTEGRATION_QUOTA = int(os.environ.get("READ_COVERAGE_QUOTA", "3"))
+COVERAGE_JURY_POOL_CAP         = int(os.environ.get("READ_COVERAGE_JURY_CAP", "260"))
+
+# Phase 2 — the AI-PLANS → ML-EXECUTES traversal program. The planner (Mistral-Small) compiles
+# a TYPED program against the schema-card menu (labels/edges/fields ONLY, never node ids); the
+# firewall (program_verify) drops/rewrites any edge·field·integration the KG lacks; the executor
+# (program_exec) runs typed primitives — ZERO LLM in node selection (no hallucination). Its
+# results UNION into the candidate pool under TRAVERSAL_V2 (a strict superset; gates still
+# decide). Flag-off → never invoked. The field-predicate clause is the Stripe-$/version win the
+# Phase-1 lenses can't reach. TRAVERSAL_PROGRAM=0 keeps V2 recall but skips the planned program.
+TRAVERSAL_PROGRAM            = os.environ.get("READ_TRAVERSAL_PROGRAM", "1") not in ("0", "false", "")
+TRAVERSAL_PROGRAM_MODEL      = os.environ.get("READ_TRAVERSAL_PROGRAM_MODEL", READ_ROUTER_MODEL)
+TRAVERSAL_PROGRAM_MAX_TOKENS = int(os.environ.get("READ_TRAVERSAL_PROGRAM_MAX_TOKENS", "900"))
+PROGRAM_EXEC_MAX             = int(os.environ.get("READ_PROGRAM_EXEC_MAX", "5000"))
+
+# Phase 3 — TELEMETRY & MONEY lane. Two grounded fixes, both gated under TRAVERSAL_V2 (so
+# flag-off is byte-identical) with their own default-ON sub-flags:
+#  • TELEMETRY_MONEY: the event scan derives a $ rollup from charge AMOUNT fields at query
+#    time (cents→dollars per integration; stripe amounts are minor units). The KG stores no
+#    money totals — this is DERIVED, matching "derive, never store". Feeds the $-impact panel,
+#    the "$ at risk" KPI, and the thinking-card events stage. Without it the $ panel/KPI stay
+#    dark (the old behavior — data present but unsurfaced).
+#  • FUNNEL_MONOTONIC_GATE: a conversion funnel is only drawn when stage counts are
+#    monotonically non-increasing (view ≥ add ≥ checkout ≥ success). Raw event volumes that
+#    violate this (a later stage exceeding an earlier one — the 166>52 bug) degrade to an
+#    honest magnitude BAR instead of an impossible funnel.
+TELEMETRY_MONEY       = os.environ.get("READ_TELEMETRY_MONEY", "1") not in ("0", "false", "")
+FUNNEL_MONOTONIC_GATE = os.environ.get("READ_FUNNEL_MONOTONIC", "1") not in ("0", "false", "")
+# Integrations whose money amount fields are in MINOR units (cents) → /100 to dollars.
+TELEMETRY_CENTS_INTEGRATIONS = tuple(s for s in os.environ.get(
+    "READ_TELEMETRY_CENTS_INTEGRATIONS", "stripe").split(",") if s.strip())
+
+# Phase 4 — CAUSAL CHAIN BUILDER (brain/read/ccb.py). Assembles the ordered, cited cause→
+# effect chain backing the primary hypothesis from GROUNDED graph artifacts (verified chains
+# + the derived clock) — ML picks the steps (no invented links), the AI labels each step's
+# mechanism, the firewall caps causal confidence at "medium" unless a step literally
+# REFERENCES the link. Gated under TRAVERSAL_V2; CAUSAL_AI_MECHANISM=0 keeps the chain but
+# uses deterministic relation labels (no LLM). DERIVED at query time, never stored.
+CAUSAL_CHAIN        = os.environ.get("READ_CAUSAL_CHAIN", "1") not in ("0", "false", "")
+CAUSAL_AI_MECHANISM = os.environ.get("READ_CAUSAL_AI_MECHANISM", "1") not in ("0", "false", "")
+CAUSAL_MAX_STEPS    = int(os.environ.get("READ_CAUSAL_MAX_STEPS", "8"))
+
+# Phase 5 — read-path GROUNDING backend (brain/read/grounding.py). Purpose-built claim-vs-
+# source grounding that catches PARTIAL fabrications generic NLI waves through (a real sentence
+# with one invented clause). Defaults to the cached LettuceDetect when TRAVERSAL_V2 is on
+# (load-tested: supported 1.0 / partial 0.35 / unrelated 0.0 — clean at 0.5), else "nli"
+# (byte-identical to today). minicheck/hhem are download-on-demand; ANY backend that can't load
+# FALLS BACK to nli, so the answer gate never breaks. The WRITE path's grounding (brain.verifier,
+# Stage 2.V) is UNTOUCHED — this is read-path only, so the frozen KG is unaffected.
+READ_GROUNDING_BACKEND = os.environ.get("READ_GROUNDING_BACKEND",
+                                        "lettucedetect" if TRAVERSAL_V2 else "nli")
+GROUNDING_MIN_SCORE = float(os.environ.get("READ_GROUNDING_MIN_SCORE", "0.5"))
+GROUNDING_MAX_CHARS = int(os.environ.get("READ_GROUNDING_MAX_CHARS", "1200"))
+GROUNDING_QUESTION  = os.environ.get("READ_GROUNDING_QUESTION", "What is the supported claim?")
+LETTUCE_MODEL   = os.environ.get("READ_LETTUCE_MODEL", "KRLabsOrg/lettucedect-base-modernbert-en-v1")
+MINICHECK_MODEL = os.environ.get("READ_MINICHECK_MODEL", "flan-t5-large")
+HHEM_MODEL      = os.environ.get("READ_HHEM_MODEL", "vectara/hallucination_evaluation_model")
