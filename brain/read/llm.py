@@ -40,7 +40,10 @@ _rr = itertools.count()
 
 
 def have_keys():
-    return bool(_KEYS)
+    # True if EITHER provider is configured — Mistral (jury + flag-off stages) or
+    # NVIDIA gpt-oss (flag-on stages). The per-call key picker enforces the specific
+    # one and errors clearly if the needed provider's key is missing.
+    return bool(_KEYS) or bool(config.NVIDIA_API_KEY)
 
 
 def _next_key_idx():
@@ -52,6 +55,30 @@ def _next_key_idx():
         )
     with _rr_lock:
         return next(_rr) % len(_KEYS)
+
+
+# ── provider routing: gpt-oss-120b → NVIDIA NIM, everything else → Mistral ───────
+def _is_gptoss(model):
+    return str(model or "").startswith("openai/gpt-oss")
+
+
+def _endpoint(model):
+    if _is_gptoss(model):
+        return config.NVIDIA_API_URL.rstrip("/") + "/chat/completions"
+    return config.MISTRAL_API_URL
+
+
+def _pick_key(model, override=None):
+    """Bearer key for this model's provider. NVIDIA uses its single key; Mistral
+    round-robins the pool. Raises LLMError if the needed provider has no key."""
+    if override:
+        return override
+    if _is_gptoss(model):
+        if not config.NVIDIA_API_KEY:
+            raise LLMError("NVIDIA_API_KEY not set — required for gpt-oss-120b stages "
+                           "(set it in .env)")
+        return config.NVIDIA_API_KEY
+    return _KEYS[_next_key_idx()]
 
 
 # ── tolerant JSON extraction ───────────────────────────────────────────────────
@@ -94,14 +121,35 @@ def _messages(user, system):
     return msgs
 
 
-def _body(model, messages, json_mode, max_tokens):
-    b = {
-        "model": model,
-        "messages": messages,
-        "temperature": config.LLM_TEMPERATURE,   # 0.0
-        "random_seed": config.LLM_SEED,          # fixed → reproducible
-        "max_tokens": int(max_tokens or config.LLM_MAX_TOKENS),
-    }
+def _body(model, messages, json_mode, max_tokens, temperature=None, top_p=None,
+          reasoning_effort=None, stream=False):
+    """Provider-aware request body. gpt-oss (NVIDIA) takes top_p + reasoning_effort
+    + `seed`; Mistral takes `random_seed`. temperature defaults to the determinism
+    lock (0.0) so existing callers stay byte-identical until they pass one."""
+    temp = config.LLM_TEMPERATURE if temperature is None else temperature
+    if _is_gptoss(model):
+        b = {
+            "model": model,
+            "messages": messages,
+            "temperature": temp,
+            "top_p": config.GPTOSS_TOP_P if top_p is None else top_p,
+            # gpt-oss reasoning tokens count against the completion budget — floor the cap so a
+            # small answer size (sized for Mistral) isn't starved by the thinking; ceiling = model max.
+            "max_tokens": min(max(int(max_tokens or config.GPTOSS_MAX_TOKENS),
+                                  config.GPTOSS_MIN_OUTPUT_TOKENS), config.GPTOSS_MAX_TOKENS),
+            "seed": config.LLM_SEED,                                   # reproducible at temp 0
+            "reasoning_effort": reasoning_effort or config.GPTOSS_REASONING_EFFORT,
+        }
+        if stream:
+            b["stream"] = True
+    else:
+        b = {
+            "model": model,
+            "messages": messages,
+            "temperature": temp,
+            "random_seed": config.LLM_SEED,          # fixed → reproducible
+            "max_tokens": int(max_tokens or config.LLM_MAX_TOKENS),
+        }
     if json_mode:
         b["response_format"] = {"type": "json_object"}
     return b
@@ -126,29 +174,32 @@ def _retry_after(resp, attempt):
 
 
 def _content(resp_json):
-    """Pull the assistant text out of a Mistral chat response."""
+    """Pull the assistant text out of an OpenAI-compatible chat response (Mistral
+    and NVIDIA gpt-oss share the same shape)."""
     try:
         return resp_json["choices"][0]["message"]["content"]
     except Exception as e:
-        raise LLMError(f"Unexpected Mistral response shape: {str(resp_json)[:200]}") from e
+        raise LLMError(f"Unexpected response shape: {str(resp_json)[:200]}") from e
 
 
 # ── blocking single call (low-volume stages) ────────────────────────────────────
-def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=None):
-    """One blocking chat completion.
+def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=None,
+             temperature=None, top_p=None, reasoning_effort=None):
+    """One blocking chat completion (Mistral or gpt-oss, routed by model name).
 
     Returns parsed dict/list when json_mode=True, else the raw text string.
-    Retries on 429 (rotates key) / 5xx / timeout / unparseable-JSON. Raises LLMError
-    only after all retries are exhausted."""
+    Retries on 429 (rotates the Mistral key) / 5xx / timeout / unparseable-JSON.
+    Raises LLMError only after all retries are exhausted."""
     messages = _messages(user, system)
     use_json = json_mode
     last_err = None
     for attempt in range(config.LLM_MAX_RETRIES):
-        k = key or _KEYS[_next_key_idx()]
+        k = _pick_key(model, key)
         try:
             with httpx.Client(timeout=config.LLM_TIMEOUT) as c:
-                r = c.post(config.MISTRAL_API_URL, headers=_headers(k),
-                           json=_body(model, messages, use_json, max_tokens))
+                r = c.post(_endpoint(model), headers=_headers(k),
+                           json=_body(model, messages, use_json, max_tokens,
+                                      temperature, top_p, reasoning_effort))
         except (httpx.TimeoutException, httpx.TransportError) as e:
             last_err = e
             time.sleep(_backoff(attempt))
@@ -157,18 +208,19 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
         if r.status_code == 429:
             last_err = LLMError("429 rate-limited")
             time.sleep(_retry_after(r, attempt))
-            key = None  # rotate
+            if not _is_gptoss(model):
+                key = None  # rotate Mistral key (NVIDIA has a single key)
             continue
         if r.status_code == 400 and use_json:
             # some models reject response_format — drop it and lean on parse_json
             use_json = False
             continue
         if r.status_code >= 500:
-            last_err = LLMError(f"Mistral {r.status_code}")
+            last_err = LLMError(f"{model} {r.status_code}")
             time.sleep(_backoff(attempt))
             continue
         if r.status_code >= 400:
-            raise LLMError(f"Mistral {r.status_code}: {r.text[:300]}")
+            raise LLMError(f"{model} {r.status_code}: {r.text[:300]}")
 
         text = _content(r.json())
         if json_mode:
@@ -181,12 +233,84 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
     raise LLMError(f"complete() exhausted {config.LLM_MAX_RETRIES} attempts: {last_err}")
 
 
-def complete_safe(user, *, model, system=None, json_mode=False, max_tokens=None, default=None):
+def complete_safe(user, *, model, system=None, json_mode=False, max_tokens=None,
+                  temperature=None, top_p=None, reasoning_effort=None, default=None):
     """complete() that swallows LLMError and returns `default` — for non-critical
     stages where degrading gracefully beats crashing the whole investigation."""
     try:
         return complete(user, model=model, system=system, json_mode=json_mode,
-                        max_tokens=max_tokens)
+                        max_tokens=max_tokens, temperature=temperature, top_p=top_p,
+                        reasoning_effort=reasoning_effort)
+    except LLMError:
+        return default
+
+
+# ── streaming completion (gpt-oss) — streams reasoning_content + content ─────────
+def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=None,
+                    temperature=None, top_p=None, reasoning_effort=None,
+                    on_reasoning=None, on_content=None, default=None):
+    """Streaming chat completion. Calls on_reasoning(delta) for the model's live
+    thinking (gpt-oss reasoning_content) and on_content(delta) for answer tokens as
+    they arrive; returns the final answer text (parsed if json_mode). On any stream
+    failure it falls back to the blocking complete() so a flaky stream never loses
+    the answer — only the live reasoning won't have streamed."""
+    messages = _messages(user, system)
+    for attempt in range(config.LLM_MAX_RETRIES):
+        try:
+            k = _pick_key(model)
+        except LLMError:
+            return default
+        body = _body(model, messages, json_mode, max_tokens, temperature, top_p,
+                     reasoning_effort, stream=True)
+        cbuf = []
+        try:
+            with httpx.Client(timeout=config.LLM_TIMEOUT) as c:
+                with c.stream("POST", _endpoint(model), headers=_headers(k), json=body) as r:
+                    if r.status_code != 200:
+                        r.read()
+                        if r.status_code == 429:
+                            time.sleep(_retry_after(r, attempt)); continue
+                        if r.status_code >= 500:
+                            time.sleep(_backoff(attempt)); continue
+                        break  # 4xx → stop streaming, fall back to blocking
+                    for line in r.iter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            d = json.loads(data)
+                        except Exception:
+                            continue
+                        delta = (d.get("choices") or [{}])[0].get("delta", {}) or {}
+                        rc = delta.get("reasoning_content")
+                        if rc and on_reasoning:
+                            try:
+                                on_reasoning(rc)
+                            except Exception:
+                                pass
+                        ct = delta.get("content")
+                        if ct:
+                            cbuf.append(ct)
+                            if on_content:
+                                try:
+                                    on_content(ct)
+                                except Exception:
+                                    pass
+        except (httpx.TimeoutException, httpx.TransportError):
+            time.sleep(_backoff(attempt)); continue
+        text = "".join(cbuf)
+        if text.strip():
+            if json_mode:
+                p = parse_json(text)
+                return p if p is not None else default
+            return text
+        # nothing streamed → loop retries, then blocking fallback below
+    try:
+        return complete(user, model=model, system=system, json_mode=json_mode,
+                        max_tokens=max_tokens, temperature=temperature, top_p=top_p,
+                        reasoning_effort=reasoning_effort)
     except LLMError:
         return default
 

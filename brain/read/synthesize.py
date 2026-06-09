@@ -10,32 +10,7 @@ import re
 from .. import config, verifier
 from . import llm, detective as detective_mod
 
-_SYSTEM = (
-    "You are a senior investigator writing the FINAL ANSWER for a product manager.\n\n"
-    "The user asked a specific question — OPEN by answering THAT question directly in "
-    "2-3 sentences (mirror their wording). Then walk the evidence chronologically.\n\n"
-    "FORMAT (markdown, exactly these sections):\n"
-    "1) Opening paragraph — direct answer to the user's question.\n"
-    "2) ## What happened — 3-5 flowing PROSE paragraphs (NOT bullet lists). Walk "
-    "oldest→newest. Each paragraph connects the dots: early signal → code change/deploy "
-    "→ failure mode → customer impact. Open each beat with the READABLE event time "
-    "from MANDATORY ANCHORS (copy exactly, e.g. \"On April 19, 2026 at 11:53 PM UTC, "
-    "customers reported…\") and end the claim with (F#). Walk oldest→newest.\n"
-    "3) ## Measured impact — 1-2 prose paragraphs quantifying users affected, version "
-    "split, top errors. Cite (E#) telemetry facts.\n"
-    "4) ## Verdict — one crisp root-cause sentence.\n\n"
-    "RULES:\n"
-    "• You MUST include EVERY mandatory anchor listed below — do not skip any.\n"
-    "• Minimum 14 sentences total. Write like a clear analyst, not a novelist — no "
-    "\"plot thickened\", no vague summaries.\n"
-    "• Use ONLY provided facts — never invent versions, numbers, or user ids.\n"
-    "• Use readable UTC datetimes from the anchors — never raw ISO like 2026-04-19T11:53:00.\n"
-    "• If a timestamp is missing, write \"time unknown\" and still cite (F#).\n"
-    "• evidence_chain: one row per major claim, chronological, each with cite F# or E#.\n\n"
-    "Reply ONLY JSON:\n"
-    '{"root_cause":"...", "narrative":"...", "evidence_chain":[{"claim":"...","cite":"F1"}], '
-    '"ruled_out":[{"hypothesis":"...","why":"..."}]}'
-)
+from .reasoner_prompt import SYSTEM as _SYSTEM   # the verbatim ATMOSPHOR read-path reasoner prompt
 
 _Ruled_SYSTEM = (
     "Given grounded hypotheses already assessed, write brief ruled_out explanations. "
@@ -95,22 +70,15 @@ def _nli_gate_chain(chain, pack, kg):
 
 
 def _narrative_quality_ok(text, pack, query):
-    """Reject LLM output that is too short or under-cited."""
+    """Reject ONLY output that is too short or essentially un-grounded — then we fall back to the
+    deterministic narrative. The investigator prompt is ADAPTIVE (Part 1/13): we do NOT require any
+    fixed section header (e.g. '## What happened'), nor a minimum E-cite count (a sparse-telemetry
+    incident legitimately cites no E#), nor half the anchors (it buckets unrelated records as
+    background). We only require it to be substantive and grounded by a few citations."""
     if not text or len(text) < config.SYNTH_NARRATIVE_MIN_CHARS:
         return False
-    if "## What happened" not in text:
-        return False
-    f_cites = len(re.findall(r"\(F\d+\)", text))
-    e_cites = len(re.findall(r"\(E\d+\)", text))
-    if f_cites < 4 or e_cites < 2:
-        return False
-    anchor_text = detective_mod.build_mandatory_anchors(pack, query)
-    refs = re.findall(r"\(F\d+\)", anchor_text)
-    if refs:
-        hit = sum(1 for r in refs if r in text)
-        if hit < max(3, len(refs) // 2):
-            return False
-    return True
+    cites = len(re.findall(r"\((?:F|E)\d+\)", text))
+    return cites >= 3   # ≥3 grounded citations → trust the model's raw prose; else fall back
 
 
 def _ruled_out_llm(ruled, primary_statement):
@@ -132,7 +100,8 @@ def _ruled_out_llm(ruled, primary_statement):
             for h in ruled]
 
 
-def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_out=None):
+def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_out=None,
+               on_reasoning=None):
     pack = r8["evidence_pack"]
     primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
                    r8["hypotheses"][0] if r8["hypotheses"] else None)
@@ -151,6 +120,8 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     narrative = fallback_narrative
     raw_chain = fallback_chain
     ruled_out = _ruled_out_llm(ruled, root_cause)
+    synth_reasoning = ""        # gpt-oss live reasoning (the REAL chain-of-thought) — captured below
+    evidence_payload = ""       # the ONE consolidated payload actually sent to the model
 
     if llm.have_keys():
         dossier = detective_mod.build_dossier(
@@ -161,33 +132,47 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         tel = detective_mod._telemetry_prose(pack)  # noqa: SLF001 — shared formatter
         user = (
             f"USER QUESTION: {query}\n\n"
-            f"MANDATORY ANCHORS (every one must appear in your narrative with its ref):\n"
+            f"GROUNDED RECORDS (cite the relevant ones by their (F#) ref; bucket unrelated "
+            f"clusters as background per your instructions — do NOT force every one in):\n"
             f"{anchors}\n\n"
             f"TELEMETRY SUMMARY:\n{tel or '(none)'}\n\n"
             f"PRIMARY HYPOTHESIS: {root_cause}\n"
             f"RULE OUT: {', '.join(h['id'] for h in ruled) or 'none'}\n\n"
             f"FULL DOSSIER:\n{dossier}\n\n"
-            f"Write the JSON answer now."
+            f"Write your investigation NOW — markdown prose only (NO JSON), exactly per your "
+            f"system instructions. Cite (F#)/(E#) from the evidence above; readable UTC datetimes only."
         )
-        out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
-                                json_mode=True, max_tokens=config.SYNTH_MAX_TOKENS,
-                                default=None)
-        if isinstance(out, dict):
-            cand = str(out.get("narrative") or "").strip()
-            if _narrative_quality_ok(cand, pack, query):
-                narrative = cand
-            if out.get("root_cause"):
-                root_cause = str(out["root_cause"]).strip()
-            if out.get("evidence_chain"):
-                raw_chain = out["evidence_chain"]
-            if out.get("ruled_out"):
-                ruled_out = out["ruled_out"]
+        evidence_payload = user    # store the exact consolidated payload BEFORE it goes to the LLM
+        _rbuf = []
+        def _capture(delta):
+            _rbuf.append(delta)
+            if on_reasoning:
+                try:
+                    on_reasoning("".join(_rbuf))   # forward FULL accumulated reasoning (live CoT)
+                except Exception:
+                    pass
+        # RAW PROSE — the model writes its investigation as markdown (json_mode=False), exactly per
+        # the verbatim system prompt. NO JSON envelope. The model produces ONLY the narrative;
+        # root_cause / evidence_chain / ruled_out stay DETERMINISTIC (from the pack above) so
+        # grounding + confidence stay reproducible and the rendered text is the model's RAW output.
+        out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+                                  json_mode=False, max_tokens=config.SYNTH_MAX_TOKENS,
+                                  temperature=config.SYNTH_TEMP, reasoning_effort="high",
+                                  on_reasoning=_capture, default=None)
+        synth_reasoning = "".join(_rbuf).strip()
+        cand = out.strip() if isinstance(out, str) else ""
+        if cand and _narrative_quality_ok(cand, pack, query):
+            narrative = cand
 
     narrative = detective_mod.polish_narrative_cites(narrative, pack)
 
     chain, checked, entailed, pass_rate = _nli_gate_chain(raw_chain, pack, kg)
 
-    confidence = debate_out["confidence"]
+    # The model states its confidence per the verbatim prompt (Part 4 — it applies the inferred-
+    # trigger / temporal-conflict caps in its own reasoning). Use the MODEL's stated label so the
+    # badge matches the prose; fall back to the deterministic debate confidence if none is found.
+    _mc = re.search(r"confidence[\s\S]{0,80}?\b(high|medium|low)\b", narrative, re.I)
+    confidence = _mc.group(1).lower() if _mc else debate_out["confidence"]
     rc_score = 0.0
     if root_cause:
         all_facts = pack.get("facts") or []
@@ -219,4 +204,6 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         "caveat": caveat,
         "grounding": {"checked": checked, "entailed": entailed, "pass_rate": pass_rate,
                       "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3)},
+        "reasoning": synth_reasoning,
+        "evidence_payload": evidence_payload,
     }

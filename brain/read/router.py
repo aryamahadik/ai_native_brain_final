@@ -8,10 +8,11 @@ Three routes:
                     → light semantic fetch + cited list, no hypotheses.
   • chat          — greeting / capability / off-data question → plain reply.
 
-Mistral-Small, temperature=0 + fixed seed → the SAME query always routes the same way.
-The route is CATEGORICAL (reproducible); the confidence float is advisory display only
-and is NEVER gated on. A deterministic keyword heuristic backs the LLM up so routing
-still works if the API is unavailable or returns junk.
+gpt-oss-120b at default temperature with HIGH reasoning effort — it reasons through
+ambiguous / edge-case requests before committing to a route. The route is CATEGORICAL;
+the confidence float is advisory display only and is NEVER gated on. A deterministic
+keyword heuristic + safeguard overrides back the LLM up so routing still works (and
+self-corrects common misroutes) if the API is unavailable or returns junk.
 """
 import re
 
@@ -47,6 +48,18 @@ _SYSTEM = (
     "do NOT re-run a fresh lookup/investigation that could return a DIFFERENT, contradictory "
     "number. Only route \"lookup\"/\"investigation\" when the follow-up genuinely needs NEW "
     "data the prior turns don't already contain.\n\n"
+    "EDGE CASES & TIE-BREAKERS (be decisive):\n"
+    "• Multi-intent ('list the errors AND tell me why'): if ANY causal/diagnostic intent is "
+    "present → \"investigation\"; otherwise → \"lookup\".\n"
+    "• A retrieval-phrased ask ('show me / give me / list the latest tickets/issues/PRs') is "
+    "\"lookup\" even if it says 'issues' — a list fetch, not a diagnosis.\n"
+    "• data-route vs chat: if the request plausibly concerns the 18 tools' data, PREFER the "
+    "data route — do NOT dead-end a real workspace question to chat. Choose \"chat\" only when "
+    "no workspace data is needed to answer.\n"
+    "• General-knowledge / coding / math / 'explain X' with no workspace angle → \"chat\".\n"
+    "• Gibberish, a lone random word, or an empty/near-empty message → \"chat\" (ask to clarify).\n"
+    "• When genuinely torn between investigation and lookup, prefer the cheaper \"lookup\" "
+    "unless a causal/why intent is clearly present.\n\n"
     "Examples:\n"
     "Q: why are checkouts dropping? -> {\"route\":\"investigation\",\"reason\":\"causal why-question about a metric drop\",\"confidence\":0.95}\n"
     "Q: what caused the promo code failures last week? -> {\"route\":\"investigation\",\"reason\":\"root-cause question\",\"confidence\":0.96}\n"
@@ -58,6 +71,9 @@ _SYSTEM = (
     "Q (after an investigation about checkout): how many users were affected? -> {\"route\":\"chat\",\"reason\":\"follow-up answerable from the prior investigation in memory\",\"confidence\":0.9}\n"
     "Q (after an investigation): what can you tell me from the previous investigation? -> {\"route\":\"chat\",\"reason\":\"recap of prior findings from memory\",\"confidence\":0.95}\n"
     "Q: hi / what can you do? -> {\"route\":\"chat\",\"reason\":\"pure greeting or capability question\",\"confidence\":0.98}\n"
+    "Q: give me the latest 10 support tickets -> {\"route\":\"lookup\",\"reason\":\"retrieval-phrased list request\",\"confidence\":0.9}\n"
+    "Q: write python to reverse a list -> {\"route\":\"chat\",\"reason\":\"general coding question, no workspace data needed\",\"confidence\":0.9}\n"
+    "Q: asdfghjkl -> {\"route\":\"chat\",\"reason\":\"nonsensical input, ask to clarify\",\"confidence\":0.85}\n"
     "Q: why are payroll taxes wrong? -> {\"route\":\"chat\",\"reason\":\"out-of-scope domain, not covered by the 18 tools\",\"confidence\":0.9}"
 )
 
@@ -213,7 +229,9 @@ def route(query, context=""):
         f"Original wording: {query}\nJSON:"
     )
     out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
-                            json_mode=True, max_tokens=120, default=None)
+                            json_mode=True, max_tokens=config.ROUTER_MAX_TOKENS,
+                            temperature=config.ROUTER_TEMP, reasoning_effort="high",
+                            default=None)
     if isinstance(out, dict):
         r = str(out.get("route", "")).strip().lower()
         reason = str(out.get("reason", ""))[:200]

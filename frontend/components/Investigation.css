@@ -121,6 +121,13 @@
 .inv-cot {
   font-size: var(--t-xs); color: var(--ink-2); line-height: 1.55; margin: var(--s-1) 0 0; }
 .inv-cot .inv-stream-cursor { opacity: .85; }
+/* Live streaming reasoning (synth step): a contained, scrollable, newline-preserving box that
+   auto-pins to the latest line — replaces the per-update typewriter that caused the stutter. */
+.inv-cot--streaming {
+  max-height: 200px; overflow-y: auto; white-space: pre-wrap;
+  border-radius: 8px; padding: 8px 10px; margin-top: var(--s-2);
+  background: rgba(127, 127, 127, 0.06); scrollbar-width: thin;
+}
 /* plain thinking prose — sits above the timeline, no stage node */
 .inv-think-text { font-size: var(--t-xs); color: var(--ink-2); line-height: 1.6;
   margin: 0 0 var(--s-3); padding: 0 1px; }

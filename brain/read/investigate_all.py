@@ -133,6 +133,7 @@ def run(query, context="", stream=True, emit=None):
         ctx_block = f"RECENT CONVERSATION (your memory):\n{context}\n\n" if context else ""
         ans = llm.complete_safe(f"{ctx_block}Latest message: {query}",
                                 model=config.SYNTH_MODEL, system=chat_sys, max_tokens=400,
+                                temperature=config.CHAT_TEMP,
                                 default="I can only investigate your connected tools — ask me why something is happening across them.")
         res = {"route": "chat", "query": query, "answer": ans}
         em.final(res)
@@ -168,14 +169,8 @@ def run(query, context="", stream=True, emit=None):
         detail={"sub_questions": subs},
         summary=dg("decompose", {"sub_questions": subs}))
 
-    # R0.5 opening CHAIN OF THOUGHT — after decompose so angles are known
-    opening_cot = ""
-    if config.READ_THINK:
-        em.stage("think", "Thinking", "brain", status="running",
-                 cot="Thinking through how to investigate this…")
-        opening_cot = think_mod.think(query, context, sub_questions=subs)
-        em.stage("think", "Thinking", "brain", status="done",
-                 cot=opening_cot or "Let me work through this across the connected tools.")
+    # R0.5 fake "Thinking" monologue REMOVED (gpt-oss swap) — the canned opening CoT is gone;
+    # gpt-oss's REAL reasoning (streamed from synthesis) is the chain-of-thought now.
 
     # R2/R3 scope + anchors
     sc = scope_mod.scope(kg, query, subs)
@@ -447,15 +442,26 @@ def run(query, context="", stream=True, emit=None):
                               "missing_data": dbt["missing_data"],
                               "counter_evidence": dbt["counter_evidence"][:4]}))
 
-    # R10/R11 synthesize + NLI gate — full detective dossier → Mistral-Medium
+    # R10/R11 synthesize + NLI gate — full detective dossier → gpt-oss-120b.
+    # Stream the model's REAL reasoning LIVE into the synth stage card as it thinks.
+    em.stage("synthesize", "Writing the cited answer", "file-pen", status="running",
+             cot="Reasoning through the evidence…")
+    _synth_emit = [0]
+    def _on_synth_reasoning(full):
+        if len(full) - _synth_emit[0] >= 500:    # throttle: emit ~every 500 new chars
+            _synth_emit[0] = len(full)
+            em.stage("synthesize", "Writing the cited answer", "file-pen", status="running",
+                     cot=full)                    # head-anchored: only GROWS (no sliding tail → no stutter)
     case = synth.synthesize(kg, query, r8, dbt, stage_digests=digests,
-                              bound=bd, agent_out=agent_out)
+                            bound=bd, agent_out=agent_out, on_reasoning=_on_synth_reasoning)
     g = case["grounding"]
-    em.stage("synthesize", "Writing the cited answer", "file-pen", cot=(
-        f"Composed the answer and NLI-checked every claim against its source — "
-        f"{g['entailed']}/{g['checked']} entailed"
-        f"{' (' + str(int(g['pass_rate']*100)) + '% grounded)' if g['pass_rate'] is not None else ''}."),
-        detail={"grounding": g, "confidence": case["confidence"]})
+    _grounded = (f"NLI-checked: {g['entailed']}/{g['checked']} claims entailed"
+                 + (f" ({int(g['pass_rate']*100)}% grounded)" if g['pass_rate'] is not None else ""))
+    _reason = case.get("reasoning") or ""
+    _cot = (_reason[:6000] + "…") if len(_reason) > 6000 else (_reason or _grounded)  # cap UI; full in synth_reasoning
+    em.stage("synthesize", "Writing the cited answer", "file-pen",
+             cot=_cot,   # gpt-oss's REAL reasoning is the CoT (full text in result.synth_reasoning)
+             detail={"grounding": g, "confidence": case["confidence"], "grounded_note": _grounded})
 
     # ── Scope-fidelity check ── if the user named a tool but the grounded evidence came
     # from OTHER tools (meaning-match drifted), or evidence is thin, be honest about it.
@@ -518,6 +524,8 @@ def run(query, context="", stream=True, emit=None):
                   "steps": [{"tool": s["tool"], "input": s["input"],
                              "thought": s.get("thought", "")} for s in agent_out.get("steps", [])]},
         "stage_digests": digests,
+        "evidence_payload": case.get("evidence_payload"),   # E: the ONE payload sent to the LLM
+        "synth_reasoning": case.get("reasoning"),           # gpt-oss real CoT (also the synth stage cot)
         "stats": {"candidates": len(node_ids), "survivors": red["stats"]["survivors"],
                   "judged": red["stats"]["judged"], "scorer": score.scorer_kind()},
     }

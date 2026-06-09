@@ -106,11 +106,9 @@ function isThinkWaiting(stage) {
 
 function shouldShowWaitMark(stages) {
   const visible = stages.filter((s) => s.stage !== 'route');
-  const hasThink = visible.some((s) => s.stage === 'think');
-  const isInvestigation = visible.some((s) => s.stage === 'decompose');
   const routeKnown = visible.some((s) => ['decompose', 'retrieve', 'think'].includes(s.stage));
-  if (!routeKnown) return true;
-  if (isInvestigation && !hasThink) return true;
+  if (!routeKnown) return true;   // before the route resolves, show the wait mark
+  // (the 'think' stage was removed in the gpt-oss swap) — once any real stage is in, stop waiting.
   if (visible.some((s) => s.stage !== 'think')) return false;
   return isThinkWaiting(visible.find((s) => s.stage === 'think'));
 }
@@ -520,6 +518,14 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
     onProseIdle(stageIndex, proseIdle);
   }, [live, onProseIdle, stageIndex, proseIdle, isFrontier]);
 
+  // Live streaming reasoning (e.g. the synth step): keep the box pinned to the latest line.
+  const cotRef = useRef(null);
+  useEffect(() => {
+    if (stage.status === 'running' && cotRef.current) {
+      cotRef.current.scrollTop = cotRef.current.scrollHeight;
+    }
+  }, [cot, stage.status]);
+
   return (
     <div className={`inv-stage ${running ? 'running' : 'done'}`}>
       <div className="inv-rail">
@@ -535,9 +541,14 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
           {hasDetail && <Chev open={open} />}
         </button>
         {cot && (
-          <div className="inv-cot">
-            {animate ? cotShown : cot}
-            {animate && cotTyping && <span className="inv-stream-cursor" />}
+          <div
+            ref={cotRef}
+            className={`inv-cot${stage.status === 'running' ? ' inv-cot--streaming' : ''}`}
+          >
+            {/* A running stage's cot is ALREADY streaming from the backend — render it directly
+                (no per-update typewriter reset, which was the stutter). Done stages reveal normally. */}
+            {stage.status === 'running' ? cot : (animate ? cotShown : cot)}
+            {animate && cotTyping && stage.status !== 'running' && <span className="inv-stream-cursor" />}
           </div>
         )}
         {summary && (!cot || cotComplete) && (
@@ -740,7 +751,7 @@ function RjrTimeline({ stages = [], live = false, hidePending = false, onFlowCom
   const hasThink = !!thinkStage;
   const routeKnown = visible.some((s) => ['decompose', 'retrieve', 'think'].includes(s.stage));
   const isInvestigation = visible.some((s) => s.stage === 'decompose');
-  const waitingForThink = live && isInvestigation && (!hasThink || thinkBusy);
+  const waitingForThink = live && isInvestigation && hasThink && thinkBusy;  // think removed → never blocks reveal now
   const blockReveal = !routeKnown || waitingForThink;
 
   // Non-live: show every stage immediately (collapsed Thought dropdown).

@@ -241,6 +241,10 @@ export default function Message({
   // keep their CURRENT rendering exactly — zero regression.
   const hasReport = isRjr && !!rjrResult?.report;
   const useFlow = hasReport && rjrResult?.route !== 'lookup';
+  // RAW-PROSE investigations: render the model's markdown answer directly (tables / code blocks via
+  // remark-gfm) and DROP the deterministic report template + its graphs. The LLM places its own data
+  // presentations inline. Lookup + chat keep their existing rendering untouched.
+  const isInvestigation = isRjr && rjrResult?.route !== 'lookup';
   // ReportView's cite handles fire onOpenCitation(node_id|ref, ref). Adapt to the
   // existing CitationDetailPanel, which expects a citation object. Look the ref up
   // in the evidence-citation map; fall back to a minimal object so a click still opens.
@@ -305,16 +309,11 @@ export default function Message({
                   (prose spine + report visuals inline + caret). Otherwise the
                   plain prose: case-file for RJR, markdown elsewhere. */}
               <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
-                {useFlow ? (
-                  <InvestigationFlow
-                    result={rjrResult}
-                    report={rjrResult.report}
-                    content={message.content}
-                    shown={shown}
-                    typing={typing}
-                    citations={rjrCitations}
-                    onOpenCitation={onOpenReportCitation}
-                  />
+                {isInvestigation ? (
+                  // The model's RAW markdown investigation — tables, code blocks, the lot.
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+                    {preprocessCitations(message.content || '')}
+                  </ReactMarkdown>
                 ) : isRjr ? (
                   <InvestigationAnswer
                     content={shown}
@@ -339,17 +338,11 @@ export default function Message({
                   a ReportView; pre-R12 results (no report) fall back to the old
                   5-panel viz — zero regression. The woven flow above already
                   rendered the report's visuals, so it adds nothing here. */}
-              {!useFlow && hasReport && !typing && rjrResult?.route !== 'lookup' ? (
-                <ReportView
-                  report={rjrResult.report}
-                  result={rjrResult}
-                  onOpenCitation={onOpenReportCitation}
-                  leadWithProse={false}
-                />
-              ) : (
-                !useFlow && showGraphs && (
-                  <InvestigationViz visualizations={message.investigation.result.visualizations} />
-                )
+              {/* Template report + deterministic graphs REMOVED for investigations — the model
+                  places its own data presentations (tables / diagrams) inline in the raw markdown
+                  above. Non-investigation (legacy) results keep the old viz panel. */}
+              {!isInvestigation && !useFlow && showGraphs && (
+                <InvestigationViz visualizations={message.investigation.result.visualizations} />
               )}
             </>
           )}

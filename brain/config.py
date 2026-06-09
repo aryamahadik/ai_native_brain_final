@@ -24,6 +24,15 @@ HTTP_TIMEOUT = 30.0
 HTTP_RETRIES = 3          # connection-level retries (not SQL errors)
 HTTP_BACKOFF = 0.5        # seconds, doubled each retry
 
+# ── Models: gpt-oss-120b (NVIDIA NIM) is THE model for every LLM stage ──────────
+# Every read-path + topic-naming LLM call runs on NVIDIA's OpenAI-compatible
+# gpt-oss-120b. The ONLY exception is the Node-Jury, which stays on Mistral
+# ministral-3b (see JURY_MODEL). The Mistral keys + URL below are kept SOLELY for
+# that jury. Each knob is still env-overridable; the NVIDIA client is in read/llm.py.
+GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL", "openai/gpt-oss-120b")
+NVIDIA_API_URL = os.environ.get("NVIDIA_API_URL", "https://integrate.api.nvidia.com/v1")
+NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")  # set in .env — never hardcode
+
 # ── Stage 0 · drift ──────────────────────────────────────────────────────────
 # Soda-Core-equivalent assertion thresholds (spec: missing < 5% AND invalid < 1%
 # on critical fields). We implement these in pure Python because Soda Core has no
@@ -392,10 +401,10 @@ TOPIC_LABEL_KEYWORDS = 6         # c-TF-IDF keywords per topic (free label)
 # NAMING — every topic + umbrella is named by an LLM that READS a sample of its real
 # member signals, NOT keyword-stitching (which mislabeled a checkout-INCIDENT cluster
 # "Checkout Success" just because those words appeared, even though the text says the rate
-# FELL). The prompt forbids ever calling a problem a success. Mistral-Medium for accuracy
+# FELL). The prompt forbids ever calling a problem a success. gpt-oss-120b for accuracy
 # (naming is low-volume + one-time); batched. Falls back to the c-TF-IDF keyword label for
 # any topic the LLM doesn't name (missing key / parse error) — never crashes.
-TOPIC_NAME_MODEL = os.environ.get("BRAIN_TOPIC_NAME_MODEL", "mistral-medium-2505")
+TOPIC_NAME_MODEL = os.environ.get("BRAIN_TOPIC_NAME_MODEL", GPTOSS_MODEL)
 TOPIC_NAME_BATCH = int(os.environ.get("BRAIN_TOPIC_NAME_BATCH", "12"))
 TOPIC_MIN_TEXT_LEN = 10          # a signal needs ≥ this many chars of normalized_text to seed discovery
 
@@ -421,9 +430,11 @@ MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL",
                                  "https://api.mistral.ai/v1/chat/completions")
 
 # ── Models per stage (the cost principle: cheap breadth, strong depth) ─────────
-READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", "mistral-small-2506")  # R0 route + R1 decompose
-JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   "ministral-3b-2512")   # R5 node swarm (breadth)
-SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  "mistral-medium-2505") # R8/R9/R10 (depth)
+# Every stage runs on gpt-oss-120b; the JURY alone stays on Mistral ministral-3b.
+# Explicit env overrides still win.
+READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", GPTOSS_MODEL)          # R0 router + R1 decompose
+JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   "ministral-3b-2512")   # R5 node swarm — the ONLY Mistral model
+SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  GPTOSS_MODEL)          # R8/R9/R10 (depth)
 
 # ── LLM determinism (the consistency lock the user demanded) ───────────────────
 # temperature=0 + a FIXED random_seed on EVERY call → same input → same output.
@@ -434,6 +445,22 @@ LLM_SEED        = int(os.environ.get("READ_LLM_SEED", "0"))
 LLM_MAX_RETRIES = int(os.environ.get("READ_LLM_MAX_RETRIES", "3"))   # 429/5xx/parse retries
 LLM_TIMEOUT     = float(os.environ.get("READ_LLM_TIMEOUT", "30.0"))  # per-call cap (was 60 → up to 4min hang)
 LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
+
+# ── Per-stage temperatures (gpt-oss architecture; jury + Mistral stay at 0) ─────
+# The jury and any Mistral call keep LLM_TEMPERATURE (0.0). For the gpt-oss stages:
+# the ROUTER runs at the model default (1.0 — max reasoning over ambiguous / edge-
+# case queries), every INNER stage is pinned to 0.0 (deterministic structure), and
+# the FINAL answer runs at 0.73 so a repeated query reads close, not identical.
+# Threaded per call in brain/read/llm.py (WS-A); inert until that lands.
+ROUTER_TEMP  = float(os.environ.get("READ_ROUTER_TEMP", "1.0"))   # R0 router — default / intelligent
+STAGE_TEMP   = float(os.environ.get("READ_STAGE_TEMP",  "0.0"))   # all inner LLM stages — deterministic
+SYNTH_TEMP   = float(os.environ.get("READ_SYNTH_TEMP",  "0.73"))  # R10 final answer — slight variance
+CHAT_TEMP    = float(os.environ.get("READ_CHAT_TEMP",   "1.0"))   # chit-chat responder — conversational
+GPTOSS_TOP_P = float(os.environ.get("READ_GPTOSS_TOP_P", "1.0"))  # nucleus sampling for gpt-oss
+GPTOSS_REASONING_EFFORT = os.environ.get("READ_GPTOSS_REASONING_EFFORT", "medium")  # inner-stage default; router + final answer pass "high" explicitly
+GPTOSS_MAX_TOKENS = int(os.environ.get("READ_GPTOSS_MAX_TOKENS", "32000"))  # gpt-oss output budget (reasoning+answer)
+ROUTER_MAX_TOKENS = int(os.environ.get("READ_ROUTER_MAX_TOKENS", "8000"))   # R0 router: room for high-effort reasoning + the tiny JSON (no truncation)
+GPTOSS_MIN_OUTPUT_TOKENS = int(os.environ.get("READ_GPTOSS_MIN_OUTPUT_TOKENS", "6000"))  # floor so reasoning never starves a small answer cap
 
 # ── R5 Node-Jury ───────────────────────────────────────────────────────────────
 JURY_PER_KEY_RPS  = float(os.environ.get("JURY_PER_KEY_RPS", "12"))   # under the 12.5 ceiling
@@ -544,14 +571,14 @@ READ_EVENT_MIN_RELEVANT = int(os.environ.get("READ_EVENT_MIN_RELEVANT", "5"))  #
 READ_EVENT_TOP_ACTORS = int(os.environ.get("READ_EVENT_TOP_ACTORS", "12"))  # affected user IDs surfaced
 
 # ── R8.5 AGENT — the read-only DB explorer ("search the DB like Claude does") ────
-# A bounded ReAct tool-loop (Mistral-Medium) that gets read-only tools — schema(),
+# A bounded ReAct tool-loop (gpt-oss-120b) that gets read-only tools — schema(),
 # search(), get_node(), neighbors(), find_path(), aggregate_events() — to chase down
 # any extra GROUNDED evidence the deterministic pipeline missed and to verify the
 # story against the raw graph. PURE READ. Every finding it returns carries a real
 # node id / event-scan receipt; the answer's NLI gate still applies, so the agent can
 # enrich but never fabricate. Bounded by AGENT_MAX_STEPS so cost/latency stay capped.
 READ_AGENT = os.environ.get("READ_AGENT", "1") not in ("0", "false", "")
-AGENT_MODEL = os.environ.get("READ_AGENT_MODEL", "mistral-medium-2505")
+AGENT_MODEL = os.environ.get("READ_AGENT_MODEL", GPTOSS_MODEL)
 AGENT_MAX_STEPS = int(os.environ.get("READ_AGENT_MAX_STEPS", "8"))   # tool calls before it must conclude
 AGENT_SEARCH_K = int(os.environ.get("READ_AGENT_SEARCH_K", "10"))     # results per search() call
 AGENT_MAX_FINDINGS = int(os.environ.get("READ_AGENT_MAX_FINDINGS", "10"))
@@ -566,11 +593,11 @@ INTEGRATION_PLAN_TOP = int(os.environ.get("READ_INTEGRATION_PLAN_TOP", "8"))  # 
 # small/fast model (was Mistral-Medium — the slowest single front-of-pipeline call) with a
 # tighter token budget so the opening doesn't stall the question-breakdown phase.
 READ_THINK = os.environ.get("READ_THINK", "1") not in ("0", "false", "")
-THINK_MODEL = os.environ.get("READ_THINK_MODEL", "mistral-small-2506")
+THINK_MODEL = os.environ.get("READ_THINK_MODEL", GPTOSS_MODEL)
 THINK_MAX_TOKENS = int(os.environ.get("READ_THINK_MAX_TOKENS", "300"))
 
 # ── Inter-stage DIGEST — the per-stage cross-check ledger (anti-hallucination) ──
-# After each major stage, one tiny temp-0 Mistral-Small call distills that stage's
+# After each major stage, one tiny temp-0 gpt-oss-120b call distills that stage's
 # COMPACT output (stats + a few labels — NEVER the full node pile, per the cost
 # principle) into a single factual sentence. The accumulated STAGE LOG is handed to R10
 # synthesis as a ground-truth reference the final answer must not contradict, and is
@@ -578,10 +605,10 @@ THINK_MAX_TOKENS = int(os.environ.get("READ_THINK_MAX_TOKENS", "300"))
 READ_STAGE_DIGEST = os.environ.get("READ_STAGE_DIGEST", "1") not in ("0", "false", "")
 STAGE_DIGEST_MAX_TOKENS = int(os.environ.get("READ_STAGE_DIGEST_MAX_TOKENS", "80"))
 
-# ── Detective synthesis (R10) — full dossier → Mistral-Medium ──
+# ── Detective synthesis (R10) — full dossier → gpt-oss-120b ──
 EVIDENCE_PACK_TOP_K = int(os.environ.get("READ_EVIDENCE_TOP_K", "30"))
 EVIDENCE_TIMELINE_LIMIT = int(os.environ.get("READ_EVIDENCE_TIMELINE_LIMIT", "40"))
-SYNTH_MAX_TOKENS = int(os.environ.get("READ_SYNTH_MAX_TOKENS", "3200"))
+SYNTH_MAX_TOKENS = int(os.environ.get("READ_SYNTH_MAX_TOKENS", "16000"))  # gpt-oss: high-effort reasoning + the full narrative
 SYNTH_NARRATIVE_MAX_BEATS = int(os.environ.get("READ_SYNTH_NARRATIVE_MAX_BEATS", "10"))
 SYNTH_NARRATIVE_MIN_CHARS = int(os.environ.get("READ_SYNTH_NARRATIVE_MIN_CHARS", "900"))
 SYNTH_DOSSIER_MAX_CHARS = int(os.environ.get("READ_SYNTH_DOSSIER_MAX_CHARS", "90000"))
@@ -659,7 +686,7 @@ LOOKUP_FIELD_PATHS = {
 # lenses (no LLM) and STRICTLY ADDS jury candidates (never removes), so flag-off is a
 # strict subset (provable via eval_harness --check with flags off).
 # ══════════════════════════════════════════════════════════════════════════════
-RECALL_WIDE            = os.environ.get("READ_RECALL_WIDE", "0") not in ("0", "false", "")
+RECALL_WIDE            = os.environ.get("READ_RECALL_WIDE", "1") not in ("0", "false", "")  # ON: wide multi-lens recall → thousands of jury candidates (was "0"/topic-bounded ~200)
 RECALL_ENTITY_HOPS     = int(os.environ.get("READ_RECALL_ENTITY_HOPS", "2"))
 RECALL_ENTITY_MAX      = int(os.environ.get("READ_RECALL_ENTITY_MAX", "1500"))
 RECALL_TIME_WINDOW_H   = float(os.environ.get("READ_RECALL_TIME_WINDOW_H", "72"))
