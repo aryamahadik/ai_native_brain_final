@@ -169,7 +169,7 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         # grounding + confidence stay reproducible and the rendered text is the model's RAW output.
         out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
                                   json_mode=False, max_tokens=config.SYNTH_MAX_TOKENS,
-                                  temperature=config.SYNTH_TEMP, reasoning_effort="medium",
+                                  temperature=config.SYNTH_TEMP, reasoning_effort="high",
                                   on_reasoning=_capture, default=None)
         synth_reasoning = "".join(_rbuf).strip()
         cand = out.strip() if isinstance(out, str) else ""

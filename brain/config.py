@@ -444,6 +444,12 @@ LLM_TEMPERATURE = float(os.environ.get("READ_LLM_TEMPERATURE", "0.0"))
 LLM_SEED        = int(os.environ.get("READ_LLM_SEED", "0"))
 LLM_MAX_RETRIES = int(os.environ.get("READ_LLM_MAX_RETRIES", "2"))   # 429/5xx/parse retries (3→2: a slow/hung NVIDIA call fails fast → stage fallback, no 15-29min retry-storm)
 LLM_TIMEOUT     = float(os.environ.get("READ_LLM_TIMEOUT", "30.0"))  # per-call cap (was 60 → up to 4min hang)
+# Whole-investigation wall-clock budget. The run keeps waiting + retrying (per-call timeout/retries)
+# until this, then HALTS cleanly with one honest "rate-limited, try again" message — never hangs and
+# never emits a degraded fallback answer. Healthy runs at HIGH reasoning effort are ~150-220s; 300s
+# leaves room for retries/slow calls without false-halting a healthy run, yet still stops a genuinely
+# stalled NVIDIA endpoint well short of the old 29-min hang. Checked before every gpt-oss call (read/llm.py).
+INVESTIGATION_BUDGET_SEC = float(os.environ.get("READ_INVESTIGATION_BUDGET_SEC", "300"))
 LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
 
 # ── Per-stage temperatures (gpt-oss architecture; jury + Mistral stay at 0) ─────
@@ -457,7 +463,7 @@ STAGE_TEMP   = float(os.environ.get("READ_STAGE_TEMP",  "0.0"))   # all inner LL
 SYNTH_TEMP   = float(os.environ.get("READ_SYNTH_TEMP",  "0.73"))  # R10 final answer — slight variance
 CHAT_TEMP    = float(os.environ.get("READ_CHAT_TEMP",   "1.0"))   # chit-chat responder — conversational
 GPTOSS_TOP_P = float(os.environ.get("READ_GPTOSS_TOP_P", "1.0"))  # nucleus sampling for gpt-oss
-GPTOSS_REASONING_EFFORT = os.environ.get("READ_GPTOSS_REASONING_EFFORT", "low")  # inner-stage default (medium→low: the mechanical inner stages don't need deep reasoning; halves time-to-first-byte so NVIDIA's free tier completes in <30s instead of timing out → retry-storm). Grounded accuracy comes from recall+jury+deterministic chain+NLI, NOT gpt-oss depth. Router + synth pass "medium" explicitly.
+GPTOSS_REASONING_EFFORT = os.environ.get("READ_GPTOSS_REASONING_EFFORT", "medium")  # inner-stage default. RESTORED low→medium (router/synth restored medium→HIGH): lowering effort regressed the reasoning — the synth stopped cross-checking its falsifiers against its OWN hypothesis list (claimed "no pre-trigger errors" while H4 was a pre-trigger discount-code bug) and used the generous version-count (196) instead of the specific-error count (62 PromoValidationError). The rigor needs the depth; the wall-clock HALT (INVESTIGATION_BUDGET_SEC), NOT low effort, is what bounds a stalled run now. Router + synth pass "high" explicitly.
 GPTOSS_MAX_TOKENS = int(os.environ.get("READ_GPTOSS_MAX_TOKENS", "32000"))  # gpt-oss output budget (reasoning+answer)
 ROUTER_MAX_TOKENS = int(os.environ.get("READ_ROUTER_MAX_TOKENS", "8000"))   # R0 router: room for high-effort reasoning + the tiny JSON (no truncation)
 GPTOSS_MIN_OUTPUT_TOKENS = int(os.environ.get("READ_GPTOSS_MIN_OUTPUT_TOKENS", "6000"))  # floor so reasoning never starves a small answer cap

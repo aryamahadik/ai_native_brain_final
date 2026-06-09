@@ -207,6 +207,72 @@ function splitAnswerBlocks(content) {
 }
 const _revealDone = new Set();   // animate the reveal once per message, never on re-render/toggle
 
+// ── Graph-generation reveal — when a chart first appears its data elements BUILD IN (flow nodes
+// pop, timeline rows / hypothesis cards rise, KPIs rise, any SVG bars grow + lines draw) with a
+// stagger, instead of materialising fully-formed. Runs once per chart DOM, honours reduced-motion,
+// and only sets inline `animation` (the keyframes live in InvestigationViz.css). The wrapper's
+// .chart-making opacity fade masks the first-frame state, so there's no pop-then-hide flash. ──
+const _CH_EASE = 'cubic-bezier(.16,1,.3,1)';
+const _CH_SPRING = 'cubic-bezier(.34,1.56,.64,1)';
+const _chartRevealed = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+
+function revealChart(root) {
+  if (!root || (_chartRevealed && _chartRevealed.has(root))) return;
+  if (_chartRevealed) _chartRevealed.add(root);
+  try {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  } catch (e) { /* no matchMedia */ }
+  const stagger = (sel, make, cap = 28) => {
+    root.querySelectorAll(sel).forEach((el, i) => { el.style.animation = make(Math.min(i, cap)); });
+  };
+  // flow: nodes pop in one by one, then their connectors fade
+  stagger('.iviz-flow-node', (i) => `ch-pop .44s ${_CH_SPRING} ${0.04 + i * 0.08}s backwards`);
+  stagger('.iviz-flow-connector-line, .iviz-flow-connector-label, .iviz-flow-connector-arrow',
+          (i) => `ch-edge .5s ease ${0.34 + i * 0.05}s backwards`, 32);
+  // timeline TABLE rows fade in row-by-row (opacity-only — safe on <tr>), hypothesis cards rise
+  stagger('.iviz-tlt-row', (i) => `ch-edge .4s ${_CH_EASE} ${i * 0.045}s backwards`, 40);
+  stagger('.iviz-hyp-card', (i) => `ch-rise .52s ${_CH_EASE} ${i * 0.09}s backwards`);
+  // impact KPIs + chart panels rise
+  stagger('.iviz-kpi-row > *, .iviz-chart-panel', (i) => `ch-rise .5s ${_CH_EASE} ${i * 0.07}s backwards`);
+  // any SVG charts: bars grow from baseline, nodes pop, lines/edges draw
+  root.querySelectorAll('svg rect').forEach((el, i) => {
+    el.style.transformBox = 'fill-box'; el.style.transformOrigin = 'center bottom';
+    el.style.animation = `ch-grow .5s ${_CH_EASE} ${Math.min(i, 26) * 0.04}s backwards`;
+  });
+  root.querySelectorAll('svg circle, svg ellipse').forEach((el, i) => {
+    el.style.transformBox = 'fill-box'; el.style.transformOrigin = 'center';
+    el.style.animation = `ch-pop .42s ${_CH_SPRING} ${0.15 + Math.min(i, 24) * 0.045}s backwards`;
+  });
+  root.querySelectorAll('svg path, svg line, svg polyline').forEach((el, i) => {
+    try {
+      const L = el.getTotalLength ? el.getTotalLength() : 0;
+      if (L) {
+        el.style.strokeDasharray = String(L); el.style.strokeDashoffset = String(L);
+        el.style.animation = `ch-draw .55s ${_CH_EASE} ${0.1 + Math.min(i, 20) * 0.04}s forwards`;
+      }
+    } catch (e) { /* svg not laid out yet */ }
+  });
+}
+
+function InlineChart({ viz, animate }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!animate) return undefined;
+    const root = ref.current;
+    // one frame so VizPanel has painted its DOM, then build its elements in
+    const raf = requestAnimationFrame(() => revealChart(root));
+    return () => cancelAnimationFrame(raf);
+  }, [animate]);
+  return (
+    <figure ref={ref} className={`inline-chart${animate ? ' chart-making' : ''}`}>
+      {viz.title && (
+        <figcaption className="inline-chart-title">{String(viz.title).replace(/\*\*/g, '')}</figcaption>
+      )}
+      <VizPanel viz={viz} />
+    </figure>
+  );
+}
+
 function InvestigationMarkdown({ content, charts, components, animate, messageId }) {
   const blocks = useMemo(() => splitAnswerBlocks(content), [content]);
   const already = !animate || (messageId && _revealDone.has(messageId));
@@ -228,14 +294,7 @@ function InvestigationMarkdown({ content, charts, components, animate, messageId
         if (b.kind === 'chart') {
           const viz = charts && charts[b.ref];
           if (!viz) return null;
-          return (
-            <figure key={`c${i}`} className={`inline-chart${animate ? ' chart-making' : ''}`}>
-              {viz.title && (
-                <figcaption className="inline-chart-title">{String(viz.title).replace(/\*\*/g, '')}</figcaption>
-              )}
-              <VizPanel viz={viz} />
-            </figure>
-          );
+          return <InlineChart key={`c${i}`} viz={viz} animate={animate} />;
         }
         return (
           <div key={`b${i}`} className={`ans-block${animate ? ' ans-block--in' : ''}`}>
@@ -387,9 +446,17 @@ export default function Message({
                     onOpenCitation={onOpenCitation}
                   />
                 ) : (
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
+                  // chat / plain assistant reply — SAME block-by-block generation reveal as the
+                  // investigation (fade-up blocks + caret), not the old char-by-char typewriter.
+                  <InvestigationMarkdown
+                    content={message.content || ''}
+                    charts={null}
+                    components={components}
+                    animate={animate}
+                    messageId={message.id}
+                  />
                 )}
-                {!useFlow && (isStreaming || (typing && !isRjr)) && <span className="streaming-cursor" />}
+                {!useFlow && isStreaming && <span className="streaming-cursor" />}
               </div>
               {isRjr && !typing && liveVizBuilding?.running && (
                 <LiveVizBuilding

@@ -201,11 +201,7 @@ def preview_panels(kg, query, evidence_pack, result):
     if len(_timeline_events(kg, timeline_rows)) >= 2:
         planned.append({"type": "timeline", "label": "Timeline", "progress": _PANEL_PROGRESS["timeline"]})
 
-    chains = pack.get("graph_chains") or []
-    flow_blocks, flow_edges = _chains_to_blocks(chains, kg, pack)
-    if flow_blocks and flow_edges:
-        planned.append({"type": "flow", "label": "Flow", "progress": _PANEL_PROGRESS["flow"]})
-
+    # 'flow' (Causal chain) chart removed by request — not planned, not built.
     events = result.get("events")
     if events and events.get("total_events"):
         planned.append({"type": "impact", "label": "Metrics", "progress": _PANEL_PROGRESS["impact"]})
@@ -388,9 +384,7 @@ def chart_menu(kg, query, pack, bound, hypotheses, events):
         menu.append({"ref": "timeline", "title": "Timeline", "desc": _CHART_DESC["timeline"]})
     if events and events.get("total_events"):
         menu.append({"ref": "impact", "title": "Measured impact", "desc": _CHART_DESC["impact"]})
-    fb, fe = _chains_to_blocks(pack.get("graph_chains") or [], kg, pack)
-    if fb and fe:
-        menu.append({"ref": "flow", "title": "Causal chain", "desc": _CHART_DESC["flow"]})
+    # 'flow' (Causal chain) chart removed by request — never offered to the LLM, never built.
     if len((bound or {}).get("nodes") or []) >= 3:
         menu.append({"ref": "graph", "title": "Evidence network", "desc": _CHART_DESC["graph"]})
     if len(hypotheses or []) >= 2:

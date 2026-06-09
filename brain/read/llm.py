@@ -34,6 +34,31 @@ class LLMError(RuntimeError):
     """Raised by complete() when every retry is exhausted."""
 
 
+class HaltError(RuntimeError):
+    """The whole investigation has blown its wall-clock budget (a stalled / rate-limited endpoint).
+    Deliberately NOT an LLMError so it propagates straight past complete_safe()'s `except LLMError`
+    and the stream fallbacks — aborting the run cleanly instead of degrading to a fallback answer."""
+
+
+# ── per-investigation wall-clock deadline (epoch seconds; None = unbounded) ─────
+# run() sets this at the start of each investigation; complete()/complete_stream() check it before
+# every call so a stalled run HALTS at the budget instead of hanging. Module-level + a lock because
+# the jury fans out across threads, but only the main investigation thread sets/clears it.
+_deadline = None
+
+def set_deadline(epoch_seconds):
+    global _deadline
+    _deadline = epoch_seconds
+
+def clear_deadline():
+    global _deadline
+    _deadline = None
+
+def _check_deadline():
+    if _deadline is not None and time.time() > _deadline:
+        raise HaltError("investigation wall-clock budget exceeded")
+
+
 _KEYS = list(config.MISTRAL_KEYS)
 _rr_lock = threading.Lock()
 _rr = itertools.count()
@@ -194,6 +219,7 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
     use_json = json_mode
     last_err = None
     for attempt in range(config.LLM_MAX_RETRIES):
+        _check_deadline()   # halt the whole run if it already blew its budget (don't start a new call)
         k = _pick_key(model, key)
         try:
             with httpx.Client(timeout=config.LLM_TIMEOUT) as c:
@@ -256,6 +282,7 @@ def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=Non
     the answer — only the live reasoning won't have streamed."""
     messages = _messages(user, system)
     for attempt in range(config.LLM_MAX_RETRIES):
+        _check_deadline()   # halt the whole run if it already blew its budget (don't start a new call)
         try:
             k = _pick_key(model)
         except LLMError:

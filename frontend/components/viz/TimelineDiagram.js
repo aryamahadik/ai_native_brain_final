@@ -1,48 +1,53 @@
 'use client';
 
 import { useState } from 'react';
-import { cleanLabel, fmtTime, intColor } from './vizTheme';
+import { cleanLabel, fmtTime } from './vizTheme';
+
+// Plain table of the timestamped evidence — no rail/dots theme. Collapses to the first few rows
+// with a "show all" toggle when the event list is long.
+const COLLAPSE_AT = 8;
 
 export default function TimelineDiagram({ events = [], onSelect, selectedId }) {
-  const [sel, setSel] = useState(selectedId || events[0]?.id || null);
+  const [sel, setSel] = useState(selectedId || null);
+  const [open, setOpen] = useState(false);
 
   if (!events.length) return null;
 
-  const pick = (id) => {
-    setSel(id);
-    onSelect?.(id);
-  };
+  const pick = (id) => { if (!id) return; setSel(id); onSelect?.(id); };
+  const long = events.length > COLLAPSE_AT;
+  const rows = open || !long ? events : events.slice(0, COLLAPSE_AT);
 
   return (
-    <div className="iviz-tl" role="list" aria-label="Evidence timeline">
-      {events.map((ev, i) => {
-        const col = intColor(ev.integration || ev.source);
-        const on = sel === ev.id;
-        const last = i === events.length - 1;
-        return (
-          <button
-            key={ev.id || i}
-            type="button"
-            role="listitem"
-            className={`iviz-tl-row${on ? ' iviz-tl-row--on' : ''}`}
-            style={{ animation: `iviz-reveal var(--dur-2) var(--ease-out) both`, animationDelay: `${Math.min(i, 8) * 30}ms` }}
-            onClick={() => pick(ev.id)}
-          >
-            <div className="iviz-tl-meta">
-              <span className="iviz-tl-time">{fmtTime(ev.time) || '—'}</span>
-              <span className="iviz-tl-src">{ev.source || ev.integration || 'record'}</span>
-            </div>
-            <div className="iviz-tl-rail" aria-hidden>
-              <span className="iviz-tl-dot" style={{ background: col, boxShadow: on ? `0 0 0 4px ${col}33` : undefined }} />
-              {!last && <span className="iviz-tl-line" />}
-            </div>
-            <div className="iviz-tl-body">
-              {ev.ref && <span className="iviz-tl-ref">{ev.ref}</span>}
-              <span className="iviz-tl-label">{cleanLabel(ev.label)}</span>
-            </div>
-          </button>
-        );
-      })}
+    <div className="iviz-tlt">
+      <table className="iviz-tlt-table">
+        <thead>
+          <tr>
+            <th className="iviz-tlt-th">Time</th>
+            <th className="iviz-tlt-th">Source</th>
+            <th className="iviz-tlt-th">Record</th>
+            <th className="iviz-tlt-th">What happened</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((ev, i) => (
+            <tr
+              key={ev.id || i}
+              className={`iviz-tlt-row${sel === ev.id ? ' iviz-tlt-row--on' : ''}${ev.id ? ' iviz-tlt-row--click' : ''}`}
+              onClick={() => pick(ev.id)}
+            >
+              <td className="iviz-tlt-time">{fmtTime(ev.time) || '—'}</td>
+              <td className="iviz-tlt-src">{ev.source || ev.integration || 'record'}</td>
+              <td className="iviz-tlt-ref">{ev.ref || ''}</td>
+              <td className="iviz-tlt-label">{cleanLabel(ev.label)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {long && (
+        <button type="button" className="iviz-tlt-more" onClick={() => setOpen((o) => !o)}>
+          {open ? 'Show less' : `Show all ${events.length} events`}
+        </button>
+      )}
     </div>
   );
 }

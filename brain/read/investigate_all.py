@@ -97,8 +97,33 @@ def _merge_agent_facts(kg, pack, agent_out):
 
 
 def run(query, context="", stream=True, emit=None):
-    """Investigate `query`. Returns the final case-file dict (also streamed via `emit`)."""
+    """Investigate `query`. Returns the final case-file dict (also streamed via `emit`).
+
+    Bounds the whole run by a wall-clock budget (config.INVESTIGATION_BUDGET_SEC): the pipeline keeps
+    waiting + retrying per its per-call timeouts, but if the gpt-oss endpoint stays stalled/rate-limited
+    past the budget it HALTS cleanly with one honest 'try again' message — it never hangs and never
+    emits a degraded fallback answer (so the causal answer quality can't silently regress)."""
     em = emit or Emitter(stream=stream)
+    llm.set_deadline(time.time() + config.INVESTIGATION_BUDGET_SEC)
+    try:
+        return _investigate(query, context, em)
+    except llm.HaltError:
+        elapsed = round(time.time() - em.t0)
+        msg = (f"⏳ I halted this investigation after about {elapsed}s — the reasoning model "
+               f"endpoint is rate-limited right now, so finishing would only produce a partial, "
+               f"low-confidence answer. Nothing was fabricated. Please try again in a moment.")
+        em.stage("halted", "Investigation halted — endpoint rate-limited", "clock",
+                 status="done", cot=msg)
+        res = {"route": "investigation", "query": query, "halted": True, "answer": msg,
+               "confidence": "none", "root_cause": None, "evidence_chain": [], "ruled_out": [],
+               "missing_data": "", "counter_evidence": [], "grounding": {}}
+        em.final(res)
+        return res
+    finally:
+        llm.clear_deadline()
+
+
+def _investigate(query, context, em):
     query = (query or "").strip()
     if not query:
         em.final({"answer": "Ask me a question about your data.", "route": "chat"})
