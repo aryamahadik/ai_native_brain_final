@@ -570,3 +570,23 @@
   .iviz-flow-node { width: 190px; min-height: 132px; }
   .iviz-flow-connector { width: 52px; }
 }
+
+/* LLM-placed grounded charts, rendered inline in the investigation answer at [[CHART:ref]]. */
+.inline-chart { margin: 18px 0 22px; }
+.inline-chart-title {
+  font-size: var(--t-sm, 13px); font-weight: 600; color: var(--ink-2, #424245);
+  margin: 0 0 8px; letter-spacing: -0.01em;
+}
+
+/* Writing animation — answer blocks reveal one at a time with a blinking caret (per the reference). */
+@keyframes ans-fade-up { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+.ans-block--in { animation: ans-fade-up .4s cubic-bezier(.2, .7, .2, 1) backwards; }
+@keyframes write-caret-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+.write-caret {
+  display: inline-block; width: 7px; height: 1.05em; vertical-align: text-bottom;
+  background: var(--accent, #0066cc); border-radius: 1.5px; margin: 0 0 2px 1px;
+  animation: write-caret-blink 1s steps(1) infinite;
+}
+/* Graph-making animation — each grounded chart scales + fades in as it is "made". */
+@keyframes chart-make { from { opacity: 0; transform: scale(.965) translateY(9px); } to { opacity: 1; transform: none; } }
+.chart-making { animation: chart-make .52s cubic-bezier(.2, .7, .2, 1) backwards; }

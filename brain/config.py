@@ -442,7 +442,7 @@ SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  GPTOSS_MODEL)          #
 # floats, and the jury takes a 3-vote majority — three layers against LLM jitter.
 LLM_TEMPERATURE = float(os.environ.get("READ_LLM_TEMPERATURE", "0.0"))
 LLM_SEED        = int(os.environ.get("READ_LLM_SEED", "0"))
-LLM_MAX_RETRIES = int(os.environ.get("READ_LLM_MAX_RETRIES", "3"))   # 429/5xx/parse retries
+LLM_MAX_RETRIES = int(os.environ.get("READ_LLM_MAX_RETRIES", "2"))   # 429/5xx/parse retries (3→2: a slow/hung NVIDIA call fails fast → stage fallback, no 15-29min retry-storm)
 LLM_TIMEOUT     = float(os.environ.get("READ_LLM_TIMEOUT", "30.0"))  # per-call cap (was 60 → up to 4min hang)
 LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
 
@@ -457,7 +457,7 @@ STAGE_TEMP   = float(os.environ.get("READ_STAGE_TEMP",  "0.0"))   # all inner LL
 SYNTH_TEMP   = float(os.environ.get("READ_SYNTH_TEMP",  "0.73"))  # R10 final answer — slight variance
 CHAT_TEMP    = float(os.environ.get("READ_CHAT_TEMP",   "1.0"))   # chit-chat responder — conversational
 GPTOSS_TOP_P = float(os.environ.get("READ_GPTOSS_TOP_P", "1.0"))  # nucleus sampling for gpt-oss
-GPTOSS_REASONING_EFFORT = os.environ.get("READ_GPTOSS_REASONING_EFFORT", "medium")  # inner-stage default; router + final answer pass "high" explicitly
+GPTOSS_REASONING_EFFORT = os.environ.get("READ_GPTOSS_REASONING_EFFORT", "low")  # inner-stage default (medium→low: the mechanical inner stages don't need deep reasoning; halves time-to-first-byte so NVIDIA's free tier completes in <30s instead of timing out → retry-storm). Grounded accuracy comes from recall+jury+deterministic chain+NLI, NOT gpt-oss depth. Router + synth pass "medium" explicitly.
 GPTOSS_MAX_TOKENS = int(os.environ.get("READ_GPTOSS_MAX_TOKENS", "32000"))  # gpt-oss output budget (reasoning+answer)
 ROUTER_MAX_TOKENS = int(os.environ.get("READ_ROUTER_MAX_TOKENS", "8000"))   # R0 router: room for high-effort reasoning + the tiny JSON (no truncation)
 GPTOSS_MIN_OUTPUT_TOKENS = int(os.environ.get("READ_GPTOSS_MIN_OUTPUT_TOKENS", "6000"))  # floor so reasoning never starves a small answer cap
@@ -579,7 +579,7 @@ READ_EVENT_TOP_ACTORS = int(os.environ.get("READ_EVENT_TOP_ACTORS", "12"))  # af
 # enrich but never fabricate. Bounded by AGENT_MAX_STEPS so cost/latency stay capped.
 READ_AGENT = os.environ.get("READ_AGENT", "1") not in ("0", "false", "")
 AGENT_MODEL = os.environ.get("READ_AGENT_MODEL", GPTOSS_MODEL)
-AGENT_MAX_STEPS = int(os.environ.get("READ_AGENT_MAX_STEPS", "8"))   # tool calls before it must conclude
+AGENT_MAX_STEPS = int(os.environ.get("READ_AGENT_MAX_STEPS", "4"))   # tool calls before it must conclude (8→4: halves gpt-oss calls/run so NVIDIA's free tier stops 429-ing; agent is enrichment, core unchanged)
 AGENT_SEARCH_K = int(os.environ.get("READ_AGENT_SEARCH_K", "10"))     # results per search() call
 AGENT_MAX_FINDINGS = int(os.environ.get("READ_AGENT_MAX_FINDINGS", "10"))
 AGENT_MIN_STEPS = int(os.environ.get("READ_AGENT_MIN_STEPS", "3"))  # finish blocked until this many tools

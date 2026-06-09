@@ -9,7 +9,7 @@ import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './Message.css';
 import Timeline from './Timeline';
 import { RjrThinking, LiveVizBuilding } from './Investigation';
-import { InvestigationViz } from './InvestigationViz';
+import { InvestigationViz, VizPanel } from './InvestigationViz';
 import InvestigationAnswer from './InvestigationAnswer';
 import InvestigationFlow from './InvestigationFlow';
 import LookupResults from './LookupResults';
@@ -189,6 +189,67 @@ function InlineInvestigation({ investigation }) {
   );
 }
 
+// Investigation answer = the model's RAW markdown + its LLM-placed grounded charts. The model
+// drops [[CHART:ref]] markers; we split on them, render markdown between, and drop the grounded
+// chart panel inline at each marker (data is real — the model only chose which/where).
+// Split the answer into reveal-blocks: chart markers + paragraph blocks (split on blank lines so
+// tables/lists stay whole and never break mid-reveal).
+function splitAnswerBlocks(content) {
+  const out = [];
+  for (const part of String(content || '').split(/(\[\[CHART:[a-z_]+\]\])/)) {
+    const m = part.match(/^\[\[CHART:([a-z_]+)\]\]$/);
+    if (m) { out.push({ kind: 'chart', ref: m[1] }); continue; }
+    for (const para of part.split(/\n{2,}/)) {
+      if (para.trim()) out.push({ kind: 'md', value: para });
+    }
+  }
+  return out;
+}
+const _revealDone = new Set();   // animate the reveal once per message, never on re-render/toggle
+
+function InvestigationMarkdown({ content, charts, components, animate, messageId }) {
+  const blocks = useMemo(() => splitAnswerBlocks(content), [content]);
+  const already = !animate || (messageId && _revealDone.has(messageId));
+  const [revealed, setRevealed] = useState(already ? blocks.length : 0);
+
+  useEffect(() => {
+    if (already) { setRevealed(blocks.length); return undefined; }
+    if (revealed >= blocks.length) { if (messageId) _revealDone.add(messageId); return undefined; }
+    const cur = blocks[revealed];
+    const delay = revealed === 0 ? 60 : (cur && cur.kind === 'chart' ? 460 : 190);
+    const t = setTimeout(() => setRevealed((r) => r + 1), delay);
+    return () => clearTimeout(t);
+  }, [already, revealed, blocks.length, messageId]);
+
+  const writing = !already && revealed < blocks.length;
+  return (
+    <>
+      {blocks.slice(0, revealed).map((b, i) => {
+        if (b.kind === 'chart') {
+          const viz = charts && charts[b.ref];
+          if (!viz) return null;
+          return (
+            <figure key={`c${i}`} className={`inline-chart${animate ? ' chart-making' : ''}`}>
+              {viz.title && (
+                <figcaption className="inline-chart-title">{String(viz.title).replace(/\*\*/g, '')}</figcaption>
+              )}
+              <VizPanel viz={viz} />
+            </figure>
+          );
+        }
+        return (
+          <div key={`b${i}`} className={`ans-block${animate ? ' ans-block--in' : ''}`}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+              {preprocessCitations(b.value)}
+            </ReactMarkdown>
+          </div>
+        );
+      })}
+      {writing && <span className="write-caret" aria-hidden="true" />}
+    </>
+  );
+}
+
 export default function Message({
   message,
   index = 0,
@@ -310,10 +371,14 @@ export default function Message({
                   plain prose: case-file for RJR, markdown elsewhere. */}
               <div className={`message-content${(isStreaming || typing) ? ' message-content--streaming' : ''}`}>
                 {isInvestigation ? (
-                  // The model's RAW markdown investigation — tables, code blocks, the lot.
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-                    {preprocessCitations(message.content || '')}
-                  </ReactMarkdown>
+                  // The model's RAW markdown investigation + its LLM-placed grounded charts inline.
+                  <InvestigationMarkdown
+                    content={message.content || ''}
+                    charts={rjrResult?.charts}
+                    components={components}
+                    animate={animate}
+                    messageId={message.id}
+                  />
                 ) : isRjr ? (
                   <InvestigationAnswer
                     content={shown}

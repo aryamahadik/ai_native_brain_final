@@ -549,6 +549,9 @@ def run(query, context="", stream=True, emit=None):
         kg, query, pack, viz_result, on_stage=_on_viz_stage)
 
     result = {**partial, "visualizations": visualizations}
+    # GROUNDED charts keyed by type, for the LLM-placed [[CHART:ref]] markers in the answer.
+    # The model only CHOSE which/where; the data here is the same pre-computed grounded viz.
+    result["charts"] = {v.get("type"): v for v in (visualizations or []) if v.get("type")}
     # R12 Report Composer (additive, deterministic, code-only). Wrapped so a composer
     # failure can NEVER break the investigation — the report is a best-effort extra.
     try:

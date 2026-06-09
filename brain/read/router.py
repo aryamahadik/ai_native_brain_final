@@ -230,7 +230,7 @@ def route(query, context=""):
     )
     out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
                             json_mode=True, max_tokens=config.ROUTER_MAX_TOKENS,
-                            temperature=config.ROUTER_TEMP, reasoning_effort="high",
+                            temperature=config.ROUTER_TEMP, reasoning_effort="medium",
                             default=None)
     if isinstance(out, dict):
         r = str(out.get("route", "")).strip().lower()

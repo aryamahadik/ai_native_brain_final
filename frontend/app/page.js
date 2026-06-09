@@ -174,6 +174,11 @@ export default function App() {
     if (b) setTokenBudget(b);
   }, []);
   useEffect(() => { refreshThreads(); loadBudget(null); }, [refreshThreads, loadBudget]);
+  // Keep the token meter REAL + fresh — re-count from the backend (real tokenizer) whenever the
+  // conversation changes, so "x / 128k" always reflects the actual messages + investigation memory.
+  useEffect(() => {
+    if (messages.length) loadBudget(currentConvId);
+  }, [messages.length, currentConvId, loadBudget]);
 
   // ── Live thinking (drives the Timeline) ──
   const [cotText, setCotText] = useState('');

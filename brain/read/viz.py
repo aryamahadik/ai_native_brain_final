@@ -369,6 +369,35 @@ def _build_panel(panel_type, kg, query, pack, result):
     return None
 
 
+_CHART_DESC = {
+    "timeline": "a chronological timeline of the key timestamped records — what happened when",
+    "impact": "the measured telemetry impact — failure/success counts, per-version failure rate, top errors",
+    "flow": "the causal-chain diagram — how the records connect (change → symptom → impact)",
+    "graph": "the evidence network — the grounded records and how they link in the graph",
+    "hypotheses": "the competing theories that were tested and which one won",
+}
+
+
+def chart_menu(kg, query, pack, bound, hypotheses, events):
+    """GROUNDED charts available for THIS investigation (data-presence gated). Returns
+    [{ref, title, desc}] — the menu the LLM picks from. The chart DATA is built later by
+    _build_panel, never by the LLM (no fabrication)."""
+    pack = pack or {}
+    menu = []
+    if len(_timeline_events(kg, pack.get("timeline") or [])) >= 2:
+        menu.append({"ref": "timeline", "title": "Timeline", "desc": _CHART_DESC["timeline"]})
+    if events and events.get("total_events"):
+        menu.append({"ref": "impact", "title": "Measured impact", "desc": _CHART_DESC["impact"]})
+    fb, fe = _chains_to_blocks(pack.get("graph_chains") or [], kg, pack)
+    if fb and fe:
+        menu.append({"ref": "flow", "title": "Causal chain", "desc": _CHART_DESC["flow"]})
+    if len((bound or {}).get("nodes") or []) >= 3:
+        menu.append({"ref": "graph", "title": "Evidence network", "desc": _CHART_DESC["graph"]})
+    if len(hypotheses or []) >= 2:
+        menu.append({"ref": "hypotheses", "title": "Theories tested", "desc": _CHART_DESC["hypotheses"]})
+    return menu
+
+
 def build_all_visualizations(kg, query, evidence_pack, result, on_stage=None):
     """Build viz panels one at a time, emitting a live stage event per tool step."""
     pack = evidence_pack or {}

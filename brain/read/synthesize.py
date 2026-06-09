@@ -8,7 +8,7 @@ expanded prose if the LLM output is too short or missing citations.
 import re
 
 from .. import config, verifier
-from . import llm, detective as detective_mod
+from . import llm, detective as detective_mod, viz as viz_mod
 
 from .reasoner_prompt import SYSTEM as _SYSTEM   # the verbatim ATMOSPHOR read-path reasoner prompt
 
@@ -130,6 +130,12 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         )
         anchors = detective_mod.build_mandatory_anchors(pack, query)
         tel = detective_mod._telemetry_prose(pack)  # noqa: SLF001 — shared formatter
+        # GROUNDED chart menu — the real charts available for THIS investigation (data is
+        # pre-computed by viz.py; the model only chooses WHICH + WHERE, never the data).
+        menu = viz_mod.chart_menu(kg, query, pack, bound or {},
+                                  r8.get("hypotheses"), pack.get("event_scan"))
+        menu_text = ("\n".join(f"  [[CHART:{m['ref']}]] — {m['desc']}" for m in menu)
+                     if menu else "  (no charts available for this question)")
         user = (
             f"USER QUESTION: {query}\n\n"
             f"GROUNDED RECORDS (cite the relevant ones by their (F#) ref; bucket unrelated "
@@ -139,8 +145,14 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
             f"PRIMARY HYPOTHESIS: {root_cause}\n"
             f"RULE OUT: {', '.join(h['id'] for h in ruled) or 'none'}\n\n"
             f"FULL DOSSIER:\n{dossier}\n\n"
-            f"Write your investigation NOW — markdown prose only (NO JSON), exactly per your "
-            f"system instructions. Cite (F#)/(E#) from the evidence above; readable UTC datetimes only."
+            f"VISUAL MENU — GROUNDED charts you MAY place (their data is REAL + pre-computed; you do "
+            f"NOT author chart data). Where a chart genuinely helps the reader understand a point, put "
+            f"its marker ON ITS OWN LINE right AFTER the paragraph it supports. Use ONLY these refs, "
+            f"never invent a chart, and place one only when it adds understanding (skip if the prose is "
+            f"already clear):\n{menu_text}\n\n"
+            f"Write your investigation NOW — markdown prose (NO JSON), exactly per your system "
+            f"instructions. Cite (F#)/(E#) from the evidence; readable UTC datetimes only; and place "
+            f"[[CHART:ref]] markers from the menu where a visual aids understanding."
         )
         evidence_payload = user    # store the exact consolidated payload BEFORE it goes to the LLM
         _rbuf = []
@@ -157,7 +169,7 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         # grounding + confidence stay reproducible and the rendered text is the model's RAW output.
         out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
                                   json_mode=False, max_tokens=config.SYNTH_MAX_TOKENS,
-                                  temperature=config.SYNTH_TEMP, reasoning_effort="high",
+                                  temperature=config.SYNTH_TEMP, reasoning_effort="medium",
                                   on_reasoning=_capture, default=None)
         synth_reasoning = "".join(_rbuf).strip()
         cand = out.strip() if isinstance(out, str) else ""
@@ -186,7 +198,14 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN
     caveat = None
     if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE:
-        confidence = _downgrade(confidence)
+        # Surface weak chain grounding as a CAVEAT, but DON'T override the model's stated confidence.
+        # The badge must reflect the AI's OWN label (the verbatim prompt has it apply the inferred-
+        # trigger / temporal caps in its own reasoning — it already says "medium" precisely because it
+        # saw the inferred deploy). The deterministic chain also deliberately mixes in contrastive /
+        # ruled-out items, so a low chain pass_rate ≠ a weak conclusion. A deterministic medium→low
+        # downgrade here re-introduced the run-to-run confidence flip (rc_score wobbles 0.39↔0.56 with
+        # the temp-0.73 root-cause wording). The medium ceiling below + investigate_all's high→medium
+        # cap keep a causal claim from EVER over-stating as "high" — that's the firewall that matters.
         caveat = "Grounding is weak — several claims could not be verified against their sources."
     if root_cause and not rc_grounded and confidence == "high":
         confidence = "medium"

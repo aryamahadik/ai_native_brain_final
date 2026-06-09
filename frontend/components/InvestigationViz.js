@@ -53,7 +53,7 @@ function NodeDetail({ nodeId }) {
   );
 }
 
-function VizPanel({ viz, selectedId, onSelect }) {
+export function VizPanel({ viz, selectedId, onSelect }) {
   switch (viz.type) {
     case 'timeline':
       return (

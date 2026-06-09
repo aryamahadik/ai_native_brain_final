@@ -1522,9 +1522,21 @@ def investigate(req: InvestigateReq):
                 ctx_path = None
         try:
             logf = open(INVESTIGATE_LOG, "ab")
+            # The shell that launched this server can carry STALE READ_*_MODEL exports from a prior
+            # kimi/qwen routing session. load_dotenv() won't override existing env vars, so the spawned
+            # investigator would call dead OpenRouter models (qwen3.5-122b / kimi-k2.6) — which fail with
+            # empty streams / 429-no-fallback and STALL the whole investigation mid-run. Pin the read-path
+            # models to the config.py defaults (gpt-oss stages + the ministral jury) so stale exports
+            # can't win, regardless of how the server was launched.
+            _inv_env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB}
+            for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
+                       "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
+                _inv_env[_k] = "openai/gpt-oss-120b"
+            _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"
+            _inv_env.pop("READ_ROUTER_V2", None)
             proc = subprocess.Popen(
                 cmd, cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=logf,
-                text=True, bufsize=1, env={**os.environ, "BRAIN_DB": ARCADE_KG_DB},
+                text=True, bufsize=1, env=_inv_env,
             )
         except Exception as e:
             yield sse({"type": "error",
@@ -1543,8 +1555,12 @@ def investigate(req: InvestigateReq):
                     return
             stages.append(ev)
 
+        _last_prog = 0.0
         try:
-            for line in proc.stdout:                       # NDJSON, one event per line
+            # Read per-line with readline(), NOT `for line in proc.stdout` — the latter's ~8KB read-ahead
+            # buffer batches the relay so the UI lurches in bursts instead of streaming. readline() yields
+            # each event the instant it is complete.
+            for line in iter(proc.stdout.readline, ''):    # NDJSON, one event per line
                 line = line.strip()
                 if not line:
                     continue
@@ -1554,6 +1570,15 @@ def investigate(req: InvestigateReq):
                     continue                               # skip any non-JSON log noise
                 if not (isinstance(ev, dict) and ev.get("type")):
                     continue
+                if ev.get("type") == "progress":
+                    # The node jury emits ~1770 progress ticks at ~35/s. Forwarding every one floods the
+                    # browser's SSE/fetch reader — the headless preview Chrome stalls under the spam and the
+                    # UI freezes at "scope" (right where the jury starts) even though curl drains it fine.
+                    # Throttle to ~3/s (a progress bar needs no more); always let the terminal tick through.
+                    now = time.time()
+                    if ev.get("done") != ev.get("total") and (now - _last_prog) < 0.33:
+                        continue
+                    _last_prog = now
                 if ev["type"] == "stage":
                     _upsert(ev)
                 elif ev["type"] == "final":

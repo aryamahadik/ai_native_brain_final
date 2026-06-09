@@ -22,6 +22,7 @@ export async function runInvestigation({ query, context = '', threadId = null, o
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
+  let sawTerminal = false;   // a clean run ends with final / done / error
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -35,8 +36,16 @@ export async function runInvestigation({ query, context = '', threadId = null, o
       if (!payload) continue;
       let evt;
       try { evt = JSON.parse(payload); } catch { continue; }
-      onEvent?.(evt);
+      if (evt.type === 'final' || evt.type === 'done' || evt.type === 'error') sawTerminal = true;
+      // A throw in one handler must NOT kill the whole reader loop (which would freeze the UI
+      // mid-investigation while the backend keeps streaming). Isolate each dispatch.
+      try { onEvent?.(evt); } catch (e) { console.error('investigation onEvent error:', e); }
     }
+  }
+  // The backend closed the stream without a terminal event — the investigator crashed or was
+  // killed mid-run. Surface it so the UI stops the "Thinking…" timer instead of ticking forever.
+  if (!sawTerminal) {
+    onError?.('The investigation stopped unexpectedly before finishing (the backend stream closed). It may have hit a model timeout — please try again.');
   }
 }
 
