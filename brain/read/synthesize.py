@@ -167,7 +167,10 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         # the verbatim system prompt. NO JSON envelope. The model produces ONLY the narrative;
         # root_cause / evidence_chain / ruled_out stay DETERMINISTIC (from the pack above) so
         # grounding + confidence stay reproducible and the rendered text is the model's RAW output.
-        out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+        # FINAL cited answer — Kimi K2.6 with max reasoning (thinking:true, set provider-side in
+        # llm._body). Same verbatim system prompt, same evidence payload, same temp — model swap only.
+        # reasoning_effort stays for the env-override path back to gpt-oss (kimi ignores it).
+        out = llm.complete_stream(user, model=config.FINAL_MODEL, system=_SYSTEM,
                                   json_mode=False, max_tokens=config.SYNTH_MAX_TOKENS,
                                   temperature=config.SYNTH_TEMP, reasoning_effort="high",
                                   on_reasoning=_capture, default=None)

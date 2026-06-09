@@ -87,8 +87,18 @@ def _is_gptoss(model):
     return str(model or "").startswith("openai/gpt-oss")
 
 
+def _is_kimi(model):
+    return str(model or "").startswith("moonshotai/kimi")
+
+
+def _is_nvidia(model):
+    # NVIDIA build models are org/name (openai/gpt-oss-120b, moonshotai/kimi-k2.6);
+    # Mistral La Plateforme models have no slash (ministral-3b-2512).
+    return _is_gptoss(model) or _is_kimi(model)
+
+
 def _endpoint(model):
-    if _is_gptoss(model):
+    if _is_nvidia(model):
         return config.NVIDIA_API_URL.rstrip("/") + "/chat/completions"
     return config.MISTRAL_API_URL
 
@@ -98,10 +108,10 @@ def _pick_key(model, override=None):
     round-robins the pool. Raises LLMError if the needed provider has no key."""
     if override:
         return override
-    if _is_gptoss(model):
+    if _is_nvidia(model):
         if not config.NVIDIA_API_KEY:
-            raise LLMError("NVIDIA_API_KEY not set — required for gpt-oss-120b stages "
-                           "(set it in .env)")
+            raise LLMError("NVIDIA_API_KEY not set — required for the NVIDIA-hosted stages "
+                           "(gpt-oss / kimi; set it in .env)")
         return config.NVIDIA_API_KEY
     return _KEYS[_next_key_idx()]
 
@@ -164,6 +174,24 @@ def _body(model, messages, json_mode, max_tokens, temperature=None, top_p=None,
                                   config.GPTOSS_MIN_OUTPUT_TOKENS), config.GPTOSS_MAX_TOKENS),
             "seed": config.LLM_SEED,                                   # reproducible at temp 0
             "reasoning_effort": reasoning_effort or config.GPTOSS_REASONING_EFFORT,
+        }
+        if stream:
+            b["stream"] = True
+    elif _is_kimi(model):
+        # Kimi K2.6 (NVIDIA): MAX reasoning = chat_template_kwargs {"thinking": true} — kimi's only
+        # reasoning switch (probed: thinking off by default; no effort gradations; reasoning_effort is
+        # NOT kimi's param so it is not sent). Thinking streams as delta.reasoning_content like gpt-oss.
+        # Thinking tokens count against max_tokens and kimi at full thinking burns 10k+ before writing,
+        # so kimi ALWAYS gets the full cap — a caller-sized budget (tuned for non-thinking models)
+        # starves the visible answer into a truncated stub (measured: 16k → thinking ate ~all of it).
+        b = {
+            "model": model,
+            "messages": messages,
+            "temperature": temp,
+            "top_p": config.GPTOSS_TOP_P if top_p is None else top_p,
+            "max_tokens": config.KIMI_MAX_TOKENS,
+            "seed": config.LLM_SEED,
+            "chat_template_kwargs": {"thinking": True},
         }
         if stream:
             b["stream"] = True
@@ -234,7 +262,7 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
         if r.status_code == 429:
             last_err = LLMError("429 rate-limited")
             time.sleep(_retry_after(r, attempt))
-            if not _is_gptoss(model):
+            if not _is_nvidia(model):
                 key = None  # rotate Mistral key (NVIDIA has a single key)
             continue
         if r.status_code == 400 and use_json:

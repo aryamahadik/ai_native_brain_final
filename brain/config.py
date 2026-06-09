@@ -434,7 +434,13 @@ MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL",
 # Explicit env overrides still win.
 READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", GPTOSS_MODEL)          # R0 router + R1 decompose
 JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   "ministral-3b-2512")   # R5 node swarm — the ONLY Mistral model
-SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  GPTOSS_MODEL)          # R8/R9/R10 (depth)
+SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  GPTOSS_MODEL)          # R8/R9 + chat (depth); R10 narrative now uses FINAL_MODEL below
+# R10 FINAL cited answer ONLY — swapped to Kimi K2.6 (same NVIDIA endpoint/key) per user 2026-06-09.
+# Max reasoning = chat_template_kwargs {"thinking": true} (probed: kimi's only switch — thinking is
+# off by default, on = full reasoning streamed as delta.reasoning_content like gpt-oss). Everything
+# else (verbatim system prompt, SYNTH_TEMP, evidence payload, R8/R9 on gpt-oss) is unchanged.
+FINAL_MODEL       = os.environ.get("READ_FINAL_MODEL", "moonshotai/kimi-k2.6")
+KIMI_MAX_TOKENS   = int(os.environ.get("READ_KIMI_MAX_TOKENS", "32768"))        # kimi completion cap (probed: NVIDIA accepts 32k+; 16k starved the answer — thinking ate ~all of it → truncated prose → fallback)
 
 # ── LLM determinism (the consistency lock the user demanded) ───────────────────
 # temperature=0 + a FIXED random_seed on EVERY call → same input → same output.
