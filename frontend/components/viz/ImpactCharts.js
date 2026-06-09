@@ -33,21 +33,24 @@ function Stat({ value, label, danger }) {
 }
 
 export default function ImpactCharts({ data }) {
-  const outcomes = (data.outcomes || []).map((o) => ({
-    name: o.label,
-    value: o.value,
-    key: o.key,
-  }));
-  const versionRows = (data.by_version || []).map((v) => ({
-    name: String(v.version).slice(0, 12),
-    failed: v.failure,
-    succeeded: v.success,
-    failPct: v.failure_pct,
-  }));
-  const errorRows = (data.top_errors || []).slice(0, 5).map((e) => ({
-    name: String(e.message).slice(0, 28),
-    count: e.count,
-  }));
+  // Phase 1 / FIX 2 — empty-data guards: never render skeleton charts. Null data → nothing;
+  // all-zero series are dropped so bare axes can't ship (doctrine 15.2: real values or nothing).
+  if (!data || !(data.total_events > 0)) return null;
+  const outcomes = (data.outcomes || [])
+    .filter((o) => (o?.value || 0) > 0)
+    .map((o) => ({ name: o.label, value: o.value, key: o.key }));
+  const versionRows = (data.by_version || [])
+    .filter((v) => ((v?.failure || 0) + (v?.success || 0)) > 0)
+    .map((v) => ({
+      name: String(v.version).slice(0, 12),
+      failed: v.failure,
+      succeeded: v.success,
+      failPct: v.failure_pct,
+    }));
+  const errorRows = (data.top_errors || [])
+    .filter((e) => (e?.count || 0) > 0)
+    .slice(0, 5)
+    .map((e) => ({ name: String(e.message).slice(0, 28), count: e.count }));
   const c = chartPalette();
   const tip = tooltipProps(c);
   const pieColors = { fail: c.fail, success: c.success, neutral: c.neutral };

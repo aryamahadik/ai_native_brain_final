@@ -142,6 +142,19 @@
   border-radius: var(--r-md); cursor: pointer; transition: background var(--dur-1) var(--ease);
 }
 .iviz-tlt-more:hover { background: var(--accent-soft); }
+/* Role badges — the REASONER's record classification (Phase 1, One-Brain contract). */
+.iviz-tlt-tagcell { white-space: nowrap; }
+.iviz-tag {
+  display: inline-block; padding: 1px 7px; border-radius: 999px;
+  font-size: var(--t-2xs); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  border: 1px solid var(--hairline-strong); color: var(--ink-3); background: var(--pearl);
+}
+.iviz-tag--causal      { color: var(--danger);  border-color: var(--danger);  background: var(--danger-weak, rgba(209,27,43,.08)); }
+.iviz-tag--impact      { color: var(--warning); border-color: var(--warning); background: var(--warning-weak, rgba(183,121,31,.08)); }
+.iviz-tag--pre_trigger { color: var(--accent);  border-color: var(--accent);  background: var(--accent-weak, rgba(0,102,204,.08)); }
+.iviz-tag--falsifier   { color: var(--accent);  border-color: var(--accent);  background: var(--accent-weak, rgba(0,102,204,.08)); }
+.iviz-tag--background  { color: var(--ink-4); }
+.iviz-tag--cited       { color: var(--ink-3); }
 
 /* ── Timeline (HTML — readable text, theme-aware) ── */
 .iviz-tl {

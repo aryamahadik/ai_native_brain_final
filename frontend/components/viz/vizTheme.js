@@ -169,7 +169,18 @@ export function truncLabel(s, max = 22) {
 }
 
 export function cleanLabel(s) {
-  return String(s || '').replace(/\*\*/g, '').trim();
+  // Full markdown strip (Phase 1 / FIX 4) — JS twin of backend casefile.strip_md:
+  // fences, backticks, bold, italics, underline, strikethrough, links, line-start headers.
+  return String(s || '')
+    .replace(/```[a-zA-Z]*\n?/g, '')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/\[([^\]]*)\]\(([^)]*)\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .trim();
 }
 
 export function fmtTime(iso) {

@@ -13,6 +13,7 @@ file (root cause + clickable evidence chain + ruled-out + confidence + missing d
 """
 import argparse
 import json
+import re
 import sys
 import time
 
@@ -523,6 +524,9 @@ def _investigate(query, context, em):
         "timeline": pack.get("timeline"),
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
         "events": event_scan,
+        # Phase 1 — One Brain: the viz layer selects/tags timeline rows from the
+        # reasoner's own citations + classifications, never raw retrieval order.
+        "case_file": case.get("case_file"),
     }
     partial = {
         "route": "investigation", "query": query,
@@ -536,6 +540,7 @@ def _investigate(query, context, em):
         "missing_data": case["missing_data"],
         "counter_evidence": case["counter_evidence"],
         "caveat": case.get("caveat"),
+        "case_file": case.get("case_file"),
         "hypotheses": r8["hypotheses"],
         "timeline": pack.get("timeline"),
         "graph_chains": pack.get("graph_chains"),
@@ -577,6 +582,14 @@ def _investigate(query, context, em):
     # GROUNDED charts keyed by type, for the LLM-placed [[CHART:ref]] markers in the answer.
     # The model only CHOSE which/where; the data here is the same pre-computed grounded viz.
     result["charts"] = {v.get("type"): v for v in (visualizations or []) if v.get("type")}
+    # Phase 1 / FIX 2 — marker contract ENFORCED: any [[CHART:x]] whose panel was not
+    # actually built is stripped from the shipped answer (no dangling markers, no silent
+    # null renders). Menu/build gates are aligned upstream; this is the hard guarantee.
+    _built = set(result["charts"])
+    result["answer"] = re.sub(
+        r"[ \t]*\[\[CHART:([a-z_]+)\]\][ \t]*\n?",
+        lambda m: m.group(0) if m.group(1) in _built else "",
+        result.get("answer") or "")
     # R12 Report Composer (additive, deterministic, code-only). Wrapped so a composer
     # failure can NEVER break the investigation — the report is a best-effort extra.
     try:

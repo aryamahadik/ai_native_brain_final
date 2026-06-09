@@ -16,6 +16,9 @@ export default function TimelineDiagram({ events = [], onSelect, selectedId }) {
   const pick = (id) => { if (!id) return; setSel(id); onSelect?.(id); };
   const long = events.length > COLLAPSE_AT;
   const rows = open || !long ? events : events.slice(0, COLLAPSE_AT);
+  // Phase 1 / FIX 1 — the reasoner's record classification, rendered as a Role badge.
+  // Tags only exist when the backend selected rows from the Case-File contract.
+  const hasTags = events.some((ev) => ev.tag);
 
   return (
     <div className="iviz-tlt">
@@ -25,6 +28,7 @@ export default function TimelineDiagram({ events = [], onSelect, selectedId }) {
             <th className="iviz-tlt-th">Time</th>
             <th className="iviz-tlt-th">Source</th>
             <th className="iviz-tlt-th">Record</th>
+            {hasTags && <th className="iviz-tlt-th">Role</th>}
             <th className="iviz-tlt-th">What happened</th>
           </tr>
         </thead>
@@ -38,6 +42,13 @@ export default function TimelineDiagram({ events = [], onSelect, selectedId }) {
               <td className="iviz-tlt-time">{fmtTime(ev.time) || '—'}</td>
               <td className="iviz-tlt-src">{ev.source || ev.integration || 'record'}</td>
               <td className="iviz-tlt-ref">{ev.ref || ''}</td>
+              {hasTags && (
+                <td className="iviz-tlt-tagcell">
+                  {ev.tag ? (
+                    <span className={`iviz-tag iviz-tag--${ev.tag}`}>{ev.tag.replace('_', '-')}</span>
+                  ) : null}
+                </td>
+              )}
               <td className="iviz-tlt-label">{cleanLabel(ev.label)}</td>
             </tr>
           ))}

@@ -118,6 +118,77 @@ def _compare(old, cur):
     return ok, notes
 
 
+# ── Phase 1 (One Brain) consistency assertions — the two regression tests from the
+# 2026-06-09 issue report, now machine-checked on any result object. ─────────────────
+import re as _re
+
+
+def consistency_checks(result):
+    """Returns a list of failure strings ([] = all checks pass).
+
+    1. falsifier↔hypothesis consistency: the answer may not deny pre-trigger errors
+       ("none are present / none exist") while the model's OWN ref classification marks
+       any cited record pre_trigger.
+    2. narrow-number coverage: when telemetry carries BOTH a version-cohort failure count
+       and a specific named-error count, the answer must state the narrow (specific) one —
+       the broad version count may not stand in for it.
+    3. verdict source: the shipped root_cause must derive from the final narrative
+       (trailer/narrative), not the pre-debate R8 statement, whenever the model wrote
+       the narrative.
+    """
+    fails = []
+    if not isinstance(result, dict) or result.get("route") != "investigation":
+        return fails
+    ans = str(result.get("answer") or "")
+    cf = result.get("case_file") or {}
+
+    # 1 — pre-trigger denial vs the model's own classification
+    classes = cf.get("ref_classes") or {}
+    pre_refs = sorted(r for r, c in classes.items() if c == "pre_trigger")
+    denial = _re.search(
+        r"[^.\n]*pre.?trigger[^.\n]*\b(none (?:are present|exist)|no pre.?trigger)\b[^.\n]*",
+        ans, _re.I) or _re.search(
+        r"\b(none (?:are present|exist)|no [^.\n]{0,30}errors? (?:are present|exist))\b[^.\n]*pre.?trigger",
+        ans, _re.I)
+    if denial and pre_refs:
+        fails.append(f"FALSIFIER-CONSISTENCY: answer denies pre-trigger errors "
+                     f"('{denial.group(0).strip()[:90]}') while its own classification marks "
+                     f"{', '.join(pre_refs)} pre_trigger")
+
+    # 2 — narrow-number coverage (specific named error vs broad version cohort)
+    ev = result.get("events") or {}
+    vers = (ev.get("version_breakdown") or [])
+    errs = (ev.get("top_errors") or [])
+    if vers and errs:
+        broad = str((vers[0] or {}).get("failure", ""))
+        narrow = str((errs[0] or {}).get("count", ""))
+        if broad and narrow and broad != narrow:
+            if _re.search(rf"\b{_re.escape(broad)}\b", ans) and \
+               not _re.search(rf"\b{_re.escape(narrow)}\b", ans):
+                fails.append(f"NARROW-COVERAGE: answer cites the broad version-cohort count "
+                             f"({broad}) but never the specific named-error count ({narrow})")
+
+    # 3 — verdict provenance (One Brain)
+    if cf and cf.get("verdict_source") == "hypothesis" and result.get("synth_reasoning"):
+        fails.append("VERDICT-SOURCE: model narrative present but root_cause still came "
+                     "from the pre-debate R8 statement")
+    return fails
+
+
+def cmd_consistency(queries):
+    fails = 0
+    for q in queries:
+        problems = consistency_checks(_run(q))
+        if problems:
+            fails += 1
+            for p in problems:
+                print(f"[consistency] FAIL {q!r}: {p}")
+        else:
+            print(f"[consistency] OK   {q!r}")
+    print(f"\n{'FAIL' if fails else 'PASS'} — {fails} inconsistent / {len(queries)} checked")
+    return 1 if fails else 0
+
+
 def cmd_capture(queries, path):
     base = {}
     for q in queries:
@@ -166,6 +237,9 @@ def main():
     ap.add_argument("--capture", action="store_true", help="record current results as the golden baseline")
     ap.add_argument("--check", action="store_true", help="diff current results vs the baseline (regression gate)")
     ap.add_argument("--determinism", action="store_true", help="run each query twice; assert identical signatures")
+    ap.add_argument("--consistency", action="store_true",
+                    help="Phase-1 One-Brain checks: falsifier↔hypothesis consistency, "
+                         "narrow-number coverage, verdict provenance")
     ap.add_argument("--baseline", default=str(_DEFAULT_BASELINE))
     ap.add_argument("--queries", nargs="*", default=None, help="override the query set")
     args = ap.parse_args()
@@ -178,6 +252,8 @@ def main():
         raise SystemExit(cmd_check(queries, path))
     if args.determinism:
         raise SystemExit(cmd_determinism(queries))
+    if args.consistency:
+        raise SystemExit(cmd_consistency(queries))
     print(__doc__)
 
 

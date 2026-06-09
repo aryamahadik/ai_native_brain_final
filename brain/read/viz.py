@@ -6,26 +6,29 @@ code-built interactive charts/graphs. Which panels appear is rule-selected from 
 exists for THIS query (accurate > LLM guessing).
 """
 from .. import config
+from . import casefile
 
 
 def _clean(s, n=56):
-    s = str(s or "").replace("**", "").strip()
+    s = casefile.strip_md(s)        # the ONE markdown sanitizer (Phase 1 / FIX 4)
     return s if len(s) <= n else s[: n - 1].rsplit(" ", 1)[0] + "…"
 
 
-def _timeline_events(kg, rows, limit=24):
+def _timeline_events(kg, rows, limit=24, ref_to_id=None):
     out = []
     for r in rows[:limit]:
         if not r.get("time") or r["time"] in ("time-unknown", None):
             continue
-        nid = r.get("id")
+        # pack timeline rows carry ref but no node id — recover it so rows are clickable
+        nid = r.get("id") or (ref_to_id or {}).get(r.get("ref"))
         n = kg.get(nid) or {} if nid else {}
         out.append({
             "id": nid,
             "time": r["time"],
-            "label": _clean(r.get("label") or ""),
+            "label": _clean(r.get("label") or "", 90),
             "source": r.get("source") or n.get("integration") or "?",
             "ref": r.get("ref"),
+            "tag": r.get("tag"),                 # reasoner classification (Phase 1 / FIX 1)
             "integration": n.get("integration"),
         })
     return out
@@ -158,8 +161,11 @@ def _hypothesis_viz_data(hypotheses, result):
             "is_primary": h.get("id") == primary,
         })
     return {
+        # Phase 1 / FIX 3: the verdict shown in widgets is the narrative-derived root_cause
+        # (One Brain) — sanitized but NOT truncated to a fragment (was 160 chars, cut mid-
+        # sentence). 500 matches the contract's verdict cap.
         "items": items,
-        "root_cause": _clean(result.get("root_cause") or "", 160),
+        "root_cause": _clean(result.get("root_cause") or "", 500),
         "confidence": result.get("confidence"),
     }
 
@@ -299,16 +305,23 @@ def _build_panel(panel_type, kg, query, pack, result):
     ctx = _query_context(query)
     if panel_type == "timeline":
         timeline_rows = pack.get("timeline") or result.get("timeline") or []
-        tl_events = _timeline_events(kg, timeline_rows)
+        # Phase 1 / FIX 1 — One Brain: select+tag rows by the REASONER's citations and
+        # classifications (cited ∪ classified ∪ pre-trigger/falsifier refs), not by raw
+        # retrieval order. Falls back to all rows when the contract is empty/thin.
+        sel_rows, from_contract = casefile.select_timeline(
+            timeline_rows, result.get("case_file"))
+        tl_events = _timeline_events(kg, sel_rows, ref_to_id=pack.get("ref_to_id"))
         if len(tl_events) < 2:
             return None
         reason = "Multiple timestamped records — a timeline clarifies cause-before-effect."
-        if ctx["deploy"]:
+        if from_contract:
+            reason = "The records the answer actually cites, in time order — tagged by their role."
+        elif ctx["deploy"]:
             reason = "Deploy/release signals with timestamps — walk the sequence visually."
         return {
             "id": "timeline", "type": "timeline",
             "title": "Timeline — what happened when", "reason": reason,
-            "data": {"events": tl_events},
+            "data": {"events": tl_events, "from_contract": from_contract},
         }
     if panel_type == "flow":
         chains = pack.get("graph_chains") or []
@@ -385,7 +398,10 @@ def chart_menu(kg, query, pack, bound, hypotheses, events):
     if events and events.get("total_events"):
         menu.append({"ref": "impact", "title": "Measured impact", "desc": _CHART_DESC["impact"]})
     # 'flow' (Causal chain) chart removed by request — never offered to the LLM, never built.
-    if len((bound or {}).get("nodes") or []) >= 3:
+    # Graph gate matches the BUILDER's gate (nodes ≥3 AND edges exist) so the model is never
+    # offered a [[CHART:graph]] the builder then refuses (Phase 1 / FIX 2). The final
+    # enforcement is in investigate_all: unbuilt markers are stripped from the answer.
+    if len((bound or {}).get("nodes") or []) >= 3 and (bound or {}).get("edges"):
         menu.append({"ref": "graph", "title": "Evidence network", "desc": _CHART_DESC["graph"]})
     if len(hypotheses or []) >= 2:
         menu.append({"ref": "hypotheses", "title": "Theories tested", "desc": _CHART_DESC["hypotheses"]})

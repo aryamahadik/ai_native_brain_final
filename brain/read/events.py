@@ -383,12 +383,19 @@ def evidence_lines(scan_result):
                      f"FAILED event.")
     for v in s["version_breakdown"][:4]:
         cls = v.get("classified_total", v["failure"] + v["success"])
+        # ONE denominator per E-line (Phase 1 / doctrine 13.3): the old packed five-number
+        # sentence let the synthesis recombine X/Y/Z% into an arithmetically wrong rate —
+        # and the NLI premise was the same packed line, so the gate could not catch it.
         lines.append(
-            f"version {v['version']}: {v['total']} version-tagged events "
-            f"({cls} with explicit pass/fail outcome), {v['failure']} failed "
-            f"({v['failure_pct']}% of all tagged, "
-            f"{v.get('failure_pct_classified', v['failure_pct'])}% of classified)."
+            f"version {v['version']}: {v['failure']} failed of {v['total']} "
+            f"version-tagged events = {v['failure_pct']}% of tagged."
         )
+        if cls and cls != v["total"]:
+            lines.append(
+                f"version {v['version']}: {v['failure']} failed of {cls} events with an "
+                f"explicit pass/fail outcome = "
+                f"{v.get('failure_pct_classified', v['failure_pct'])}% of classified."
+            )
     for e in s["top_errors"][:3]:
         lines.append(f"error \"{e['message']}\" seen {e['count']}×.")
     for row in s["by_event_name"][:4]:

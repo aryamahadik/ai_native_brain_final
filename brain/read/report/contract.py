@@ -40,12 +40,12 @@ def safe(seq):
 
 
 def _clean(text):
-    """Strip leaked '**' markdown and surrounding whitespace. None-safe → ''."""
+    """Strip ALL leaked markdown (bold, italics, backticks, links, headers, fences,
+    strikethrough) via the ONE shared sanitizer — Phase 1 / FIX 4. None-safe → ''."""
     if text is None:
         return ""
-    if not isinstance(text, str):
-        text = str(text)
-    return _BOLD_RE.sub("", text).strip()
+    from .. import casefile
+    return casefile.strip_md(text)
 
 
 def fmt_dt(iso):

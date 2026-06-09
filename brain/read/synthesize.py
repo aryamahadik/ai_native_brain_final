@@ -8,15 +8,9 @@ expanded prose if the LLM output is too short or missing citations.
 import re
 
 from .. import config, verifier
-from . import llm, detective as detective_mod, viz as viz_mod
+from . import llm, detective as detective_mod, viz as viz_mod, casefile
 
 from .reasoner_prompt import SYSTEM as _SYSTEM   # the verbatim ATMOSPHOR read-path reasoner prompt
-
-_Ruled_SYSTEM = (
-    "Given grounded hypotheses already assessed, write brief ruled_out explanations. "
-    "Use ONLY provided hypothesis text — do not invent. Reply ONLY JSON: "
-    '{"ruled_out": [{"hypothesis": "...", "why": "..."}]}'
-)
 
 
 def _premise_for(ref, pack, kg):
@@ -81,23 +75,11 @@ def _narrative_quality_ok(text, pack, query):
     return cites >= 3   # ≥3 grounded citations → trust the model's raw prose; else fall back
 
 
-def _ruled_out_llm(ruled, primary_statement):
-    if not ruled or not llm.have_keys():
-        return [{"hypothesis": h.get("statement", ""), "why": h.get("rationale", "")}
-                for h in ruled]
-    user = (
-        f"Primary (confirmed): {primary_statement}\n\n"
-        "Rule out these alternatives:\n"
-        + "\n".join(f"- {h.get('id')}: {h.get('statement')} ({h.get('assessment')})"
-                    for h in ruled)
-        + "\nJSON:"
-    )
-    out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_Ruled_SYSTEM,
-                            json_mode=True, max_tokens=400, default=None)
-    if isinstance(out, dict) and out.get("ruled_out"):
-        return out["ruled_out"]
-    return [{"hypothesis": h.get("statement", ""), "why": h.get("rationale", "")}
-            for h in ruled]
+# Phase 1 (One Brain): the old _ruled_out_llm — a separate evidence-free LLM call that
+# fabricated verification claims ("Investigation confirmed the flag is correctly set") and
+# could contradict the final prose — is DELETED. The ruled-out panel now derives
+# deterministically from R8's grounded per-hypothesis ledger via casefile.derive_ruled_out
+# (statement + evidence_against refs + rationale, labeled per doctrine 10.9).
 
 
 def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_out=None,
@@ -113,13 +95,19 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                 "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
 
     ruled = [h for h in r8["hypotheses"] if h is not primary]
-    root_cause = str(primary.get("statement", "")).strip() or "Inconclusive."
+    # R8's statement is the PRE-narrative hypothesis — used to brief the model and as the
+    # last-resort verdict fallback. The shipped root_cause is derived from the FINAL
+    # narrative below (One Brain: the verdict widgets/memory must match the prose).
+    r8_statement = str(primary.get("statement", "")).strip() or "Inconclusive."
+    root_cause = r8_statement
+    verdict_source = "hypothesis"
     fallback_narrative = detective_mod.build_expanded_narrative(pack, query, root_cause)
     fallback_chain = detective_mod.build_evidence_chain_from_pack(pack, query=query)
 
     narrative = fallback_narrative
     raw_chain = fallback_chain
-    ruled_out = _ruled_out_llm(ruled, root_cause)
+    trailer = None
+    ruled_out = casefile.derive_ruled_out(r8["hypotheses"], r8.get("primary"))
     synth_reasoning = ""        # gpt-oss live reasoning (the REAL chain-of-thought) — captured below
     evidence_payload = ""       # the ONE consolidated payload actually sent to the model
 
@@ -152,7 +140,22 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
             f"already clear):\n{menu_text}\n\n"
             f"Write your investigation NOW — markdown prose (NO JSON), exactly per your system "
             f"instructions. Cite (F#)/(E#) from the evidence; readable UTC datetimes only; and place "
-            f"[[CHART:ref]] markers from the menu where a visual aids understanding."
+            f"[[CHART:ref]] markers from the menu where a visual aids understanding.\n\n"
+            # Phase 1 (One Brain): machine PACKAGING of the model's own conclusions, appended AFTER
+            # the prose so widgets/memory consume the SAME verdict + record classification the reader
+            # sees. This is harness output formatting — the doctrine system prompt is untouched.
+            f"FINALLY — after your complete investigation, append EXACTLY ONE fenced block labeled "
+            f"`casefile` containing ONLY this JSON (it is machine packaging of YOUR OWN text above; "
+            f"introduce NOTHING new in it; it is stripped before display):\n"
+            f"```casefile\n"
+            f'{{"verdict": "<your final verdict, one or two sentences, copied faithfully from your '
+            f'answer above>", "confidence": "<high|medium|low — the same label you stated>", '
+            f'"ref_classes": {{"F1": "causal", "E1": "impact"}}}}\n'
+            f"```\n"
+            f"ref_classes must contain EVERY (F#)/(E#) ref you cited, each classified as exactly one "
+            f"of: causal (part of the cause→effect account) | background (context, not causal) | "
+            f"pre_trigger (predates the trigger; the trigger cannot explain it) | falsifier (cited in "
+            f"what-could-break-this) | impact (telemetry/impact measurement)."
         )
         evidence_payload = user    # store the exact consolidated payload BEFORE it goes to the LLM
         _rbuf = []
@@ -175,19 +178,52 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                                   temperature=config.SYNTH_TEMP, reasoning_effort="high",
                                   on_reasoning=_capture, default=None)
         synth_reasoning = "".join(_rbuf).strip()
-        cand = out.strip() if isinstance(out, str) else ""
+        raw_out = out.strip() if isinstance(out, str) else ""
+        # Phase 1: split the machine trailer off the prose BEFORE the quality gate — the
+        # reader never sees it; the contract consumes it.
+        cand, trailer = casefile.parse_trailer(raw_out)
         if cand and _narrative_quality_ok(cand, pack, query):
             narrative = cand
+        else:
+            trailer = None              # never trust a trailer from rejected prose
 
     narrative = detective_mod.polish_narrative_cites(narrative, pack)
 
+    # ── One Brain: the shipped verdict comes from the FINAL narrative ──────────────
+    # Priority: the model's own trailer verdict → the narrative's opening verdict
+    # (answer-first doctrine) → R8's statement (deterministic-fallback runs only).
+    _tv = casefile.strip_md((trailer or {}).get("verdict") or "")
+    if len(_tv) >= 30:
+        root_cause, verdict_source = _tv[:500], "trailer"
+    elif narrative is not fallback_narrative:
+        _nv = casefile.extract_verdict(narrative)
+        if len(_nv) >= 30:
+            root_cause, verdict_source = _nv, "narrative"
+
     chain, checked, entailed, pass_rate = _nli_gate_chain(raw_chain, pack, kg)
 
-    # The model states its confidence per the verbatim prompt (Part 4 — it applies the inferred-
-    # trigger / temporal-conflict caps in its own reasoning). Use the MODEL's stated label so the
-    # badge matches the prose; fall back to the deterministic debate confidence if none is found.
-    _mc = re.search(r"confidence[\s\S]{0,80}?\b(high|medium|low)\b", narrative, re.I)
-    confidence = _mc.group(1).lower() if _mc else debate_out["confidence"]
+    # ── Narrative-level NLI (the gate finally checks the text users READ) ─────────
+    valid_refs = set(pack["ref_to_id"]) | set(pack.get("event_premise") or {})
+    nar_checked = nar_entailed = 0
+    nar_pass = None
+    if narrative is not fallback_narrative:
+        for sent, ref in casefile.cited_sentences(narrative, valid_refs):
+            prem = _premise_for(ref, pack, kg)
+            if not prem:
+                continue
+            nar_checked += 1
+            if verifier.entailment_score(prem, sent) >= config.ANSWER_NLI_ENTAIL_MIN:
+                nar_entailed += 1
+        nar_pass = round(nar_entailed / nar_checked, 2) if nar_checked else None
+
+    # The model states its confidence per the verbatim prompt. Trailer label first (it is the
+    # model's own statement, machine-readable), then the prose regex, then debate fallback.
+    _tc = str((trailer or {}).get("confidence", "")).strip().lower()
+    if _tc in ("high", "medium", "low"):
+        confidence = _tc
+    else:
+        _mc = re.search(r"confidence[\s\S]{0,80}?\b(high|medium|low)\b", narrative, re.I)
+        confidence = _mc.group(1).lower() if _mc else debate_out["confidence"]
     rc_score = 0.0
     if root_cause:
         all_facts = pack.get("facts") or []
@@ -200,7 +236,15 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
 
     rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN
     caveat = None
-    if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE:
+    # ── deterministic arithmetic post-check on the answer ("X of Y ... Z%") ────────
+    arith_issues = casefile.check_arithmetic(narrative)
+    if arith_issues:
+        caveat = ("Arithmetic check: " + "; ".join(arith_issues[:2]) +
+                  (" (and more)" if len(arith_issues) > 2 else "") + ".")
+    # weak-grounding caveat keys on the NARRATIVE pass rate when we have it (it describes
+    # the text users read); the deterministic chain rate is the fallback.
+    _eff_pass = nar_pass if nar_pass is not None else pass_rate
+    if _eff_pass is not None and _eff_pass < config.ANSWER_GROUNDING_DOWNGRADE:
         # Surface weak chain grounding as a CAVEAT, but DON'T override the model's stated confidence.
         # The badge must reflect the AI's OWN label (the verbatim prompt has it apply the inferred-
         # trigger / temporal caps in its own reasoning — it already says "medium" precisely because it
@@ -209,11 +253,17 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         # downgrade here re-introduced the run-to-run confidence flip (rc_score wobbles 0.39↔0.56 with
         # the temp-0.73 root-cause wording). The medium ceiling below + investigate_all's high→medium
         # cap keep a causal claim from EVER over-stating as "high" — that's the firewall that matters.
-        caveat = "Grounding is weak — several claims could not be verified against their sources."
+        caveat = ((caveat + " ") if caveat else "") + \
+            "Grounding is weak — several claims could not be verified against their sources."
     if root_cause and not rc_grounded and confidence == "high":
         confidence = "medium"
         caveat = (caveat + " " if caveat else "") + \
             "The root-cause statement is not directly entailed by a cited source."
+
+    # ── the One-Brain contract — every widget/memory consumer reads THIS ───────────
+    case_file = casefile.build(narrative, trailer, r8, valid_refs, confidence, verdict_source)
+    case_file["arithmetic_issues"] = arith_issues
+    case_file["r8_statement"] = r8_statement
 
     return {
         "root_cause": root_cause,
@@ -224,7 +274,11 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         "missing_data": debate_out["missing_data"],
         "counter_evidence": debate_out["counter_evidence"],
         "caveat": caveat,
-        "grounding": {"checked": checked, "entailed": entailed, "pass_rate": pass_rate,
+        "case_file": case_file,
+        "grounding": {"checked": nar_checked or checked, "entailed": nar_entailed or entailed,
+                      "pass_rate": nar_pass if nar_pass is not None else pass_rate,
+                      "narrative_checked": nar_checked, "narrative_pass_rate": nar_pass,
+                      "chain_checked": checked, "chain_pass_rate": pass_rate,
                       "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3)},
         "reasoning": synth_reasoning,
         "evidence_payload": evidence_payload,
