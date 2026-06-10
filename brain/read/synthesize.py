@@ -141,6 +141,13 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
             f"clusters as background per your instructions — do NOT force every one in):\n"
             f"{anchors}\n\n"
             f"TELEMETRY SUMMARY:\n{tel or '(none)'}\n\n"
+            # Phase 2 measure-then-write: M-lines are EXACT DB counts measured from the
+            # trigger-derived window AFTER reasoning — cite them verbatim like E-lines.
+            + (("MEASURED COUNTS (M-lines — exact, receipt-backed; window: "
+                + str((pack.get('measure_window') or {}).get('source', '')) + "):\n"
+                + "\n".join(pack.get('measured') or []) + "\n\n")
+               if pack.get('measured') else "")
+            +
             f"PRIMARY HYPOTHESIS: {root_cause}\n"
             f"RULE OUT: {', '.join(h['id'] for h in ruled) or 'none'}\n\n"
             f"FULL DOSSIER:\n{dossier}\n\n"

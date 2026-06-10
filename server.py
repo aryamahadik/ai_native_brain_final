@@ -1528,11 +1528,35 @@ def investigate(req: InvestigateReq):
         # path uses it so follow-ups answer FROM the prior investigation, consistently).
         ctx_path = None
         cmd = [BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", query]
-        if (req.context or "").strip():
+        # Phase 3: pull the latest investigation's STRUCTURED evidence frame from this
+        # thread and append it to the context — follow-ups compose filters frame ∩ query
+        # (scope, window, recipes) instead of re-searching from raw keywords.
+        _frame_line = ""
+        try:
+            _rows = arcade_query(
+                "SELECT investigation FROM chat_messages WHERE conversation_id=:cid "
+                "AND investigation IS NOT NULL ORDER BY created_at DESC LIMIT 5",
+                {"cid": thread_id})
+            for _m in (_rows or []):
+                _inv = _m.get("investigation")
+                if isinstance(_inv, str):
+                    try:
+                        _inv = json.loads(_inv)
+                    except Exception:
+                        _inv = None
+                if isinstance(_inv, dict):
+                    _fr = (_inv.get("result") or _inv).get("evidence_frame")
+                    if isinstance(_fr, dict) and _fr.get("query"):
+                        _frame_line = "\n\n[EVIDENCE FRAME]" + json.dumps(_fr, default=str)[:6000]
+                        break
+        except Exception as _e:
+            print("frame extract failed:", _e)
+        if (req.context or "").strip() or _frame_line:
             try:
                 fd, ctx_path = tempfile.mkstemp(prefix="atmos_ctx_", suffix=".txt")
                 with os.fdopen(fd, "w", encoding="utf-8") as cf:
-                    cf.write(req.context[:int(os.environ.get("READ_CONTEXT_MAX_CHARS", "32000"))])
+                    cf.write((req.context or "")[:int(os.environ.get("READ_CONTEXT_MAX_CHARS", "32000"))]
+                             + _frame_line)
                 cmd += ["--context-file", ctx_path]
             except Exception as e:
                 print("inv context write failed:", e)

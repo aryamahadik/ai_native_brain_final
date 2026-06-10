@@ -60,6 +60,17 @@ _AGENT_SYSTEM = (
     "ONE action as JSON.\n\n"
     "ACTIONS — emit {\"thought\":\"...\",\"tool\":\"<name>\",\"args\":{...}} or, when you have "
     "the records, {\"thought\":\"...\",\"finish\":true}:\n"
+    "  • count_events {\"filters\":{\"integrations\":[..],\"streams\":[..],\"pairs\":{key:value},\"time_from\":\"...\",\"time_to\":\"...\"}} -> EXACT DB count + receipt.\n"
+    "  • breakdown_events {\"filters\":{...},\"by\":\"event_name|version|platform|<key>\"} -> grouped counts.\n"
+    "  • sample_events {\"filters\":{...},\"n\":5} -> a few full records (learn the real keys/values first).\n"
+    "  • timeline_density {\"filters\":{...},\"bucket\":\"day|week\"} -> counts per time bucket.\n"
+    "  • field_index {\"integration\":\"mixpanel\"} -> which keys hold event names/versions/outcomes per stream.\n"
+    "FRAME RULE: if the context contains [EVIDENCE FRAME]{...} and the user references the prior "
+    "investigation ('of those', 'from the investigation', 'how many of them'), COMPOSE filters as "
+    "frame ∩ question: seed integrations/time window from the frame, add the question's own "
+    "constraints as pairs (discover exact key/value via field_index or sample_events first when "
+    "unsure). For counting questions ALWAYS prefer count_events/breakdown_events over listing. "
+    "NUMBER RULE: report ONLY tool-returned counts, verbatim — never count rows yourself.\n"
     "1. search_records — search ONE or a few named tools. args:\n"
     "   • integrations: [slug,...] the tool(s) the user named (omit = all)\n"
     "   • keywords: [term,...] literal words that MUST appear in the record text (lowercase, "
@@ -260,9 +271,43 @@ def _sample(records, n=5):
     return out
 
 
+def _frame_from_context(context):
+    """Parse the [EVIDENCE FRAME]{json} line the server appends (Phase 3). None if absent."""
+    import json as _json
+    i = (context or "").rfind("[EVIDENCE FRAME]")
+    if i < 0:
+        return None
+    try:
+        return _json.loads(context[i + len("[EVIDENCE FRAME]"):].strip().splitlines()[0])
+    except Exception:
+        return None
+
+
 def _run_tool(kg, tool, args):
     """Execute one search tool. Returns (compact_observation, full_result|None). Never raises."""
     try:
+        if tool in ("count_events", "breakdown_events", "sample_events", "timeline_density"):
+            from . import evidence_tools as _et
+            f = args.get("filters") if isinstance(args.get("filters"), dict) else {
+                k: v for k, v in (args or {}).items() if k in (
+                    "integrations", "streams", "pairs", "text", "time_from", "time_to", "ids")}
+            if not isinstance(f.get("pairs", {}), dict):
+                f.pop("pairs", None)
+            try:
+                if tool == "count_events":
+                    return _et.count(f)
+                if tool == "breakdown_events":
+                    return _et.breakdown(f, by=str(args.get("by") or "event_name"), top_n=args.get("top_n"))
+                if tool == "sample_events":
+                    return _et.sample(f, n=args.get("n"))
+                return _et.timeline_density(f, bucket=str(args.get("bucket") or "day"))
+            except Exception as e:
+                return {"error": f"evidence tool failed: {e}"}
+        if tool == "field_index":
+            from . import evidence_tools as _et
+            integ = (args or {}).get("integration")
+            return {"pairs": {f"{i}/{st}": {d: ks for d, ks in v.items() if d != "keys" and ks}
+                              for (i, st), v in _et.field_index().items() if (not integ or i == integ)}}
         if tool == "search_records":
             res = lookup_tools.search_records(kg, **_clean_args(args, _SEARCH_ARGS))
             recs = res["records"]

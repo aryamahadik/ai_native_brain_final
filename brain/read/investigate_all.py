@@ -486,7 +486,17 @@ def _investigate(query, context, em):
 
     # R5.5 EVENT SCAN — telemetry matched to scoped survivors (not global checkout noise).
     event_scan = None
-    if config.READ_EVENT_SCAN:
+    # Phase 4 scale guard: the legacy R5.5 scan walks EVERY telemetry signal in Python —
+    # exact at small scale, unrunnable at millions. Above the row ceiling it steps aside
+    # (honest stage note); the post-R8 measure pass + agent belt carry the numbers there.
+    _legacy_ok = config.EVENTS_LEGACY and len(kg.signals) <= config.EVENTS_LEGACY_MAX_ROWS
+    if config.READ_EVENT_SCAN and not _legacy_ok:
+        em.stage("events", "Counting telemetry matched to this investigation", "bar-chart",
+                 status="done",
+                 cot=(f"Legacy full-scan skipped: corpus {len(kg.signals)} signals exceeds the "
+                      f"{config.EVENTS_LEGACY_MAX_ROWS}-row ceiling (READ_EVENTS_LEGACY_MAX_ROWS). "
+                      "Exact counts come from the measured M-lines instead."))
+    if config.READ_EVENT_SCAN and _legacy_ok:
         focus = topic_labels + anchor_labels
         survivor_ids = [s["id"] for s in red["survivors"]]
         priority_ix = [p["integration"] for p in int_plan.get("integrations", [])[:5]]
@@ -618,6 +628,43 @@ def _investigate(query, context, em):
 
     # R10/R11 synthesize + NLI gate — full detective dossier → gpt-oss-120b.
     # Stream the model's REAL reasoning LIVE into the synth stage card as it thinks.
+    # ── Phase 2 measure-then-write: AFTER the reasoner names a trigger, measure what the
+    #    verdict needs (trigger-derived windows, per-integration counts/breakdowns) as
+    #    receipt-carrying M-lines. Deterministic; failures degrade to honest notes.
+    if getattr(config, "EVIDENCE_AGENT", False):
+        try:
+            from . import measure as _measure
+            _pk = r8.get("evidence_pack") or {}
+            _mw = _measure.run(kg, r8, _pk, red.get("survivors") or [], recall_window=None)
+            if _mw.get("lines"):
+                _pk["measured"] = _mw["lines"]
+                _pk["measure_receipts"] = [
+                    {k: v for k, v in r.items() if k in ("tool", "value", "by", "rows", "recipe", "sql")}
+                    for r in _mw.get("receipts", [])][:40]
+                _pk["measure_window"] = _mw.get("window")
+                em.stage("measure", "Measuring the verdict's numbers", "calculator", status="done",
+                         cot="\n".join(_mw["lines"][:10]),
+                         summary={"window": _mw.get("window"), "lines": len(_mw["lines"])})
+        except Exception as _e:
+            em.stage("measure", "Measuring the verdict's numbers", "calculator", status="done",
+                     cot=f"measurement pass skipped: {_e}")
+
+    # ── Phase 3: evidence frame — the structured memory follow-ups inherit (frame ∩ query).
+    #    Compact: scope integrations, the measured window, and every M-receipt recipe.
+    try:
+        _pk0 = r8.get("evidence_pack") or {}
+        _surv_integs = sorted({(kg.get(x.get("id")) or {}).get("integration")
+                               for x in (red.get("survivors") or []) if x.get("id")} - {None})
+        r8["evidence_frame"] = {
+            "query": query,
+            "integrations": _surv_integs,
+            "window": _pk0.get("measure_window"),
+            "measured": (_pk0.get("measured") or [])[:20],
+            "recipes": [r.get("recipe") for r in (_pk0.get("measure_receipts") or []) if r.get("recipe")][:30],
+        }
+    except Exception:
+        r8["evidence_frame"] = {"query": query}
+
     # The cited answer is the point of the run — halting DURING synthesis wastes all the work
     # at 95% done (observed live: 596-record jury ate the budget, kimi halted mid-write).
     # Guarantee R10 a minimum runway whatever the front half consumed (extend-only).
@@ -684,6 +731,7 @@ def _investigate(query, context, em):
     pack = r8["evidence_pack"]
     viz_result = {
         "route": "investigation", "query": query,
+        "evidence_frame": r8.get("evidence_frame"),
         "root_cause": case["root_cause"],
         "confidence": case["confidence"],
         "primary": r8.get("primary"),
@@ -697,6 +745,7 @@ def _investigate(query, context, em):
     }
     partial = {
         "route": "investigation", "query": query,
+        "evidence_frame": r8.get("evidence_frame"),
         "sub_questions": subs,
         "topics": sc["topics"],
         "answer": case["narrative"],

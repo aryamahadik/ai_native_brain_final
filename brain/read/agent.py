@@ -58,6 +58,12 @@ def _system_prompt(integration_plan=None):
         "  • find_path {\"from\": \"id\", \"to\": \"id\"} → evidence chain linking two nodes.\n"
         "  • evidence_timeline {}              → chronological order of survivor records.\n"
         "  • aggregate_events {\"query\": \"...\"} → scoped telemetry: users, fail%, by version.\n"
+        "  • field_index {\"integration\": \"mixpanel\"} -> DISCOVERED schema per (tool, stream): keys for event names/versions/platforms/outcomes/timestamps.\n"
+        "  • sample_events {\"filters\": {\"integrations\": [..], \"streams\": [..], \"pairs\": {key: value}}, \"n\": 5} -> a few FULL records (learn semantics first).\n"
+        "  • count_events {\"filters\": {..., \"time_from\": \"2026-05-20\"}} -> exact DB count with a receipt (no row reads).\n"
+        "  • breakdown_events {\"filters\": {...}, \"by\": \"event_name|version|platform|outcome|<literal key>\"} -> grouped counts, +other reported.\n"
+        "  • timeline_density {\"filters\": {...}, \"bucket\": \"day|week\"} -> counts per time bucket (spot spikes cheaply).\n"
+        "  NUMBER PROTOCOL: field_index/sample_events FIRST to learn real keys+values, THEN count/breakdown with verified pairs. Cite ONLY tool-returned numbers.\n"
         "  • finish {\"findings\": [{\"observation\": \"...\", \"node_ids\": [\"id\", ...]}], "
         "\"extra_node_ids\": [\"id\", ...], \"summary\": \"<2-3 sentences>\"}\n\n"
         "RULES: Use ONLY ids returned by the tools — never invent an id. Prefer "
@@ -176,6 +182,39 @@ def _run_tool(kg, tool, inp, query_emb_cache, scan_ctx=None):
     inp = inp or {}
     scan_ctx = scan_ctx or {}
     try:
+        # ── Evidence Analyst belt (Phase 2): receipt-carrying DB aggregates. Filters are
+        #    validated; a bad input becomes an error OBSERVATION (loop continues, never dies).
+        if tool in ("count_events", "breakdown_events", "sample_events", "timeline_density"):
+            from . import evidence_tools as _et
+            filters = inp.get("filters") if isinstance(inp.get("filters"), dict) else {
+                k: v for k, v in inp.items() if k in (
+                    "integrations", "streams", "pairs", "text", "time_from", "time_to", "ids")}
+            if not isinstance(filters.get("pairs", {}), dict):
+                filters.pop("pairs", None)
+            try:
+                if tool == "count_events":
+                    r = _et.count(filters)
+                elif tool == "breakdown_events":
+                    r = _et.breakdown(filters, by=str(inp.get("by") or "event_name"),
+                                      top_n=inp.get("top_n"))
+                elif tool == "sample_events":
+                    r = _et.sample(filters, n=inp.get("n"))
+                else:
+                    r = _et.timeline_density(filters, bucket=str(inp.get("bucket") or "day"))
+            except Exception as e:
+                return ({"error": f"evidence tool failed: {e}"}, set())
+            seen = set()
+            for row in (r.get("rows") or []):
+                if isinstance(row, dict) and row.get("signal_id"):
+                    seen.add(row["signal_id"])
+            return (r, seen)
+        if tool == "field_index":
+            from . import evidence_tools as _et
+            idx = _et.field_index()
+            integ = inp.get("integration")
+            view = {f"{i}/{st}": {d: keys for d, keys in v.items() if d != "keys" and keys}
+                    for (i, st), v in idx.items() if (not integ or i == integ)}
+            return ({"pairs": view}, set())
         if tool == "schema":
             from collections import Counter
             ntypes = Counter(n.get("node_type") for n in kg.nodes.values())

@@ -61,6 +61,27 @@ Correctness agent: PASS on all 9 anti-hallucination locks; determinism confirmed
 confidence / primary hypothesis / survivor set stable; only prose wording carries minor Mistral
 variance). **Causality is DERIVED at query time, never stored.** A full investigation ≈ 45-60s.
 
+## 0h. EVIDENCE ANALYST — agentic event intelligence (BUILT 2026-06-10, Phases 1-4 + golden suite)
+
+Receipt-carrying tool belt `brain/read/evidence_tools.py` (FieldIndex auto-discovers all 75
+(integration,stream) schemas — nothing hardcoded; `structured_fields` is a JSON STRING so
+server-side equality = exact `'"key": "value"'` LIKE pairs; ranges = capped row-side residual,
+cap DECLARED in the receipt). Tools: count/breakdown/sample/timeline_density/topics/
+topic_members/entity_neighbors — every number returns its filter recipe. Wired into the R8.5
+agent + the lookup agent (`count_events`/`breakdown_events`/`sample_events`/`field_index`) with
+the NUMBER PROTOCOL (sample to learn keys first, then count; cite only tool numbers).
+`brain/read/measure.py` = measure-then-write: post-R8 M-lines from trigger-derived windows
+(fallback: survivor timestamp cluster → recall window → corpus-wide, source labeled); fed to
+synth as MEASURED COUNTS. Phase 3 frame: every investigation persists `evidence_frame`
+(integrations/window/recipes); server appends `[EVIDENCE FRAME]{json}` to follow-up context;
+lookup composes frame∩query (fixes the 200/120/"33 as 20" follow-up incoherence).
+**Scale-verified at 917,623 rows** (atmos_scale sandbox): counts EXACT (62×256), pair count
+0.8-2.7s. **HARD RULE: NO ArcadeDB indexes on signal_clean — composite (integration,stream)
+index returned WRONG counts (3,127 vs 15,872 ground truth) for IN+LIKE shapes.** Legacy R5.5
+scan auto-skips above READ_EVENTS_LEGACY_MAX_ROWS (50k). Regression: `python3 -m
+brain.read.golden_evidence` (11 checks, ALL PASS). Knobs: READ_EVIDENCE_*, READ_MEASURE_*,
+READ_EVENTS_LEGACY*. Plan: EVIDENCE_ANALYST_PLAN.md.
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

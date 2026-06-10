@@ -1,0 +1,297 @@
+"""Evidence Analyst tool belt (Phase 1) — deterministic, DB-side, receipt-carrying.
+
+Every tool returns {ok, value/rows, recipe, sql, notes} — the receipt travels with the
+number so answers can only cite measured facts. Nothing integration-specific is hardcoded:
+field semantics are DISCOVERED by sampling real rows per (integration, stream) and cached
+with a corpus signature (FieldIndex). structured_fields is stored as a JSON STRING in
+ArcadeDB, so server-side equality uses exact '"key": "value"' LIKE pairs (verified live);
+range/derived predicates fall back to a CAPPED Python residual whose row count is reported
+in the receipt (no silent truncation).
+"""
+import json
+import re
+from collections import Counter
+from datetime import datetime, timezone
+
+from .. import arcade, config
+
+# ── generic flatteners (shape-driven, not vocabulary-driven) ─────────────────────────
+
+def _flatten(obj, out=None, prefix="", depth=0):
+    if out is None:
+        out = {}
+    if depth > 3 or obj is None:
+        return out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, (dict, list)):
+                _flatten(v, out, key, depth + 1)
+            else:
+                out[key] = v
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj[:8]):
+            _flatten(v, out, f"{prefix}[{i}]", depth + 1)
+    return out
+
+
+def _parse_sf(raw):
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip().startswith("{"):
+        try:
+            return json.loads(raw)
+        except Exception:
+            return {}
+    return {}
+
+
+_TS_KEY = re.compile(r"(^|[._])(time|date|created|updated|occurred|timestamp|received|resolved|closed|_at$|at$)", re.I)
+_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?")
+
+
+def _to_ts(v):
+    """Value → aware UTC datetime, or None. Accepts ISO strings and unix epochs."""
+    try:
+        if isinstance(v, (int, float)) and 1e9 < float(v) < 4e12:
+            sec = float(v) / (1000.0 if float(v) > 1e11 else 1.0)
+            return datetime.fromtimestamp(sec, tz=timezone.utc)
+        if isinstance(v, str) and _ISO.match(v.strip()):
+            s = v.strip().replace("Z", "+00:00")
+            dt = datetime.fromisoformat(s[:32] if "+" in s[:32] else s[:26])
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+    return None
+
+
+def row_timestamp(flat):
+    """Best timestamp for a flattened row — key-hinted first, then any parsable value."""
+    best = None
+    for k, v in flat.items():
+        ts = _to_ts(v)
+        if ts is None:
+            continue
+        if _TS_KEY.search(k):
+            return ts
+        best = best or ts
+    return best
+
+
+# ── FieldIndex: per-(integration, stream) schema discovered from real rows ───────────
+
+_DIM_PATTERNS = {
+    "event_name": re.compile(r"(^|[._])(event|event_type|action|activity|type|name|title)$", re.I),
+    "version":    re.compile(r"version", re.I),
+    "platform":   re.compile(r"(platform|os\b|device|browser|channel)", re.I),
+    "actor":      re.compile(r"(user|actor|distinct_id|customer|email|author|assignee|reporter)", re.I),
+    "outcome":    re.compile(r"(status|outcome|result|state|success|failed|error|severity|resolution)", re.I),
+}
+
+_index_cache = {"sig": None, "idx": None}
+
+
+def _corpus_sig():
+    rows = arcade.query("SELECT integration, count(*) as c FROM signal_clean GROUP BY integration")
+    return "|".join(f"{r['integration']}:{r['c']}" for r in sorted(rows, key=lambda r: str(r["integration"])))
+
+
+def field_index(force=False):
+    """{(integration, stream): {dim: [keys...], 'keys': {key: [sample values]}}} — cached."""
+    sig = _corpus_sig()
+    if not force and _index_cache["sig"] == sig and _index_cache["idx"]:
+        return _index_cache["idx"]
+    idx = {}
+    pairs = arcade.query("SELECT integration, stream, count(*) as c FROM signal_clean GROUP BY integration, stream")
+    for p in sorted(pairs, key=lambda r: (str(r["integration"]), str(r["stream"]))):
+        integ, stream = p.get("integration"), p.get("stream")
+        if not integ:
+            continue
+        rows = arcade.query(
+            "SELECT structured_fields FROM signal_clean WHERE integration = :i AND stream = :s "
+            f"LIMIT {int(config.EVIDENCE_INDEX_SAMPLE_N)}", {"i": integ, "s": stream})
+        keys, dims = {}, {d: [] for d in _DIM_PATTERNS}
+        for r in rows:
+            flat = _flatten(_parse_sf(r.get("structured_fields")))
+            for k, v in flat.items():
+                vals = keys.setdefault(k, [])
+                if len(vals) < 4 and v not in vals:
+                    vals.append(v)
+        for k in keys:
+            for dim, pat in _DIM_PATTERNS.items():
+                if pat.search(k) and k not in dims[dim]:
+                    dims[dim].append(k)
+        dims["time"] = [k for k in keys if _TS_KEY.search(k) and any(_to_ts(v) for v in keys[k])]
+        idx[(integ, stream)] = {**dims, "keys": keys, "row_count": p.get("c")}
+    _index_cache.update(sig=sig, idx=idx)
+    return idx
+
+
+# ── filter compiler ──────────────────────────────────────────────────────────────────
+# filters = {integrations:[..], streams:[..], pairs:{key: value|[values]}, text:str,
+#            time_from:iso, time_to:iso, ids:[signal_ids]}
+
+def _esc(s):
+    return str(s).replace("\\", "").replace("'", "")
+
+
+def _pair_like(key, val):
+    """Exact JSON-pair LIKE alternatives for one key=value (string + bare for num/bool)."""
+    k = _esc(key).split(".")[-1]          # match leaf key regardless of nesting
+    alts = [f"structured_fields LIKE '%\"{k}\": \"{_esc(val)}\"%'"]
+    if isinstance(val, (int, float, bool)) or (isinstance(val, str) and re.fullmatch(r"-?\d+(\.\d+)?|true|false", val or "")):
+        alts.append(f"structured_fields LIKE '%\"{k}\": {_esc(val).lower() if str(val).lower() in ('true','false') else _esc(val)}%'")
+    return "(" + " OR ".join(alts) + ")"
+
+
+def compile_filters(f):
+    """→ (where_sql, params, residual: {time_from, time_to} or None, recipe dict)."""
+    f = dict(f or {})
+    where, params, notes = [], {}, []
+    integs = [x for x in (f.get("integrations") or []) if x]
+    if integs:
+        where.append("integration IN [" + ",".join("'" + _esc(x) + "'" for x in integs) + "]")
+    streams = [x for x in (f.get("streams") or []) if x]
+    if streams:
+        where.append("stream IN [" + ",".join("'" + _esc(x) + "'" for x in streams) + "]")
+    for k, v in (f.get("pairs") or {}).items():
+        vals = v if isinstance(v, list) else [v]
+        ors = [_pair_like(k, one) for one in vals if one is not None and str(one) != ""]
+        if ors:
+            where.append("(" + " OR ".join(ors) + ")")
+    if f.get("text"):
+        t = _esc(f["text"]).lower()
+        where.append(f"(normalized_text.toLowerCase() LIKE '%{t}%' OR structured_fields.toLowerCase() LIKE '%{t}%')")
+    ids = [x for x in (f.get("ids") or []) if x]
+    if ids:
+        capped = ids[: int(config.EVIDENCE_MAX_IDS_IN)]
+        if len(capped) < len(ids):
+            notes.append(f"ids capped {len(ids)}→{len(capped)}")
+        where.append("signal_id IN [" + ",".join("'" + _esc(x) + "'" for x in capped) + "]")
+    residual = None
+    if f.get("time_from") or f.get("time_to"):
+        residual = {"time_from": _to_ts(f.get("time_from")), "time_to": _to_ts(f.get("time_to"))}
+        notes.append("time range evaluated row-side (timestamps live inside structured_fields)")
+    wsql = (" WHERE " + " AND ".join(where)) if where else ""
+    recipe = {k: v for k, v in f.items() if v}
+    return wsql, params, residual, {"filters": recipe, "notes": notes}
+
+
+def _residual_rows(wsql, params, residual, want_fields, cap):
+    """Fetch the server-narrowed slice (capped, reported) and apply row-side predicates."""
+    rows = arcade.query(f"SELECT {want_fields} FROM signal_clean{wsql} LIMIT {int(cap)}", params)
+    capped = len(rows) >= int(cap)
+    out = []
+    for r in rows:
+        flat = _flatten(_parse_sf(r.get("structured_fields")))
+        ts = row_timestamp(flat)
+        if residual:
+            if residual.get("time_from") and (ts is None or ts < residual["time_from"]):
+                continue
+            if residual.get("time_to") and (ts is None or ts > residual["time_to"]):
+                continue
+        r["_flat"], r["_ts"] = flat, ts
+        out.append(r)
+    return out, capped, len(rows)
+
+
+# ── tools ────────────────────────────────────────────────────────────────────────────
+
+def count(filters):
+    wsql, params, residual, recipe = compile_filters(filters)
+    sql = f"SELECT count(*) as c FROM signal_clean{wsql}"
+    if not residual:
+        n = (arcade.query(sql, params) or [{}])[0].get("c", 0)
+        return {"ok": True, "tool": "count", "value": n, "server_side": True, "sql": sql, "recipe": recipe}
+    rows, capped, scanned = _residual_rows(wsql, params, residual, "signal_id, structured_fields",
+                                           config.EVIDENCE_SCAN_CAP)
+    rec = {**recipe, "rows_scanned": scanned, "capped": capped}
+    return {"ok": True, "tool": "count", "value": len(rows), "server_side": False, "sql": sql, "recipe": rec}
+
+
+def breakdown(filters, by, top_n=None):
+    """Grouped counts for a canonical dim ('event_name'/'version'/...) or a literal key."""
+    top_n = int(top_n or config.EVIDENCE_BREAKDOWN_TOP)
+    wsql, params, residual, recipe = compile_filters(filters)
+    rows, capped, scanned = _residual_rows(wsql, params, residual, "signal_id, integration, stream, structured_fields",
+                                           config.EVIDENCE_SCAN_CAP)
+    idx = field_index()
+    c, missing = Counter(), 0
+    for r in rows:
+        keys = ([by] if "." in by or by not in _DIM_PATTERNS and by != "time"
+                else (idx.get((r.get("integration"), r.get("stream")), {}).get(by) or []))
+        keys = keys or [by]
+        val = next((r["_flat"][k] for k in keys if k in r["_flat"]), None)
+        if val is None:
+            val = next((v for k, v in r["_flat"].items() if k.split(".")[-1] == by), None)
+        if val is None:
+            missing += 1
+        else:
+            c[str(val)[:80]] += 1
+    top = c.most_common(top_n)
+    other = sum(c.values()) - sum(n for _, n in top)
+    return {"ok": True, "tool": "breakdown", "by": by, "rows": top,
+            "other_values": len(c) - len(top), "other_count": other, "missing_field": missing,
+            "rows_scanned": scanned, "capped": capped, "recipe": recipe}
+
+
+def sample(filters, n=None):
+    n = int(n or config.EVIDENCE_SAMPLE_N)
+    wsql, params, residual, recipe = compile_filters(filters)
+    rows, capped, scanned = _residual_rows(wsql, params, residual,
+                                           "signal_id, integration, stream, normalized_text, structured_fields",
+                                           max(n * 6, 60))
+    out = [{"signal_id": r.get("signal_id"), "integration": r.get("integration"), "stream": r.get("stream"),
+            "text": (r.get("normalized_text") or "")[:300], "fields": r["_flat"],
+            "ts": r["_ts"].isoformat() if r["_ts"] else None} for r in rows[:n]]
+    return {"ok": True, "tool": "sample", "rows": out, "rows_scanned": scanned, "capped": capped, "recipe": recipe}
+
+
+def timeline_density(filters, bucket="day"):
+    wsql, params, residual, recipe = compile_filters(filters)
+    rows, capped, scanned = _residual_rows(wsql, params, residual, "signal_id, structured_fields",
+                                           config.EVIDENCE_SCAN_CAP)
+    fmt = {"day": "%Y-%m-%d", "week": "%Y-W%W", "month": "%Y-%m", "hour": "%Y-%m-%d %H:00"}.get(bucket, "%Y-%m-%d")
+    c, no_ts = Counter(), 0
+    for r in rows:
+        if r["_ts"] is None:
+            no_ts += 1
+        else:
+            c[r["_ts"].strftime(fmt)] += 1
+    return {"ok": True, "tool": "timeline_density", "bucket": bucket, "rows": sorted(c.items()),
+            "skipped_no_timestamp": no_ts, "rows_scanned": scanned, "capped": capped, "recipe": recipe}
+
+
+def topics(text, top_n=8):
+    """Label/keyword match over topic+umbrella nodes (cosine entry arrives with the Phase-2 agent)."""
+    t = _esc((text or "").lower())
+    rows = arcade.query(
+        "SELECT node_id, node_type, label, properties FROM kg_nodes "
+        f"WHERE (node_type='topic' OR node_type='umbrella') AND label.toLowerCase() LIKE '%{t}%' LIMIT {int(top_n)}")
+    if not rows:
+        words = [w for w in re.findall(r"[a-z0-9]{4,}", t)][:4]
+        if words:
+            ors = " OR ".join(f"label.toLowerCase() LIKE '%{w}%'" for w in words)
+            rows = arcade.query("SELECT node_id, node_type, label, properties FROM kg_nodes "
+                                f"WHERE (node_type='topic' OR node_type='umbrella') AND ({ors}) LIMIT {int(top_n)}")
+    return {"ok": True, "tool": "topics", "rows": [{"id": r.get("node_id"), "type": r.get("node_type"),
+            "label": r.get("label")} for r in rows], "recipe": {"text": text}}
+
+
+def topic_members(topic_id, integration=None, limit=200):
+    tid = _esc(topic_id)
+    rows = arcade.query(  # ArcadeDB quirk: edge endpoints MUST use outV()/inV()
+        "SELECT outV().node_id as sid, outV().integration as integ FROM kg_edges "
+        f"WHERE edge_type='HAS_TOPIC' AND inV().node_id='{tid}' LIMIT {int(limit)}")
+    ids = [r["sid"] for r in rows if r.get("sid") and (not integration or r.get("integ") == integration)]
+    return {"ok": True, "tool": "topic_members", "ids": ids, "recipe": {"topic": topic_id, "integration": integration}}
+
+
+def entity_neighbors(entity_id, limit=200):
+    eid = _esc(entity_id)
+    rows = arcade.query(
+        "SELECT outV().node_id as a, inV().node_id as b, edge_type FROM kg_edges "
+        f"WHERE outV().node_id='{eid}' OR inV().node_id='{eid}' LIMIT {int(limit)}")
+    out = [{"id": (r["b"] if r.get("a") == entity_id else r.get("a")), "edge": r.get("edge_type")}
+           for r in rows if r.get("a") or r.get("b")]
+    return {"ok": True, "tool": "entity_neighbors", "rows": out, "recipe": {"entity": entity_id}}

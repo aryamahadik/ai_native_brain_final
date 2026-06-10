@@ -856,3 +856,20 @@ READ_CRITIC            = os.environ.get("READ_CRITIC", "0") not in ("0", "false"
 CRITIC_MAX_ROUNDS      = int(os.environ.get("READ_CRITIC_MAX_ROUNDS", "3"))
 CRITIC_STOP_DRY_ROUNDS = int(os.environ.get("READ_CRITIC_STOP_DRY_ROUNDS", "2"))
 CRITIC_GAP_PULL_K      = int(os.environ.get("READ_CRITIC_GAP_PULL_K", "12"))
+
+# ── Evidence Analyst tool belt (Phase 1) — all caps env-tunable, receipts report any cap ──
+EVIDENCE_SCAN_CAP = int(os.environ.get("READ_EVIDENCE_SCAN_CAP", "20000"))          # residual row-side eval bound
+EVIDENCE_SAMPLE_N = int(os.environ.get("READ_EVIDENCE_SAMPLE_N", "5"))              # schema-discovery sample size
+EVIDENCE_BREAKDOWN_TOP = int(os.environ.get("READ_EVIDENCE_BREAKDOWN_TOP", "12"))   # GROUP-BY top-N (+other reported)
+EVIDENCE_INDEX_SAMPLE_N = int(os.environ.get("READ_EVIDENCE_INDEX_SAMPLE_N", "8"))  # FieldIndex rows per (integ, stream)
+EVIDENCE_MAX_IDS_IN = int(os.environ.get("READ_EVIDENCE_MAX_IDS_IN", "800"))        # signal_id IN [...] bound
+
+# ── Phase 2: measure-then-write + agent belt (flag-gated) ──
+EVIDENCE_AGENT = os.environ.get("READ_EVIDENCE_AGENT", "1") == "1"      # post-R8 measured M-lines
+MEASURE_WINDOW_PAD_H = float(os.environ.get("READ_MEASURE_WINDOW_PAD_H", "24"))
+MEASURE_WINDOW_SPAN_D = float(os.environ.get("READ_MEASURE_WINDOW_SPAN_D", "14"))
+MEASURE_MAX_INTEGRATIONS = int(os.environ.get("READ_MEASURE_MAX_INTEGRATIONS", "6"))
+
+# ── Phase 4: legacy event-scan scale guard ──
+EVENTS_LEGACY = os.environ.get("READ_EVENTS_LEGACY", "1") == "1"                       # bulk R5.5 scan on/off
+EVENTS_LEGACY_MAX_ROWS = int(os.environ.get("READ_EVENTS_LEGACY_MAX_ROWS", "50000"))   # auto-skip above this
