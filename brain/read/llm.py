@@ -157,7 +157,7 @@ def _messages(user, system):
 
 
 def _body(model, messages, json_mode, max_tokens, temperature=None, top_p=None,
-          reasoning_effort=None, stream=False):
+          reasoning_effort=None, stream=False, seed=None):
     """Provider-aware request body. gpt-oss (NVIDIA) takes top_p + reasoning_effort
     + `seed`; Mistral takes `random_seed`. temperature defaults to the determinism
     lock (0.0) so existing callers stay byte-identical until they pass one."""
@@ -172,7 +172,7 @@ def _body(model, messages, json_mode, max_tokens, temperature=None, top_p=None,
             # small answer size (sized for Mistral) isn't starved by the thinking; ceiling = model max.
             "max_tokens": min(max(int(max_tokens or config.GPTOSS_MAX_TOKENS),
                                   config.GPTOSS_MIN_OUTPUT_TOKENS), config.GPTOSS_MAX_TOKENS),
-            "seed": config.LLM_SEED,                                   # reproducible at temp 0
+            "seed": config.LLM_SEED if seed is None else int(seed),    # reproducible at temp 0
             "reasoning_effort": reasoning_effort or config.GPTOSS_REASONING_EFFORT,
         }
         if stream:
@@ -190,7 +190,7 @@ def _body(model, messages, json_mode, max_tokens, temperature=None, top_p=None,
             "temperature": temp,
             "top_p": config.GPTOSS_TOP_P if top_p is None else top_p,
             "max_tokens": config.KIMI_MAX_TOKENS,
-            "seed": config.LLM_SEED,
+            "seed": config.LLM_SEED if seed is None else int(seed),
             "chat_template_kwargs": {"thinking": True},
         }
         if stream:
@@ -200,7 +200,7 @@ def _body(model, messages, json_mode, max_tokens, temperature=None, top_p=None,
             "model": model,
             "messages": messages,
             "temperature": temp,
-            "random_seed": config.LLM_SEED,          # fixed → reproducible
+            "random_seed": config.LLM_SEED if seed is None else int(seed),  # fixed → reproducible (per-vote when votes>1)
             "max_tokens": int(max_tokens or config.LLM_MAX_TOKENS),
         }
     if json_mode:
@@ -463,42 +463,74 @@ def _pick_bucket(buckets):
                key=lambda i: (buckets[i].est_wait(now), buckets[i].inflight, i))
 
 
+def _retry_after_header(r):
+    """Parse a numeric Retry-After header → seconds (None when absent/unparseable)."""
+    try:
+        v = r.headers.get("retry-after")
+        return float(v) if v else None
+    except (TypeError, ValueError):
+        return None
+
+
 async def _acomplete(client, user, *, model, system, json_mode, max_tokens,
-                     limiters, sem, key_counter):
-    """One async completion for the batch. Tolerant: returns parsed result or None."""
+                     buckets, sem, seed=None, stats=None):
+    """One async completion for the batch. Tolerant: returns parsed result or None.
+
+    Phase 2: deadline-checked on EVERY attempt (the jury is ~99% of all LLM calls — it must
+    honor the wall-clock HALT like every other path); load-aware key pick; token-bucket
+    pacing with AIMD; all sleeps happen OUTSIDE the concurrency slot."""
     messages = _messages(user, system)
     use_json = json_mode
     for attempt in range(config.LLM_MAX_RETRIES):
-        idx = next(key_counter) % len(_KEYS)
-        await limiters[idx].acquire()
-        async with sem:
-            try:
-                r = await client.post(config.MISTRAL_API_URL, headers=_headers(_KEYS[idx]),
-                                      json=_body(model, messages, use_json, max_tokens))
-            except (httpx.TimeoutException, httpx.TransportError):
-                await asyncio.sleep(_backoff(attempt))
-                continue
-        if r.status_code == 429:
-            await asyncio.sleep(_retry_after(r, attempt))
+        _check_deadline()                       # HaltError propagates → whole batch aborts
+        idx = _pick_bucket(buckets)
+        b = buckets[idx]
+        await b.acquire()                       # deadline-aware (sliced) wait
+        b.inflight += 1
+        try:
+            async with sem:                     # the slot covers ONLY the HTTP call
+                try:
+                    r = await client.post(config.MISTRAL_API_URL, headers=_headers(_KEYS[idx]),
+                                          json=_body(model, messages, use_json, max_tokens,
+                                                     seed=seed))
+                except (httpx.TimeoutException, httpx.TransportError):
+                    r = None
+        finally:
+            b.inflight -= 1
+        if r is None:
+            if stats is not None:
+                stats["transport_errors"] = stats.get("transport_errors", 0) + 1
+            await _dsleep(_backoff(attempt))
             continue
+        if stats is not None:
+            stats["sent"] = stats.get("sent", 0) + 1
+        if r.status_code == 429:
+            if stats is not None:
+                stats["429"] = stats.get("429", 0) + 1
+            b.on_429(_retry_after_header(r) or _backoff(attempt))
+            continue                            # the park/backoff is inside the bucket — no slot held
         if r.status_code == 400 and use_json:
             use_json = False
             continue
         if r.status_code >= 500:
-            await asyncio.sleep(_backoff(attempt))
+            await _dsleep(_backoff(attempt))
             continue
         if r.status_code >= 400:
             return None  # hard client error on one juror → drop this vote
+        b.on_success()
         text = _content(r.json())
         return parse_json(text) if json_mode else text
     return None
 
 
 async def _judge_batch_async(prompts, *, model, votes, system, json_mode, max_tokens,
-                             on_progress):
-    limiters = [_KeyLimiter(config.JURY_PER_KEY_RPS) for _ in _KEYS]
-    sem = asyncio.Semaphore(max(1, config.JURY_CONCURRENCY))
-    key_counter = itertools.count()
+                             on_progress, stats=None):
+    buckets = [_KeyBucket(config.JURY_PER_KEY_RPS) for _ in _KEYS]
+    # Adaptive concurrency (0 = auto): slots = aggregate bucket RPS × expected latency, so
+    # the semaphore never under-feeds the buckets — the buckets stay the (429-safe) governor.
+    conc = config.JURY_CONCURRENCY or int(
+        max(1, config.JURY_PER_KEY_RPS * len(_KEYS) * config.JURY_CONC_LATENCY_SEC + 0.5))
+    sem = asyncio.Semaphore(max(1, conc))
     results = [[None] * votes for _ in prompts]
     total = len(prompts) * votes
     done = 0
@@ -507,9 +539,12 @@ async def _judge_batch_async(prompts, *, model, votes, system, json_mode, max_to
     async with httpx.AsyncClient(timeout=config.LLM_TIMEOUT) as client:
         async def one(i, v):
             nonlocal done
+            # votes>1 → each vote gets its OWN seed so self-consistency is real samples,
+            # not byte-identical repeats; votes==1 keeps the canonical seed (deterministic).
+            seed = config.LLM_SEED + (v * config.JURY_VOTE_SEED_STRIDE if votes > 1 else 0)
             res = await _acomplete(client, prompts[i], model=model, system=system,
                                    json_mode=json_mode, max_tokens=max_tokens,
-                                   limiters=limiters, sem=sem, key_counter=key_counter)
+                                   buckets=buckets, sem=sem, seed=seed, stats=stats)
             results[i][v] = res
             if on_progress:
                 async with done_lock:
@@ -519,10 +554,26 @@ async def _judge_batch_async(prompts, *, model, votes, system, json_mode, max_to
                     except Exception:
                         pass
 
-        await asyncio.gather(*[one(i, v)
-                               for i in range(len(prompts))
-                               for v in range(votes)])
+        tasks = [asyncio.create_task(one(i, v))
+                 for i in range(len(prompts))
+                 for v in range(votes)]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            # HaltError (or anything fatal) → cancel the in-flight fan-out CLEANLY, then
+            # propagate so the investigation's graceful-halt path takes over.
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+    if stats is not None:
+        stats["final_rates"] = [round(b.rate, 2) for b in buckets]
     return results
+
+
+# Observability for the last jury batch (read-only after a batch): sent / 429 /
+# transport_errors / final per-key AIMD rates. The stage card surfaces these.
+LAST_JURY_STATS = {}
 
 
 def judge_batch(prompts, *, model=None, votes=None, system=None, json_mode=True,
@@ -531,16 +582,26 @@ def judge_batch(prompts, *, model=None, votes=None, system=None, json_mode=True,
 
     Returns a list aligned with `prompts`; each entry is a list of `votes` results
     (parsed dict when json_mode, else text; None for any vote that failed). Never
-    raises on individual failures — the reduce step tolerates Nones."""
+    raises on individual failures — the reduce step tolerates Nones. HaltError (the
+    investigation wall-clock budget) DOES propagate — the jury honors the HALT."""
     if not prompts:
         return []
     model = model or config.JURY_MODEL
     votes = votes or config.JURY_VOTES
     if not _KEYS:
         raise LLMError("No Mistral API key configured for the jury")
-    return asyncio.run(_judge_batch_async(
-        prompts, model=model, votes=votes, system=system, json_mode=json_mode,
-        max_tokens=max_tokens, on_progress=on_progress))
+    stats = {}
+    try:
+        return asyncio.run(_judge_batch_async(
+            prompts, model=model, votes=votes, system=system, json_mode=json_mode,
+            max_tokens=max_tokens, on_progress=on_progress, stats=stats))
+    finally:
+        # accumulate across cascade chunks / frontier waves within one investigation
+        for k, v in stats.items():
+            if isinstance(v, (int, float)) and isinstance(LAST_JURY_STATS.get(k), (int, float)):
+                LAST_JURY_STATS[k] = LAST_JURY_STATS[k] + v
+            else:
+                LAST_JURY_STATS[k] = v
 
 
 def health_check(model=None):

@@ -238,22 +238,38 @@ def _investigate(query, context, em):
     # candidate below the floor can NEVER survive — don't spend jury calls on it.
     jury_ids = ([nid for nid in node_ids if ml.get(nid, 0.0) >= config.JURY_SCORE_FLOOR]
                 if config.JURY_PREFILTER else list(node_ids))
-    # WIDE recall: rank-then-jury — ADD the top-K-by-cosine candidates on top of the
-    # floor-clearers (a strict superset; the reduce gate still decides survivors). Flag-off
-    # skips this, so jury_ids is identical to today.
-    if config.RECALL_WIDE:
+    # Phase 2 — sub-floor handling, ONE brain: by default sub-floor nodes are NOT juried
+    # (reduce's ml-floor made their survival mathematically impossible, so judging them was
+    # pure spend — removing them is provably survivor-identical). With JURY_RESCUE_SUBFLOOR=1
+    # the top-K sub-floor nodes ARE juried AND exempted from the ml-floor in reduce — the
+    # rescue becomes real (jury consensus + verbatim span gate them).
+    rescue_ids = set()
+    if config.RECALL_WIDE and config.JURY_RESCUE_SUBFLOOR:
         base = set(jury_ids)
-        base.update(sorted(node_ids, key=lambda n: -ml.get(n, 0.0))[:config.RECALL_PREFILTER_TOPK])
+        topk = sorted(node_ids, key=lambda n: (-ml.get(n, 0.0), n))[:config.RECALL_PREFILTER_TOPK]
+        rescue_ids = {n for n in topk if n not in base}
+        base.update(topk)
         jury_ids = [nid for nid in node_ids if nid in base]
+    # Phase 2 — deterministic rank-then-cap: judge in DESCENDING deterministic-score order
+    # (node-id tie-break) so the cascade meets the strongest candidates first; an optional
+    # hard cap bounds worst-case spend as the corpus grows (0 = unbounded).
+    jury_ids = sorted(jury_ids, key=lambda n: (-ml.get(n, 0.0), n))
+    capped_off = 0
+    if config.JURY_MAX_NODES > 0 and len(jury_ids) > config.JURY_MAX_NODES:
+        capped_off = len(jury_ids) - config.JURY_MAX_NODES
+        jury_ids = jury_ids[:config.JURY_MAX_NODES]
     em.stage("score", "Scoring relevance (deterministic)", "ruler", cot=(
         f"A reproducible ML scorer ({score.scorer_kind()}) rated all {len(node_ids)} candidates; "
         f"{len(jury_ids)} clear the relevance floor and go to the jury — the rest can't pass the "
         f"gate, so we don't waste LLM calls on them."),
         detail={"scorer": score.scorer_kind(), "scored": len(ml), "to_jury": len(jury_ids)})
 
+    _nkeys = max(1, len(config.MISTRAL_KEYS))
     em.stage("jury", "Convening the node jury", "gavel", status="running", cot=(
-        f"{len(jury_ids)} cheap jurors read one record each (×{config.JURY_VOTES} votes, "
-        f"temp 0) — categorical stance + a quoted span. Drift-free, grounded."))
+        f"{len(jury_ids)} cheap jurors read one record each (×{config.JURY_VOTES} vote"
+        f"{'s' if config.JURY_VOTES != 1 else ''}, temp 0) — categorical stance + a quoted "
+        f"span. Scheduler: {_nkeys} key{'s' if _nkeys != 1 else ''} × "
+        f"{config.JURY_PER_KEY_RPS:g} req/s token buckets, ranked chunks with early-stop."))
     # drop-trace (gap G9, flag-gated): seed prefiltered nodes; reduce records the judged rest.
     drop_trace = {} if config.READ_DROP_TRACE else None
     if drop_trace is not None:
@@ -262,15 +278,56 @@ def _investigate(query, context, em):
             if nid not in jset:
                 drop_trace[nid] = {"recalled": True, "judged": False, "survived": False,
                                    "ml_score": round(ml.get(nid, 0.0), 4), "passed_ml": False,
-                                   "stage_dropped": "prefilter_ml"}
-    jr = jury.judge(kg, jury_ids, query, hyps,
-                    on_progress=lambda d, tot: em.progress("jury", d, tot))
-    red = reduce_mod.reduce(jr, ml, kg, hyps, trace=drop_trace)
+                                   "stage_dropped": ("jury_cap" if capped_off else "prefilter_ml")}
+    # Phase 2 — banded cascade: judge in ranked chunks, reduce after each, stop when a chunk
+    # stops producing new survivors (the tail is overwhelmingly jury-rejected — measured 90%+).
+    # Chunk size is ADAPTIVE: seconds of aggregate scheduler capacity, never a magic number.
+    llm.LAST_JURY_STATS.clear()
+    _agg_rps = max(1.0, config.JURY_PER_KEY_RPS * _nkeys)
+    _chunk = max(config.JURY_CHUNK_MIN,
+                 int(_agg_rps * config.JURY_CHUNK_SECONDS / max(1, config.JURY_VOTES)))
+    _total_votes = len(jury_ids) * config.JURY_VOTES
+    jr, skipped_tail = [], 0
+    if not (config.JURY_CASCADE and len(jury_ids) > _chunk):
+        jr = jury.judge(kg, jury_ids, query, hyps,
+                        on_progress=lambda d, tot: em.progress("jury", d, tot))
+        red = reduce_mod.reduce(jr, ml, kg, hyps, trace=drop_trace, ml_floor_exempt=rescue_ids)
+    else:
+        prev_surv = 0
+        red = None
+        judged_upto = 0
+        for ci in range(0, len(jury_ids), _chunk):
+            batch = jury_ids[ci:ci + _chunk]
+            _off = ci * config.JURY_VOTES
+            jr += jury.judge(kg, batch, query, hyps,
+                             on_progress=lambda d, tot, off=_off:
+                                 em.progress("jury", off + d, _total_votes))
+            red = reduce_mod.reduce(jr, ml, kg, hyps, trace=drop_trace,
+                                    ml_floor_exempt=rescue_ids)
+            new_surv = len(red["survivors"]) - prev_surv
+            prev_surv = len(red["survivors"])
+            judged_upto = ci + len(batch)
+            if judged_upto < len(jury_ids) and new_surv < config.JURY_CASCADE_MIN_NEW:
+                skipped_tail = len(jury_ids) - judged_upto
+                break
+        if drop_trace is not None and skipped_tail:
+            for nid in jury_ids[judged_upto:]:
+                drop_trace[nid] = {"recalled": True, "judged": False, "survived": False,
+                                   "ml_score": round(ml.get(nid, 0.0), 4),
+                                   "stage_dropped": "cascade_early_stop"}
     st = red["stats"]
+    st["cascade_skipped"] = skipped_tail
+    st["jury_capped_off"] = capped_off
+    _sched = dict(llm.LAST_JURY_STATS)
+    _tail_note = (f" Early-stop skipped the {skipped_tail} weakest-ranked candidates "
+                  f"(no new survivors arriving)." if skipped_tail else "")
+    _err_note = (f" {st['all_votes_failed']} record(s) lost all votes to provider errors."
+                 if st.get("all_votes_failed") else "")
     em.stage("jury", "Jury verdict in", "gavel", status="done", cot=(
         f"From {st['judged']} judged: {st['passed_ml']} cleared the ML bar, "
         f"{st['passed_consensus']} won juror consensus → {st['survivors']} distinct grounded "
-        f"survivors after dedup. The swarm's job is to DELETE, and it did."),
+        f"survivors after dedup. Scheduler: {_sched.get('sent', 0)} calls, "
+        f"{_sched.get('429', 0)} rate-limit hits.{_tail_note}{_err_note}"),
         detail={"stats": st, "hyp_tally": red["hyp_tally"],
                 "drop_trace": ([{"id": k, **v} for k, v in list(drop_trace.items())[:config.DROP_TRACE_MAX_ROWS]]
                                if drop_trace else None),
@@ -311,7 +368,12 @@ def _investigate(query, context, em):
                  detail={"new_candidates": len(new_ids)})
         jr2 = jury.judge(kg, new_ids, query, hyps,
                          on_progress=lambda d, tot: em.progress("jury", d, tot))
-        red = reduce_mod.reduce(jr + jr2, ml, kg, hyps, trace=drop_trace)
+        # Phase 2 fix: ACCUMULATE wave verdicts (jr was previously left un-extended, so a
+        # second wave silently dropped the first wave's jury results — survivors vanished
+        # between waves and stats undercounted paid calls).
+        jr = jr + jr2
+        red = reduce_mod.reduce(jr, ml, kg, hyps, trace=drop_trace,
+                                ml_floor_exempt=rescue_ids)
         seen |= set(new_ids)
         node_ids = node_ids + new_ids
         wave += 1
@@ -511,6 +573,14 @@ def _investigate(query, context, em):
                         f"limited evidence, lower certainty.")
     if extra_caveat:
         case["caveat"] = ((case.get("caveat") + " ") if case.get("caveat") else "") + extra_caveat
+    # Phase 2 — failed-vote honesty: a provider 429/timeout storm must not silently delete
+    # evidence. When more than JURY_ERROR_CAVEAT_FRAC of judged records lost ALL their votes,
+    # the answer carries an explicit incompleteness caveat.
+    _stj = red["stats"]
+    if _stj.get("all_votes_failed", 0) > config.JURY_ERROR_CAVEAT_FRAC * max(1, _stj.get("judged", 0)):
+        _vc = (f"{_stj['all_votes_failed']} of {_stj['judged']} candidate records could not be "
+               f"judged (provider rate-limits/timeouts) — the evidence pool may be incomplete.")
+        case["caveat"] = ((case.get("caveat") + " ") if case.get("caveat") else "") + _vc
 
     # assemble the case file
     sub_nodes = [_brief(kg, nid) for nid in bd["nodes"]]

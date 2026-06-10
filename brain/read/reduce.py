@@ -63,19 +63,28 @@ def _tally(survivors, hypotheses):
     return t
 
 
-def reduce(jury_results, ml_scores, kg, hypotheses, trace=None):
+def reduce(jury_results, ml_scores, kg, hypotheses, trace=None, ml_floor_exempt=None):
     """Apply the two-filter gate, dedup, tally. Returns survivors + scoreboard + stats.
     If `trace` (a dict) is given, record each node's per-gate decision for the drop-trace
-    diagnostic (gap G9) — flag-gated by the caller, zero cost when None."""
+    diagnostic (gap G9) — flag-gated by the caller, zero cost when None.
+
+    `ml_floor_exempt` (Phase 2): node ids whose ml-floor check is waived — the wide-recall
+    sub-floor rescue, when the caller explicitly enables it. Their gate is jury consensus +
+    verbatim span ONLY (the grounding lock still applies); nothing is exempt by default."""
     floor = config.JURY_SCORE_FLOOR
     need = config.JURY_CONSENSUS
+    exempt = ml_floor_exempt or set()
     stats = Counter()
     kept = []
     for r in jury_results:
         stats["judged"] += 1
+        stats["vote_errors"] += int(r.get("vote_errors", 0) or 0)
+        if not r.get("votes"):
+            stats["all_votes_failed"] += 1     # node never effectively judged (429/timeout storm)
         ml = float(ml_scores.get(r["id"], 0.0))
         r["ml_score"] = ml
-        pass_ml = ml >= floor
+        rescued = r["id"] in exempt and ml < floor
+        pass_ml = (ml >= floor) or (r["id"] in exempt)
         pass_cons = r.get("consensus", 0.0) >= need
         pass_span = bool(r.get("span_grounded"))
         stats["passed_ml"] += int(pass_ml)
@@ -84,9 +93,12 @@ def reduce(jury_results, ml_scores, kg, hypotheses, trace=None):
         survived = pass_ml and pass_cons and pass_span
         if survived:
             kept.append(r)
+            if rescued:
+                stats["rescued_subfloor"] += 1
         if trace is not None:
             trace[r["id"]] = {
                 "judged": True, "recalled": True, "ml_score": round(ml, 4), "passed_ml": pass_ml,
+                "rescued": rescued,
                 "consensus": round(float(r.get("consensus", 0.0)), 3),
                 "passed_consensus": pass_cons, "passed_span": pass_span, "survived": survived,
                 "stage_dropped": ("survived" if survived else "jury_ml" if not pass_ml

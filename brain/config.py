@@ -483,7 +483,11 @@ JURY_PER_KEY_RPS  = float(os.environ.get("JURY_PER_KEY_RPS", "12"))   # per-key 
 # (LLM_SEED + v*JURY_VOTE_SEED_STRIDE), making the majority meaningful.
 JURY_VOTES        = int(os.environ.get("JURY_VOTES", "1"))
 JURY_VOTE_SEED_STRIDE = int(os.environ.get("JURY_VOTE_SEED_STRIDE", "1"))  # per-vote seed spacing
-JURY_CONCURRENCY  = int(os.environ.get("JURY_CONCURRENCY", "30"))     # max in-flight calls
+# Concurrency is ADAPTIVE by default (0 = auto): in-flight slots = aggregate bucket RPS ×
+# expected per-call latency, so the semaphore is never the throughput governor — the
+# token buckets are (and they are the 429-safe ceiling). Set an explicit integer to pin.
+JURY_CONCURRENCY  = int(os.environ.get("JURY_CONCURRENCY", "0"))      # 0 = auto-size
+JURY_CONC_LATENCY_SEC = float(os.environ.get("JURY_CONC_LATENCY_SEC", "1.5"))  # expected per-call latency for auto-sizing
 
 # ── Phase 2: token-bucket scheduler (per key) — zero 429s BY CONSTRUCTION ────────
 # Each Mistral key gets its own bucket: refill at its rate, burst capacity = rate ×

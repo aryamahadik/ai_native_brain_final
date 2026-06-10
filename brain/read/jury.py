@@ -15,8 +15,10 @@ in the node's text. We re-validate that the quote is a real substring; if it isn
 stance is forced to neutral. A 3B model literally cannot take a position it cannot quote
 → a hallucination floor by construction.
 
-Determinism: temperature=0 + fixed seed (same node → same vote) and 3 votes whose
-majority cancels any residual jitter (self-consistency).
+Determinism: temperature=0 + fixed seed (same node → same vote). JURY_VOTES is dynamic:
+1 vote (default) is exactly reproducible at a third of the calls; votes>1 get PER-VOTE
+seeds (real self-consistency samples — byte-identical repeats would make the majority
+meaningless, which is exactly what the old fixed-seed ×3 setup did).
 """
 from collections import Counter
 
@@ -122,6 +124,7 @@ def _aggregate(nid, node_text, votes, hyp_ids):
     return {
         "id": nid,
         "votes": valid,
+        "vote_errors": max(0, len(votes) - valid),  # failed calls (429/timeout) — honesty stat
         "consensus": round(consensus, 3),         # frac of votes: relevant AND grounded
         "stance": stance,
         "stance_counts": counts,
