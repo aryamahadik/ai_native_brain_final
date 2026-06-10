@@ -19,7 +19,11 @@ _INTEGRATIONS = ("jira", "linear", "github", "gitlab", "zendesk", "intercom", "s
                  "teams", "notion", "confluence", "figma", "gdrive", "stripe", "amplitude",
                  "mixpanel", "posthog", "datadog", "sentry")
 _ALIAS_TOKENS = {"google drive": "gdrive", "g drive": "gdrive", "google docs": "gdrive",
-                 "microsoft teams": "teams", "ms teams": "teams"}
+                 "microsoft teams": "teams", "ms teams": "teams",
+                 # spaced spellings of single-word tool names (users type "mix panel")
+                 "mix panel": "mixpanel", "git hub": "github", "git lab": "gitlab",
+                 "post hog": "posthog", "data dog": "datadog", "pager duty": "pagerduty",
+                 "amplitude analytics": "amplitude", "google docs": "gdrive"}
 _STOP = set((
     "the a an of for on in to is are was were and or me my our your give show list find get "
     "all latest recent newest last about regarding any kinds kind issue issues ticket tickets "
@@ -61,6 +65,7 @@ _AGENT_SYSTEM = (
     "ACTIONS — emit {\"thought\":\"...\",\"tool\":\"<name>\",\"args\":{...}} or, when you have "
     "the records, {\"thought\":\"...\",\"finish\":true}:\n"
     "  • count_events {\"filters\":{\"integrations\":[..],\"streams\":[..],\"pairs\":{key:value},\"time_from\":\"...\",\"time_to\":\"...\"}} -> EXACT DB count + receipt.\n"
+    "  • classify_events {\"filters\":{...},\"intent\":\"success|failure|both\"} -> for 'successful/failed' questions: DISCOVERS which event types mean that outcome (Purchase=success, Checkout Failed=failure) and counts them. USE THIS for outcome words — never text-search 'successful'.\n"
     "  • breakdown_events {\"filters\":{...},\"by\":\"event_name|version|platform|<key>\"} -> grouped counts.\n"
     "  • sample_events {\"filters\":{...},\"n\":5} -> a few full records (learn the real keys/values first).\n"
     "  • timeline_density {\"filters\":{...},\"bucket\":\"day|week\"} -> counts per time bucket.\n"
@@ -121,7 +126,9 @@ _SEARCH_ARGS = {"integrations", "keywords", "semantic_query", "field_filters", "
                 "since", "until", "sort", "limit", "offset"}
 _MULTI_ARGS = {"keywords", "semantic_query", "field_filters", "integrations",
                "per_integration", "total_limit", "sort", "since", "until"}
-_TOOLS = {"search_records", "multi_integration_search", "distinct_field_values", "list_streams"}
+_TOOLS = {"search_records", "multi_integration_search", "distinct_field_values", "list_streams",
+          "count_events", "breakdown_events", "sample_events", "timeline_density", "classify_events",
+          "field_index"}
 
 _COUNT_RE = re.compile(r"\b(how many|number of|count of|total (?:number|count)|how much|"
                        r"count the|tally|how big)\b", re.I)
@@ -204,8 +211,11 @@ def _understand(query):
             fld = next((f for f in flds if f in avail), None)
             if fld and fld not in fields:
                 fields[fld] = val
+    from . import evidence_tools as _et
+    outcome_intent = _et.detect_outcome_intent(q)
     return {"integrations": ints, "syn_integrations": syn, "is_count": is_count, "sort": sort,
-            "limit": limit, "since": since, "until": until, "field_filters": fields}
+            "limit": limit, "since": since, "until": until, "field_filters": fields,
+            "outcome_intent": outcome_intent}
 
 
 def _guard_args(tool, args, query, u):
@@ -283,10 +293,70 @@ def _frame_from_context(context):
         return None
 
 
+def _scope_desc(f):
+    """Human scope phrase from a belt filter dict (for the pre-built answer)."""
+    parts = []
+    if f.get("integrations"):
+        parts.append("in " + "/".join(f["integrations"]))
+    if f.get("streams"):
+        parts.append("/".join(f["streams"]))
+    for k, v in (f.get("pairs") or {}).items():
+        parts.append(f"{k}={v}")
+    if f.get("time_from"):
+        parts.append(f"since {str(f['time_from'])[:10]}")
+    return (" " + ", ".join(parts)) if parts else ""
+
+
+def _belt_result(tool, r, f):
+    """Wrap an evidence-belt result (count/breakdown/classify/sample/timeline) into the lookup
+    contract (compact_observation, full_result|None) with a pre-built `_answer` for aggregates."""
+    if not isinstance(r, dict) or r.get("error"):
+        return {"error": (r or {}).get("error", "tool error")}, None
+    scope = _scope_desc(f)
+    blank = {"records": [], "integration_counts": {}, "groups": [], "subgraph": {"nodes": [], "edges": []}}
+    if tool == "count_events":
+        n = r.get("value", 0)
+        ints = f.get("integrations") or []
+        counts = {ints[0]: n} if len(ints) == 1 else {}
+        return ({"total": n}, {**blank, "total": n, "integration_counts": counts,
+                "groups": [{"integration": k, "count": v} for k, v in counts.items()],
+                "_answer": f"**{n:,}** record(s){scope}."})
+    if tool == "breakdown_events":
+        rows = r.get("rows", [])
+        n = sum(c for _, c in rows)
+        lst = ", ".join(f"{v} ({c})" for v, c in rows[:15])
+        extra = f" (+{r.get('other_values', 0)} more value(s))" if r.get("other_values") else ""
+        return ({"total": n}, {**blank, "total": n,
+                "_answer": f"By {r.get('by')}{scope}: {lst}{extra}. Total {n:,}."})
+    if tool == "classify_events":
+        if "matched_count" in r:
+            n = r["matched_count"]
+            vals = ", ".join(f"{x['value']} ({x['count']})" for x in r.get("matched", [])[:10]) or "none"
+            ans = f"**{n:,}** {r.get('intent')} record(s){scope} — {vals}."
+        else:
+            sc, fc = r.get("success_count", 0), r.get("failure_count", 0)
+            n = sc + fc
+            ans = f"{sc:,} successful, {fc:,} failed{scope}."
+        return ({"total": n}, {**blank, "total": n, "_answer": ans, "outcome": r})
+    if tool == "sample_events":
+        recs = [{"id": x["signal_id"], "integration": x.get("integration"), "stream": x.get("stream"),
+                 "label": (x.get("text") or "")[:80] or x["signal_id"][:12],
+                 "external_id": x["signal_id"][:12], "timestamp": x.get("ts")}
+                for x in r.get("rows", [])]
+        return ({"total": len(recs)}, {**blank, "records": recs, "total": len(recs)})
+    if tool == "timeline_density":
+        rows = r.get("rows", [])
+        n = sum(c for _, c in rows)
+        lst = ", ".join(f"{b}: {c}" for b, c in rows[:24])
+        return ({"total": n}, {**blank, "total": n,
+                "_answer": f"Per {r.get('bucket')}{scope}: {lst}. Total {n:,}."})
+    return {"total": 0}, None
+
+
 def _run_tool(kg, tool, args):
     """Execute one search tool. Returns (compact_observation, full_result|None). Never raises."""
     try:
-        if tool in ("count_events", "breakdown_events", "sample_events", "timeline_density"):
+        if tool in ("count_events", "breakdown_events", "sample_events", "timeline_density", "classify_events"):
             from . import evidence_tools as _et
             f = args.get("filters") if isinstance(args.get("filters"), dict) else {
                 k: v for k, v in (args or {}).items() if k in (
@@ -295,19 +365,26 @@ def _run_tool(kg, tool, args):
                 f.pop("pairs", None)
             try:
                 if tool == "count_events":
-                    return _et.count(f)
+                    return _belt_result("count_events", _et.count(f), f)
                 if tool == "breakdown_events":
-                    return _et.breakdown(f, by=str(args.get("by") or "event_name"), top_n=args.get("top_n"))
+                    return _belt_result("breakdown_events",
+                                        _et.breakdown(f, by=str(args.get("by") or "event_name"),
+                                                      top_n=args.get("top_n")), f)
                 if tool == "sample_events":
-                    return _et.sample(f, n=args.get("n"))
-                return _et.timeline_density(f, bucket=str(args.get("bucket") or "day"))
+                    return _belt_result("sample_events", _et.sample(f, n=args.get("n")), f)
+                if tool == "classify_events":
+                    return _belt_result("classify_events",
+                                        _et.classify_events(f, intent=args.get("intent")), f)
+                return _belt_result("timeline_density",
+                                    _et.timeline_density(f, bucket=str(args.get("bucket") or "day")), f)
             except Exception as e:
-                return {"error": f"evidence tool failed: {e}"}
+                return {"error": f"evidence tool failed: {e}"}, None
         if tool == "field_index":
             from . import evidence_tools as _et
             integ = (args or {}).get("integration")
-            return {"pairs": {f"{i}/{st}": {d: ks for d, ks in v.items() if d != "keys" and ks}
-                              for (i, st), v in _et.field_index().items() if (not integ or i == integ)}}
+            view = {f"{i}/{st}": {d: ks for d, ks in v.items() if d != "keys" and ks}
+                    for (i, st), v in _et.field_index().items() if (not integ or i == integ)}
+            return {"pairs": view, "total": 0}, None     # schema info only — no records to rank
         if tool == "search_records":
             res = lookup_tools.search_records(kg, **_clean_args(args, _SEARCH_ARGS))
             recs = res["records"]
@@ -351,6 +428,171 @@ def _argstr(args):
                      if v not in (None, "", [], {}))[:120]
 
 
+def _subject_terms(query, understand):
+    """The query's SUBJECT — content words minus integration names + the outcome word + stop
+    words. Empty when the query is just '<tool> successful events' (no subject → whole tool)."""
+    q = (query or "").lower()
+    drop = set(_INTEGRATIONS) | set(understand.get("integrations") or []) | _STOP | {
+        "successful", "success", "failed", "failure", "failing", "events", "event", "records",
+        "record", "many", "show", "list", "count", "how", "get", "are", "were", "the"}
+    return [t for t in re.findall(r"[a-z0-9][a-z0-9_-]{2,}", q) if t not in drop]
+
+
+def _resolve_scope(kg, query, understand, context):
+    """Scope for an outcome query → (integrations, member_ids_or_None, source).
+
+    When the question has a SUBJECT (checkout, in the query or carried from the prior
+    investigation), enter the RELEVANT TOPICS and return their member signal-ids so outcome
+    classification sees ONLY those connected events (the user's 'go to the topic, look at its
+    events' flow) — this is what stops a vague 'how many succeeded?' after a checkout
+    investigation from counting unrelated sentry issue resolutions. With no subject (e.g.
+    'mixpanel successful events') it scopes to the whole named tool."""
+    from . import evidence_tools as _et
+    named = list(understand.get("integrations") or understand.get("syn_integrations") or [])
+    fr = _frame_from_context(context)
+    subject = _subject_terms(query, understand)
+    probe_terms = subject or (_subject_terms(fr["query"], understand) if fr and fr.get("query") else [])
+
+    if probe_terms:                                   # subject present → topic-member precision
+        probe = " ".join(probe_terms)
+        try:
+            member_ids, ints = [], []
+            for t in _et.topics(probe, top_n=5).get("rows", []):
+                for sid in _et.topic_members(t["id"], limit=300).get("ids", []):
+                    member_ids.append(sid)
+                    ig = (kg.get(sid) or {}).get("integration")
+                    if ig and ig not in ints:
+                        ints.append(ig)
+            if named:                                 # honor a named tool: keep only its members
+                member_ids = [s for s in member_ids if (kg.get(s) or {}).get("integration") in named]
+                ints = [i for i in ints if i in named] or named
+            if member_ids:
+                return (ints or named), list(dict.fromkeys(member_ids)), \
+                    f"topics for '{probe}'" + (" (prior investigation)" if not subject else "")
+        except Exception:
+            pass
+    if named:
+        return named, None, "named in query"
+    if fr and fr.get("integrations"):
+        return list(fr["integrations"]), None, "prior investigation scope"
+    return [], None, None
+
+
+def _outcome_answer(kg, query, em, scope, member_ids, source, intent, understand, context):
+    """High-confidence semantic path: DISCOVER which event values mean success/failure for the
+    scope (classify_events), COUNT them (grounded, no full traversal), confirm with a small
+    sample — exactly the 'enter topic → see event types → classify → count' flow. When
+    member_ids is set (topic-scoped) classification sees ONLY those connected events. Returns a
+    lookup result dict, or None to fall through to the generic agent loop."""
+    from . import evidence_tools as _et
+    em.stage("plan", "Understanding what counts as " + (intent if intent != "both" else "success/failure"),
+             "target", status="running",
+             cot=(f"'{intent}' isn't a literal field — I'll look at the event types in "
+                  f"{', '.join(scope)} ({source}) and classify which ones mean {intent}."))
+    # scopes to classify: topic-member set (precise) OR one per named integration
+    if member_ids:
+        scopes = [(None, {"ids": member_ids})]
+    else:
+        scopes = [(ig, {"integrations": [ig]}) for ig in scope]
+    # Outcome of EVENTS lives in the event NAME; outcome of ENTITIES (charges/issues/tickets)
+    # lives in a status field. Default to event-NAME classification so 'successful events' (or a
+    # vague 'how many succeeded?' after a checkout investigation) counts Purchase/Checkout-Failed
+    # and NOT unrelated issue-tracker 'resolved'/'active' statuses. Only when the query names a
+    # status-bearing entity do we count the status dim.
+    q_low = (query or "").lower()
+    entity_named = bool(re.search(
+        r"\b(charges?|issues?|tickets?|invoices?|subscriptions?|incidents?|monitors?|"
+        r"merge[_\s-]?requests?|pull[_\s-]?requests?|prs?|bugs?|disputes?|refunds?)\b", q_low))
+    events_only = not entity_named
+    # specific-term narrowing: "purchased events" → keep only Purchase-like values (not Sign Up);
+    # "add to cart" → cart values; "page view" → page views. Generic "successful events" → no narrow.
+    _TERMS = [("purchas", re.compile(r"purchas|order|bought|checkout complet", re.I)),
+              ("add to cart", re.compile(r"add[\s_-]?to[\s_-]?cart|cart", re.I)),
+              ("add_to_cart", re.compile(r"add[\s_-]?to[\s_-]?cart|cart", re.I)),
+              ("sign up", re.compile(r"sign[\s_-]?up|register", re.I)),
+              ("page view", re.compile(r"page[\s_-]?view|pageview", re.I))]
+    ql = (query or "").lower()
+    term_rx = next((rx for kw, rx in _TERMS if kw in ql), None)
+
+    buckets_all = {"success": [], "failure": [], "neutral": []}
+    for label, flt in scopes:
+        r = _et.classify_events(flt, intent=intent)
+        for k in buckets_all:
+            for x in r["buckets"].get(k, []):
+                if events_only and x.get("dim") != "event_name":
+                    continue
+                if term_rx and not term_rx.search(str(x.get("value", ""))):
+                    continue                         # query named a specific event type → keep only it
+                buckets_all[k].append({**x, "integration": label})
+    if intent == "both":
+        succ = sum(x["count"] for x in buckets_all["success"])
+        fail = sum(x["count"] for x in buckets_all["failure"])
+        matched_vals = [x["value"] for x in buckets_all["success"] + buckets_all["failure"]]
+        total = succ + fail
+    else:
+        matched = buckets_all[intent]
+        matched_vals = [x["value"] for x in matched]
+        total = sum(x["count"] for x in matched)
+    if total == 0:
+        em.stage("plan", "Understanding the outcome", "target", status="done",
+                 cot=f"No event types in {', '.join(scope)} classify as {intent}.")
+        return None                              # honest: let the generic search try instead
+    # confirmation sample: real records whose value is one of the matched values
+    matched_set = {str(v).lower() for v in matched_vals}
+    hits = []
+    sample_filters = [{"ids": member_ids}] if member_ids else [{"integrations": [ig]} for ig in scope]
+    for flt in sample_filters:
+        for rec in _et.sample(flt, n=160).get("rows", []):
+            vals = {str(v).lower() for v in (rec.get("fields") or {}).values()}
+            if vals & matched_set:
+                hits.append({"id": rec["signal_id"], "integration": rec.get("integration"),
+                             "stream": rec.get("stream"),
+                             "label": next((str(v) for v in (rec.get("fields") or {}).values()
+                                            if str(v).lower() in matched_set), intent),
+                             "external_id": rec["signal_id"][:12], "timestamp": rec.get("ts")})
+            if len(hits) >= config.LOOKUP_MAX_LIMIT:
+                break
+    # per-integration counts (from hits when topic-scoped; from buckets when integration-scoped)
+    if member_ids:
+        from collections import Counter as _C
+        counts = dict(_C(h["integration"] for h in hits if h.get("integration")))
+    else:
+        counts = {ig: sum(x["count"] for x in (buckets_all["success"] + buckets_all["failure"]
+                          if intent == "both" else buckets_all[intent]) if x["integration"] == ig)
+                  for ig in scope}
+    em.stage("plan", "Classifying event outcomes", "target", status="done",
+             cot=(f"In {', '.join(scope)}: " + "; ".join(
+                 f"{intent}=" + ", ".join(f"{x['value']}({x['count']})"
+                 for x in (buckets_all[intent] if intent != 'both'
+                           else buckets_all['success'] + buckets_all['failure'])[:8]))),
+             detail={"buckets": {k: [(x["value"], x["count"]) for x in v] for k, v in buckets_all.items()},
+                     "scope": scope, "source": source})
+    # grounded answer (cites the discovered semantics so the count is auditable)
+    def _names(b):
+        return ", ".join(f"{x['value']} ({x['count']})" for x in b) or "none"
+    if intent == "both":
+        answer = (f"In {', '.join(scope)}, **{succ} successful** and **{fail} failed** events.\n\n"
+                  f"Successful: {_names(buckets_all['success'])}.\nFailed: {_names(buckets_all['failure'])}.\n\n"
+                  f"(Outcome was inferred by classifying the distinct event types — these tools don't "
+                  f"label events 'successful'/'failed' directly.)")
+    else:
+        answer = (f"**{total} {intent} events** in {', '.join(scope)} "
+                  f"({source}).\n\nClassified as {intent}: {_names(buckets_all[intent])}.\n"
+                  f"(The data doesn't label events '{intent}' — I identified the event types that mean "
+                  f"{intent} and counted those, rather than scanning every record.)")
+    res = {"route": "lookup", "query": query, "answer": answer,
+           "hits": [_hit(r) for r in hits] if hits else [],
+           "groups": [{"integration": ig, "count": c} for ig, c in counts.items() if c],
+           "integration_counts": {k: v for k, v in counts.items() if v}, "total": total,
+           "subgraph": {"nodes": [kg.node_brief(r["id"]) for r in hits[:25] if r.get("id")], "edges": []},
+           "evidence_chain": [], "timeline": [],
+           "outcome": {"intent": intent, "scope": scope, "source": source,
+                       "buckets": {k: [(x["value"], x["count"]) for x in v] for k, v in buckets_all.items()}}}
+    em.answer_ready(res)
+    em.final(res)
+    return res
+
+
 def run(kg, query, em, context=""):
     """Entry point — the tool-using lookup agent (delegated to from investigate_all._lookup)."""
     if kg.looks_empty():
@@ -367,6 +609,18 @@ def run(kg, query, em, context=""):
     em.stage("plan", "Planning the search", "target", status="running",
              cot="Working out which tools and filters to search the connected data with…")
     understand = _understand(query)
+    # ── outcome-intent fast path: "successful/failed X" is a SEMANTIC question — the data
+    #    doesn't label events that way, so DISCOVER which event types mean the asked outcome
+    #    (scoped via named tool / prior-investigation frame / relevant topics) and count those,
+    #    instead of a doomed text-match on the word "successful". Falls through if no scope or
+    #    no event type classifies to the intent.
+    if understand.get("outcome_intent"):
+        scope, member_ids, source = _resolve_scope(kg, query, understand, context)
+        if scope:
+            oa = _outcome_answer(kg, query, em, scope, member_ids, source,
+                                 understand["outcome_intent"], understand, context)
+            if oa is not None:
+                return oa
     hint = _field_hint(kg, understand["integrations"])
     transcript, best, tried = [], None, set()
     for _step in range(max(1, config.LOOKUP_AGENT_MAX_STEPS)):
@@ -448,8 +702,9 @@ def _finalize(kg, query, em, best, context, transcript, understand=None):
     em.stage("answer", "Writing the answer", "file-pen", status="running",
              cot=("Counting the matching records…" if understand["is_count"]
                   else "Summarizing the matching records into a concise, cited answer…"))
-    answer = (_count_answer(total, counts) if understand["is_count"]
-              else _summarize(query, hits, total, counts, context))
+    answer = (best.get("_answer")                       # belt aggregate → pre-built grounded answer
+              or (_count_answer(total, counts) if understand["is_count"]
+                  else _summarize(query, hits, total, counts, context)))
     if best.get("_relaxed_note") and not understand["is_count"]:
         answer = best["_relaxed_note"] + "\n\n" + answer
     em.stage("answer", "Writing the answer", "file-pen", status="done", cot="Answer ready.")

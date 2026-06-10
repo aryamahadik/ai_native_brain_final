@@ -82,6 +82,22 @@ scan auto-skips above READ_EVENTS_LEGACY_MAX_ROWS (50k). Regression: `python3 -m
 brain.read.golden_evidence` (11 checks, ALL PASS). Knobs: READ_EVIDENCE_*, READ_MEASURE_*,
 READ_EVENTS_LEGACY*. Plan: EVIDENCE_ANALYST_PLAN.md.
 
+## 0j. OUTCOME SEMANTICS — success/failure is DISCOVERED, not keyword-matched (2026-06-10)
+
+"successful"/"failed" are almost never literal field values — the outcome lives in the EVENT
+NAME (mixpanel `Purchase`=success vs `Checkout Failed`=failure), a status field (stripe
+`status=succeeded`), or a boolean. `evidence_tools.classify_events(filters, intent)` breaks a
+scope down by event-name + status dims, classifies each distinct value (deterministic vocab),
+and returns the matching values + grounded count. Used by: (1) the LOOKUP outcome fast-path
+(`lookup_agent._resolve_scope`+`_outcome_answer`) — detects outcome intent, scopes via named
+tool / prior-investigation [EVIDENCE FRAME] / relevant TOPIC MEMBERS, classifies, counts (no
+full scan); event-NAME dim by default so a vague "how many succeeded?" after a checkout
+investigation counts Purchase events, NOT unrelated sentry issue `resolved` statuses (status
+dim only when a charge/issue/ticket entity is named); (2) the investigation measure stage
+(grounded "X successful / Y failed" M-lines); (3) a `classify_events` tool both agents can
+call. Verified E2E: "how many successful events in mixpanel" → 60 (Purchase 33 + Sign Up 27),
+route=lookup. The semantics vocab mirrors `events.py` `_classify` (one source of truth).
+
 ## 0i. INGESTION TOOL — Airbyte-style field discovery + selection (BUILT 2026-06-10)
 
 Premium connect/sync UI + grounded field-schema backend over all 18 integrations. The

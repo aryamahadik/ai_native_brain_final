@@ -23,12 +23,15 @@ _ERROR_KEYS = ["error", "failure_message", "failure_code", "error_message",
                "errormessage", "error_code", "errorcode", "exception"]
 _STATUS_KEYS = ["status", "state", "outcome", "result", "disposition"]
 
-_FAIL_STATUS = {"failed", "failure", "error", "errored", "declined", "decline",
-                "canceled", "cancelled", "rejected", "timeout", "aborted", "crash"}
-_OK_STATUS = {"succeeded", "success", "successful", "paid", "completed", "complete",
-              "ok", "captured", "delivered", "resolved", "active", "won"}
-_FAIL_NAME = re.compile(r"fail|error|declin|abandon|drop|cancel|crash|reject|timeout|bounce", re.I)
-_OK_NAME = re.compile(r"success|complet|paid|purchase|checkout completed|order placed|converted|signup|sign up", re.I)
+# Outcome vocabulary is SHARED with the lookup resolver (evidence_tools) — ONE source of
+# truth, so the investigation's measured impact and a data-lookup classify events identically
+# (incl. the user's "add-to-cart = checkout success" rule). events.py keeps its richer
+# field-level checks (error keys, paid/captured booleans) on top of the shared name/value sets.
+from . import evidence_tools as _ev
+_FAIL_STATUS = _ev._FAIL_VALUES | {"aborted", "crash"}
+_OK_STATUS = _ev._OK_VALUES | {"ok"}
+_FAIL_NAME = _ev._FAIL_RX
+_OK_NAME = _ev._OK_RX
 _STOP = frozenset(
     "the and for with are was were has have had any about what when where which that this "
     "from into your their there issues issue major tell".split()

@@ -287,6 +287,84 @@ def topic_members(topic_id, integration=None, limit=200):
     return {"ok": True, "tool": "topic_members", "ids": ids, "recipe": {"topic": topic_id, "integration": integration}}
 
 
+# ── outcome semantics (success / failure resolution) ────────────────────────────────
+# "successful"/"failed" are almost never literal field values — the outcome lives in the
+# EVENT NAME (mixpanel `Purchase` vs `Checkout Failed`), a status field (stripe
+# `status=succeeded`), or a boolean. classify_events DISCOVERS which concrete values mean
+# which outcome for a scope (breakdown → classify), so "successful mixpanel events" resolves
+# to event=Purchase, not a text match on the word "successful". Deterministic; per-corpus.
+_FAIL_RX = re.compile(r"fail|error|declin|abandon|drop|cancel|crash|reject|timeout|bounce|"
+                      r"unsuccessful|refund|dispute|\blost\b|churn|broke|incident", re.I)
+_OK_RX = re.compile(r"success|complet|paid|purchase|order[\s_]?placed|order[\s_]?complet|"
+                    r"checkout[\s_]?complet|converted|sign[\s_-]?up|add[\s_-]?to[\s_-]?cart|"
+                    r"added[\s_-]?to[\s_-]?cart|begin[\s_-]?checkout|\bwon\b|captured|approved|"
+                    r"fulfilled|delivered|resolved|succeeded", re.I)
+_FAIL_VALUES = {"failed", "failure", "error", "errored", "declined", "decline", "canceled",
+                "cancelled", "abandoned", "rejected", "timeout", "lost", "churned", "unpaid"}
+_OK_VALUES = {"succeeded", "success", "successful", "paid", "completed", "complete", "captured",
+              "won", "approved", "fulfilled", "delivered", "resolved", "active"}
+_SUCCESS_INTENT = re.compile(r"\bsuccess(ful|fully)?\b|\bpurchas|\bcomplet|\bconvert|\bpaid\b|"
+                             r"\bwon\b|\bplaced\b|\bapproved\b|\bfulfilled\b", re.I)
+_FAILURE_INTENT = re.compile(r"\bfail(ed|ure|ing|s)?\b|\berror|\bdeclin|\bdrop(ped|ping|s)?\b|"
+                             r"\babandon|\bcancel|\bunsuccessful\b|\bbroken\b|\bcrash|\bbounce|"
+                             r"\bchurn|\blost\b|\brefund", re.I)
+
+
+def detect_outcome_intent(text):
+    """Outcome the query asks about: 'success' | 'failure' | 'both' | None."""
+    t = text or ""
+    f, s = bool(_FAILURE_INTENT.search(t)), bool(_SUCCESS_INTENT.search(t))
+    if f and s:
+        return "both"
+    return "failure" if f else ("success" if s else None)
+
+
+def classify_value(value):
+    """One event-name OR status value → 'success' | 'failure' | 'neutral' (deterministic)."""
+    v = str(value or "").strip()
+    if not v:
+        return "neutral"
+    low = v.lower()
+    if low in _FAIL_VALUES:
+        return "failure"
+    if low in _OK_VALUES:
+        return "success"
+    if _FAIL_RX.search(v):
+        return "failure"
+    if _OK_RX.search(v):
+        return "success"
+    return "neutral"
+
+
+def classify_events(filters, intent=None):
+    """Resolve outcome semantics for a scope. Breaks it down by event-name AND outcome/status
+    dims, classifies every distinct value, and (given `intent`) returns the matching values +
+    their grounded count. The receipt carries the FULL mapping so the answer cites which
+    concrete values were treated as success/failure — never a keyword guess."""
+    buckets = {"success": [], "failure": [], "neutral": []}
+    seen = {}
+    for dim in ("event_name", "outcome"):
+        try:
+            bd = breakdown(filters, by=dim, top_n=200)
+        except Exception:
+            continue
+        for val, cnt in bd.get("rows", []):
+            if val in seen:
+                continue
+            seen[val] = cnt
+            buckets[classify_value(val)].append({"value": val, "count": cnt, "dim": dim})
+    out = {"ok": True, "tool": "classify_events", "buckets": buckets, "recipe": {"filters": filters}}
+    if intent in ("success", "failure"):
+        m = buckets[intent]
+        out.update(intent=intent, matched_values=[x["value"] for x in m],
+                   matched_count=sum(x["count"] for x in m), matched=m)
+    elif intent == "both":
+        out.update(intent="both",
+                   success_count=sum(x["count"] for x in buckets["success"]),
+                   failure_count=sum(x["count"] for x in buckets["failure"]))
+    return out
+
+
 def entity_neighbors(entity_id, limit=200):
     eid = _esc(entity_id)
     rows = arcade.query(

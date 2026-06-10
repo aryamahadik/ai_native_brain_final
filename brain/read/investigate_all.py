@@ -156,6 +156,26 @@ def _investigate(query, context, em):
              cot="Reading the question and deciding how to handle it…")
     r = router.route(query, context,
                      on_reasoning=_live("router", "Thinking about your question", "brain"))
+    # Deterministic guard: a follow-up asking for a specific COUNT / EVENT LIST / outcome
+    # breakdown ("how many successful events from mixpanel", "purchased events", "out of 110
+    # how many from X") needs FRESH grounded data — never let the router dead-end it to chat,
+    # which would fabricate a number from the prior prose (the live "0 from mixpanel" bug). Pure
+    # recaps ("tell me more", "what did you find") have no count/event/outcome intent → stay chat.
+    if r["route"] == "chat":
+        try:
+            from . import lookup_agent as _la
+            _ql = (query or "").lower()
+            _u = _la._understand(query)
+            _wants_count = _u.get("is_count") or bool(re.search(r"\bhow many\b|\bcount\b|\btotal\b|\bout of\b", _ql))
+            _wants_events = bool(re.search(
+                r"\b(events?|records?|purchas\w*|add[\s_-]?to[\s_-]?cart|charges?|tickets?|"
+                r"issues?|messages?|sign[\s_-]?ups?|conversions?)\b", _ql))
+            _has_scope = bool(_u.get("integrations") or _u.get("syn_integrations") or _u.get("outcome_intent"))
+            if (_wants_count or _u.get("outcome_intent")) and (_wants_events or _has_scope):
+                r = {"route": "lookup",
+                     "reason": "count/event/outcome follow-up → fresh grounded query, not a recap"}
+        except Exception:
+            pass
     em.stage("router", "Route chosen", "brain", status="done",
              cot=f"→ {r['route']}" + (f" — {str(r.get('reason') or '')[:180]}" if r.get('reason') else ""))
 

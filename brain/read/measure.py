@@ -87,6 +87,22 @@ def run(kg, r8, pack, survivors, recall_window=None):
                     line += f"; in the equal window BEFORE the trigger = {before['value']}"
             out["lines"].append(line + ".")
             n += 1
+            # grounded outcome split — classify this integration's event types into
+            # success/failure (same semantics the lookup route uses) so the reasoner gets a
+            # measured "X succeeded / Y failed" fact, not a guess from event labels.
+            try:
+                oc = et.classify_events({**base, **({"time_from": lo.isoformat(), "time_to": hi.isoformat()}
+                                                    if lo is not None else {})}, intent="both")
+                if oc.get("success_count") or oc.get("failure_count"):
+                    out["receipts"].append(oc)
+                    succ = ", ".join(f"{x['value']}({x['count']})" for x in oc["buckets"]["success"][:4]) or "none"
+                    fail = ", ".join(f"{x['value']}({x['count']})" for x in oc["buckets"]["failure"][:4]) or "none"
+                    out["lines"].append(f"M{n}: {integ} outcomes — {oc.get('success_count',0)} successful "
+                                        f"[{succ}], {oc.get('failure_count',0)} failed [{fail}] "
+                                        f"(classified from event types, not labeled in data).")
+                    n += 1
+            except Exception:
+                pass
             for dim in ("event_name", "version"):
                 bd = et.breakdown({**base, **({"time_from": lo.isoformat(), "time_to": hi.isoformat()}
                                               if lo is not None else {})}, by=dim, top_n=6)

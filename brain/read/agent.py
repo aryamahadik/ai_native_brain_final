@@ -61,6 +61,7 @@ def _system_prompt(integration_plan=None):
         "  • field_index {\"integration\": \"mixpanel\"} -> DISCOVERED schema per (tool, stream): keys for event names/versions/platforms/outcomes/timestamps.\n"
         "  • sample_events {\"filters\": {\"integrations\": [..], \"streams\": [..], \"pairs\": {key: value}}, \"n\": 5} -> a few FULL records (learn semantics first).\n"
         "  • count_events {\"filters\": {..., \"time_from\": \"2026-05-20\"}} -> exact DB count with a receipt (no row reads).\n"
+        "  • classify_events {\"filters\": {...}, \"intent\": \"success|failure|both\"} -> DISCOVERS which event types mean success/failure (Purchase vs Checkout Failed) and counts them — use for any success/failure question instead of guessing.\n"
         "  • breakdown_events {\"filters\": {...}, \"by\": \"event_name|version|platform|outcome|<literal key>\"} -> grouped counts, +other reported.\n"
         "  • timeline_density {\"filters\": {...}, \"bucket\": \"day|week\"} -> counts per time bucket (spot spikes cheaply).\n"
         "  NUMBER PROTOCOL: field_index/sample_events FIRST to learn real keys+values, THEN count/breakdown with verified pairs. Cite ONLY tool-returned numbers.\n"
@@ -184,7 +185,7 @@ def _run_tool(kg, tool, inp, query_emb_cache, scan_ctx=None):
     try:
         # ── Evidence Analyst belt (Phase 2): receipt-carrying DB aggregates. Filters are
         #    validated; a bad input becomes an error OBSERVATION (loop continues, never dies).
-        if tool in ("count_events", "breakdown_events", "sample_events", "timeline_density"):
+        if tool in ("count_events", "breakdown_events", "sample_events", "timeline_density", "classify_events"):
             from . import evidence_tools as _et
             filters = inp.get("filters") if isinstance(inp.get("filters"), dict) else {
                 k: v for k, v in inp.items() if k in (
@@ -199,6 +200,8 @@ def _run_tool(kg, tool, inp, query_emb_cache, scan_ctx=None):
                                       top_n=inp.get("top_n"))
                 elif tool == "sample_events":
                     r = _et.sample(filters, n=inp.get("n"))
+                elif tool == "classify_events":
+                    r = _et.classify_events(filters, intent=inp.get("intent"))
                 else:
                     r = _et.timeline_density(filters, bucket=str(inp.get("bucket") or "day"))
             except Exception as e:
