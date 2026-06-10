@@ -499,8 +499,11 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
   const running = stage.status === 'running' || (live && isFrontier && stage.status !== 'done');
   const hasDetail = stage.detail && Object.keys(stage.detail).length > 0;
   const prog = stage.progress;
-  const cot = stage.cot || '';
-  const summary = stage.summary && stage.summary !== cot ? stage.summary : null;
+  // Coerce to strings: a stage event must never white-screen the timeline if the
+  // backend ever sends a non-string cot/summary (these render directly as React children).
+  const cot = typeof stage.cot === 'string' ? stage.cot : '';
+  const summary =
+    typeof stage.summary === 'string' && stage.summary && stage.summary !== cot ? stage.summary : null;
 
   const { shown: cotShown, typing: cotTyping } = useTypewriter(cot, animate && !!cot, live);
   const cotComplete = !cot || (!cotTyping && cotShown === cot);

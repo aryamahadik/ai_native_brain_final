@@ -82,6 +82,43 @@ scan auto-skips above READ_EVENTS_LEGACY_MAX_ROWS (50k). Regression: `python3 -m
 brain.read.golden_evidence` (11 checks, ALL PASS). Knobs: READ_EVIDENCE_*, READ_MEASURE_*,
 READ_EVENTS_LEGACY*. Plan: EVIDENCE_ANALYST_PLAN.md.
 
+## 0i. INGESTION TOOL — Airbyte-style field discovery + selection (BUILT 2026-06-10)
+
+Premium connect/sync UI + grounded field-schema backend over all 18 integrations. The
+misnamed `schemas/integrations_schema.md` (delivered as amplitude.md) actually holds ALL 18
+integrations' curated schemas (113 stream sections, 18 `## Sources` blocks). NEW package
+**`ingest/`** (source rebuilt from the deleted-but-bytecode-preserved prior engine):
+- `field_discovery.py` — discovers field trees from REAL `integration_raw` payloads (types,
+  nested subfields, fill-rate, samples, cursor/id hints). 589 fields / 106 live streams.
+- `schema_overlay.py` — parses the curated md → field metadata (4,884 fields, 342 subtables);
+  blocks split by `## Sources`, slug identified by matching streams to the catalog.
+- `schema.py` — MERGE: discovery (existence + real shape) ⊕ overlay (descriptions/nullable/
+  enums/edge-cases). Documented-but-unseen fields shown flagged `seen_in_data:false` (DOC
+  badge). Curated sub-tables NEST as children of their parent object.
+- `projection.py` — projects payloads to user-selected fields (+ always-keep pk/cursor);
+  nested paths, array elements, dollar-prefix all handled.
+- `engine.py` — sync: envelope (external_id via pk path incl. COMPOUND `a,b`; cursor via
+  cursor path; content_hash), dry-run (re-project stored) + live extension point, run
+  tracking, cursor advance.
+- `api_routes.py` — `/api/integrations/catalog|{slug}|{slug}/streams/{stream}/fields|
+  .../selection|{slug}/sync` (registered in server.py). Selection persists to
+  `connection_streams.field_map`.
+Frontend **`components/integrations/`** (IntegrationConnect + FieldSelector + integrations.css,
+mounted as the primary "Connect & Sync" tab in IntegrationsPage): catalog grid → detail
+(stream toggles + sync + auto-sync interval) → recursive tri-state checkbox FIELD TREE
+(nested subfields, search, select all/none, fill-rate bars, ID/CURSOR/DOC badges, edge-case
+drawer, selected-count chips, save indicator). Dark + light (palette explicit per
+`html[data-theme]` — NOT derived from `--surface`, which the app doesn't set), keyboard-a11y.
+
+**Verified via a 22-agent audit** (per-integration fidelity vs doc+data, endpoint tests, UI
+review): 1,126 endpoint checks PASS, 0 fail. Fixed: subtable-leak (curated 2-col `| Field |
+What it means |` tables leaked flat with garbage type 'can' → now nest under parent); nested
+fields inheriting top-level annotations (curated_type collision); exclusive cursor/id flagging
+(designated wins over leaf-name heuristic); + 9 grounded DLT-config corrections in
+`integration_streams` (amplitude cursor→server_upload_time, figma→lastModified,
+posthog/persons→created_at, slack compound PKs, zendesk ticket_metrics→full_refresh, etc).
+**Don't touch brain/ — ingest only writes integration_raw (its input).**
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

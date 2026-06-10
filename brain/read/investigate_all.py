@@ -642,9 +642,10 @@ def _investigate(query, context, em):
                     {k: v for k, v in r.items() if k in ("tool", "value", "by", "rows", "recipe", "sql")}
                     for r in _mw.get("receipts", [])][:40]
                 _pk["measure_window"] = _mw.get("window")
+                _win_src = (_mw.get("window") or {}).get("source") or "no window"
                 em.stage("measure", "Measuring the verdict's numbers", "calculator", status="done",
                          cot="\n".join(_mw["lines"][:10]),
-                         summary={"window": _mw.get("window"), "lines": len(_mw["lines"])})
+                         summary=f"{len(_mw['lines'])} measured count(s) · {_win_src}")
         except Exception as _e:
             em.stage("measure", "Measuring the verdict's numbers", "calculator", status="done",
                      cot=f"measurement pass skipped: {_e}")

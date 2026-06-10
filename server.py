@@ -420,6 +420,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Integration field-selection + sync API (isolated module; shares this server's DB helpers).
+try:
+    from ingest import api_routes as _ingest_routes
+    _ingest_routes.register(app, arcade_query, arcade_command)
+    print("ingest API routes registered")
+except Exception as _e:
+    print("ingest API routes NOT registered:", _e)
+
 
 class ChatReq(BaseModel):
     messages: list
