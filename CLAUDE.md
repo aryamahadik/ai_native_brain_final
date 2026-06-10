@@ -82,6 +82,40 @@ scan auto-skips above READ_EVENTS_LEGACY_MAX_ROWS (50k). Regression: `python3 -m
 brain.read.golden_evidence` (11 checks, ALL PASS). Knobs: READ_EVIDENCE_*, READ_MEASURE_*,
 READ_EVENTS_LEGACY*. Plan: EVIDENCE_ANALYST_PLAN.md.
 
+## 0l. PRE-JURY DETERMINISM — same query + same data → same survivors (2026-06-10, 11-agent audit)
+
+11-agent audit of every pre-jury stage found the run-to-run survivor swing (14↔31↔38) has ONE
+dominant cause: the **prelim-hypothesis lottery**. `scope.prelim_hypotheses` generates the jury's
+stance targets with HOSTED gpt-oss-120b, which is non-deterministic even at temp=0+seed (NVIDIA
+batches/rounds server-side; unlike OpenAI it doesn't honor `seed` byte-identically), and the jury
+anchors relevance to those hypotheses (jury.py) — so a slightly different hypothesis set re-scores a
+~90%-identical candidate pool into very different consensus. Everything else is already deterministic
+(Mistral jury reproducible, candidate order sorted, recall caps sort-before-cap, reduce/dedup sorted).
+**Fix (root):** `prelim_hypotheses` now CACHES its output on a stable `(query, KG-signature)` key
+(`~/.cache/atmos_kg/hyp_*.json`; KG sig = nodes-edges-signals from kg.stats, passed as `cache_sig`
+from investigate_all) — re-running the same query on the same KG reuses the IDENTICAL hypotheses →
+identical jury input → SAME survivors; new data changes the KG sig → fresh hypotheses ('same until
+new data'). Bonus: cache hit skips the ~14s generate. Knob `READ_HYP_CACHE` (default on). Secondary
+(latent tie-break) fix: sorted the 3 unordered set/dict iterations feeding the recall pool
+(recall_universe.py ×2, ppr.py:74). CANNOT fully fix a FIRST/cache-miss run (hosted gpt-oss is
+inherently non-deterministic); the cache makes every run AFTER the first identical. Verified: cache
+hit returns byte-identical hypotheses, different KG-sig regenerates.
+
+## 0k. INTELLIGENT EVENT RETRIEVAL — graph-grounded, not cosine-scan-all (2026-06-10)
+
+The investigation's "Measured impact" no longer cosine-ranks ALL telemetry. UPDATE 2026-06-10b: the KG clusters SUCCESS vs FAILURE events of the same funnel into SEPARATE entity-disjoint topics (Mixpanel·Purchase-Events vs Checkout-PromoValidationError), so survivor-traversal alone is FAILURE-BIASED (got 7 successes when checkout had 138). `events.intelligent_scan` is now TOPIC-FIRST: enumerate every event topic (with a success/failure sample), the LLM SELECTS the topics belonging to the query's funnel — BOTH sides (gpt-oss, json_mode returns a DICT not a string — parse accordingly) — scope = selected topics' events ∪ survivor-connected, classify, aggregate. Generalizes (shipping query→shipping topics). Verified: checkout→427 events 224F/138S (Purchase 33, Add to Cart 30, charges 53), mixpanel 62F/63S — matches the lookup. Knobs READ_EVENT_TOPIC_MIN/SELECT_TIMEOUT.
+`events.intelligent_scan` (primary; `READ_EVENTS_INTELLIGENT=1`) ENTERS from the jury survivors
+and traverses the KG to events the graph STRUCTURALLY ties to the incident — events sharing a
+resolved ENTITY (same version/promo-code/service) or sitting in the same TOPIC as a survivor —
+then classifies those event TYPES by outcome (shared `evidence_tools` resolver) and aggregates.
+Scope is set by real relationships (stable, auditable), scales (no all-events sweep), and a hub
+guard (`READ_EVENT_ENTITY_HUB_MAX`) stops a generic entity over-pulling. The old cosine+coherence
+`events.scan` is the small-corpus FALLBACK only. Both share `_build_result` (identical shape +
+identical classification — investigation == lookup, one source of truth via events.py importing
+evidence_tools' vocab, incl. add-to-cart=success). Measured live: checkout investigation scoped
+to ~253 incident-connected events (209F/7S, v2.2.1V 183F, PromoValidationError 62) vs the old
+scan's 611/310/163-noise. See also [[0j]].
+
 ## 0j. OUTCOME SEMANTICS — success/failure is DISCOVERED, not keyword-matched (2026-06-10)
 
 "successful"/"failed" are almost never literal field values — the outcome lives in the EVENT

@@ -17,10 +17,45 @@ Nothing about the corpus is hardcoded.
 """
 import numpy as np
 
+import hashlib
+import json
+import os
 import re
 
 from .. import config, embedder
 from . import llm, recall_universe
+
+_HYP_CACHE_DIR = os.path.expanduser(os.environ.get("READ_HYP_CACHE_DIR", "~/.cache/atmos_kg"))
+
+
+def _hyp_cache_key(query, sig, model, k):
+    """Stable signature: same query + same KG state (sig) → same key → same cached hypotheses.
+    Adding data changes the KG counts → new key → fresh hypotheses ('same until new data')."""
+    basis = f"{(query or '').strip().lower()}|{sig}|{model}|{k}"
+    return hashlib.sha256(basis.encode()).hexdigest()[:24]
+
+
+def _hyp_cache_get(key):
+    try:
+        p = os.path.join(_HYP_CACHE_DIR, f"hyp_{key}.json")
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as f:
+                return json.load(f)
+    except Exception:
+        return None
+    return None
+
+
+def _hyp_cache_put(key, hyps):
+    try:
+        os.makedirs(_HYP_CACHE_DIR, exist_ok=True)
+        p = os.path.join(_HYP_CACHE_DIR, f"hyp_{key}.json")
+        tmp = p + f".{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(hyps, f)
+        os.replace(tmp, p)
+    except Exception:
+        pass
 
 # the 18 integrations (+ a few aliases) — used to detect when the user names a tool, so
 # we can seed the investigation from THAT tool's records rather than a meaning-only topic
@@ -260,13 +295,25 @@ def _hyp_texts_dedup(texts):
         return kept
 
 
-def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels, on_reasoning=None):
+def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels, on_reasoning=None,
+                      cache_sig=""):
     """Cheap candidate explanations for the jury to score against. Never raises.
 
-    Phase 5 — STABILIZED: config.HYP_SAMPLES parallel samples (deterministic lens per
-    sample), unioned + embedding-deduped, capped at config.HYP_MAX. One hosted sample
-    varies run-to-run and the jury's relevance is hypothesis-anchored — the union gives
-    the jury broader, stabler hooks. SAMPLES=1 reproduces the old single call exactly."""
+    DETERMINISM (root fix): the jury anchors relevance to these hypotheses, but they are made
+    by HOSTED gpt-oss which is non-deterministic even at temp=0+seed (provider batching/float)
+    — the dominant cause of run-to-run survivor swings (14↔38). We now CACHE the hypothesis set
+    on a stable (query + KG-state) signature, so re-running the same query on the same data
+    reuses the IDENTICAL hypotheses → identical jury input → SAME survivors. New data changes
+    the KG signature → fresh hypotheses (exactly 'same every time until new data is added').
+
+    Phase 5: config.HYP_SAMPLES lens-diverse samples, unioned + embedding-deduped, capped at
+    config.HYP_MAX. SAMPLES=1 reproduces the old single call exactly."""
+    k = max(1, config.HYP_SAMPLES)
+    _ck = _hyp_cache_key(query, cache_sig, config.READ_ROUTER_MODEL, k) if cache_sig else None
+    if _ck and getattr(config, "HYP_CACHE", True):
+        _cached = _hyp_cache_get(_ck)
+        if _cached:
+            return _cached
     tl = ", ".join(topic_labels[:6]) or "(none)"
     al = ", ".join(anchor_labels[:12]) or "(none)"
     sq = "; ".join(sub_questions[:5])
@@ -307,6 +354,8 @@ def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels, on_reas
             {"id": "H2", "text": f"An external or third-party factor (provider/integration) caused {q}."},
             {"id": "H3", "text": f"A pre-existing or unrelated issue is being mistaken for {q}."},
         ]
+    if _ck and getattr(config, "HYP_CACHE", True) and hyps:
+        _hyp_cache_put(_ck, hyps)        # persist so the SAME query+KG reuses these next run
     return hyps
 
 

@@ -298,14 +298,27 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
     if len(relevant) < config.READ_EVENT_MIN_RELEVANT:
         return None
 
-    from collections import Counter, defaultdict
     recs = [_record(kg, sid) for sid, _ in relevant]
-    total = len(recs)
+    return _build_result(recs, {
+        "method": "cosine+coherence",
+        "candidates_scored": len(ranked),
+        "rejected_off_story": rejected,
+        "survivor_count": len(survivor_ids),
+        "focus_terms": focus[:8],
+        "priority_integrations": list(priority_integrations or [])[:6],
+        "relevance_floor": floor,
+    })
 
+
+def _build_result(recs, scope_meta):
+    """Aggregate a set of telemetry records → the measured-impact dict (outcome split, version
+    breakdown, errors, actors, samples). Shared by the cosine scan and the graph-grounded scan
+    so both produce the identical shape + identical (resolver-consistent) classification."""
+    from collections import Counter, defaultdict
+    total = len(recs)
     by_outcome = Counter(r["outcome"] for r in recs)
     by_name = Counter(r["name"] for r in recs)
     by_integration = Counter(f"{r['integration']}/{r['stream']}" for r in recs)
-    by_version = Counter(r["version"] for r in recs if r["version"])
 
     actors = {r["actor"] for r in recs if r["actor"]}
     failure_actors = {r["actor"] for r in recs if r["actor"] and r["outcome"] == "failure"}
@@ -319,32 +332,39 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
         tot = sum(cnt.values())
         classified = cnt.get("failure", 0) + cnt.get("success", 0)
         version_breakdown.append({
-            "version": ver, "total": tot,
-            "classified_total": classified,
+            "version": ver, "total": tot, "classified_total": classified,
             "failure": cnt.get("failure", 0), "success": cnt.get("success", 0),
             "neutral": cnt.get("neutral", 0),
             "failure_pct": round(100.0 * cnt.get("failure", 0) / tot, 1) if tot else 0.0,
             "failure_pct_classified": (
-                round(100.0 * cnt.get("failure", 0) / classified, 1) if classified else 0.0
-            ),
+                round(100.0 * cnt.get("failure", 0) / classified, 1) if classified else 0.0),
         })
+
+    # per-integration outcome split (for the "outcomes by integration" chart)
+    int_split = defaultdict(lambda: Counter())
+    for r in recs:
+        int_split[r["integration"]][r["outcome"]] += 1
+    by_integration_outcome = [
+        {"integration": ig, "success": c.get("success", 0), "failure": c.get("failure", 0),
+         "neutral": c.get("neutral", 0), "total": sum(c.values())}
+        for ig, c in sorted(int_split.items(), key=lambda x: (-sum(x[1].values()), str(x[0])))
+        if ig][:10]
+
+    # success-event type breakdown (so "how many of each success type" is chartable too)
+    success_by_name = Counter(r["name"] for r in recs if r["outcome"] == "success" and r["name"])
 
     fail_actor_counts = Counter(r["actor"] for r in recs
                                 if r["actor"] and r["outcome"] == "failure")
     top_actors = [{"actor": a, "failures": c}
                   for a, c in fail_actor_counts.most_common(config.READ_EVENT_TOP_ACTORS)]
-
     errors = Counter(r["error"] for r in recs if r["error"])
-
     fails = [r for r in recs if r["outcome"] == "failure"]
     fails.sort(key=lambda r: (-(bool(r["actor"]) + bool(r["version"]) + bool(r["error"])),
                               r["time"] or ""))
     sample_failures = [
         {"id": r["id"], "integration": r["integration"], "stream": r["stream"],
          "name": r["name"], "actor": r["actor"], "version": r["version"],
-         "error": r["error"], "time": r["time"]}
-        for r in fails[:8]
-    ]
+         "error": r["error"], "time": r["time"]} for r in fails[:8]]
 
     return {
         "total_events": total,
@@ -357,18 +377,162 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
         "by_source": _table(by_integration, total, top=8),
         "by_outcome": _table(by_outcome, total),
         "version_breakdown": version_breakdown,
+        "by_integration_outcome": by_integration_outcome,
+        "success_by_name": [{"name": n, "count": c} for n, c in success_by_name.most_common(6)],
         "top_errors": [{"message": m, "count": c} for m, c in errors.most_common(6)],
         "top_affected_actors": top_actors,
         "sample_failures": sample_failures,
-        "relevance_floor": floor,
-        "scope": {
-            "candidates_scored": len(ranked),
-            "rejected_off_story": rejected,
-            "survivor_count": len(survivor_ids),
-            "focus_terms": focus[:8],
-            "priority_integrations": list(priority_integrations or [])[:6],
-        },
+        "relevance_floor": scope_meta.get("relevance_floor"),
+        "scope": {k: v for k, v in scope_meta.items() if k != "relevance_floor"},
     }
+
+
+_STOP_LITE = frozenset("the and for with are was why how many what when from into your their "
+                       "there about events event records dropping drop issue issues".split())
+
+
+def _event_topics(kg, event_ids, min_events=None):
+    """Every TOPIC whose members include telemetry events → {tid, label, events, samples,
+    succ, fail}. The success/failure sample mix + example event names let the selector judge
+    which topics belong to the query's funnel (the KG clusters success vs failure SEPARATELY —
+    e.g. 'Purchase Events' vs 'Checkout PromoValidationError' — so both sides must be pickable)."""
+    min_events = int(min_events or getattr(config, "READ_EVENT_TOPIC_MIN", 3))
+    out = []
+    for tid, node in kg.nodes.items():
+        if (node or {}).get("node_type") not in ("topic", "umbrella"):
+            continue
+        members = [n for n, _ in kg.neighbors(tid) if n in event_ids]
+        if len(members) < min_events:
+            continue
+        names, s, f = [], 0, 0
+        for m in members[:8]:
+            r = _record(kg, m)
+            if r["name"] and r["name"] not in names:
+                names.append(r["name"])
+            if r["outcome"] == "success":
+                s += 1
+            elif r["outcome"] == "failure":
+                f += 1
+        out.append({"tid": tid, "label": kg.label(tid) or "", "events": members,
+                    "samples": names[:4], "succ": s, "fail": f})
+    return out
+
+
+def _select_event_topics(query_text, topics, survivor_topic_ids):
+    """Pick the event topics relevant to the query — the LLM's job (it knows 'Purchase events'
+    and 'Checkout-failed events' are two sides of the SAME checkout funnel; cosine/labels can't).
+    Survivor topics are always kept (grounded). Falls back to query-term label matching."""
+    chosen = {t["tid"] for t in topics if t["tid"] in (survivor_topic_ids or set())}
+    if not topics:
+        return chosen
+    listing = "\n".join(
+        f"{i}: {t['label']}  | e.g. {', '.join(t['samples']) or 'n/a'}  "
+        f"| {t['succ']}✓/{t['fail']}✗ in sample, {len(t['events'])} records"
+        for i, t in enumerate(topics))
+    try:
+        from . import llm
+        if llm.have_keys():
+            sys_p = (
+                "You choose which telemetry EVENT TOPICS are relevant to a data question. Pick "
+                "EVERY topic whose events are part of the SAME process/funnel the question is "
+                "about — INCLUDE BOTH the success-side and the failure-side event topics of that "
+                "funnel (for a CHECKOUT question that means purchase / add-to-cart / page-view "
+                "event topics AND checkout-failed / promo-error / declined topics). EXCLUDE "
+                "topics about a different subject (e.g. shipping, defects, unrelated tools). "
+                'Return ONLY JSON {"topics":[<indices>]}.')
+            usr = (f"Question: {query_text}\n\nEvent topics:\n{listing}\n\n"
+                   "Indices of the topics whose events are relevant to this question:")
+            out = llm.complete(usr, model=config.GPTOSS_MODEL, system=sys_p, json_mode=True,
+                               max_tokens=400, temperature=0, reasoning_effort="low",
+                               timeout=getattr(config, "READ_EVENT_TOPIC_SELECT_TIMEOUT", 25))
+            # json_mode → already a parsed dict/list (not a string)
+            if isinstance(out, str):
+                import json as _json
+                out = _json.loads(out)
+            idxs = out.get("topics", []) if isinstance(out, dict) else (out if isinstance(out, list) else [])
+            for i in idxs:
+                if isinstance(i, int) and 0 <= i < len(topics):
+                    chosen.add(topics[i]["tid"])
+    except Exception as e:
+        print("event-topic LLM select failed:", str(e)[:80])
+    if not chosen:                              # fallback: query-term label match
+        terms = {w for w in re.findall(r"[a-z]{4,}", (query_text or "").lower()) if w not in _STOP_LITE}
+        for t in topics:
+            if any(term in t["label"].lower() for term in terms):
+                chosen.add(t["tid"])
+    return chosen
+
+
+def intelligent_scan(kg, query_text=None, query_emb=None, survivor_ids=None, focus_terms=None,
+                     priority_integrations=None, anchor_window=None):
+    """TOPIC-FIRST, LLM-selected event retrieval (the intelligent path). The KG groups events
+    into topics, and crucially clusters SUCCESS vs FAILURE events of the same funnel into
+    SEPARATE topics that share no entity — so survivor-traversal alone is failure-biased and
+    cosine matches the wrong subject. Instead: (1) enumerate every event topic with a
+    success/failure sample; (2) let the LLM SELECT the topics that belong to the query's funnel
+    (both sides); (3) scope = those topics' events ∪ the survivors' own connected events;
+    (4) classify each event TYPE by outcome (shared resolver) and aggregate. This is the
+    'pick the relevant event topics → sample to confirm → take the totals' flow.
+    Returns scan()'s shape; None when too few relevant events."""
+    if not config.READ_EVENT_SCAN:
+        return None
+    event_ids = set(_event_signal_ids(kg))
+    survivor_ids = list(dict.fromkeys(survivor_ids or []))
+    if not event_ids:
+        return None
+
+    # survivor topics + entities (always-kept grounding)
+    survivor_topics, survivor_entities = set(), set()
+    for sid in survivor_ids:
+        for nbr, _et in kg.neighbors(sid):
+            nt = (kg.get(nbr) or {}).get("node_type")
+            if nt == "entity":
+                survivor_entities.add(nbr)
+            elif nt in ("topic", "umbrella"):
+                survivor_topics.add(nbr)
+
+    # 1+2. enumerate event topics → LLM selects the query's funnel topics (both success+failure)
+    topics = _event_topics(kg, event_ids)
+    selected = _select_event_topics(query_text, topics, survivor_topics)
+    tmap = {t["tid"]: t for t in topics}
+
+    # 3. scope = selected topics' events ∪ survivors' own + entity-connected events
+    scope = {s for s in survivor_ids if s in event_ids}
+    for tid in selected:
+        if tid in tmap:
+            scope.update(tmap[tid]["events"])
+    hub_max = int(getattr(config, "READ_EVENT_ENTITY_HUB_MAX", 400))
+    for ent in survivor_entities:
+        nbrs = [n for n, _ in kg.neighbors(ent) if n in event_ids]
+        if len(nbrs) <= hub_max:
+            scope.update(nbrs)
+
+    if len(scope) < config.READ_EVENT_MIN_RELEVANT:
+        return None
+
+    # Scale guard + determinism: SORT the scope by signal_id (stable order, not set-iteration
+    # order) and bound the in-memory aggregation at READ_EVENT_MAX_SCAN. Below the cap the counts
+    # are exact; above it (huge corpora) we aggregate a deterministic prefix and flag it — the
+    # post-R8 DB-aggregate measure pass carries the exact verdict numbers at million-row scale.
+    max_scan = int(getattr(config, "READ_EVENT_AGG_MAX", 20000))
+    scope_list = sorted(scope)
+    scope_total = len(scope_list)
+    capped = scope_total > max_scan
+    if capped:
+        scope_list = scope_list[:max_scan]
+    recs = [_record(kg, sid) for sid in scope_list]
+    return _build_result(recs, {
+        "method": "topic-selected (LLM picks the funnel topics) + survivor expansion",
+        "survivor_count": len(survivor_ids),
+        "event_topics_available": len(topics),
+        "topics_selected": len(selected),
+        "selected_topic_labels": [tmap[t]["label"] for t in sorted(selected)[:10] if t in tmap],
+        "scope_total": scope_total,
+        "scope_capped": capped,
+        "focus_terms": list(focus_terms or [])[:8],
+        "priority_integrations": list(priority_integrations or [])[:6],
+        "relevance_floor": None,
+    })
 
 
 def evidence_lines(scan_result):

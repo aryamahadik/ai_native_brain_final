@@ -10,8 +10,11 @@ Mistral-Small, temperature=0 + fixed seed → the SAME query always decomposes t
 way. The sub-questions are GROUNDED in the actual query (not a hardcoded template); a
 deterministic template only backs them up if the LLM is unavailable.
 """
+import hashlib
+
 from .. import config
 from . import llm
+from .scope import _hyp_cache_get as _cache_get, _hyp_cache_put as _cache_put
 
 _SYSTEM = (
     "You are a senior product analyst breaking a root-cause question into the smaller "
@@ -57,9 +60,24 @@ def _fallback(query):
     ]
 
 
-def decompose(query, context="", on_reasoning=None):
-    """Return a list of 3-5 grounded sub-question strings. Never raises."""
+def decompose(query, context="", on_reasoning=None, cache_sig=""):
+    """Return a list of 3-5 grounded sub-question strings. Never raises.
+
+    DETERMINISM: the sub-questions feed scope/recall (the jury's candidate set), and they are
+    made by hosted gpt-oss (non-deterministic). Cache them on a stable (query, context, KG-state)
+    key so re-running the same query reuses the IDENTICAL sub-questions → identical candidate set.
+    The hypothesis cache + this remove BOTH pre-jury hosted-LLM variance sources."""
     ctx = f"Recent conversation:\n{context}\n\n" if context else ""
+    # decompose breaks down the QUESTION (not the data), so cache on (query, context) — no KG
+    # sig needed (and decompose runs parallel to the KG load, before kg.stats exists anyway).
+    _ck = None
+    if getattr(config, "HYP_CACHE", True):
+        _basis = (f"dec|{(query or '').strip().lower()}|"
+                  f"{hashlib.sha256((context or '').encode()).hexdigest()[:10]}|{config.READ_ROUTER_MODEL}")
+        _ck = "dec" + hashlib.sha256(_basis.encode()).hexdigest()[:22]
+        _cached = _cache_get(_ck)
+        if isinstance(_cached, list) and len(_cached) >= 2:
+            return _cached[:5]
     user = f"{ctx}Q: {query}\nJSON:"
     out = llm.complete_stream(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
                             json_mode=True, max_tokens=256, on_reasoning=on_reasoning, default=None)
@@ -68,7 +86,10 @@ def decompose(query, context="", on_reasoning=None):
         subs = _clean_list(out.get("sub_questions") or out.get("subquestions") or [])
     if len(subs) < 2:
         subs = _clean_list(_fallback(query))
-    return subs[:5]
+    subs = subs[:5]
+    if _ck and len(subs) >= 2:
+        _cache_put(_ck, subs)
+    return subs
 
 
 if __name__ == "__main__":

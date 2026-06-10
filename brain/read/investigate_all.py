@@ -156,12 +156,12 @@ def _investigate(query, context, em):
              cot="Reading the question and deciding how to handle it…")
     r = router.route(query, context,
                      on_reasoning=_live("router", "Thinking about your question", "brain"))
-    # Deterministic guard: a follow-up asking for a specific COUNT / EVENT LIST / outcome
-    # breakdown ("how many successful events from mixpanel", "purchased events", "out of 110
-    # how many from X") needs FRESH grounded data — never let the router dead-end it to chat,
-    # which would fabricate a number from the prior prose (the live "0 from mixpanel" bug). Pure
-    # recaps ("tell me more", "what did you find") have no count/event/outcome intent → stay chat.
-    if r["route"] == "chat":
+    # Deterministic guard: a COUNT / EVENT-LIST / outcome request ("how many successful events
+    # from mixpanel", "purchased events", "out of 110 how many from X") is a fast LOOKUP — never
+    # let the router dead-end it to chat (which fabricates a number from the prior prose) OR to a
+    # full INVESTIGATION (the ~5-min RJR pipeline — that's why such a follow-up "takes a while").
+    # A genuine causal question ("why…", "root cause") is protected and still investigates.
+    if r["route"] in ("chat", "investigation"):
         try:
             from . import lookup_agent as _la
             _ql = (query or "").lower()
@@ -171,9 +171,13 @@ def _investigate(query, context, em):
                 r"\b(events?|records?|purchas\w*|add[\s_-]?to[\s_-]?cart|charges?|tickets?|"
                 r"issues?|messages?|sign[\s_-]?ups?|conversions?)\b", _ql))
             _has_scope = bool(_u.get("integrations") or _u.get("syn_integrations") or _u.get("outcome_intent"))
-            if (_wants_count or _u.get("outcome_intent")) and (_wants_events or _has_scope):
+            # causal intent → a real investigation; never downgrade a "why/root-cause" question
+            _causal = bool(re.search(r"\bwhy\b|root[\s_-]?cause|what caused|reason for|driving|"
+                                     r"\bdiagnos|investigate\b|what'?s (wrong|going on|happening)", _ql))
+            if (not _causal and (_wants_count or _u.get("outcome_intent"))
+                    and (_wants_events or _has_scope)):
                 r = {"route": "lookup",
-                     "reason": "count/event/outcome follow-up → fresh grounded query, not a recap"}
+                     "reason": "count/event/outcome request → fast grounded lookup (not a recap or full investigation)"}
         except Exception:
             pass
     em.stage("router", "Route chosen", "brain", status="done",
@@ -293,9 +297,14 @@ def _investigate(query, context, em):
                              "named_integration": sc.get("named_integration"),
                              "search_priority": [p["integration"] for p in int_plan.get("integrations", [])[:5]]}))
 
-    # R3.5 preliminary hypotheses (stance targets for the jury)
+    # R3.5 preliminary hypotheses (stance targets for the jury). Pass a STABLE KG signature so
+    # the hypotheses are cached per (query, KG-state) — the root determinism fix: the jury
+    # anchors relevance to these, and hosted gpt-oss varies run-to-run, so caching them makes
+    # re-runs of the same query on the same data produce the SAME survivors.
+    _kg_sig = f"{kg.stats.get('nodes', 0)}-{kg.stats.get('edges', 0)}-{kg.stats.get('signals', 0)}"
     hyps = scope_mod.prelim_hypotheses(query, subs, topic_labels, anchor_labels,
-                                       on_reasoning=_live("hypotheses_prelim", "Forming candidate explanations", "lightbulb"))
+                                       on_reasoning=_live("hypotheses_prelim", "Forming candidate explanations", "lightbulb"),
+                                       cache_sig=_kg_sig)
     em.stage("hypotheses_prelim", "Forming candidate explanations", "lightbulb", cot=(
         f"Before looking closely, I have {len(hyps)} competing theories to test."),
         detail={"hypotheses": hyps})
@@ -354,6 +363,11 @@ def _investigate(query, context, em):
     if config.JURY_MAX_NODES > 0 and len(jury_ids) > config.JURY_MAX_NODES:
         capped_off = len(jury_ids) - config.JURY_MAX_NODES
         jury_ids = jury_ids[:config.JURY_MAX_NODES]
+    import os as _os
+    if _os.environ.get("DUMP_JURY_CANDS"):
+        import hashlib as _hl
+        _h = _hl.md5(",".join(sorted(jury_ids)).encode()).hexdigest()[:12]
+        print(f"DUMP_JURY_CANDS count={len(jury_ids)} hash={_h} hyps={len(hyps)}", file=sys.stderr, flush=True)
     em.stage("score", "Scoring relevance (deterministic)", "ruler", cot=(
         f"A reproducible ML scorer ({score.scorer_kind()}) rated all {len(node_ids)} candidates; "
         f"{len(jury_ids)} clear the relevance floor and go to the jury — the rest can't pass the "
@@ -506,29 +520,35 @@ def _investigate(query, context, em):
 
     # R5.5 EVENT SCAN — telemetry matched to scoped survivors (not global checkout noise).
     event_scan = None
-    # Phase 4 scale guard: the legacy R5.5 scan walks EVERY telemetry signal in Python —
-    # exact at small scale, unrunnable at millions. Above the row ceiling it steps aside
-    # (honest stage note); the post-R8 measure pass + agent belt carry the numbers there.
+    focus = topic_labels + anchor_labels
+    survivor_ids = [s["id"] for s in red["survivors"]]
+    priority_ix = [p["integration"] for p in int_plan.get("integrations", [])[:5]]
+    _awin = (sc.get("lens_stats", {}).get("time_window") if config.RECALL_EVENT_REANCHOR else None)
+    # INTELLIGENT (graph-grounded) retrieval FIRST: enter from the jury survivors, traverse the
+    # KG to the events that share their resolved entities / topics, classify those event TYPES,
+    # aggregate. No cosine sweep of all telemetry → scales + scope is set by real relationships.
+    if config.READ_EVENT_SCAN and config.EVENTS_INTELLIGENT:
+        event_scan = events_mod.intelligent_scan(
+            kg, query_text=query, survivor_ids=survivor_ids, focus_terms=focus,
+            priority_integrations=priority_ix, anchor_window=_awin)
+    # Fallback: the cosine+coherence scan (small corpora only — it walks telemetry in Python,
+    # so the legacy scale guard still bounds it). Used only if the graph yielded too few events.
     _legacy_ok = config.EVENTS_LEGACY and len(kg.signals) <= config.EVENTS_LEGACY_MAX_ROWS
-    if config.READ_EVENT_SCAN and not _legacy_ok:
-        em.stage("events", "Counting telemetry matched to this investigation", "bar-chart",
-                 status="done",
-                 cot=(f"Legacy full-scan skipped: corpus {len(kg.signals)} signals exceeds the "
-                      f"{config.EVENTS_LEGACY_MAX_ROWS}-row ceiling (READ_EVENTS_LEGACY_MAX_ROWS). "
-                      "Exact counts come from the measured M-lines instead."))
-    if config.READ_EVENT_SCAN and _legacy_ok:
-        focus = topic_labels + anchor_labels
-        survivor_ids = [s["id"] for s in red["survivors"]]
-        priority_ix = [p["integration"] for p in int_plan.get("integrations", [])[:5]]
+    if event_scan is None and config.READ_EVENT_SCAN and _legacy_ok:
         event_scan = events_mod.scan(
             kg, sc["query_emb"], focus_terms=focus, query_text=query,
             survivor_ids=survivor_ids, sub_questions=subs,
             priority_integrations=priority_ix,
             anchor_entities=(sc.get("anchors", {}).get("entities")
                              if config.RECALL_EVENT_REANCHOR else None),
-            anchor_window=(sc.get("lens_stats", {}).get("time_window")
-                           if config.RECALL_EVENT_REANCHOR else None),
-        )
+            anchor_window=_awin)
+    if event_scan is None and config.READ_EVENT_SCAN and not _legacy_ok:
+        em.stage("events", "Counting telemetry matched to this investigation", "bar-chart",
+                 status="done",
+                 cot=(f"No graph-connected telemetry for this investigation, and the corpus "
+                      f"({len(kg.signals)} signals) exceeds the cosine-scan ceiling. Exact counts "
+                      "come from the measured M-lines instead."))
+    if True:
         if event_scan:
             es = event_scan
             ver = es["version_breakdown"][0] if es["version_breakdown"] else None

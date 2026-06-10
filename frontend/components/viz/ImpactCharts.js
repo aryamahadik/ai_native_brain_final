@@ -51,6 +51,19 @@ export default function ImpactCharts({ data }) {
     .filter((e) => (e?.count || 0) > 0)
     .slice(0, 5)
     .map((e) => ({ name: String(e.message).slice(0, 28), count: e.count }));
+  // per-integration outcome split (success/failure/neutral stacked per tool)
+  const integRows = (data.by_integration_outcome || [])
+    .filter((v) => (v?.total || 0) > 0)
+    .slice(0, 8)
+    .map((v) => ({
+      name: String(v.integration).slice(0, 14),
+      failed: v.failure || 0, succeeded: v.success || 0, neutral: v.neutral || 0,
+    }));
+  // successful-event types (Purchase / Add to Cart / …)
+  const successRows = (data.success_by_name || [])
+    .filter((e) => (e?.count || 0) > 0)
+    .slice(0, 6)
+    .map((e) => ({ name: String(e.name).slice(0, 24), count: e.count }));
   const c = chartPalette();
   const tip = tooltipProps(c);
   const pieColors = { fail: c.fail, success: c.success, neutral: c.neutral };
@@ -117,6 +130,39 @@ export default function ImpactCharts({ data }) {
                 <YAxis type="category" dataKey="name" width={130} tick={{ fill: c.text, fontSize: 10 }} axisLine={false} tickLine={false} />
                 <Tooltip {...tip} />
                 <Bar dataKey="count" name="Count" fill={c.accent} radius={[0, 3, 3, 0]} barSize={16} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {integRows.length > 0 && (
+          <div className="iviz-chart-panel iviz-chart-panel--wide">
+            <div className="iviz-chart-title">Outcomes by integration</div>
+            <ResponsiveContainer width="100%" height={Math.max(170, integRows.length * 34)}>
+              <BarChart data={integRows} layout="vertical" margin={{ left: 4, right: 16, top: 4 }}>
+                <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />
+                <XAxis type="number" tick={{ fill: c.axis, fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" width={90} tick={{ fill: c.text, fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip {...tip} />
+                <Legend wrapperStyle={{ fontSize: 11, color: c.muted }} iconType="circle" iconSize={8} />
+                <Bar dataKey="failed" name="Failed" stackId="o" fill={c.fail} barSize={15} />
+                <Bar dataKey="succeeded" name="Succeeded" stackId="o" fill={c.success} barSize={15} />
+                <Bar dataKey="neutral" name="Neutral" stackId="o" fill={c.neutral} radius={[0, 3, 3, 0]} barSize={15} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {successRows.length > 0 && (
+          <div className="iviz-chart-panel">
+            <div className="iviz-chart-title">Successful event types</div>
+            <ResponsiveContainer width="100%" height={Math.max(160, successRows.length * 36)}>
+              <BarChart data={successRows} layout="vertical" margin={{ left: 4, right: 16, top: 4 }}>
+                <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />
+                <XAxis type="number" tick={{ fill: c.axis, fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" width={110} tick={{ fill: c.text, fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip {...tip} />
+                <Bar dataKey="count" name="Successes" fill={c.success} radius={[0, 3, 3, 0]} barSize={16} />
               </BarChart>
             </ResponsiveContainer>
           </div>

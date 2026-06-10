@@ -141,6 +141,8 @@ def _impact_viz_data(events):
         "outcomes": outcomes,
         "by_version": (s.get("version_breakdown") or [])[:6],
         "by_event_name": (s.get("by_event_name") or [])[:8],
+        "by_integration_outcome": (s.get("by_integration_outcome") or [])[:8],
+        "success_by_name": (s.get("success_by_name") or [])[:6],
         "top_errors": (s.get("top_errors") or [])[:6],
         "sample_failures": (s.get("sample_failures") or [])[:6],
     }
@@ -203,17 +205,9 @@ def preview_panels(kg, query, evidence_pack, result):
     pack = evidence_pack or {}
     planned = []
 
-    timeline_rows = pack.get("timeline") or result.get("timeline") or []
-    # Plan from the SAME rows the builder renders (the reasoner's cited contract rows) —
-    # gating on raw pack['timeline'] skipped the panel on runs where the cited facts were
-    # outside the oldest-40 cap (the "vanishing timeline"). Contract rows always render.
-    _rows, _fc = casefile.contract_timeline_rows(pack, result.get("case_file"))
-    if not _fc:
-        _rows, _fc = casefile.select_timeline(timeline_rows, result.get("case_file"))
-    _plan_rows = _rows or timeline_rows
-    if len(_timeline_events(kg, _plan_rows, ref_to_id=pack.get("ref_to_id"))) >= (1 if _fc else 2):
-        planned.append({"type": "timeline", "label": "Timeline", "progress": _PANEL_PROGRESS["timeline"]})
-
+    # 'timeline' (Timeline — what happened when) TABLE removed by request — the answer is
+    # pure AI-generated text + graphs (the model narrates the chronology in its own prose);
+    # the templated Time/Source/Record/Role table is never planned, never built.
     # 'flow' (Causal chain) chart removed by request — not planned, not built.
     events = result.get("events")
     if events and events.get("total_events"):
@@ -310,31 +304,8 @@ _STAGE_FOR_TYPE = {
 def _build_panel(panel_type, kg, query, pack, result):
     """Build one viz panel from investigation artifacts (deterministic)."""
     ctx = _query_context(query)
-    if panel_type == "timeline":
-        timeline_rows = pack.get("timeline") or result.get("timeline") or []
-        # Phase 1 / FIX 1 — One Brain: rows come from the REASONER's own citations.
-        # Primary: built directly from the cited refs' facts (own timestamps — immune to
-        # the oldest-first cap on pack['timeline']). Secondary: filter pack rows by the
-        # contract. Fallback: all rows, so the panel never vanishes.
-        cfd = result.get("case_file")
-        sel_rows, from_contract = casefile.contract_timeline_rows(pack, cfd)
-        if not from_contract:
-            sel_rows, from_contract = casefile.select_timeline(timeline_rows, cfd)
-        tl_events = _timeline_events(kg, sel_rows, ref_to_id=pack.get("ref_to_id"))
-        # Contract rows are the reasoner's own role-tagged citations — always render them;
-        # only the no-contract fallback keeps the ≥2 floor (a 1-row uncited table is noise).
-        if len(tl_events) < (1 if from_contract else 2):
-            return None
-        reason = "Multiple timestamped records — a timeline clarifies cause-before-effect."
-        if from_contract:
-            reason = "The records the answer actually cites, in time order — tagged by their role."
-        elif ctx["deploy"]:
-            reason = "Deploy/release signals with timestamps — walk the sequence visually."
-        return {
-            "id": "timeline", "type": "timeline",
-            "title": "Timeline — what happened when", "reason": reason,
-            "data": {"events": tl_events, "from_contract": from_contract},
-        }
+    # 'timeline' (Timeline — what happened when) TABLE removed by request — never built.
+    # The chronology lives in the AI's own prose; the templated table is gone (pure text + graphs).
     if panel_type == "flow":
         chains = pack.get("graph_chains") or []
         flow_nodes, flow_links = _chains_to_graph(chains, kg, pack)
@@ -405,8 +376,8 @@ def chart_menu(kg, query, pack, bound, hypotheses, events):
     _build_panel, never by the LLM (no fabrication)."""
     pack = pack or {}
     menu = []
-    if len(_timeline_events(kg, pack.get("timeline") or [])) >= 2:
-        menu.append({"ref": "timeline", "title": "Timeline", "desc": _CHART_DESC["timeline"]})
+    # 'timeline' TABLE removed by request — never offered to the LLM (no [[CHART:timeline]]),
+    # never built. The answer is pure AI text + graphs; the chronology stays in the prose.
     if events and events.get("total_events"):
         menu.append({"ref": "impact", "title": "Measured impact", "desc": _CHART_DESC["impact"]})
     # 'flow' (Causal chain) chart removed by request — never offered to the LLM, never built.
@@ -485,21 +456,8 @@ def plan_visualizations(kg, query, evidence_pack, result, on_progress=None):
         if on_progress:
             on_progress(len(steps), max(len(steps) + 2, 6))
 
-    timeline_rows = pack.get("timeline") or result.get("timeline") or []
-    tl_events = _timeline_events(kg, timeline_rows)
-    if len(tl_events) >= 2:
-        tick("timeline")
-        reason = "Multiple timestamped records — a timeline clarifies cause-before-effect."
-        if ctx["deploy"]:
-            reason = "Deploy/release signals with timestamps — walk the sequence visually."
-        vizs.append({
-            "id": "timeline",
-            "type": "timeline",
-            "title": "Timeline — what happened when",
-            "reason": reason,
-            "data": {"events": tl_events},
-        })
-
+    # 'timeline' (Timeline — what happened when) TABLE removed by request (legacy planner) —
+    # pure AI text + graphs; the chronology is narrated in the model's prose, not a template.
     chains = pack.get("graph_chains") or []
     flow_nodes, flow_links = _chains_to_graph(chains, kg, pack)
     flow_blocks, flow_edges = _chains_to_blocks(chains, kg, pack)

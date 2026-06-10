@@ -36,7 +36,7 @@ def _lens_reference(kg, query, qvec, stats):
     ids = {m.group(0).lower() for m in _REF_RE.finditer(query or "")}
     out = set()
     if ids:
-        for sid, s in kg.signals.items():
+        for sid, s in sorted(kg.signals.items()):
             nt = (s.get("normalized_text") or "").lower()
             if any(i in nt for i in ids):
                 out.add(sid)
@@ -123,7 +123,7 @@ def _lens_time(kg, anchors, stats):
     lo, hi = lo0 - pad, hi0 + pad
     center = lo + (hi - lo) / 2
     matched = []
-    for sid in kg.signals:
+    for sid in sorted(kg.signals):
         ts = kg.signal_timestamp(sid)
         if ts and lo <= ts <= hi:
             matched.append((sid, ts))

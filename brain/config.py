@@ -822,6 +822,7 @@ CHAT_MAX_TOKENS   = int(os.environ.get("READ_CHAT_MAX_TOKENS", "900"))
 # reasoning LENS (neutral / operational-external / code-deploy), unioned and deduped by
 # embedding cosine — broader, stabler relevance hooks. SAMPLES=1 reproduces today.
 HYP_SAMPLES       = int(os.environ.get("READ_HYP_SAMPLES", "2"))
+HYP_CACHE = os.environ.get("READ_HYP_CACHE", "1") == "1"   # cache prelim hypotheses per (query,KG-sig) → deterministic survivors run-to-run
 HYP_MAX           = int(os.environ.get("READ_HYP_MAX", "6"))
 HYP_DEDUP_COSINE  = float(os.environ.get("READ_HYP_DEDUP_COSINE", "0.86"))
 
@@ -871,5 +872,10 @@ MEASURE_WINDOW_SPAN_D = float(os.environ.get("READ_MEASURE_WINDOW_SPAN_D", "14")
 MEASURE_MAX_INTEGRATIONS = int(os.environ.get("READ_MEASURE_MAX_INTEGRATIONS", "6"))
 
 # ── Phase 4: legacy event-scan scale guard ──
-EVENTS_LEGACY = os.environ.get("READ_EVENTS_LEGACY", "1") == "1"                       # bulk R5.5 scan on/off
+EVENTS_LEGACY = os.environ.get("READ_EVENTS_LEGACY", "1") == "1"
+EVENTS_INTELLIGENT = os.environ.get("READ_EVENTS_INTELLIGENT", "1") == "1"   # graph-grounded event retrieval (primary)
+READ_EVENT_TOPIC_MIN = int(os.environ.get("READ_EVENT_TOPIC_MIN", "3"))            # min events for a topic to be selectable
+READ_EVENT_AGG_MAX = int(os.environ.get("READ_EVENT_AGG_MAX", "20000"))    # in-memory aggregation bound (scale guard); above this the DB measure pass carries exact numbers
+READ_EVENT_TOPIC_SELECT_TIMEOUT = int(os.environ.get("READ_EVENT_TOPIC_SELECT_TIMEOUT", "25"))  # LLM topic-pick timeout
+READ_EVENT_ENTITY_HUB_MAX = int(os.environ.get("READ_EVENT_ENTITY_HUB_MAX", "400"))  # skip hub entities in event traversal                       # bulk R5.5 scan on/off
 EVENTS_LEGACY_MAX_ROWS = int(os.environ.get("READ_EVENTS_LEGACY_MAX_ROWS", "50000"))   # auto-skip above this
