@@ -237,7 +237,7 @@ def _content(resp_json):
 
 # ── blocking single call (low-volume stages) ────────────────────────────────────
 def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=None,
-             temperature=None, top_p=None, reasoning_effort=None):
+             temperature=None, top_p=None, reasoning_effort=None, timeout=None):
     """One blocking chat completion (Mistral or gpt-oss, routed by model name).
 
     Returns parsed dict/list when json_mode=True, else the raw text string.
@@ -250,7 +250,7 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
         _check_deadline()   # halt the whole run if it already blew its budget (don't start a new call)
         k = _pick_key(model, key)
         try:
-            with httpx.Client(timeout=config.LLM_TIMEOUT) as c:
+            with httpx.Client(timeout=timeout or config.LLM_TIMEOUT) as c:
                 r = c.post(_endpoint(model), headers=_headers(k),
                            json=_body(model, messages, use_json, max_tokens,
                                       temperature, top_p, reasoning_effort))
@@ -292,10 +292,16 @@ def complete_safe(user, *, model, system=None, json_mode=False, max_tokens=None,
     """complete() that swallows LLMError and returns `default` — for non-critical
     stages where degrading gracefully beats crashing the whole investigation."""
     try:
+        # Thinking models (kimi) stream nothing in blocking mode until COMPLETE — the
+        # generic 30s read timeout guaranteed this fallback failed exactly when it was
+        # needed (stream hiccup → fallback timeout → template shipped). Give it the
+        # model-appropriate budget instead.
+        _to = config.KIMI_FALLBACK_TIMEOUT if _is_kimi(model) else None
         return complete(user, model=model, system=system, json_mode=json_mode,
                         max_tokens=max_tokens, temperature=temperature, top_p=top_p,
-                        reasoning_effort=reasoning_effort)
-    except LLMError:
+                        reasoning_effort=reasoning_effort, timeout=_to)
+    except LLMError as e:
+        print(f"[llm] stream+fallback exhausted for {model}: {e}", flush=True)
         return default
 
 

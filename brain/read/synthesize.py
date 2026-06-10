@@ -121,6 +121,7 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     synth_reasoning = ""        # gpt-oss live reasoning (the REAL chain-of-thought) — captured below
     evidence_payload = ""       # the ONE consolidated payload actually sent to the model
 
+    synth_status = "no_llm"
     if llm.have_keys():
         dossier = detective_mod.build_dossier(
             kg, query, pack, bound or {}, r8, debate_out,
@@ -196,8 +197,15 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         cand, trailer = casefile.parse_trailer(raw_out)
         if cand and _narrative_quality_ok(cand, pack, query):
             narrative = cand
+            synth_status = "ok"
         else:
             trailer = None              # never trust a trailer from rejected prose
+            import re as _re2
+            synth_status = ("empty" if not cand else
+                            f"gate_failed:len={len(cand)},"
+                            f"cites={len(_re2.findall(r'[(](?:F|E)[0-9]+[)]', cand))}")
+            print(f"[synth] model narrative REJECTED → deterministic fallback "
+                  f"({synth_status}; reasoning_chars={len(synth_reasoning)})", flush=True)
 
     narrative = detective_mod.polish_narrative_cites(narrative, pack)
 
@@ -277,6 +285,7 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     # ── the One-Brain contract — every widget/memory consumer reads THIS ───────────
     case_file = casefile.build(narrative, trailer, r8, valid_refs, confidence, verdict_source)
     case_file["arithmetic_issues"] = arith_issues
+    case_file["synth_status"] = synth_status   # ok | empty | gate_failed:* | no_llm
     case_file["r8_statement"] = r8_statement
 
     return {

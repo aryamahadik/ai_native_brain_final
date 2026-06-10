@@ -809,6 +809,21 @@ SHIP_REPORT       = os.environ.get("READ_SHIP_REPORT", "0") not in ("0", "false"
 # follow-up like "tell me the prior context" reproduces the real section instead of a
 # stats skeleton. The reply cap must fit a section recap.
 CHAT_MAX_TOKENS   = int(os.environ.get("READ_CHAT_MAX_TOKENS", "900"))
+
+# ── Phase 5: hypothesis stabilization (kills the survivor lottery) ───────────────
+# The jury's relevance is hypothesis-anchored, and ONE hosted-LLM sample of prelim
+# hypotheses varies run-to-run (measured: consensus 38↔95 on a ~90%-identical judged
+# set; one run hit 1 survivor). Fix: K samples in PARALLEL, each with a deterministic
+# reasoning LENS (neutral / operational-external / code-deploy), unioned and deduped by
+# embedding cosine — broader, stabler relevance hooks. SAMPLES=1 reproduces today.
+HYP_SAMPLES       = int(os.environ.get("READ_HYP_SAMPLES", "2"))
+HYP_MAX           = int(os.environ.get("READ_HYP_MAX", "6"))
+HYP_DEDUP_COSINE  = float(os.environ.get("READ_HYP_DEDUP_COSINE", "0.86"))
+
+# Kimi blocking-fallback timeout: the generic 30s LLM_TIMEOUT is structurally too short
+# for a thinking model that streams nothing until done (audit-predicted; observed: 40k
+# chars of reasoning captured, answer lost, deterministic template shipped instead).
+KIMI_FALLBACK_TIMEOUT = float(os.environ.get("READ_KIMI_FALLBACK_TIMEOUT", "240"))
 RECALL_EVENT_REANCHOR  = os.environ.get("READ_RECALL_EVENT_REANCHOR", "0") not in ("0", "false", "")
 
 # ── §3b DEFERRED EDGES (Phase 4) — weak rank-not-assert edges. DEFAULT-OFF on BOTH sides. ──

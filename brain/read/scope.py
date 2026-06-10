@@ -223,21 +223,80 @@ _HYP_SYSTEM = (
 )
 
 
+# Deterministic per-sample reasoning lenses (Phase 5): diversity by FRAMING, not random
+# seeds — each sample is nudged to weigh a different cause family, so the union covers
+# more relevance hooks for the jury. Sample 0 is always neutral (today's exact prompt).
+_HYP_LENSES = (
+    "",
+    "Weigh OPERATIONAL, vendor/material, fulfillment and external/third-party causes at "
+    "least as seriously as code causes when forming your candidates.",
+    "Weigh CODE, deploy, release, configuration and data-pipeline causes at least as "
+    "seriously as operational causes when forming your candidates.",
+)
+
+
+def _hyp_texts_dedup(texts):
+    """Union-dedup by embedding cosine (config.HYP_DEDUP_COSINE); first phrasing wins.
+    Falls back to case-insensitive exact dedup if embedding fails. Deterministic."""
+    texts = [t for t in texts if t]
+    if len(texts) <= 1:
+        return texts
+    try:
+        vecs = embedder.embed(texts)
+        kept, kept_vecs = [], []
+        for t, v in zip(texts, vecs):
+            if any(float(np.dot(v, kv)) >= config.HYP_DEDUP_COSINE for kv in kept_vecs):
+                continue
+            kept.append(t)
+            kept_vecs.append(v)
+        return kept
+    except Exception:
+        seen, kept = set(), []
+        for t in texts:
+            k = " ".join(t.lower().split())
+            if k not in seen:
+                seen.add(k)
+                kept.append(t)
+        return kept
+
+
 def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels):
-    """Cheap candidate explanations for the jury to score against. Never raises."""
+    """Cheap candidate explanations for the jury to score against. Never raises.
+
+    Phase 5 — STABILIZED: config.HYP_SAMPLES parallel samples (deterministic lens per
+    sample), unioned + embedding-deduped, capped at config.HYP_MAX. One hosted sample
+    varies run-to-run and the jury's relevance is hypothesis-anchored — the union gives
+    the jury broader, stabler hooks. SAMPLES=1 reproduces the old single call exactly."""
     tl = ", ".join(topic_labels[:6]) or "(none)"
     al = ", ".join(anchor_labels[:12]) or "(none)"
     sq = "; ".join(sub_questions[:5])
-    user = (f"Question: {query}\nSub-questions: {sq}\nRelevant topics: {tl}\n"
-            f"Relevant entities: {al}\nJSON:")
-    out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_HYP_SYSTEM,
-                            json_mode=True, max_tokens=320, default=None)
-    hyps = []
-    if isinstance(out, dict):
-        for i, h in enumerate(out.get("hypotheses") or []):
-            text = str(h.get("text") if isinstance(h, dict) else h).strip()
-            if len(text) >= 8:
-                hyps.append({"id": f"H{i + 1}", "text": text})
+    base = (f"Question: {query}\nSub-questions: {sq}\nRelevant topics: {tl}\n"
+            f"Relevant entities: {al}")
+    k = max(1, config.HYP_SAMPLES)
+
+    def _one(lens):
+        user = base + (f"\nFraming note: {lens}" if lens else "") + "\nJSON:"
+        out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_HYP_SYSTEM,
+                                json_mode=True, max_tokens=320, default=None)
+        texts = []
+        if isinstance(out, dict):
+            for h in out.get("hypotheses") or []:
+                text = str(h.get("text") if isinstance(h, dict) else h).strip()
+                if len(text) >= 8:
+                    texts.append(text)
+        return texts
+
+    lenses = [_HYP_LENSES[i % len(_HYP_LENSES)] for i in range(k)]
+    if k == 1:
+        all_texts = _one(lenses[0])
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=k) as ex:
+            results = list(ex.map(_one, lenses))
+        all_texts = [t for sample in results for t in sample]   # sample-0 phrasing first
+
+    texts = _hyp_texts_dedup(all_texts)[:max(1, config.HYP_MAX)]
+    hyps = [{"id": f"H{i + 1}", "text": t} for i, t in enumerate(texts)]
     if not hyps:   # deterministic fallback frame
         q = query.rstrip("?")
         hyps = [
@@ -245,7 +304,7 @@ def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels):
             {"id": "H2", "text": f"An external or third-party factor (provider/integration) caused {q}."},
             {"id": "H3", "text": f"A pre-existing or unrelated issue is being mistaken for {q}."},
         ]
-    return hyps[:4]
+    return hyps
 
 
 if __name__ == "__main__":
