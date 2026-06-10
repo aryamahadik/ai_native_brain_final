@@ -1515,7 +1515,7 @@ def investigate(req: InvestigateReq):
             try:
                 fd, ctx_path = tempfile.mkstemp(prefix="atmos_ctx_", suffix=".txt")
                 with os.fdopen(fd, "w", encoding="utf-8") as cf:
-                    cf.write(req.context[:12000])
+                    cf.write(req.context[:int(os.environ.get("READ_CONTEXT_MAX_CHARS", "32000"))])
                 cmd += ["--context-file", ctx_path]
             except Exception as e:
                 print("inv context write failed:", e)
@@ -1533,6 +1533,7 @@ def investigate(req: InvestigateReq):
                        "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
                 _inv_env[_k] = "openai/gpt-oss-120b"
             _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"
+            _inv_env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
             _inv_env.pop("READ_ROUTER_V2", None)
             proc = subprocess.Popen(
                 cmd, cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=logf,
@@ -1546,7 +1547,30 @@ def investigate(req: InvestigateReq):
 
         # accumulate stages + the final result so the whole investigation can be persisted
         # to the thread (end-to-end memory: every stage's data + the cited case file).
-        stages, final_result = [], None
+        stages, final_result, answer_ready_result = [], None, None
+        _saved = {"done": False, "secs": None}
+
+        def _persist_turn():
+            """Persist the assistant turn — callable from `finally` so a client disconnect
+            mid-stream can no longer lose a finished answer (Phase 4). answer_ready is the
+            fallback when `final` never arrived (e.g. killed during the viz stage)."""
+            res = final_result if final_result is not None else answer_ready_result
+            if res is None or _saved["done"]:
+                return
+            answer = res.get("answer") or ""
+            secs = round(time.time() - t0, 2)
+            try:
+                if res.get("route") == "chat":
+                    save_message(thread_id, "assistant", answer)
+                else:
+                    save_message(thread_id, "assistant", answer, investigation={
+                        "kind": "rjr", "stages": stages, "result": res,
+                        "thinkingSeconds": secs,
+                    })
+                touch_thread(thread_id)
+                _saved.update(done=True, secs=secs)
+            except Exception as e:
+                print("inv save assistant failed:", e)
 
         def _upsert(ev):
             for i, s in enumerate(stages):
@@ -1581,6 +1605,8 @@ def investigate(req: InvestigateReq):
                     _last_prog = now
                 if ev["type"] == "stage":
                     _upsert(ev)
+                elif ev["type"] == "answer_ready":
+                    answer_ready_result = ev.get("result") or {}
                 elif ev["type"] == "final":
                     final_result = ev.get("result") or {}
                 yield sse(ev)
@@ -1594,28 +1620,19 @@ def investigate(req: InvestigateReq):
                     os.remove(ctx_path)
                 except Exception:
                     pass
+            # persist FIRST (no yields — safe under GeneratorExit on client disconnect)
+            _persist_turn()
             if proc.returncode not in (0, None):
-                yield sse({"type": "error",
-                           "message": f"Investigator exited with code {proc.returncode}. See {INVESTIGATE_LOG}."})
+                try:
+                    yield sse({"type": "error",
+                               "message": f"Investigator exited with code {proc.returncode}. See {INVESTIGATE_LOG}."})
+                except RuntimeError:
+                    pass               # generator already closing (client gone)
 
-        # ── persist the assistant turn ──
-        if final_result is not None:
-            answer = final_result.get("answer") or ""
-            thinking_seconds = round(time.time() - t0, 2)
-            is_chat = final_result.get("route") == "chat"
-            try:
-                if is_chat:
-                    save_message(thread_id, "assistant", answer)
-                else:
-                    save_message(thread_id, "assistant", answer, investigation={
-                        "kind": "rjr", "stages": stages, "result": final_result,
-                        "thinkingSeconds": thinking_seconds,
-                    })
-                touch_thread(thread_id)
-            except Exception as e:
-                print("inv save assistant failed:", e)
+        # ── notify the live client (persistence already happened in `finally`) ──
+        if _saved["done"]:
             yield sse({"type": "saved", "thread_id": thread_id,
-                       "thinkingSeconds": thinking_seconds})
+                       "thinkingSeconds": _saved["secs"]})
 
     return StreamingResponse(
         gen(),

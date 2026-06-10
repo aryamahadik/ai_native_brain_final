@@ -58,10 +58,13 @@ def plan_integrations(kg, query, query_emb, scope_result, sub_questions=None):
     reasons = defaultdict(list)
     scope_signals = scope_result.get("scope_signal_ids") or set()
     named = scope_result.get("named_integration")
-
-    if named:
-        scores[named] += 4.0
-        reasons[named].append("named in the question")
+    # Phase 3: boost EVERY named tool (slight query-order decay), not just the first
+    # one a hardcoded tuple happened to match.
+    named_list = (scope_result.get("named_integrations")
+                  or ([named] if named else []))
+    for pos, n in enumerate(named_list):
+        scores[n] += 4.0 - min(pos, 3) * 0.5
+        reasons[n].append("named in the question")
 
     # density of scoped signals per integration
     int_in_scope = Counter()

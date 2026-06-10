@@ -511,6 +511,10 @@ JURY_CHUNK_SECONDS    = float(os.environ.get("READ_JURY_CHUNK_SECONDS", "4.0")) 
 JURY_CHUNK_MIN        = int(os.environ.get("READ_JURY_CHUNK_MIN", "60"))          # chunk floor
 JURY_CASCADE_MIN_NEW  = int(os.environ.get("READ_JURY_CASCADE_MIN_NEW", "1"))     # chunk must add ≥ this many survivors to continue
 JURY_MAX_NODES        = int(os.environ.get("READ_JURY_MAX_NODES", "0"))           # hard safety cap on judged nodes (0 = unbounded)
+# Early-stop is SURVIVOR-AWARE: while total survivors are below this floor the cascade
+# keeps judging (a thin-evidence run must not have its tail cut — that tail is exactly
+# where the remaining consensus-winners live). Default mirrors FRONTIER_MIN_SURVIVORS.
+JURY_CASCADE_MIN_SURVIVORS = int(os.environ.get("READ_JURY_CASCADE_MIN_SURVIVORS", "8"))
 
 # ── Phase 2: sub-floor handling — ONE brain, chosen explicitly ───────────────────
 # Today's wide-recall union added sub-floor nodes the reduce ml-floor then killed
@@ -753,7 +757,58 @@ RECALL_REF_MAX         = int(os.environ.get("READ_RECALL_REF_MAX", "400"))
 RECALL_UNIVERSE_MAX    = int(os.environ.get("READ_RECALL_UNIVERSE_MAX", "5000"))
 RECALL_PREFILTER_TOPK  = int(os.environ.get("READ_RECALL_PREFILTER_TOPK", "200"))
 RECALL_SAFETY_NET      = os.environ.get("READ_RECALL_SAFETY_NET", "1") not in ("0", "false", "")
-RECALL_FRONTIER_LOOSEN = os.environ.get("READ_RECALL_FRONTIER_LOOSEN", "0") not in ("0", "false", "")
+# Frontier loosening now FOLLOWS RECALL_WIDE unless explicitly pinned (Phase 3): the old
+# default pair (WIDE=1, LOOSEN=0) clamped R6 to the tiny topic scope while recall ran wide —
+# the expansion mechanism could never add a signal (audit-verified inert).
+_rfl = os.environ.get("READ_RECALL_FRONTIER_LOOSEN")
+RECALL_FRONTIER_LOOSEN = (RECALL_WIDE if _rfl is None else _rfl not in ("0", "false", ""))
+
+# ── Phase 3: FUSED RANKING (structure + meaning + time) — rank-only, never the gate ──
+# The reduce gate keeps the CALIBRATED cosine floor untouched (0.45 = the measured
+# "unrelated" line). Fusion orders things: which candidates the cascade meets first, the
+# PCST prize, frontier weighting. fused = cosine + PPR_W·norm_ppr + TIME_W·time_proximity.
+# PPR is normalized per-investigation to its max (universe-added nodes have 0 → fused
+# degrades to pure cosine for them). Time proximity = exp(-|ts−window_center| / τ) with
+# τ = window_half_width × FUSE_TIME_TAU_FRAC; no window or no timestamp → 0 (neutral).
+FUSE_PPR_WEIGHT   = float(os.environ.get("READ_FUSE_PPR_WEIGHT", "0.35"))
+FUSE_TIME_WEIGHT  = float(os.environ.get("READ_FUSE_TIME_WEIGHT", "0.10"))
+FUSE_TIME_TAU_FRAC = float(os.environ.get("READ_FUSE_TIME_TAU_FRAC", "1.0"))
+
+# ── Phase 3: time-window derivation — densest anchor cluster, not min/max envelope ──
+# The old window = min/max of time-blind cosine anchors ±pad: ONE stale anchor stretched
+# it by months (the admission path for old background records). Now: the shortest window
+# covering ceil((1−TRIM)·n) anchor timestamps (densest cluster), ±pad. Over-cap keeps the
+# signals NEAREST the window center (never signal_id order).
+RECALL_TIME_TRIM_FRAC = float(os.environ.get("READ_RECALL_TIME_TRIM_FRAC", "0.25"))
+
+# ── Phase 3: PCST prize + caps — survivors are sacred ───────────────────────────
+BOUND_CONSENSUS_WEIGHT = float(os.environ.get("READ_BOUND_CONSENSUS_WEIGHT", "0.3"))  # jury consensus folded into the prize
+BOUND_MIN_BRIDGES      = int(os.environ.get("READ_BOUND_MIN_BRIDGES", "5"))           # bridge budget floor when survivors fill the cap
+
+# ── Phase 3: integration detection — multi-tool + ambiguity guard ────────────────
+# Common-word slugs need tool-ish context ("in Linear", "Teams channel", capitalized
+# mid-sentence) before they count as a named tool; list is env-tunable.
+INT_AMBIGUOUS = tuple(s.strip() for s in os.environ.get(
+    "READ_INT_AMBIGUOUS", "teams,linear,notion").split(",") if s.strip())
+
+# ── Phase 4: scale & latency ─────────────────────────────────────────────────────
+# KG snapshot cache: the graph was re-fetched from ArcadeDB + rebuilt on EVERY query
+# (measured 3.5s, O(corpus)). Now a pickled snapshot keyed on a cheap table-count
+# signature loads in ~0.2s; any KG rewrite changes the signature → automatic full reload.
+READ_KG_CACHE     = os.environ.get("READ_KG_CACHE", "1") not in ("0", "false", "")
+KG_CACHE_DIR      = os.environ.get("READ_KG_CACHE_DIR",
+                                   os.path.join(os.path.expanduser("~"), ".cache", "atmos_kg"))
+NLI_BATCH         = int(os.environ.get("BRAIN_NLI_BATCH", "16"))     # batched DeBERTa fan-in
+SYNTH_COT_MIN_CHARS    = int(os.environ.get("READ_SYNTH_COT_MIN_CHARS", "500"))
+SYNTH_COT_INTERVAL_SEC = float(os.environ.get("READ_SYNTH_COT_INTERVAL_SEC", "1.25"))
+SHIP_REPORT       = os.environ.get("READ_SHIP_REPORT", "0") not in ("0", "false", "")  # R12 report is unrendered — off the wire by default
+
+# ── Context memory (follow-up turns) ─────────────────────────────────────────────
+# The chat responder gets the FULL latest investigation answer in its memory (the prose
+# IS the case file — prior context, falsifiers, open questions all live in it), so a
+# follow-up like "tell me the prior context" reproduces the real section instead of a
+# stats skeleton. The reply cap must fit a section recap.
+CHAT_MAX_TOKENS   = int(os.environ.get("READ_CHAT_MAX_TOKENS", "900"))
 RECALL_EVENT_REANCHOR  = os.environ.get("READ_RECALL_EVENT_REANCHOR", "0") not in ("0", "false", "")
 
 # ── §3b DEFERRED EDGES (Phase 4) — weak rank-not-assert edges. DEFAULT-OFF on BOTH sides. ──

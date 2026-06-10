@@ -65,33 +65,75 @@ function rowsToMessages(rows, threadId) {
 // Build the thread MEMORY handed to the investigator so follow-ups answer FROM the prior
 // investigation (its grounded numbers + per-stage digests) instead of a fresh, possibly
 // contradictory lookup. Compact + bounded.
-function buildContext(messages, maxChars = 9000) {
+// Context-memory caps. The LATEST investigation's answer goes into memory IN FULL — its
+// prose IS the case file (Prior context, What-could-break-this, Ruled-out, Open questions
+// all live in it), so follow-ups can quote any section instead of a stats skeleton. Older
+// investigations stay compact. Server acceptance cap is READ_CONTEXT_MAX_CHARS (32000
+// default) — keep CTX_MAX_CHARS at or below it.
+const CTX_MAX_CHARS = 24000;
+const CTX_FULL_ANSWER_MAX = 12000;
+const CTX_OLD_ANSWER_MAX = 900;
+
+function middleTrim(s, max) {
+  // very long answers keep head AND tail — sections like "Prior context"/"Open questions"
+  // live near the end; a head-only slice would lose exactly what follow-ups ask about
+  if ((s || '').length <= max) return s || '';
+  const head = Math.floor(max * 0.6);
+  const tail = max - head;
+  return `${s.slice(0, head)}\n…[trimmed]…\n${s.slice(-tail)}`;
+}
+
+function invSkeleton(r) {
+  const mem = [];
+  if (r.root_cause) mem.push(`root cause: ${r.root_cause}`);
+  if (r.confidence) mem.push(`confidence: ${r.confidence}`);
+  if (r.caveat) mem.push(`caveat: ${r.caveat}`);
+  const ev = r.events;
+  if (ev?.total_events) {
+    mem.push(`telemetry: ${ev.total_events} events, ${ev.distinct_actors} distinct users, ` +
+      `${ev.failure_events} failed, ${ev.success_events} succeeded, ${ev.failure_actor_count} users hit a failure`);
+    (ev.version_breakdown || []).slice(0, 3).forEach((v) =>
+      mem.push(`version ${v.version}: ${v.total} events, ${v.failure} failed (${v.failure_pct}%), ${v.success} succeeded`));
+    (ev.top_errors || []).slice(0, 3).forEach((e) => mem.push(`error "${e.message}" ×${e.count}`));
+  }
+  (r.ruled_out || []).slice(0, 4).forEach((ro) =>
+    mem.push(`${ro.label || 'ruled out'}: ${ro.hypothesis} — ${ro.why}`));
+  if (r.missing_data) mem.push(`missing data: ${r.missing_data}`);
+  (r.stage_digests || []).forEach((d) => mem.push(`[${d.stage}] ${d.summary}`));
+  return mem;
+}
+
+function buildContext(messages, maxChars = CTX_MAX_CHARS) {
   const parts = [];
-  for (const m of messages.slice(-8)) {
+  const msgs = messages.slice(-8);
+  // the most recent rjr investigation carries its FULL answer; older ones stay compact
+  let latestInvIdx = -1;
+  msgs.forEach((m, i) => {
+    if (m.role === 'assistant' && m.investigation?.kind === 'rjr' && m.investigation.result) latestInvIdx = i;
+  });
+  msgs.forEach((m, i) => {
     if (m.role === 'user') {
       parts.push(`User: ${(m.content || '').slice(0, 600)}`);
-    } else if (m.role === 'assistant') {
-      let a = `Assistant: ${(m.content || '').slice(0, 900)}`;
-      const inv = m.investigation;
-      if (inv?.kind === 'rjr' && inv.result) {
-        const r = inv.result;
-        const mem = [];
-        if (r.root_cause) mem.push(`root cause: ${r.root_cause}`);
-        if (r.confidence) mem.push(`confidence: ${r.confidence}`);
-        const ev = r.events;
-        if (ev?.total_events) {
-          mem.push(`telemetry: ${ev.total_events} events, ${ev.distinct_actors} distinct users, ` +
-            `${ev.failure_events} failed, ${ev.success_events} succeeded, ${ev.failure_actor_count} users hit a failure`);
-          (ev.version_breakdown || []).slice(0, 3).forEach((v) =>
-            mem.push(`version ${v.version}: ${v.total} events, ${v.failure} failed (${v.failure_pct}%), ${v.success} succeeded`));
-          (ev.top_errors || []).slice(0, 3).forEach((e) => mem.push(`error "${e.message}" ×${e.count}`));
-        }
-        (r.stage_digests || []).forEach((d) => mem.push(`[${d.stage}] ${d.summary}`));
-        if (mem.length) a += `\n[prior investigation memory] ${mem.join(' | ')}`;
-      }
-      parts.push(a);
+      return;
     }
-  }
+    if (m.role !== 'assistant') return;
+    const inv = m.investigation;
+    if (inv?.kind === 'rjr' && inv.result) {
+      const r = inv.result;
+      const mem = invSkeleton(r);
+      if (i === latestInvIdx) {
+        parts.push(
+          `Assistant: [FULL PRIOR INVESTIGATION — the complete written answer; its sections ` +
+          `(Prior context, What could break this, Ruled-out, Open questions, …) are all quotable]\n` +
+          `${middleTrim(m.content || '', CTX_FULL_ANSWER_MAX)}\n` +
+          `[additional investigation memory] ${mem.join(' | ')}`);
+      } else {
+        parts.push(`Assistant: ${(m.content || '').slice(0, CTX_OLD_ANSWER_MAX)}\n[prior investigation memory] ${mem.join(' | ')}`);
+      }
+      return;
+    }
+    parts.push(`Assistant: ${(m.content || '').slice(0, CTX_OLD_ANSWER_MAX)}`);
+  });
   let ctx = parts.join('\n');
   if (ctx.length > maxChars) ctx = ctx.slice(-maxChars);
   return ctx;

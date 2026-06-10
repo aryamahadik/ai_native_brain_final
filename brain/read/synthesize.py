@@ -45,20 +45,30 @@ def _downgrade(conf):
 def _nli_gate_chain(chain, pack, kg):
     valid = set(pack["ref_to_id"]) | set(pack.get("event_premise") or {})
     out, checked, entailed = [], 0, 0
+    rows, pairs = [], []
+    tmap = detective_mod.build_ref_time_map(pack)
     for c in chain:
         ref = c.get("cite")
         claim = str(c.get("claim", "")).strip()
         if not claim:
             continue
+        gate = ref in valid
+        rows.append((claim, ref if gate else None, gate))
+        if gate:
+            pairs.append((_premise_for(ref, pack, kg), claim))
+    scores = verifier.entailment_scores(pairs)        # Phase 4: ONE batched pass
+    si = 0
+    for claim, ref, gate in rows:
         ok, score = None, None
-        if ref in valid:
+        if gate:
             checked += 1
-            score = round(verifier.entailment_score(_premise_for(ref, pack, kg), claim), 3)
+            score = round(scores[si], 3)
+            si += 1
             ok = score >= config.ANSWER_NLI_ENTAIL_MIN
             entailed += int(ok)
-        out.append({"claim": claim, "cite": ref if ref in valid else None,
+        out.append({"claim": claim, "cite": ref,
                     "node_id": pack["ref_to_id"].get(ref), "entailed": ok, "nli_score": score,
-                    "timestamp": detective_mod.build_ref_time_map(pack).get(ref)})
+                    "timestamp": tmap.get(ref)})
     pass_rate = round(entailed / checked, 2) if checked else None
     return out, checked, entailed, pass_rate
 
@@ -209,12 +219,12 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     nar_checked = nar_entailed = 0
     nar_pass = None
     if narrative is not fallback_narrative:
-        for sent, ref in casefile.cited_sentences(narrative, valid_refs):
-            prem = _premise_for(ref, pack, kg)
-            if not prem:
-                continue
-            nar_checked += 1
-            if verifier.entailment_score(prem, sent) >= config.ANSWER_NLI_ENTAIL_MIN:
+        nar_pairs = [( _premise_for(ref, pack, kg), sent)
+                     for sent, ref in casefile.cited_sentences(narrative, valid_refs)]
+        nar_pairs = [(p, s) for p, s in nar_pairs if p]
+        nar_checked = len(nar_pairs)
+        for sc_ in verifier.entailment_scores(nar_pairs):   # Phase 4: batched
+            if sc_ >= config.ANSWER_NLI_ENTAIL_MIN:
                 nar_entailed += 1
         nar_pass = round(nar_entailed / nar_checked, 2) if nar_checked else None
 
@@ -231,10 +241,9 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         all_facts = pack.get("facts") or []
         event_facts = pack.get("event_facts") or []
         rc_refs = [f["ref"] for f in all_facts[:14]] + [e["ref"] for e in event_facts[:8]]
-        for ref in rc_refs:
-            prem = _premise_for(ref, pack, kg)
-            if prem:
-                rc_score = max(rc_score, verifier.entailment_score(prem, root_cause))
+        rc_pairs = [(p, root_cause) for p in (_premise_for(r, pack, kg) for r in rc_refs) if p]
+        rc_scores = verifier.entailment_scores(rc_pairs)    # Phase 4: batched
+        rc_score = max(rc_scores, default=0.0)
 
     rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN
     caveat = None

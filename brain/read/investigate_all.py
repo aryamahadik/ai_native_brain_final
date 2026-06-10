@@ -13,6 +13,7 @@ file (root cause + clickable evidence chain + ruled-out + confidence + missing d
 """
 import argparse
 import json
+import math
 import re
 import sys
 import time
@@ -151,6 +152,18 @@ def _investigate(query, context, em):
             "e.g. if the prior investigation said 164 distinct users were affected, answer 164. "
             "Do NOT invent a different number, and do NOT claim you lack access to previous "
             "messages — the whole thread is right here.\n"
+            "The memory may contain a [FULL PRIOR INVESTIGATION] block — the investigation's "
+            "complete written answer. Its SECTIONS (Answer, Premise check, Confidence, Timeline, "
+            "Measured impact, Causal account, Prior context, What could break this, Ruled-out, "
+            "Open questions) are all quotable material. When the user asks about ANY part of it "
+            "('what was the prior context', 'what could break this', 'which alternatives were "
+            "ruled out', 'what are the open questions'), find THAT section and reproduce its "
+            "actual content — you may quote it, reorganize it, shorten or expand its phrasing "
+            "freely, as long as every fact, number, record ref, and date comes from the memory.\n"
+            "NEVER fabricate provenance: do not invent 'data sources consulted', tool names, "
+            "commit diffs, logs, or documents that the memory does not mention — if the "
+            "investigation said something was NOT in evidence (e.g. 'no deploy log or diff'), "
+            "repeat exactly that rather than claiming it was examined.\n"
             "If the user greets you or asks what you can do, reply briefly and helpfully. If they "
             "ask about ANYTHING not in your connected data or this conversation — general "
             "knowledge, invented terms, out-of-scope domains (payroll, weather, world facts) — "
@@ -158,7 +171,7 @@ def _investigate(query, context, em):
             "a question about that data. Never speculate about things not in the data or memory.")
         ctx_block = f"RECENT CONVERSATION (your memory):\n{context}\n\n" if context else ""
         ans = llm.complete_safe(f"{ctx_block}Latest message: {query}",
-                                model=config.SYNTH_MODEL, system=chat_sys, max_tokens=400,
+                                model=config.SYNTH_MODEL, system=chat_sys, max_tokens=config.CHAT_MAX_TOKENS,
                                 temperature=config.CHAT_TEMP,
                                 default="I can only investigate your connected tools — ask me why something is happening across them.")
         res = {"route": "chat", "query": query, "answer": ans}
@@ -176,6 +189,15 @@ def _investigate(query, context, em):
         return s
 
     # load the KG once (used by lookup + investigation)
+    # Phase 4: R1 decompose is pure LLM I/O — run it CONCURRENTLY with the KG load
+    # (they were serialized; measured 2-5s of pure wall-clock waste). Investigation
+    # route only; HaltError from the worker propagates at .result().
+    _dec_fut = _dec_ex = None
+    if r["route"] == "investigation":
+        from concurrent.futures import ThreadPoolExecutor
+        _dec_ex = ThreadPoolExecutor(max_workers=1)
+        _dec_fut = _dec_ex.submit(decompose.decompose, query, context)
+
     em.stage("load", "Loading the knowledge graph", "database", status="running",
              cot="Reading the graph into memory (signals, entities, topics, edges).")
     kg = graph_mod.load()
@@ -188,7 +210,13 @@ def _investigate(query, context, em):
 
     # ════════════ INVESTIGATION (the full RJR path) ════════════
     # R1 decompose
-    subs = decompose.decompose(query, context)
+    if _dec_fut is not None:
+        try:
+            subs = _dec_fut.result()
+        finally:
+            _dec_ex.shutdown(wait=False)
+    else:
+        subs = decompose.decompose(query, context)
     em.stage("decompose", "Breaking down the question", "split", cot=(
         f"A good analyst attacks this from several angles — I split it into "
         f"{len(subs)} sub-questions."),
@@ -234,6 +262,26 @@ def _investigate(query, context, em):
 
     # R5 score (deterministic ML) + jury (LLM swarm) + reduce (code funnel)
     ml = score.score_nodes(query, sc["query_emb"], node_ids, kg)
+    # Phase 3 — FUSED ranking (structure + meaning + time). RANK-ONLY: the reduce gate
+    # keeps the calibrated cosine floor untouched; fusion decides the ORDER the cascade
+    # meets candidates, the PCST prize, and the sub-floor rescue pick. PPR is normalized
+    # per-investigation (universe-added nodes at 0 → pure cosine). Time proximity decays
+    # from the anchor-window center (no window / no timestamp → neutral 0).
+    ppr_score = dict(pool)
+    _ppr_max = max(ppr_score.values(), default=0.0) or 1.0
+    _twin = (sc.get("lens_stats") or {}).get("time_window")
+    _tcenter = (_twin[0] + (_twin[1] - _twin[0]) / 2) if _twin else None
+    _ttau = (max((_twin[1] - _twin[0]).total_seconds() / 2.0, 1.0)
+             * max(config.FUSE_TIME_TAU_FRAC, 1e-6)) if _twin else None
+
+    def _fused(nid):
+        f = ml.get(nid, 0.0) + config.FUSE_PPR_WEIGHT * (ppr_score.get(nid, 0.0) / _ppr_max)
+        if _tcenter is not None and config.FUSE_TIME_WEIGHT > 0 and kg.is_signal(nid):
+            ts = kg.signal_timestamp(nid)
+            if ts:
+                f += config.FUSE_TIME_WEIGHT * math.exp(
+                    -abs((ts - _tcenter).total_seconds()) / _ttau)
+        return f
     # PRE-FILTER (provably loss-free): the reduce gate requires ml_score ≥ floor, so a
     # candidate below the floor can NEVER survive — don't spend jury calls on it.
     jury_ids = ([nid for nid in node_ids if ml.get(nid, 0.0) >= config.JURY_SCORE_FLOOR]
@@ -246,14 +294,14 @@ def _investigate(query, context, em):
     rescue_ids = set()
     if config.RECALL_WIDE and config.JURY_RESCUE_SUBFLOOR:
         base = set(jury_ids)
-        topk = sorted(node_ids, key=lambda n: (-ml.get(n, 0.0), n))[:config.RECALL_PREFILTER_TOPK]
+        topk = sorted(node_ids, key=lambda n: (-_fused(n), n))[:config.RECALL_PREFILTER_TOPK]
         rescue_ids = {n for n in topk if n not in base}
         base.update(topk)
         jury_ids = [nid for nid in node_ids if nid in base]
     # Phase 2 — deterministic rank-then-cap: judge in DESCENDING deterministic-score order
     # (node-id tie-break) so the cascade meets the strongest candidates first; an optional
     # hard cap bounds worst-case spend as the corpus grows (0 = unbounded).
-    jury_ids = sorted(jury_ids, key=lambda n: (-ml.get(n, 0.0), n))
+    jury_ids = sorted(jury_ids, key=lambda n: (-_fused(n), n))
     capped_off = 0
     if config.JURY_MAX_NODES > 0 and len(jury_ids) > config.JURY_MAX_NODES:
         capped_off = len(jury_ids) - config.JURY_MAX_NODES
@@ -307,7 +355,12 @@ def _investigate(query, context, em):
             new_surv = len(red["survivors"]) - prev_surv
             prev_surv = len(red["survivors"])
             judged_upto = ci + len(batch)
-            if judged_upto < len(jury_ids) and new_surv < config.JURY_CASCADE_MIN_NEW:
+            # survivor-aware early-stop (Phase 4 fix): only stop when the chunk was dry AND
+            # we already have enough evidence — a lottery-loss run (few survivors) keeps
+            # judging its tail instead of amplifying the scarcity.
+            if (judged_upto < len(jury_ids)
+                    and new_surv < config.JURY_CASCADE_MIN_NEW
+                    and prev_surv >= config.JURY_CASCADE_MIN_SURVIVORS):
                 skipped_tail = len(jury_ids) - judged_upto
                 break
         if drop_trace is not None and skipped_tail:
@@ -344,7 +397,7 @@ def _investigate(query, context, em):
     # WIDE-recall loosening: expand over the anchor NEIGHBORHOOD (recall_universe) instead of
     # only the entered topics, and run at least one wave even when survivors aren't thin.
     _loosen = config.RECALL_WIDE and config.RECALL_FRONTIER_LOOSEN
-    allowed = (sc.get("recall_universe") if _loosen
+    allowed = ((sc.get("recall_universe") or sc["scope_signal_ids"]) if _loosen
                else (sc["scope_signal_ids"] if config.FRONTIER_STAY_IN_SCOPE else None))
     seen = set(node_ids)
     while ((len(red["survivors"]) < FRONTIER_MIN_SURVIVORS or (_loosen and wave == 1))
@@ -442,6 +495,9 @@ def _investigate(query, context, em):
                 detail={"skipped": True, "reason": "no_telemetry_matched_survivors"})
 
     # R7 bound (PCST)
+    # Phase 3 — the PCST prize honors the jury, not just cosine: fused rank + consensus.
+    for _s in red["survivors"]:
+        _s["prize"] = _fused(_s["id"]) + config.BOUND_CONSENSUS_WEIGHT * float(_s.get("consensus", 0.0) or 0.0)
     bd = bound_mod.bound(kg, red["survivors"])
     em.stage("bound", "Bounding the evidence subgraph", "share-nodes", cot=(
         f"Stitched the survivors into a connected {bd['stats']['nodes']}-node subgraph "
@@ -534,10 +590,15 @@ def _investigate(query, context, em):
     # Stream the model's REAL reasoning LIVE into the synth stage card as it thinks.
     em.stage("synthesize", "Writing the cited answer", "file-pen", status="running",
              cot="Reasoning through the evidence…")
-    _synth_emit = [0]
+    _synth_emit = [0, 0.0]
     def _on_synth_reasoning(full):
-        if len(full) - _synth_emit[0] >= 500:    # throttle: emit ~every 500 new chars
+        now = time.time()
+        # Phase 4: char AND time throttled — full-text re-emission is quadratic in bytes,
+        # so cap the event rate; the final stage event still carries the capped full CoT.
+        if (len(full) - _synth_emit[0] >= config.SYNTH_COT_MIN_CHARS
+                and now - _synth_emit[1] >= config.SYNTH_COT_INTERVAL_SEC):
             _synth_emit[0] = len(full)
+            _synth_emit[1] = now
             em.stage("synthesize", "Writing the cited answer", "file-pen", status="running",
                      cot=full)                    # head-anchored: only GROWS (no sliding tail → no stutter)
     case = synth.synthesize(kg, query, r8, dbt, stage_digests=digests,
@@ -558,14 +619,16 @@ def _investigate(query, context, em):
         ix = (kg.get(s["id"]) or {}).get("integration")
         if ix:
             surv_integrations[ix] = surv_integrations.get(ix, 0) + 1
-    named = sc.get("named_integration")
-    named_count = surv_integrations.get(named, 0) if named else 0
+    named_list = sc.get("named_integrations") or ([sc.get("named_integration")] if sc.get("named_integration") else [])
+    named = named_list[0] if named_list else None
+    named_count = sum(surv_integrations.get(n, 0) for n in named_list)
     total_surv = sum(surv_integrations.values()) or 1
     top_ints = [k for k, _ in sorted(surv_integrations.items(), key=lambda x: -x[1])[:3]]
     extra_caveat = None
-    if named and (named_count / total_surv) < 0.34:   # named tool is a MINORITY of the evidence
-        extra_caveat = (f"You asked about {named}, but most grounded evidence is from "
-                        f"{', '.join(top_ints) or 'other tools'} — treat the {named} angle as tangential.")
+    if named_list and (named_count / total_surv) < 0.34:  # the NAMED tools are a minority of the evidence
+        _named_str = ", ".join(named_list)
+        extra_caveat = (f"You asked about {_named_str}, but most grounded evidence is from "
+                        f"{', '.join(top_ints) or 'other tools'} — treat the {_named_str} angle as tangential.")
         if case["confidence"] == "high":
             case["confidence"] = "medium"
     elif red["stats"]["survivors"] <= config.LOW_EVIDENCE_SURVIVORS:
@@ -629,7 +692,9 @@ def _investigate(query, context, em):
         "stats": {"candidates": len(node_ids), "survivors": red["stats"]["survivors"],
                   "judged": red["stats"]["judged"], "scorer": score.scorer_kind()},
     }
-    em.answer_ready(partial)
+    # Phase 4: answer_ready is the LIVE event — ship it without the bulky evidence
+    # payload (final + persistence still carry everything).
+    em.answer_ready({k: v for k, v in partial.items() if k != "evidence_payload"})
 
     _VIZ_META = {
         "viz_plan": ("Planning visual summaries", "share-nodes"),
@@ -645,8 +710,12 @@ def _investigate(query, context, em):
         title, icon = _VIZ_META.get(stage_key, (stage_key.replace("_", " ").title(), "share-nodes"))
         em.stage(stage_key, title, icon, status=status, cot=cot, detail=detail or {})
 
-    visualizations = viz_mod.build_all_visualizations(
-        kg, query, pack, viz_result, on_stage=_on_viz_stage)
+    try:
+        visualizations = viz_mod.build_all_visualizations(
+            kg, query, pack, viz_result, on_stage=_on_viz_stage)
+    except Exception as _ve:                     # Phase 4: never lose a finished answer to viz
+        print("viz build failed (non-fatal):", _ve)
+        visualizations = []
 
     result = {**partial, "visualizations": visualizations}
     # GROUNDED charts keyed by type, for the LLM-placed [[CHART:ref]] markers in the answer.
@@ -663,8 +732,9 @@ def _investigate(query, context, em):
     # R12 Report Composer (additive, deterministic, code-only). Wrapped so a composer
     # failure can NEVER break the investigation — the report is a best-effort extra.
     try:
-        from .report.composer import compose as _compose_report
-        result["report"] = _compose_report(result)
+        if config.SHIP_REPORT:
+            from .report.composer import compose as _compose_report
+            result["report"] = _compose_report(result)
     except Exception as _e:
         print("R12 report composer failed (non-fatal):", _e)
     em.final(result)

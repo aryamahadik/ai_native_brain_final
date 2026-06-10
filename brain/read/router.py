@@ -81,6 +81,7 @@ _SYSTEM = (
 _PREAMBLE_RE = re.compile(
     r"^(?:"
     r"(?:hi|hello|hey|yo|thanks|thank you|good morning|good evening|good afternoon)"
+    r"(?=$|[\s,!.\-…?])"
     r"(?:\s+there)?[\s,!.\-]*"
     r")+"
     r"(?:"
@@ -91,11 +92,18 @@ _PREAMBLE_RE = re.compile(
     re.I,
 )
 
-_PURE_CHITCHAT = frozenset({
-    "hi", "hello", "hey", "yo", "thanks", "thank you", "help",
+# greetings may PREFIX-match ("hi there!"); request-words match EXACT ONLY — a query like
+# "help me understand why X is failing" is a real investigation, not chitchat (Phase 3 fix:
+# the old combined set made any "help …"/"thanks …" query a hard chat dead-end).
+_GREETING_CHITCHAT = frozenset({
+    "hi", "hello", "hey", "yo",
     "good morning", "good evening", "good afternoon",
+})
+_EXACT_CHITCHAT = frozenset({
+    "thanks", "thank you", "help",
     "what can you do", "who are you", "how can you help",
 })
+_PURE_CHITCHAT = _GREETING_CHITCHAT | _EXACT_CHITCHAT   # back-compat alias
 
 # deterministic fallback — used when LLM is unavailable/unparseable OR to override bad LLM chat routes
 _INVESTIGATE_HINTS = (
@@ -135,7 +143,7 @@ def _is_pure_chitchat(query):
         return True
     if sub in _PURE_CHITCHAT:
         return True
-    return any(sub == p or sub.startswith(p + " ") for p in _PURE_CHITCHAT)
+    return any(sub == p or sub.startswith(p + " ") for p in _GREETING_CHITCHAT)
 
 
 def _heuristic(query):

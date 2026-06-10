@@ -66,6 +66,34 @@ def entailment_score(premise, hypothesis):
     return 0.0
 
 
+def entailment_scores(pairs, batch_size=None):
+    """Batched P(entailment) for [(premise, hypothesis)] — ONE padded forward pass per
+    batch instead of N sequential pipeline calls (Phase 4: the answer gate ran ~40-60
+    serial DeBERTa calls). Returns floats aligned with `pairs`; empty premise/hyp → 0.0."""
+    if not pairs:
+        return []
+    bs = max(1, int(batch_size or config.NLI_BATCH))
+    out = [0.0] * len(pairs)
+    inputs, idx = [], []
+    for i, (p, h) in enumerate(pairs):
+        p = (p or "").strip()[:config.NLI_MAX_CHARS]
+        h = (h or "").strip()
+        if p and h:
+            inputs.append(f"{p}</s>{h}")
+            idx.append(i)
+    if not inputs:
+        return out
+    res = get_pipe()(inputs, batch_size=bs)
+    if inputs and not isinstance(res[0], list):
+        res = [res]                          # single-input shape normalization
+    for j, rows in enumerate(res):
+        for d in (rows if isinstance(rows, list) else [rows]):
+            if str(d.get("label", "")).lower() == "entailment":
+                out[idx[j]] = float(d.get("score", 0.0))
+                break
+    return out
+
+
 def verify_triple(source_text, subject, predicate, obj):
     """Return (verdict, entail_score) where verdict ∈ {verified, review, rejected}."""
     score = entailment_score(source_text, verbalize(subject, predicate, obj))

@@ -33,15 +33,51 @@ _INT_ALIASES = {"google drive": "gdrive", "g drive": "gdrive", "microsoft teams"
 
 
 def _named_integration(query):
-    """Return the integration slug the query explicitly names, else None."""
+    """Back-compat single-tool view: the FIRST tool the query names, else None."""
+    named = _named_integrations(query)
+    return named[0] if named else None
+
+
+def _ambiguous_ok(slug, query, q_lower):
+    """Common English words ('teams', 'linear', 'notion') only count as a named TOOL with
+    tool-ish context: 'in/on/from/via <slug>', '<slug> ticket/issue/channel/board/page/…',
+    or the capitalized product name mid-sentence in the raw query (Phase 3 — the bare-word
+    match hijacked anchors and injected a wrong scope caveat + confidence downgrade)."""
+    if re.search(rf"\b(?:in|on|from|via|inside|within)\s+{re.escape(slug)}\b", q_lower):
+        return True
+    if re.search(rf"\b{re.escape(slug)}\s+(?:ticket|issue|task|board|channel|message|page|"
+                 rf"doc|docs|workspace|project|record)s?\b", q_lower):
+        return True
+    cap = slug.capitalize()
+    for m in re.finditer(rf"\b{re.escape(cap)}\b", query or ""):
+        if m.start() >= 2 and (query[m.start() - 2] not in ".!?\n"):
+            return True
+    return False
+
+
+def _named_integrations(query, available=None):
+    """ALL integrations the query explicitly names, in query order (Phase 3 — the old
+    single-tool tuple-order pick one-sided cross-tool questions like 'did the github
+    deploy cause the stripe failures?'). Ambiguous common-word slugs (config.INT_AMBIGUOUS)
+    require tool-ish context; `available` (the corpus's integration set) drops tools with
+    no data when provided. Returns [] when none named."""
     q = (query or "").lower()
+    hits = {}                                    # slug → first position in the query
     for alias, slug in _INT_ALIASES.items():
-        if alias in q:
-            return slug
+        i = q.find(alias)
+        if i >= 0:
+            hits[slug] = min(hits.get(slug, 1 << 30), i)
     for s in _INTEGRATIONS:
-        if re.search(rf"\b{re.escape(s)}\b", q):
-            return s
-    return None
+        m = re.search(rf"\b{re.escape(s)}\b", q)
+        if not m:
+            continue
+        if s in config.INT_AMBIGUOUS and not _ambiguous_ok(s, query, q):
+            continue
+        hits[s] = min(hits.get(s, 1 << 30), m.start())
+    out = [s for s, _ in sorted(hits.items(), key=lambda kv: kv[1])]
+    if available is not None:
+        out = [s for s in out if s in available]
+    return out
 
 
 def _embed(text):
@@ -76,7 +112,13 @@ def _seed_dict(ents, sigs):
 def scope(kg, query, sub_questions=None):
     """Build the bounded entry frame. Returns a dict (see module docstring)."""
     floor = config.SCOPE_MIN_TOPIC_COSINE
-    named = _named_integration(query)            # did the user explicitly name a tool?
+    # Phase 3: ALL named tools, query-ordered; availability-checked against the corpus
+    # (a named tool with zero records is dropped — only the named candidates are probed,
+    # so this stays O(#named), never O(#integrations)).
+    named_all = _named_integrations(query)
+    named_sigs_by_tool = {s: kg.signals_for_integration(s) for s in named_all}
+    named_list = [s for s in named_all if named_sigs_by_tool.get(s)]
+    named = named_list[0] if named_list else None   # back-compat single-tool view
 
     # batch-embed the query + all sub-questions in ONE encode call (cheaper than N calls)
     qs = list(sub_questions or []) or [query]
@@ -99,7 +141,8 @@ def scope(kg, query, sub_questions=None):
     if not topics and ranked:                    # always enter at least the best topic
         tid, c = ranked[0]
         topics = [{"id": tid, "label": kg.label(tid), "cosine": round(c, 3),
-                   "node_type": kg.get(tid).get("node_type")}]
+                   "node_type": kg.get(tid).get("node_type"),
+                   "below_floor": True}]         # honesty: forced entry, weak match
 
     # bounded universe = member signals of entered topics (+ their subtopics' members)
     scope_signals = set()
@@ -110,9 +153,12 @@ def scope(kg, query, sub_questions=None):
                 if kg.node_type(sub_id) == "topic":
                     scope_signals.update(_members(kg, sub_id))
 
-    # if the user named a tool, fold that tool's records into scope (so the frontier can
-    # explore it) and seed anchors from it — not from a meaning-only topic on another tool.
-    named_sigs = kg.signals_for_integration(named) if named else set()
+    # if the user named tool(s), fold ALL their records into scope (so the frontier can
+    # explore them) and seed anchors from their UNION — a cross-tool question anchors on
+    # every named tool, not just the first one in a hardcoded tuple (Phase 3).
+    named_sigs = set()
+    for s in named_list:
+        named_sigs |= named_sigs_by_tool.get(s) or set()
     if named_sigs:
         scope_signals = scope_signals | named_sigs
     restrict_sigs = named_sigs or scope_signals
@@ -135,13 +181,14 @@ def scope(kg, query, sub_questions=None):
     # Recall universe (Phases 2-3) — flag-OFF returns the topic set unchanged (byte-identical);
     # flag-ON unions the 5 grounded lenses so untopiced/cross-topic signals can reach the jury.
     universe, lens_stats = recall_universe.build(
-        kg, query, qvec, scope_signals, named, anchors=anchors, per_subq=per_subq)
+        kg, query, qvec, scope_signals, named_list, anchors=anchors, per_subq=per_subq)
 
     return {
         "query_emb": qvec,
         "topics": topics,
         "scope_signal_ids": scope_signals,
-        "named_integration": named,
+        "named_integration": named,              # back-compat: first named tool
+        "named_integrations": named_list,        # Phase 3: ALL named tools, query order
         "anchors": anchors,
         "seeds": _seed_dict(o_ents, o_sigs),
         "per_subq": per_subq,

@@ -32,7 +32,7 @@ def _lens_text(kg, qvec, stats):
     return out
 
 
-def _lens_reference(kg, query, stats):
+def _lens_reference(kg, query, qvec, stats):
     ids = {m.group(0).lower() for m in _REF_RE.finditer(query or "")}
     out = set()
     if ids:
@@ -40,43 +40,71 @@ def _lens_reference(kg, query, stats):
             nt = (s.get("normalized_text") or "").lower()
             if any(i in nt for i in ids):
                 out.add(sid)
-                if len(out) >= config.RECALL_REF_MAX:
-                    break
+    # Phase 3: over-cap keeps the most query-relevant matches (cosine, id tie-break) —
+    # never the lexicographically-first signal_ids the old break-at-cap iteration kept.
+    if len(out) > config.RECALL_REF_MAX:
+        out = set(sorted(out, key=lambda sid: (-kg.cosine_to(qvec, sid), sid))
+                  [:config.RECALL_REF_MAX])
     stats["reference"] = len(out)
     return out
 
 
-def _lens_integration(kg, named, stats):
-    out = set(kg.signals_for_integration(named))
+def _lens_integration(kg, named_list, stats):
+    """Union of ALL named tools' signals (Phase 3 — multi-tool queries)."""
+    out = set()
+    for named in (named_list or []):
+        out |= set(kg.signals_for_integration(named) or set())
     stats["integration"] = len(out)
     return out
 
 
-def _lens_entity(kg, anchors, per_subq, stats):
-    """Multi-hop signal neighborhood of the anchor entities (cross-tool glue, no topic bound)."""
+def _lens_entity(kg, qvec, anchors, per_subq, stats):
+    """Multi-hop signal neighborhood of the anchor entities (cross-tool glue, no topic bound).
+    Phase 3: deterministic traversal (sorted iteration) and an over-cap that keeps the most
+    query-relevant signals — the old early-return kept whichever set-iteration order hit first."""
     seeds = {e["id"] for e in (anchors or {}).get("entities", []) if e.get("id")}
     for sq in (per_subq or []):
         for nid in (sq.get("seeds") or {}):
             if kg.is_entity(nid):
                 seeds.add(nid)
     out, frontier, visited = set(), set(seeds), set(seeds)
+    hard_stop = config.RECALL_ENTITY_MAX * 4     # traversal bound; relevance-capped below
     for _hop in range(config.RECALL_ENTITY_HOPS):
         nxt = set()
-        for eid in frontier:
+        for eid in sorted(frontier):
             for nbr, _e in kg.neighbors(eid, ["SHARED_ENTITY", "MENTIONS", "REL_"]):
                 if kg.is_signal(nbr):
                     out.add(nbr)
-                    if len(out) >= config.RECALL_ENTITY_MAX:
-                        stats["entity"] = len(out)
-                        return out
                 elif kg.is_entity(nbr) and nbr not in visited:
                     nxt.add(nbr)
+            if len(out) >= hard_stop:
+                break
         visited |= nxt
         frontier = nxt
-        if not frontier:
+        if not frontier or len(out) >= hard_stop:
             break
+    if len(out) > config.RECALL_ENTITY_MAX:
+        out = set(sorted(out, key=lambda sid: (-kg.cosine_to(qvec, sid), sid))
+                  [:config.RECALL_ENTITY_MAX])
     stats["entity"] = len(out)
     return out
+
+
+def _densest_window(times, keep_frac):
+    """Shortest window covering ceil(keep_frac·n) of the timestamps — the densest anchor
+    cluster. One stale outlier anchor can no longer stretch the window by months (Phase 3).
+    Edge cases: n==1 → that instant; keep_frac→ k clamped to [1, n]."""
+    ts = sorted(times)
+    n = len(ts)
+    if n == 1:
+        return ts[0], ts[0]
+    k = max(2, min(n, int(keep_frac * n + 0.9999)))   # ceil(keep_frac·n), clamped to [2, n]
+    best_i, best_span = 0, ts[k - 1] - ts[0]
+    for i in range(0, n - k + 1):
+        span = ts[i + k - 1] - ts[i]
+        if span < best_span:
+            best_i, best_span = i, span
+    return ts[best_i], ts[best_i + k - 1]
 
 
 def _lens_time(kg, anchors, stats):
@@ -90,16 +118,24 @@ def _lens_time(kg, anchors, stats):
         stats["time_window"] = None
         return set()
     pad = timedelta(hours=config.RECALL_TIME_WINDOW_H)
-    lo, hi = min(times) - pad, max(times) + pad
-    out = set()
+    keep = max(0.0, min(1.0, 1.0 - config.RECALL_TIME_TRIM_FRAC))
+    lo0, hi0 = _densest_window(times, keep)
+    lo, hi = lo0 - pad, hi0 + pad
+    center = lo + (hi - lo) / 2
+    matched = []
     for sid in kg.signals:
         ts = kg.signal_timestamp(sid)
         if ts and lo <= ts <= hi:
-            out.add(sid)
-            if len(out) >= config.RECALL_TIME_MAX:
-                break
+            matched.append((sid, ts))
+    # Phase 3: over-cap keeps the signals NEAREST the window center (id tie-break) —
+    # never the first-N-by-signal_id the old break-at-cap iteration kept.
+    if len(matched) > config.RECALL_TIME_MAX:
+        matched.sort(key=lambda p: (abs(p[1] - center), p[0]))
+        matched = matched[:config.RECALL_TIME_MAX]
+    out = {sid for sid, _ in matched}
     stats["time"] = len(out)
     stats["time_window"] = (lo, hi)
+    stats["time_anchor_cluster"] = (lo0, hi0)
     return out
 
 
@@ -111,21 +147,24 @@ def _cap_by_cosine(kg, qvec, u, keep, maxn):
     return keep | set(rest[:room])
 
 
-def build(kg, query, qvec, scope_signals, named_integration, anchors=None, per_subq=None):
+def build(kg, query, qvec, scope_signals, named_integrations, anchors=None, per_subq=None):
     """Return (universe: set[signal_id], lens_stats: dict).
 
+    `named_integrations` accepts a list (Phase 3) or a single slug/None (back-compat).
     Flag-OFF (config.RECALL_WIDE False): returns (scope_signals, {}) UNCHANGED — today's
     topic-bounded set, byte-identical. Flag-ON: the union of the 5 lenses (a superset)."""
     if not config.RECALL_WIDE:
         return set(scope_signals), {}
+    named_list = (named_integrations if isinstance(named_integrations, (list, tuple))
+                  else ([named_integrations] if named_integrations else []))
     u = set(scope_signals)
     stats = {"topic": len(scope_signals)}
     u |= _lens_text(kg, qvec, stats)
-    u |= _lens_reference(kg, query, stats)
-    if named_integration:
-        u |= _lens_integration(kg, named_integration, stats)
+    u |= _lens_reference(kg, query, qvec, stats)
+    if named_list:
+        u |= _lens_integration(kg, named_list, stats)
     if anchors:
-        u |= _lens_entity(kg, anchors, per_subq, stats)
+        u |= _lens_entity(kg, qvec, anchors, per_subq, stats)
         u |= _lens_time(kg, anchors, stats)
     stats["total"] = len(u)
     if len(u) > config.RECALL_UNIVERSE_MAX:

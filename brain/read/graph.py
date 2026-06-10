@@ -524,13 +524,83 @@ def _collect_scalars(obj, out, depth, max_depth):
 
 # ── cached singleton ───────────────────────────────────────────────────────────
 _KG = None
+_CACHE_SCHEMA = 1     # bump when KG's pickled shape changes (fields/matrices/indexes)
+
+
+def _signature():
+    """Cheap KG-content signature (row counts) — any write-path rebuild changes it."""
+    sig = []
+    for q in ("SELECT count(*) AS c FROM kg_nodes",
+              "SELECT count(*) AS c FROM kg_edges WHERE status = 'active'",
+              "SELECT count(*) AS c FROM kg_node_facts",
+              "SELECT count(*) AS c FROM signal_clean"):
+        try:
+            rows = arcade.query(q)
+            sig.append(int((rows[0] or {}).get("c", -1)) if rows else -1)
+        except Exception:
+            sig.append(-1)
+    return tuple(sig)
+
+
+def _cache_path():
+    import os
+    db = os.environ.get("BRAIN_DB", "atmos_kg")
+    d = config.KG_CACHE_DIR
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"kg_{db}_v{_CACHE_SCHEMA}.pkl")
+
+
+def _load_cached(sig):
+    import os, pickle
+    p = _cache_path()
+    if not os.path.exists(p):
+        return None
+    try:
+        with open(p, "rb") as f:
+            blob = pickle.load(f)
+        if blob.get("sig") != sig:
+            return None                      # KG was rewritten → stale snapshot
+        return blob.get("kg")
+    except Exception as e:                   # corrupt/partial file → full load
+        print(f"[graph] snapshot read failed ({type(e).__name__}: {e}) — full load", flush=True)
+        return None
+
+
+def _save_cache(kg, sig):
+    import os, pickle, tempfile
+    try:
+        p = _cache_path()
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix=".kgtmp-")
+        with os.fdopen(fd, "wb") as f:
+            pickle.dump({"sig": sig, "kg": kg}, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, p)                   # atomic — readers never see a partial file
+    except Exception as e:
+        print(f"[graph] snapshot write failed ({type(e).__name__}: {e})", flush=True)
 
 
 def load(reload=False):
-    """Load (once) and return the KG. Reused across the whole investigation."""
+    """Load (once) and return the KG. Reused across the whole investigation.
+
+    Phase 4: with READ_KG_CACHE on, a pickled snapshot (validated against a cheap
+    row-count signature) replaces the per-query ArcadeDB re-fetch + rebuild — ~0.2s
+    instead of ~3.5s, and the cost stays flat as the corpus grows. Any KG rewrite
+    changes the signature, forcing a full reload + fresh snapshot automatically."""
     global _KG
-    if _KG is None or reload:
+    if _KG is not None and not reload:
+        return _KG
+    if config.READ_KG_CACHE and not reload:
+        import time as _t
+        t0 = _t.time()
+        sig = _signature()
+        kg = _load_cached(sig)
+        if kg is not None:
+            print(f"[graph] KG from snapshot in {_t.time()-t0:.2f}s (sig={sig})", flush=True)
+            _KG = kg
+            return _KG
         _KG = KG().load()
+        _save_cache(_KG, sig)
+        return _KG
+    _KG = KG().load()
     return _KG
 
 

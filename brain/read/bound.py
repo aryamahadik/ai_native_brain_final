@@ -26,11 +26,16 @@ def bound(kg, survivors, max_nodes=None):
 
     max_nodes = max_nodes or config.SUBGRAPH_MAX_NODES
     G = kg.g
-    prize = {s["id"]: float(s.get("ml_score", 0.5) or 0.5) for s in survivors}
+    # Phase 3: the prize honors the JURY, not just cosine — the caller attaches s["prize"]
+    # (fused structure+meaning rank + consensus bonus); ml_score remains the standalone fallback.
+    prize = {s["id"]: float(s.get("prize") or s.get("ml_score", 0.5) or 0.5)
+             for s in survivors}
 
-    # cap terminals to the top-prize ones so the tree stays within budget
-    ordered = sorted(prize, key=lambda n: -prize[n])
-    terminals = [n for n in ordered if n in G][:max_nodes]
+    # Phase 3: SURVIVORS ARE SACRED — every jury-validated survivor is a terminal; the cap
+    # never silently drops one (the old [:max_nodes] slice did, audit-proven binding). The
+    # node budget instead governs how many Steiner BRIDGES may join them (floor knob below).
+    ordered = sorted(prize, key=lambda n: (-prize[n], n))
+    terminals = [n for n in ordered if n in G]
     off_graph = [n for n in ordered if n not in G]   # survivors with no data edges
 
     # group terminals by connected component (reuse the map cached at KG load time;
@@ -63,14 +68,37 @@ def bound(kg, survivors, max_nodes=None):
         except Exception:
             selected.update(terms)   # degrade: keep terminals, skip stitching
 
-    # enforce the node cap DETERMINISTICALLY by prize: keep the highest-prize terminals
-    # (terminals is already prize-sorted) first, then the Steiner connectors. Slicing an
-    # ORDERED list (not a set) ensures the jury-validated survivors are never dropped in
-    # favor of bridge nodes.
+    # Phase 3 cap: terminals are never dropped. The bridge budget = max(cap − terminals,
+    # BOUND_MIN_BRIDGES). Bridges ranked DETERMINISTICALLY by how much terminal-prize they
+    # connect (sum of adjacent selected-terminal prizes; degree then id tie-breaks) — not
+    # set-iteration order. Orphan pruning then removes bridges left linking <2 selected
+    # nodes, iteratively, so no dangling mid-path stubs survive.
     if len(selected) > max_nodes:
-        ordered_keep = [t for t in terminals if t in selected]
-        ordered_keep += [s for s in steiner_added if s in selected and s not in terminals]
-        selected = set(ordered_keep[:max_nodes])
+        term_set = set(terminals)
+        bridge_budget = max(max_nodes - len(term_set), config.BOUND_MIN_BRIDGES)
+
+        def _bridge_rank(b):
+            adj_prize = 0.0
+            deg = 0
+            for nbr, _e in kg.neighbors(b):
+                if nbr in term_set:
+                    adj_prize += prize.get(nbr, 0.0)
+                    deg += 1
+            return (-adj_prize, -deg, b)
+
+        bridges = sorted([b for b in steiner_added if b in selected], key=_bridge_rank)
+        keep_bridges = set(bridges[:bridge_budget])
+        selected = term_set | keep_bridges
+        # orphan pruning: a kept bridge must connect ≥2 selected nodes, else it bridges nothing
+        changed = True
+        while changed:
+            changed = False
+            for b in sorted(keep_bridges):
+                deg = sum(1 for nbr, _e in kg.neighbors(b) if nbr in selected and nbr != b)
+                if deg < 2:
+                    keep_bridges.discard(b)
+                    selected.discard(b)
+                    changed = True
         steiner_added &= selected
 
     # the actual KG edges among the selected nodes (with type/trust for the reasoner)
@@ -92,8 +120,14 @@ def bound(kg, survivors, max_nodes=None):
                 })
 
     nodes = list(sel) + [n for n in off_graph if n not in sel]
+    roles = {}
+    for n in nodes:
+        roles[n] = ("off_graph" if n in off_graph and n not in sel
+                    else "bridge" if n in steiner_added
+                    else "terminal")
     return {
         "nodes": nodes,
+        "roles": roles,                 # Phase 3: terminal | bridge | off_graph per node
         "edges": edges,
         "terminals": [t for t in terminals if t in sel],
         "steiner_added": sorted(steiner_added),
