@@ -260,7 +260,7 @@ def _hyp_texts_dedup(texts):
         return kept
 
 
-def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels):
+def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels, on_reasoning=None):
     """Cheap candidate explanations for the jury to score against. Never raises.
 
     Phase 5 — STABILIZED: config.HYP_SAMPLES parallel samples (deterministic lens per
@@ -274,10 +274,11 @@ def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels):
             f"Relevant entities: {al}")
     k = max(1, config.HYP_SAMPLES)
 
-    def _one(lens):
+    def _one(lens, cb=None):
         user = base + (f"\nFraming note: {lens}" if lens else "") + "\nJSON:"
-        out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_HYP_SYSTEM,
-                                json_mode=True, max_tokens=320, default=None)
+        out = llm.complete_stream(user, model=config.READ_ROUTER_MODEL, system=_HYP_SYSTEM,
+                                  json_mode=True, max_tokens=320,
+                                  on_reasoning=cb, default=None)
         texts = []
         if isinstance(out, dict):
             for h in out.get("hypotheses") or []:
@@ -288,11 +289,13 @@ def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels):
 
     lenses = [_HYP_LENSES[i % len(_HYP_LENSES)] for i in range(k)]
     if k == 1:
-        all_texts = _one(lenses[0])
+        all_texts = _one(lenses[0], on_reasoning)
     else:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=k) as ex:
-            results = list(ex.map(_one, lenses))
+            futs = [ex.submit(_one, lens, on_reasoning if i == 0 else None)
+                    for i, lens in enumerate(lenses)]      # only the neutral sample streams
+            results = [f.result() for f in futs]
         all_texts = [t for sample in results for t in sample]   # sample-0 phrasing first
 
     texts = _hyp_texts_dedup(all_texts)[:max(1, config.HYP_MAX)]

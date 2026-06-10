@@ -133,7 +133,7 @@ def _fmt_tally(tally):
     return "; ".join(f"{h}:{v['score']:+d}" for h, v in rows)
 
 
-def investigate(kg, query, sub_questions, reduced, bound, event_scan=None):
+def investigate(kg, query, sub_questions, reduced, bound, event_scan=None, on_reasoning=None):
     """R8. Returns {reasoning, primary, hypotheses, evidence_pack}."""
     pack = build_evidence_pack(kg, reduced, bound, event_scan=event_scan)
     detective_mod.enrich_evidence_pack(kg, pack, bound, reduced)
@@ -146,8 +146,8 @@ def investigate(kg, query, sub_questions, reduced, bound, event_scan=None):
         f"GRAPH CHAINS:\n{chains_txt}\n\n"
         f"PRELIMINARY TALLY (prior, noisy): {_fmt_tally(pack['tally'])}\n\nJSON:"
     )
-    out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
-                            json_mode=True, max_tokens=900, default=None)
+    out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+                            json_mode=True, max_tokens=900, on_reasoning=on_reasoning, default=None)
     if not isinstance(out, dict) or not out.get("hypotheses"):
         # degrade: surface the strongest prior hypothesis from the tally
         rows = sorted(pack["tally"].items(), key=lambda x: -x[1]["score"])

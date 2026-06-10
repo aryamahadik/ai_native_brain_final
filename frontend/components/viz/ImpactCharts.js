@@ -75,7 +75,17 @@ export default function ImpactCharts({ data }) {
                   ))}
                 </Pie>
                 <Tooltip {...tip} />
-                <Legend wrapperStyle={{ fontSize: 11, color: c.muted }} iconType="circle" iconSize={8} />
+                {/* values-or-nothing (doctrine 15.2): every legend label carries its real count —
+                    the donut alone showed labels with values only on hover */}
+                <Legend
+                  wrapperStyle={{ fontSize: 11, color: c.muted }}
+                  iconType="circle"
+                  iconSize={8}
+                  formatter={(name) => {
+                    const o = outcomes.find((x) => x.name === name);
+                    return o ? `${name} — ${Number(o.value).toLocaleString()}` : name;
+                  }}
+                />
               </PieChart>
             </ResponsiveContainer>
           </div>

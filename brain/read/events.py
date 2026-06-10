@@ -128,7 +128,7 @@ def _record(kg, sid):
 
 
 def _table(counter, total, top=None):
-    rows = sorted(counter.items(), key=lambda x: -x[1])
+    rows = sorted(counter.items(), key=lambda x: (-x[1], str(x[0])))
     if top:
         rows = rows[:top]
     return [{"key": k, "count": v, "pct": round(100.0 * v / total, 1) if total else 0.0}
@@ -312,7 +312,7 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
         if r["version"]:
             ver_split[r["version"]][r["outcome"]] += 1
     version_breakdown = []
-    for ver, cnt in sorted(ver_split.items(), key=lambda x: -sum(x[1].values())):
+    for ver, cnt in sorted(ver_split.items(), key=lambda x: (-sum(x[1].values()), str(x[0]))):
         tot = sum(cnt.values())
         classified = cnt.get("failure", 0) + cnt.get("success", 0)
         version_breakdown.append({

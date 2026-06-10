@@ -218,7 +218,7 @@ def _safeguard_lookup_override(query, llm_route):
     return None
 
 
-def route(query, context=""):
+def route(query, context="", on_reasoning=None):
     """Return {route, reason, confidence, via} for the query. Never raises."""
     if not (query or "").strip():
         return {"route": "chat", "reason": "empty query", "confidence": 1.0, "via": "heuristic"}
@@ -236,10 +236,10 @@ def route(query, context=""):
         f"{ctx}Latest request (substantive): {substantive}\n"
         f"Original wording: {query}\nJSON:"
     )
-    out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
-                            json_mode=True, max_tokens=config.ROUTER_MAX_TOKENS,
-                            temperature=config.ROUTER_TEMP, reasoning_effort="high",
-                            default=None)
+    out = llm.complete_stream(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
+                              json_mode=True, max_tokens=config.ROUTER_MAX_TOKENS,
+                              temperature=config.ROUTER_TEMP, reasoning_effort="high",
+                              on_reasoning=on_reasoning, default=None)
     if isinstance(out, dict):
         r = str(out.get("route", "")).strip().lower()
         reason = str(out.get("reason", ""))[:200]

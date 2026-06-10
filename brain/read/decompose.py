@@ -57,12 +57,12 @@ def _fallback(query):
     ]
 
 
-def decompose(query, context=""):
+def decompose(query, context="", on_reasoning=None):
     """Return a list of 3-5 grounded sub-question strings. Never raises."""
     ctx = f"Recent conversation:\n{context}\n\n" if context else ""
     user = f"{ctx}Q: {query}\nJSON:"
-    out = llm.complete_safe(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
-                            json_mode=True, max_tokens=256, default=None)
+    out = llm.complete_stream(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
+                            json_mode=True, max_tokens=256, on_reasoning=on_reasoning, default=None)
     subs = []
     if isinstance(out, dict):
         subs = _clean_list(out.get("sub_questions") or out.get("subquestions") or [])

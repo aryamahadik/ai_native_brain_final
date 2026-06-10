@@ -204,7 +204,14 @@ def preview_panels(kg, query, evidence_pack, result):
     planned = []
 
     timeline_rows = pack.get("timeline") or result.get("timeline") or []
-    if len(_timeline_events(kg, timeline_rows)) >= 2:
+    # Plan from the SAME rows the builder renders (the reasoner's cited contract rows) —
+    # gating on raw pack['timeline'] skipped the panel on runs where the cited facts were
+    # outside the oldest-40 cap (the "vanishing timeline"). Contract rows always render.
+    _rows, _fc = casefile.contract_timeline_rows(pack, result.get("case_file"))
+    if not _fc:
+        _rows, _fc = casefile.select_timeline(timeline_rows, result.get("case_file"))
+    _plan_rows = _rows or timeline_rows
+    if len(_timeline_events(kg, _plan_rows, ref_to_id=pack.get("ref_to_id"))) >= (1 if _fc else 2):
         planned.append({"type": "timeline", "label": "Timeline", "progress": _PANEL_PROGRESS["timeline"]})
 
     # 'flow' (Causal chain) chart removed by request — not planned, not built.
@@ -314,7 +321,9 @@ def _build_panel(panel_type, kg, query, pack, result):
         if not from_contract:
             sel_rows, from_contract = casefile.select_timeline(timeline_rows, cfd)
         tl_events = _timeline_events(kg, sel_rows, ref_to_id=pack.get("ref_to_id"))
-        if len(tl_events) < 2:
+        # Contract rows are the reasoner's own role-tagged citations — always render them;
+        # only the no-contract fallback keeps the ≥2 floor (a 1-row uncited table is noise).
+        if len(tl_events) < (1 if from_contract else 2):
             return None
         reason = "Multiple timestamped records — a timeline clarifies cause-before-effect."
         if from_contract:

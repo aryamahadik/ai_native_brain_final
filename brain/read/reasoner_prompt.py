@@ -252,6 +252,7 @@ When earlier, weaker signals predate the incident, you MAY include ONE brief pri
 - Every prior signal is grounded to a record with a timestamp; weakly-grounded ones are caveated.
 - Frame any "earlier or separate trigger" as an OPEN question: "these pre-trigger signals point to a separate or earlier issue — surfaced as an open question, not investigated as a cause here."
 - Relevance applies (Section 4): prior context contains the asked domain's early signals — not an enumeration of every old record in the graph. Unrelated background gets at most one summary sentence, never a table.
+- **Adjudicate relatedness explicitly.** For each prior-context thread, state whether the evidence DOES or does NOT connect it to the current incident — never leave the relationship implicit. If grounded records support a link (shared mechanism, same component, an explicit cross-reference), agree and name the causal link with its evidence — that thread is then handled under the normal chain rules (Section 8), not as background. If the evidence does not support a link, deny it citing the discriminating evidence (different mechanism, different timeline, different surface). If the evidence cannot decide either way, say exactly that and route the question to open questions.
 
 ## 14.2 Composition rules
 1. **Answer first.** Open with a direct, plain-language answer to the user's actual question; then the premise check if needed; then the confidence label with reasons. The reader is a busy operator who wants the conclusion before the case file.

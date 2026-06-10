@@ -142,7 +142,7 @@ def _lens_time(kg, anchors, stats):
 def _cap_by_cosine(kg, qvec, u, keep, maxn):
     """Keep the topic set + the highest-cosine remainder (meaning-aware cap, not arbitrary)."""
     keep = set(keep) & u
-    rest = sorted(u - keep, key=lambda sid: -kg.cosine_to(qvec, sid))
+    rest = sorted(u - keep, key=lambda sid: (-kg.cosine_to(qvec, sid), sid))
     room = max(0, maxn - len(keep))
     return keep | set(rest[:room])
 

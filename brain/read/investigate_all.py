@@ -16,6 +16,7 @@ import json
 import math
 import re
 import sys
+import threading
 import time
 
 from .. import config
@@ -36,6 +37,7 @@ class Emitter:
         self.events = []
         self.stream = stream
         self.t0 = time.time()
+        self._lock = threading.Lock()   # stage CoT streams from worker threads too
 
     def stage(self, stage, title, icon, status="done", cot="", detail=None, **extra):
         ev = {"type": "stage", "stage": stage, "title": title, "icon": icon,
@@ -61,10 +63,11 @@ class Emitter:
                     "t": round(time.time() - self.t0, 2)})
 
     def _send(self, ev):
-        self.events.append(ev)
-        if self.stream:
-            sys.stdout.write(json.dumps(ev, default=str) + "\n")
-            sys.stdout.flush()
+        with self._lock:
+            self.events.append(ev)
+            if self.stream:
+                sys.stdout.write(json.dumps(ev, default=str) + "\n")
+                sys.stdout.flush()
 
 
 def _brief(kg, nid):
@@ -131,8 +134,30 @@ def _investigate(query, context, em):
         em.final({"answer": "Ask me a question about your data.", "route": "chat"})
         return {"answer": "Ask me a question about your data.", "route": "chat"}
 
-    # ── R0 route (SILENT — routing is a backend decision, not a timeline card) ──
-    r = router.route(query, context)
+    # Live stage chain-of-thought: accumulate reasoning deltas → throttled running-card
+    # updates with the model's REAL thinking (head-anchored, capped). Claude/GPT-style.
+    def _live(stage_key, title, icon):
+        buf, st = [], [0, 0.0]
+        def cb(delta):
+            buf.append(str(delta))
+            full = "".join(buf)
+            now = time.time()
+            if (len(full) - st[0] >= config.STAGE_COT_MIN_CHARS
+                    and now - st[1] >= config.STAGE_COT_INTERVAL_SEC):
+                st[0], st[1] = len(full), now
+                cap = config.STAGE_COT_MAX_CHARS
+                em.stage(stage_key, title, icon, status="running",
+                         cot=(full[:cap] + "…") if len(full) > cap else full)
+        return cb
+
+    # ── R0 route — live THINKING first (the router's real reasoning streams here),
+    # then the rest of the timeline attaches below it.
+    em.stage("router", "Thinking about your question", "brain", status="running",
+             cot="Reading the question and deciding how to handle it…")
+    r = router.route(query, context,
+                     on_reasoning=_live("router", "Thinking about your question", "brain"))
+    em.stage("router", "Route chosen", "brain", status="done",
+             cot=f"→ {r['route']}" + (f" — {str(r.get('reason') or '')[:180]}" if r.get('reason') else ""))
 
     if r["route"] == "chat":
         # Constrained: greet/help normally AND answer FOLLOW-UPS from the conversation
@@ -196,7 +221,8 @@ def _investigate(query, context, em):
     if r["route"] == "investigation":
         from concurrent.futures import ThreadPoolExecutor
         _dec_ex = ThreadPoolExecutor(max_workers=1)
-        _dec_fut = _dec_ex.submit(decompose.decompose, query, context)
+        _dec_fut = _dec_ex.submit(decompose.decompose, query, context,
+                                  _live("decompose", "Breaking down the question", "split"))
 
     em.stage("load", "Loading the knowledge graph", "database", status="running",
              cot="Reading the graph into memory (signals, entities, topics, edges).")
@@ -216,7 +242,8 @@ def _investigate(query, context, em):
         finally:
             _dec_ex.shutdown(wait=False)
     else:
-        subs = decompose.decompose(query, context)
+        subs = decompose.decompose(query, context,
+                                   _live("decompose", "Breaking down the question", "split"))
     em.stage("decompose", "Breaking down the question", "split", cot=(
         f"A good analyst attacks this from several angles — I split it into "
         f"{len(subs)} sub-questions."),
@@ -247,7 +274,8 @@ def _investigate(query, context, em):
                              "search_priority": [p["integration"] for p in int_plan.get("integrations", [])[:5]]}))
 
     # R3.5 preliminary hypotheses (stance targets for the jury)
-    hyps = scope_mod.prelim_hypotheses(query, subs, topic_labels, anchor_labels)
+    hyps = scope_mod.prelim_hypotheses(query, subs, topic_labels, anchor_labels,
+                                       on_reasoning=_live("hypotheses_prelim", "Forming candidate explanations", "lightbulb"))
     em.stage("hypotheses_prelim", "Forming candidate explanations", "lightbulb", cot=(
         f"Before looking closely, I have {len(hyps)} competing theories to test."),
         detail={"hypotheses": hyps})
@@ -522,7 +550,8 @@ def _investigate(query, context, em):
                     "gaps_remaining": crit["gaps_remaining"]})
 
     # R8 hypothesize (abductive, Mistral-Medium, reasons from the timeline + telemetry)
-    r8 = inv.investigate(kg, query, subs, red, bd, event_scan=event_scan)
+    r8 = inv.investigate(kg, query, subs, red, bd, event_scan=event_scan,
+                         on_reasoning=_live("hypothesize", "Reasoning over the evidence", "brain"))
     em.stage("hypothesize", "Reasoning over the evidence", "brain", cot=r8["reasoning"], detail={
         "primary": r8["primary"],
         "hypotheses": [{"id": h["id"], "statement": h["statement"],
@@ -575,7 +604,8 @@ def _investigate(query, context, em):
     detective_mod.enrich_evidence_pack(kg, r8["evidence_pack"], bd, red)
 
     # R9 debate (PM ⚔ Engineer)
-    dbt = debate_mod.debate(query, primary.get("statement", ""), r8["evidence_pack"])
+    dbt = debate_mod.debate(query, primary.get("statement", ""), r8["evidence_pack"],
+                            on_reasoning=_live("debate", "Pressure-testing the verdict", "scale-balanced"))
     em.stage("debate", "Pressure-testing the verdict", "scale-balanced", cot=(
         "Weighing impact (PM) against causation-vs-correlation and what data is missing "
         "(Engineer) before I commit."),
@@ -588,6 +618,10 @@ def _investigate(query, context, em):
 
     # R10/R11 synthesize + NLI gate — full detective dossier → gpt-oss-120b.
     # Stream the model's REAL reasoning LIVE into the synth stage card as it thinks.
+    # The cited answer is the point of the run — halting DURING synthesis wastes all the work
+    # at 95% done (observed live: 596-record jury ate the budget, kimi halted mid-write).
+    # Guarantee R10 a minimum runway whatever the front half consumed (extend-only).
+    llm.extend_deadline_to(time.time() + config.SYNTH_MIN_RUNWAY_SEC)
     em.stage("synthesize", "Writing the cited answer", "file-pen", status="running",
              cot="Reasoning through the evidence…")
     _synth_emit = [0, 0.0]
@@ -623,7 +657,7 @@ def _investigate(query, context, em):
     named = named_list[0] if named_list else None
     named_count = sum(surv_integrations.get(n, 0) for n in named_list)
     total_surv = sum(surv_integrations.values()) or 1
-    top_ints = [k for k, _ in sorted(surv_integrations.items(), key=lambda x: -x[1])[:3]]
+    top_ints = [k for k, _ in sorted(surv_integrations.items(), key=lambda x: (-x[1], str(x[0])))[:3]]
     extra_caveat = None
     if named_list and (named_count / total_surv) < 0.34:  # the NAMED tools are a minority of the evidence
         _named_str = ", ".join(named_list)
@@ -776,6 +810,11 @@ def _lookup(kg, query, em, context=""):
 
 
 def main():
+    # Server-spawned runs are non-interactive and were being killed mid-synthesis by a
+    # stray external SIGINT. Ignore it; the server controls this process with SIGKILL.
+    import os as _os, signal as _signal
+    if _os.environ.get("READ_SERVER_SPAWN") == "1":
+        _signal.signal(_signal.SIGINT, _signal.SIG_IGN)
     ap = argparse.ArgumentParser()
     ap.add_argument("query", nargs="*")
     ap.add_argument("--pretty", action="store_true", help="human-readable, not NDJSON")

@@ -17,7 +17,7 @@ _SYSTEM = (
 )
 
 
-def debate(query, primary_statement, evidence_pack):
+def debate(query, primary_statement, evidence_pack, on_reasoning=None):
     """Return {pm_view, eng_view, counter_evidence, missing_data, confidence}."""
     facts = evidence_pack["facts"]
     lines = []
@@ -39,8 +39,9 @@ def debate(query, primary_statement, evidence_pack):
         f"TELEMETRY EVIDENCE (use for the PM impact lens — real user counts):\n"
         f"{events_block}\n\nJSON:"
     )
-    out = llm.complete_safe(user, model=config.SYNTH_MODEL, system=_SYSTEM,
-                            json_mode=True, max_tokens=800, default=None)
+    out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
+                              json_mode=True, max_tokens=800,
+                              on_reasoning=on_reasoning, default=None)
     if not isinstance(out, dict):
         return {"pm_view": "", "eng_view": "", "counter_evidence": [],
                 "missing_data": "Review unavailable.", "confidence": "medium"}

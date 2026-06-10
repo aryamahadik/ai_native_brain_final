@@ -25,7 +25,7 @@ def _dedup(survivors, kg, thr=None):
     """Greedy dedup by node-embedding cosine (vectors are L2-normalized → dot = cosine).
     Highest ml_score wins the representative slot; near-dups attach to it."""
     thr = thr if thr is not None else config.READ_DEDUP_COSINE
-    survivors = sorted(survivors, key=lambda r: -r.get("ml_score", 0.0))
+    survivors = sorted(survivors, key=lambda r: (-r.get("ml_score", 0.0), str(r.get("id") or "")))
     reps = []
     for r in survivors:
         emb = (kg.get(r["id"]) or {}).get("emb")

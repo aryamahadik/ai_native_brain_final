@@ -152,6 +152,13 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
             f"Write your investigation NOW — markdown prose (NO JSON), exactly per your system "
             f"instructions. Cite (F#)/(E#) from the evidence; readable UTC datetimes only; and place "
             f"[[CHART:ref]] markers from the menu where a visual aids understanding.\n\n"
+            # The reader explicitly wants the what-came-before picture whenever it exists —
+            # surface doctrine 14.1 as a standing expectation (packaging, not doctrine change).
+            f"PRIOR-CONTEXT EXPECTATION: if any grounded records PREDATE the incident window "
+            f"(earlier signals, background quality/process/fulfillment issues), include the "
+            f"doctrine's brief prior-context element as its OWN clearly-titled section (e.g. "
+            f"'Prior context') — descriptive only, never in the causal chain, per your "
+            f"instructions. Omit it ONLY when no pre-incident records exist in the evidence.\n\n"
             # Phase 1 (One Brain): machine PACKAGING of the model's own conclusions, appended AFTER
             # the prose so widgets/memory consume the SAME verdict + record classification the reader
             # sees. This is harness output formatting — the doctrine system prompt is untouched.

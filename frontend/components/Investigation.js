@@ -759,11 +759,14 @@ function RjrTimeline({ stages = [], live = false, hidePending = false, onFlowCom
     if (!live) setRevealed(pipelineLen);
   }, [live, pipelineLen]);
 
-  // Live: reveal the first pipeline stage once think prose finishes.
+  // Live: REAL-TIME — reveal stages the moment their events arrive (no reveal queue /
+  // dwell theatre). Running cards stream the model's actual reasoning as it generates,
+  // Claude-style; the old sequential reveal stalled the whole timeline behind any card
+  // that was still running (which, with live stage CoT, is most of them).
   useEffect(() => {
     if (!live || blockReveal) return;
-    if (pipelineLen > 0 && revealed === 0) {
-      setRevealed(1);
+    if (pipelineLen > revealed) {
+      setRevealed(pipelineLen);
       setFrontierIdle(false);
       revealedAtRef.current = Date.now();
     }

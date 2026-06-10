@@ -54,6 +54,13 @@ def clear_deadline():
     global _deadline
     _deadline = None
 
+def extend_deadline_to(epoch_seconds):
+    """Extend (never shrink) the running deadline. Lets a late critical stage (the cited
+    answer) claim a guaranteed runway regardless of front-half spend; no-op when unbounded."""
+    global _deadline
+    if _deadline is not None and epoch_seconds > _deadline:
+        _deadline = epoch_seconds
+
 def _check_deadline():
     if _deadline is not None and time.time() > _deadline:
         raise HaltError("investigation wall-clock budget exceeded")

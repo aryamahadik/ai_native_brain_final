@@ -19,6 +19,8 @@ import os
 import re
 import io
 import json
+import threading
+import queue as _queue
 import time
 import uuid
 import base64
@@ -849,9 +851,24 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
     # view shouldn't drag in every other tool's signals via shared entities. Entities/topics
     # carry no integration and ARE the cross-integration glue, so they pass the integ guard.
     def expand_ok(r):
-        if etypes and r.get("node_type") == "entity" and r.get("entity_type") not in etypes:
+        nt = r.get("node_type")
+        # node-type filter is ABSOLUTE: expansion may not smuggle other types back in
+        # (selecting "topic" used to pull every 1-hop member signal/entity → whole graph).
+        if ntypes and nt not in ntypes:
             return False
-        if integ and r.get("node_type") == "signal" and r.get("integration") not in integ:
+        # selecting entity-types / integrations means "show THAT data": unless a node-type
+        # filter explicitly widens the view, expansion stays inside the picked dimensions.
+        if not ntypes:
+            implied = set()
+            if etypes:
+                implied.add("entity")
+            if integ:
+                implied.add("signal")
+            if implied and nt not in implied:
+                return False
+        if etypes and nt == "entity" and r.get("entity_type") not in etypes:
+            return False
+        if integ and nt == "signal" and r.get("integration") not in integ:
             return False
         return True
 
@@ -1535,9 +1552,15 @@ def investigate(req: InvestigateReq):
             _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"
             _inv_env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
             _inv_env.pop("READ_ROUTER_V2", None)
+            # Runs kept dying mid-synthesis to a stray SIGINT (KeyboardInterrupt in the kimi
+            # stream, worker alive, no SIGINT sender anywhere in this codebase). Shield the
+            # runner: its own session detaches it from process-group signal fan-out, and
+            # READ_SERVER_SPAWN tells it to ignore SIGINT outright (server-managed runs are
+            # controlled via SIGKILL below, which start_new_session does not affect).
+            _inv_env["READ_SERVER_SPAWN"] = "1"
             proc = subprocess.Popen(
                 cmd, cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=logf,
-                text=True, bufsize=1, env=_inv_env,
+                text=True, bufsize=1, env=_inv_env, start_new_session=True,
             )
         except Exception as e:
             yield sse({"type": "error",
@@ -1584,7 +1607,27 @@ def investigate(req: InvestigateReq):
             # Read per-line with readline(), NOT `for line in proc.stdout` — the latter's ~8KB read-ahead
             # buffer batches the relay so the UI lurches in bursts instead of streaming. readline() yields
             # each event the instant it is complete.
-            for line in iter(proc.stdout.readline, ''):    # NDJSON, one event per line
+            # Pump lines on a thread so the relay can emit SSE keepalive comments while the
+            # subprocess is QUIET — during the final answer write the model streams no stage
+            # events for 1-2 min, and an idle SSE connection gets dropped by proxies, which
+            # made the server kill the investigation at 95% done (observed live, twice).
+            _q = _queue.Queue()
+            def _pump():
+                for _ln in iter(proc.stdout.readline, ''):
+                    _q.put(_ln)
+                _q.put(None)                               # EOF sentinel
+            threading.Thread(target=_pump, daemon=True).start()
+            _ka = float(os.environ.get("READ_SSE_KEEPALIVE_SEC", "10"))
+            while True:
+                try:
+                    line = _q.get(timeout=_ka)
+                except _queue.Empty:
+                    yield ": keepalive\n\n"               # SSE comment — ignored by parsers
+                    if proc.poll() is not None and _q.empty():
+                        break
+                    continue
+                if line is None:
+                    break                                  # subprocess EOF
                 line = line.strip()
                 if not line:
                     continue
@@ -1611,6 +1654,55 @@ def investigate(req: InvestigateReq):
                     final_result = ev.get("result") or {}
                 yield sse(ev)
         finally:
+            if proc.poll() is None and final_result is None and answer_ready_result is None:
+                # Client gone MID-RUN (SSE dropped: proxy idle cut, tab closed, HMR remount).
+                # Killing here threw away 4-5 min of work at 95% done — observed live, 4×.
+                # Instead DETACH: a daemon thread drains the runner's remaining events and
+                # persists the finished answer to the thread, so reopening the chat shows it.
+                def _drain_and_persist():
+                    nonlocal final_result, answer_ready_result
+                    deadline = time.time() + float(os.environ.get("READ_DETACH_DRAIN_MAX_SEC", "900"))
+                    try:
+                        while time.time() < deadline:
+                            try:
+                                line = _q.get(timeout=30)
+                            except _queue.Empty:
+                                if proc.poll() is not None:
+                                    break
+                                continue
+                            if line is None:
+                                break
+                            line = line.strip()
+                            if not line:
+                                continue
+                            try:
+                                ev = json.loads(line)
+                            except Exception:
+                                continue
+                            if not isinstance(ev, dict):
+                                continue
+                            if ev.get("type") == "stage":
+                                _upsert(ev)
+                            elif ev.get("type") == "answer_ready":
+                                answer_ready_result = ev.get("result") or {}
+                            elif ev.get("type") == "final":
+                                final_result = ev.get("result") or {}
+                                break
+                    finally:
+                        try:
+                            proc.wait(timeout=10)
+                        except Exception:
+                            proc.kill()
+                        if ctx_path:
+                            try:
+                                os.remove(ctx_path)
+                            except Exception:
+                                pass
+                        _persist_turn()
+                        print(f"investigate: client disconnected mid-run; detached drain persisted "
+                              f"(final={final_result is not None}, answer_ready={answer_ready_result is not None})")
+                threading.Thread(target=_drain_and_persist, daemon=True).start()
+                return
             try:
                 proc.wait(timeout=5)
             except Exception:

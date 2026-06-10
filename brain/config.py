@@ -456,6 +456,11 @@ LLM_TIMEOUT     = float(os.environ.get("READ_LLM_TIMEOUT", "30.0"))  # per-call 
 # leaves room for retries/slow calls without false-halting a healthy run, yet still stops a genuinely
 # stalled NVIDIA endpoint well short of the old 29-min hang. Checked before every gpt-oss call (read/llm.py).
 INVESTIGATION_BUDGET_SEC = float(os.environ.get("READ_INVESTIGATION_BUDGET_SEC", "300"))
+# R10 guaranteed runway: a halt DURING synthesis wastes the entire run at 95% done. When the
+# answer stage starts, the deadline EXTENDS to now+this (extend-only — a fast front half that
+# left a larger remainder keeps it). Sized to survive the worst delivery path observed live:
+# a stream hiccup plus the full KIMI_FALLBACK_TIMEOUT blocking retry.
+SYNTH_MIN_RUNWAY_SEC = float(os.environ.get("READ_SYNTH_MIN_RUNWAY_SEC", "480"))
 LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
 
 # ── Per-stage temperatures (gpt-oss architecture; jury + Mistral stay at 0) ─────
@@ -824,6 +829,12 @@ HYP_DEDUP_COSINE  = float(os.environ.get("READ_HYP_DEDUP_COSINE", "0.86"))
 # for a thinking model that streams nothing until done (audit-predicted; observed: 40k
 # chars of reasoning captured, answer lost, deterministic template shipped instead).
 KIMI_FALLBACK_TIMEOUT = float(os.environ.get("READ_KIMI_FALLBACK_TIMEOUT", "240"))
+
+# Live stage chain-of-thought (Claude/GPT-style): every gpt-oss stage streams its REAL
+# reasoning_content into its timeline card while running. Throttled per stage.
+STAGE_COT_MIN_CHARS    = int(os.environ.get("READ_STAGE_COT_MIN_CHARS", "250"))
+STAGE_COT_INTERVAL_SEC = float(os.environ.get("READ_STAGE_COT_INTERVAL_SEC", "0.9"))
+STAGE_COT_MAX_CHARS    = int(os.environ.get("READ_STAGE_COT_MAX_CHARS", "4000"))
 RECALL_EVENT_REANCHOR  = os.environ.get("READ_RECALL_EVENT_REANCHOR", "0") not in ("0", "false", "")
 
 # ── §3b DEFERRED EDGES (Phase 4) — weak rank-not-assert edges. DEFAULT-OFF on BOTH sides. ──
