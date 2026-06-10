@@ -475,9 +475,49 @@ ROUTER_MAX_TOKENS = int(os.environ.get("READ_ROUTER_MAX_TOKENS", "8000"))   # R0
 GPTOSS_MIN_OUTPUT_TOKENS = int(os.environ.get("READ_GPTOSS_MIN_OUTPUT_TOKENS", "6000"))  # floor so reasoning never starves a small answer cap
 
 # ── R5 Node-Jury ───────────────────────────────────────────────────────────────
-JURY_PER_KEY_RPS  = float(os.environ.get("JURY_PER_KEY_RPS", "12"))   # under the 12.5 ceiling
-JURY_VOTES        = int(os.environ.get("JURY_VOTES", "3"))            # self-consistency
+JURY_PER_KEY_RPS  = float(os.environ.get("JURY_PER_KEY_RPS", "12"))   # per-key req/s (user-stated ministral ceiling)
+# VOTES 3→1 (Phase 2): with temp 0 + ONE fixed seed the 3 votes were BYTE-IDENTICAL on the
+# wire (audit-verified) — 2/3 of all jury calls bought nothing and the consensus gate was
+# inert. votes=1 reproduces today's survivor set exactly at 1/3 the calls. If real
+# self-consistency is wanted, set JURY_VOTES>1: each vote now gets its OWN seed
+# (LLM_SEED + v*JURY_VOTE_SEED_STRIDE), making the majority meaningful.
+JURY_VOTES        = int(os.environ.get("JURY_VOTES", "1"))
+JURY_VOTE_SEED_STRIDE = int(os.environ.get("JURY_VOTE_SEED_STRIDE", "1"))  # per-vote seed spacing
 JURY_CONCURRENCY  = int(os.environ.get("JURY_CONCURRENCY", "30"))     # max in-flight calls
+
+# ── Phase 2: token-bucket scheduler (per key) — zero 429s BY CONSTRUCTION ────────
+# Each Mistral key gets its own bucket: refill at its rate, burst capacity = rate ×
+# JURY_KEY_BURST_SEC. Dispatch picks the key with the shortest estimated wait (load-aware,
+# replaces blind round-robin). On a 429 the key's rate shrinks multiplicatively (AIMD) and
+# honors Retry-After; clean successes recover it additively toward the base rate. All
+# derived from JURY_PER_KEY_RPS — nothing absolute is hardcoded.
+JURY_KEY_BURST_SEC    = float(os.environ.get("JURY_KEY_BURST_SEC", "1.0"))    # bucket capacity in seconds-of-rate
+JURY_AIMD_BACKOFF     = float(os.environ.get("JURY_AIMD_BACKOFF", "0.5"))     # ×rate on a 429
+JURY_AIMD_RECOVER_FRAC = float(os.environ.get("JURY_AIMD_RECOVER_FRAC", "0.05"))  # +base×frac per clean success
+JURY_AIMD_MIN_FRAC    = float(os.environ.get("JURY_AIMD_MIN_FRAC", "0.1"))    # rate never below base×frac
+HALT_SLEEP_SLICE      = float(os.environ.get("READ_HALT_SLEEP_SLICE", "1.0")) # deadline check granularity in waits
+
+# ── Phase 2: banded cascade — judge in ranked chunks, stop when survivors stop appearing ──
+# Candidates are judged in DESCENDING deterministic-score order, one chunk at a time, with
+# the code reduce after each chunk. When a chunk yields fewer than JURY_CASCADE_MIN_NEW new
+# survivors, the tail (overwhelmingly jury-rejected anyway — measured 90%+ waste) is skipped.
+# Chunk size is ADAPTIVE: seconds-of-aggregate-capacity, so it scales with keys × rate.
+JURY_CASCADE          = os.environ.get("READ_JURY_CASCADE", "1") not in ("0", "false", "")
+JURY_CHUNK_SECONDS    = float(os.environ.get("READ_JURY_CHUNK_SECONDS", "4.0"))   # chunk ≈ this × aggregate RPS
+JURY_CHUNK_MIN        = int(os.environ.get("READ_JURY_CHUNK_MIN", "60"))          # chunk floor
+JURY_CASCADE_MIN_NEW  = int(os.environ.get("READ_JURY_CASCADE_MIN_NEW", "1"))     # chunk must add ≥ this many survivors to continue
+JURY_MAX_NODES        = int(os.environ.get("READ_JURY_MAX_NODES", "0"))           # hard safety cap on judged nodes (0 = unbounded)
+
+# ── Phase 2: sub-floor handling — ONE brain, chosen explicitly ───────────────────
+# Today's wide-recall union added sub-floor nodes the reduce ml-floor then killed
+# unconditionally (paid jury calls, mathematically zero survival chance). Default OFF:
+# don't jury them at all (provably identical survivors, fewer calls). ON: jury the top-K
+# sub-floor nodes AND exempt them from the ml-floor in reduce — the rescue becomes REAL
+# (consensus + verbatim span are their gate).
+JURY_RESCUE_SUBFLOOR  = os.environ.get("READ_JURY_RESCUE_SUBFLOOR", "0") not in ("0", "false", "")
+
+# ── Phase 2: failed-vote honesty — a 429/timeout storm must not silently delete evidence ──
+JURY_ERROR_CAVEAT_FRAC = float(os.environ.get("READ_JURY_ERROR_CAVEAT_FRAC", "0.2"))  # caveat when > frac of judged nodes lost ALL votes
 # Deterministic ML relevance scorer — THIS produces the number the gate runs on
 # (reproducible: same node → same score, no LLM float-wobble).
 #  • "cosine" (DEFAULT) — EmbeddingGemma cosine(query, node). MEASURED separation on

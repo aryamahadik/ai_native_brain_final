@@ -83,12 +83,25 @@ def parse_trailer(text):
     return clean, (trailer if isinstance(trailer, dict) else None)
 
 
+_CLASS_SYNONYMS = {
+    "pretrigger": "pre_trigger", "pre_trigger_signal": "pre_trigger",
+    "context": "background", "contextual": "background", "noise": "background",
+    "telemetry": "impact", "measurement": "impact", "impact_measurement": "impact",
+    "metric": "impact", "effect": "impact",
+    "cause": "causal", "causal_chain": "causal", "mechanism": "causal",
+    "trigger": "causal", "symptom": "causal",
+    "counter_evidence": "falsifier", "counterevidence": "falsifier",
+    "what_could_break_this": "falsifier", "alternative": "falsifier",
+}
+
+
 def normalize_classes(raw, valid_refs):
-    """{ref: class} keeping only known refs + known classes ('pre-trigger'→'pre_trigger')."""
+    """{ref: class} — tolerant: strips (F1)/'f1' shapes, maps synonyms, drops unknowns."""
     out = {}
     for k, v in (raw or {}).items() if isinstance(raw, dict) else []:
-        ref = str(k).strip().upper().strip("()")
-        cls = str(v).strip().lower().replace("-", "_").replace(" ", "_")
+        ref = re.sub(r"[^A-Z0-9]", "", str(k).strip().upper())
+        cls = re.sub(r"[^a-z_]", "", str(v).strip().lower().replace("-", "_").replace(" ", "_"))
+        cls = _CLASS_SYNONYMS.get(cls, cls)
         if ref in valid_refs and cls in VALID_CLASSES:
             out[ref] = cls
     return out
@@ -165,6 +178,31 @@ def select_timeline(rows, case_file):
     return keep, True
 
 
+# ── 4b. timeline rows built DIRECTLY from the cited refs' facts ──────────────────
+def contract_timeline_rows(pack, case_file):
+    """Primary One-Brain timeline: one row per cited/classified F-ref, sourced from the
+    evidence pack's FACTS (each fact carries its own timestamp) — NOT from the pre-capped
+    oldest-first pack['timeline'], whose cap can exclude the very records the answer cites.
+    Returns (rows_sorted_by_time, True) or ([], False) when fewer than 2 rows resolve."""
+    cf = case_file or {}
+    classes = cf.get("ref_classes") or {}
+    want, seen = [], set()
+    for ref in list(cf.get("refs_used") or []) + sorted(classes):
+        if ref.startswith("F") and ref not in seen:
+            seen.add(ref)
+            want.append(ref)
+    facts_by_ref = {f.get("ref"): f for f in (pack or {}).get("facts") or []}
+    rows = []
+    for ref in want:
+        f = facts_by_ref.get(ref)
+        if not f or not f.get("time"):
+            continue
+        rows.append({"ref": ref, "time": str(f["time"])[:19], "source": f.get("source"),
+                     "label": f.get("label"), "tag": classes.get(ref) or "cited"})
+    rows.sort(key=lambda r: r["time"])
+    return (rows, True) if len(rows) >= 2 else ([], False)
+
+
 # ── 5. arithmetic post-check on the final answer ────────────────────────────────
 # two phrasing shapes: "X of Y ... Z%"  and  "Of Y ..., X failed ... Z%"
 _ARITH_XY = re.compile(
@@ -217,14 +255,74 @@ def cited_sentences(narrative, valid_refs, cap=18):
     return out
 
 
+# ── 6b. classes from the narrative's OWN composition (deterministic fallback) ────
+# The trailer is the model's explicit classification; when it omits ref_classes (observed:
+# kimi skips the list), we read the classification off WHERE the model placed each citation
+# in its own prose — falsifier section → falsifier, background/prior-context → background,
+# pre-trigger sentence cues → pre_trigger, telemetry/E-refs → impact, answer/causal-chain
+# sections → causal. Still One-Brain: the model's composition IS its classification.
+_HDR_RE = re.compile(r"^\s{0,3}(?:#{1,6}\s+(.+)|\*\*([^*\n]{3,80})\*\*\s*:?\s*)$", re.M)
+_SECTION_CLASS = (
+    (("could break", "falsif", "disproof", "would overturn", "would change"), "falsifier"),
+    (("prior context", "what came before", "background"), "background"),
+    (("open question", "ambiguit", "missing data"), "falsifier"),
+    (("impact", "telemetry", "measured"), "impact"),
+    (("timeline",), None),                      # timeline rows keep their sentence-level class
+    (("answer", "what happened", "causal", "root cause", "verdict", "chain"), "causal"),
+)
+_PRETRIG_CUE = re.compile(r"predate|pre.?trigger|before the (?:deploy|release|trigger|change)", re.I)
+_CLASS_RANK = {"pre_trigger": 5, "falsifier": 4, "background": 3, "impact": 2, "causal": 1}
+
+
+def derive_classes_from_narrative(narrative, valid_refs):
+    text = str(narrative or "")
+    out = {}
+
+    def _bump(ref, cls):
+        if cls and (_CLASS_RANK.get(cls, 0) > _CLASS_RANK.get(out.get(ref), 0)):
+            out[ref] = cls
+
+    # walk the prose section by section
+    section_cls = "causal"                       # answer-first: the opening is the verdict
+    pos = 0
+    parts = []
+    for m in _HDR_RE.finditer(text):
+        parts.append((section_cls, text[pos:m.start()]))
+        title = (m.group(1) or m.group(2) or "").lower()
+        section_cls = "causal"
+        for keys, cls in _SECTION_CLASS:
+            if any(k in title for k in keys):
+                section_cls = cls
+                break
+        pos = m.end()
+    parts.append((section_cls, text[pos:]))
+
+    for cls, chunk in parts:
+        for sent in re.split(r"(?<=[.!?])\s+|\n+", chunk):
+            refs = [r for r in _REF_RE.findall(sent) if r in valid_refs]
+            if not refs:
+                continue
+            sent_cls = "pre_trigger" if _PRETRIG_CUE.search(sent) else cls
+            for ref in refs:
+                _bump(ref, sent_cls)
+                if ref.startswith("E"):
+                    _bump(ref, "impact")         # telemetry refs are impact by construction
+    return out
+
+
 # ── 7. assemble the contract ─────────────────────────────────────────────────────
 def build(narrative, trailer, r8, valid_refs, confidence, verdict_source):
     refs_used = extract_cited_refs(narrative)
-    classes = normalize_classes((trailer or {}).get("ref_classes"), set(valid_refs))
+    raw_classes = (trailer or {}).get("ref_classes")
+    # composition-derived classes first; the model's explicit trailer overrides per-ref
+    classes = derive_classes_from_narrative(narrative, set(valid_refs))
+    classes.update(normalize_classes(raw_classes, set(valid_refs)))
     return {
         "verdict_source": verdict_source,        # trailer | narrative | hypothesis
         "refs_used": refs_used,
         "ref_classes": classes,
+        # debug: what the model actually emitted, so a normalization gap is diagnosable
+        "raw_ref_classes": raw_classes if isinstance(raw_classes, dict) else None,
         "confidence": confidence,
         "ruled_out": derive_ruled_out(r8.get("hypotheses"), r8.get("primary")),
     }

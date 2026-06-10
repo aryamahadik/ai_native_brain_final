@@ -305,11 +305,14 @@ def _build_panel(panel_type, kg, query, pack, result):
     ctx = _query_context(query)
     if panel_type == "timeline":
         timeline_rows = pack.get("timeline") or result.get("timeline") or []
-        # Phase 1 / FIX 1 — One Brain: select+tag rows by the REASONER's citations and
-        # classifications (cited ∪ classified ∪ pre-trigger/falsifier refs), not by raw
-        # retrieval order. Falls back to all rows when the contract is empty/thin.
-        sel_rows, from_contract = casefile.select_timeline(
-            timeline_rows, result.get("case_file"))
+        # Phase 1 / FIX 1 — One Brain: rows come from the REASONER's own citations.
+        # Primary: built directly from the cited refs' facts (own timestamps — immune to
+        # the oldest-first cap on pack['timeline']). Secondary: filter pack rows by the
+        # contract. Fallback: all rows, so the panel never vanishes.
+        cfd = result.get("case_file")
+        sel_rows, from_contract = casefile.contract_timeline_rows(pack, cfd)
+        if not from_contract:
+            sel_rows, from_contract = casefile.select_timeline(timeline_rows, cfd)
         tl_events = _timeline_events(kg, sel_rows, ref_to_id=pack.get("ref_to_id"))
         if len(tl_events) < 2:
             return None

@@ -370,26 +370,97 @@ def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=Non
         return default
 
 
-# ── async fan-out for the Node-Jury ─────────────────────────────────────────────
-class _KeyLimiter:
-    """Per-key min-interval limiter. Created inside the running loop so its lock
-    binds to the right event loop."""
+# ── async fan-out for the Node-Jury (Phase 2: token-bucket + AIMD scheduler) ─────
+async def _dsleep(seconds):
+    """Deadline-aware sleep: slices long waits so a wall-clock HALT fires promptly even
+    while a request is waiting on a bucket/backoff/Retry-After."""
+    remaining = max(0.0, float(seconds))
+    slice_s = max(0.05, config.HALT_SLEEP_SLICE)
+    while remaining > 0:
+        _check_deadline()
+        step = min(slice_s, remaining)
+        await asyncio.sleep(step)
+        remaining -= step
+    _check_deadline()
 
-    def __init__(self, rps):
-        self.interval = (1.0 / rps) if (rps and rps > 0) else 0.0
-        self._next = 0.0
+
+class _KeyBucket:
+    """Per-key token bucket with AIMD rate control.
+
+    • refill at `rate` tokens/s, capacity = base_rate × JURY_KEY_BURST_SEC (≥1 token)
+    • on_429(): rate ×= JURY_AIMD_BACKOFF (floored at base × JURY_AIMD_MIN_FRAC) and the
+      key is parked until Retry-After when the server sent one
+    • on_success(): rate += base × JURY_AIMD_RECOVER_FRAC, capped at base
+    Created inside the running loop so the lock binds to the right event loop."""
+
+    def __init__(self, base_rps):
+        self.base = max(0.0, float(base_rps or 0.0))
+        self.rate = self.base
+        self.capacity = max(1.0, self.base * max(0.0, config.JURY_KEY_BURST_SEC))
+        self.tokens = self.capacity
+        self.parked_until = 0.0          # absolute loop-time; set by Retry-After
+        self.inflight = 0
+        self._last = None
         self._lock = asyncio.Lock()
 
+    def _refill(self, now):
+        if self._last is None:
+            self._last = now
+        if self.rate > 0:
+            self.tokens = min(self.capacity, self.tokens + (now - self._last) * self.rate)
+        self._last = now
+
+    def est_wait(self, now):
+        """Estimated seconds until this key could send (for load-aware dispatch)."""
+        if self.base <= 0:
+            return 0.0
+        wait = max(0.0, self.parked_until - now)
+        tokens = min(self.capacity, self.tokens + max(0.0, now - (self._last or now)) * max(self.rate, 1e-9))
+        if tokens < 1.0 and self.rate > 0:
+            wait += (1.0 - tokens) / self.rate
+        # queue pressure: each in-flight request implies ~1/rate seconds of future spend
+        wait += self.inflight / max(self.rate, 1e-9)
+        return wait
+
     async def acquire(self):
-        if self.interval <= 0:
+        if self.base <= 0:               # unlimited (no rate configured)
             return
-        async with self._lock:
-            loop = asyncio.get_running_loop()
-            now = loop.time()
-            if self._next > now:
-                await asyncio.sleep(self._next - now)
+        while True:
+            async with self._lock:
+                loop = asyncio.get_running_loop()
                 now = loop.time()
-            self._next = now + self.interval
+                park = self.parked_until - now
+                if park <= 0:
+                    self._refill(now)
+                    if self.tokens >= 1.0:
+                        self.tokens -= 1.0
+                        return
+                    wait = (1.0 - self.tokens) / max(self.rate, 1e-9)
+                else:
+                    wait = park
+            await _dsleep(min(wait, 5.0))   # re-evaluate after the wait (rate may have changed)
+
+    def on_429(self, retry_after=None):
+        self.rate = max(self.base * config.JURY_AIMD_MIN_FRAC,
+                        self.rate * config.JURY_AIMD_BACKOFF)
+        if retry_after and retry_after > 0:
+            try:
+                loop = asyncio.get_running_loop()
+                self.parked_until = max(self.parked_until, loop.time() + float(retry_after))
+            except RuntimeError:
+                pass
+
+    def on_success(self):
+        if self.base > 0:
+            self.rate = min(self.base, self.rate + self.base * config.JURY_AIMD_RECOVER_FRAC)
+
+
+def _pick_bucket(buckets):
+    """Load-aware dispatch: the key with the shortest estimated wait (ties → fewest in-flight)."""
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    return min(range(len(buckets)),
+               key=lambda i: (buckets[i].est_wait(now), buckets[i].inflight, i))
 
 
 async def _acomplete(client, user, *, model, system, json_mode, max_tokens,

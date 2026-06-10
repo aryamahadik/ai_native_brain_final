@@ -152,10 +152,12 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
             f'answer above>", "confidence": "<high|medium|low — the same label you stated>", '
             f'"ref_classes": {{"F1": "causal", "E1": "impact"}}}}\n'
             f"```\n"
-            f"ref_classes must contain EVERY (F#)/(E#) ref you cited, each classified as exactly one "
-            f"of: causal (part of the cause→effect account) | background (context, not causal) | "
-            f"pre_trigger (predates the trigger; the trigger cannot explain it) | falsifier (cited in "
-            f"what-could-break-this) | impact (telemetry/impact measurement)."
+            f"ref_classes is REQUIRED and must be NON-EMPTY: one entry for EVERY (F#)/(E#) ref you "
+            f"cited above (plain keys like \"F3\"/\"E2\"), each value EXACTLY one of these five "
+            f"strings: \"causal\" (part of the cause→effect account) | \"background\" (context, not "
+            f"causal) | \"pre_trigger\" (predates the trigger; the trigger cannot explain it) | "
+            f"\"falsifier\" (cited in what-could-break-this) | \"impact\" (telemetry/impact "
+            f"measurement)."
         )
         evidence_payload = user    # store the exact consolidated payload BEFORE it goes to the LLM
         _rbuf = []
@@ -241,10 +243,13 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     if arith_issues:
         caveat = ("Arithmetic check: " + "; ".join(arith_issues[:2]) +
                   (" (and more)" if len(arith_issues) > 2 else "") + ".")
-    # weak-grounding caveat keys on the NARRATIVE pass rate when we have it (it describes
-    # the text users read); the deterministic chain rate is the fallback.
-    _eff_pass = nar_pass if nar_pass is not None else pass_rate
-    if _eff_pass is not None and _eff_pass < config.ANSWER_GROUNDING_DOWNGRADE:
+    # The weak-grounding caveat + badge stay keyed on the CHAIN pass rate — the metric the
+    # ANSWER_GROUNDING_DOWNGRADE threshold was calibrated on. The narrative-level NLI is
+    # measured and shipped (grounding.narrative_*) but INFORMATIONAL for now: DeBERTa-MNLI
+    # at the chain threshold scores free prose near 0 (measured 0/8 on a correct answer) —
+    # gating the narrative needs a claim-checking model calibrated for prose (the Phase-5
+    # MiniCheck pilot), not a stricter screw on the wrong instrument.
+    if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE:
         # Surface weak chain grounding as a CAVEAT, but DON'T override the model's stated confidence.
         # The badge must reflect the AI's OWN label (the verbatim prompt has it apply the inferred-
         # trigger / temporal caps in its own reasoning — it already says "medium" precisely because it
@@ -275,10 +280,9 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         "counter_evidence": debate_out["counter_evidence"],
         "caveat": caveat,
         "case_file": case_file,
-        "grounding": {"checked": nar_checked or checked, "entailed": nar_entailed or entailed,
-                      "pass_rate": nar_pass if nar_pass is not None else pass_rate,
-                      "narrative_checked": nar_checked, "narrative_pass_rate": nar_pass,
-                      "chain_checked": checked, "chain_pass_rate": pass_rate,
+        "grounding": {"checked": checked, "entailed": entailed, "pass_rate": pass_rate,
+                      "narrative_checked": nar_checked, "narrative_entailed": nar_entailed,
+                      "narrative_pass_rate": nar_pass,
                       "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3)},
         "reasoning": synth_reasoning,
         "evidence_payload": evidence_payload,
