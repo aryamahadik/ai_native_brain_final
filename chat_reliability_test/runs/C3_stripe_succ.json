@@ -1,0 +1,150 @@
+{
+  "query": "and how many succeeded in stripe?",
+  "elapsed_s": 14.9,
+  "n_events": 19,
+  "result": {
+    "route": "lookup",
+    "query": "and how many succeeded in stripe?",
+    "answer": "**69** record(s) in stripe, since 2026-05-20.",
+    "hits": [],
+    "groups": [
+      {
+        "integration": "stripe",
+        "count": 69
+      }
+    ],
+    "integration_counts": {
+      "stripe": 69
+    },
+    "total": 69,
+    "subgraph": {
+      "nodes": [],
+      "edges": []
+    },
+    "evidence_chain": [],
+    "timeline": []
+  },
+  "stages": [
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 0.0,
+      "cot": "Reading the question and deciding how to handle it\u2026"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 3.36,
+      "cot": "We need to decide route.\n\nUser's request: \"and how many succeeded in stripe?\" This is a follow-up to prior conversation. Let's examine prior context.\n\nConversation:\n\nUser: why are checkouts failing? => assistant gave an investigation.\n\nLater, user: \""
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 4.26,
+      "cot": "We need to decide route.\n\nUser's request: \"and how many succeeded in stripe?\" This is a follow-up to prior conversation. Let's examine prior context.\n\nConversation:\n\nUser: why are checkouts failing? => assistant gave an investigation.\n\nLater, user: \"how many checkout failures were there?\" => assistant responded \"245\".\n\nThen user: \"of those, how many were in stripe?\" => assistant responded \"30 checkout-failure events recorded in Stripe\". This is a direct retrieval from prior investigation data.\n\nNow user: \"and how many succeeded in stripe?\" That asks about succeeded events in Stripe.\n\nWe have p"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 5.18,
+      "cot": "We need to decide route.\n\nUser's request: \"and how many succeeded in stripe?\" This is a follow-up to prior conversation. Let's examine prior context.\n\nConversation:\n\nUser: why are checkouts failing? => assistant gave an investigation.\n\nLater, user: \"how many checkout failures were there?\" => assistant responded \"245\".\n\nThen user: \"of those, how many were in stripe?\" => assistant responded \"30 checkout-failure events recorded in Stripe\". This is a direct retrieval from prior investigation data.\n\nNow user: \"and how many succeeded in stripe?\" That asks about succeeded events in Stripe.\n\nWe have p"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 6.08,
+      "cot": "We need to decide route.\n\nUser's request: \"and how many succeeded in stripe?\" This is a follow-up to prior conversation. Let's examine prior context.\n\nConversation:\n\nUser: why are checkouts failing? => assistant gave an investigation.\n\nLater, user: \"how many checkout failures were there?\" => assistant responded \"245\".\n\nThen user: \"of those, how many were in stripe?\" => assistant responded \"30 checkout-failure events recorded in Stripe\". This is a direct retrieval from prior investigation data.\n\nNow user: \"and how many succeeded in stripe?\" That asks about succeeded events in Stripe.\n\nWe have p"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 6.99,
+      "cot": "We need to decide route.\n\nUser's request: \"and how many succeeded in stripe?\" This is a follow-up to prior conversation. Let's examine prior context.\n\nConversation:\n\nUser: why are checkouts failing? => assistant gave an investigation.\n\nLater, user: \"how many checkout failures were there?\" => assistant responded \"245\".\n\nThen user: \"of those, how many were in stripe?\" => assistant responded \"30 checkout-failure events recorded in Stripe\". This is a direct retrieval from prior investigation data.\n\nNow user: \"and how many succeeded in stripe?\" That asks about succeeded events in Stripe.\n\nWe have p"
+    },
+    {
+      "stage": "router",
+      "title": "Route chosen",
+      "status": "done",
+      "t": 7.62,
+      "cot": "\u2192 lookup \u2014 count/event/outcome request \u2192 fast grounded lookup (not a recap or full investigation)"
+    },
+    {
+      "stage": "load",
+      "title": "Loading the knowledge graph",
+      "status": "running",
+      "t": 7.62,
+      "cot": "Reading the graph into memory (signals, entities, topics, edges)."
+    },
+    {
+      "stage": "load",
+      "title": "Knowledge graph ready",
+      "status": "done",
+      "t": 7.86,
+      "cot": "4,263 nodes \u00b7 23,274 edges in memory."
+    },
+    {
+      "stage": "plan",
+      "title": "Planning the search",
+      "status": "running",
+      "t": 7.86,
+      "cot": "Working out which tools and filters to search the connected data with\u2026"
+    },
+    {
+      "stage": "plan",
+      "title": "Planning the search",
+      "status": "done",
+      "t": 14.61,
+      "cot": "Composed the search: count_events(filters={'integrations': ['stripe'], 'time_from': '2026-05-20T05:34:00.810870+00:00', 'time_to': '2026-06-04T05:34:00.81)."
+    },
+    {
+      "stage": "retrieve",
+      "title": "Retrieving matching records",
+      "status": "done",
+      "t": 14.61,
+      "cot": "Found 69 matching record(s)."
+    },
+    {
+      "stage": "answer",
+      "title": "Writing the answer",
+      "status": "running",
+      "t": 14.61,
+      "cot": "Counting the matching records\u2026"
+    },
+    {
+      "stage": "answer",
+      "title": "Writing the answer",
+      "status": "done",
+      "t": 14.61,
+      "cot": "Answer ready."
+    }
+  ],
+  "saved": true,
+  "last_stage": "Writing the answer",
+  "id": "C3_stripe_succ",
+  "mode": "conv",
+  "note": "P6 truth 53",
+  "summary": {
+    "route": "lookup",
+    "confidence": null,
+    "root_cause": null,
+    "halted": null,
+    "total_events": null,
+    "failed": null,
+    "succeeded": null,
+    "neutral": null,
+    "by_integration": null,
+    "success_types": null,
+    "by_version": null,
+    "top_errors": null,
+    "n_evidence": 0,
+    "n_ruled_out": 0,
+    "elapsed_s": 14.9,
+    "answer_len": 45
+  }
+}

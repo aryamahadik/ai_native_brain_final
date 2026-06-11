@@ -1,0 +1,119 @@
+{
+  "query": "summarize what you found in 2 lines",
+  "elapsed_s": 11.8,
+  "n_events": 15,
+  "result": {
+    "route": "chat",
+    "query": "summarize what you found in 2 lines",
+    "answer": "A regression in the `validateFPromoCode()` function deployed with **v2.2.1V** caused checkout to throw\u202f`PromoValidationError`, breaking the promo\u2011code flow and triggering downstream Stripe failures.  \nIt impacted **180 users**, with **196 of 211** checkout events failing (\u2248\u202f92.9% failure rate)."
+  },
+  "stages": [
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 0.0,
+      "cot": "Reading the question and deciding how to handle it\u2026"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 0.94,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 1.85,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 2.75,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 3.66,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 4.56,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 5.46,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 6.37,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 7.34,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 8.24,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 9.14,
+      "cot": "We have a conversation: The user asked several questions: \"what exactly in the code broke?\" \u2192 assistant gave an investigation answer. Then \"isn't this just a stripe outage?\" \u2192 assistant gave investigation answer. Then \"are you sure? double-check the version.\" \u2192 assistant gave response confirming version. Then \"how many users were affected?\" \u2192 assistant gave answer: \"180 distinct users\" also gave evidence. Now the user asks: \"summarize what you found in 2 lines\". This appears to be a request for a concise summary of the investigation. It's a request for a summary. This is not a pure greeting, n"
+    },
+    {
+      "stage": "router",
+      "title": "Route chosen",
+      "status": "done",
+      "t": 9.86,
+      "cot": "\u2192 chat \u2014 references the prior investigation \u2192 answer from its grounded numbers (no fresh query)"
+    }
+  ],
+  "saved": true,
+  "last_stage": "Route chosen",
+  "id": "C9_summary",
+  "mode": "conv",
+  "note": "P14 faithful recap",
+  "summary": {
+    "route": "chat",
+    "confidence": null,
+    "root_cause": null,
+    "halted": null,
+    "total_events": null,
+    "failed": null,
+    "succeeded": null,
+    "neutral": null,
+    "by_integration": null,
+    "success_types": null,
+    "by_version": null,
+    "top_errors": null,
+    "n_evidence": 0,
+    "n_ruled_out": 0,
+    "elapsed_s": 11.8,
+    "answer_len": 295
+  }
+}

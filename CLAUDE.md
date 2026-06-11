@@ -82,6 +82,24 @@ scan auto-skips above READ_EVENTS_LEGACY_MAX_ROWS (50k). Regression: `python3 -m
 brain.read.golden_evidence` (11 checks, ALL PASS). Knobs: READ_EVIDENCE_*, READ_MEASURE_*,
 READ_EVENTS_LEGACY*. Plan: EVIDENCE_ANALYST_PLAN.md.
 
+## 0m. FOLLOW-UP ROUTING + INVESTIGATION-NUMBER MEMORY (2026-06-10)
+
+A follow-up that REFERENCES the prior investigation ("total successful events FROM ABOVE
+INVESTIGATION", "of those how many from stripe", "dont run lookup") was being force-routed to a
+fresh cross-tool LOOKUP by the count/outcome guard → it recomputed a DIFFERENT, garbage number
+(49 issue-statuses across 18 tools) instead of the investigation's own 172. Fix: the router guard
+(investigate_all, after router.route) now detects prior-investigation references (`_refs_prior`
+regex: above|the investigation|of those|you found|from the report|dont run lookup) and routes
+them to CHAT — which answers from the investigation's OWN numbers. A standalone scoped count
+("how many successful events from mixpanel") still goes to fast LOOKUP; causal "why" stays
+investigation. MEMORY: server.py now injects a **[MEASURED NUMBERS]** block into the follow-up
+context (from the persisted investigation's `events`: total/failed/succeeded/neutral,
+by_integration_outcome, success_by_name, version_breakdown, top_errors) alongside [EVIDENCE
+FRAME]; chat_sys gained a NUMBERS rule (read counts straight from that block, never recompute a
+different total) + a "YOU DECIDE THE APPROACH" clause (LLM picks numbers-block vs written-section
+vs frame). Verified E2E: "total successful events from above investigation"→chat→172; "out of
+those from stripe"→53; "successful event types"→Purchase 33/charges 53/Add-to-Cart 30.
+
 ## 0l. PRE-JURY DETERMINISM — same query + same data → same survivors (2026-06-10, 11-agent audit)
 
 11-agent audit of every pre-jury stage found the run-to-run survivor swing (14↔31↔38) has ONE

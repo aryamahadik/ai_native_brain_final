@@ -1540,6 +1540,7 @@ def investigate(req: InvestigateReq):
         # thread and append it to the context — follow-ups compose filters frame ∩ query
         # (scope, window, recipes) instead of re-searching from raw keywords.
         _frame_line = ""
+        _numbers_line = ""
         try:
             _rows = arcade_query(
                 "SELECT investigation FROM chat_messages WHERE conversation_id=:cid "
@@ -1553,12 +1554,35 @@ def investigate(req: InvestigateReq):
                     except Exception:
                         _inv = None
                 if isinstance(_inv, dict):
-                    _fr = (_inv.get("result") or _inv).get("evidence_frame")
-                    if isinstance(_fr, dict) and _fr.get("query"):
+                    _res = _inv.get("result") or _inv
+                    _fr = _res.get("evidence_frame")
+                    if isinstance(_fr, dict) and _fr.get("query") and not _frame_line:
                         _frame_line = "\n\n[EVIDENCE FRAME]" + json.dumps(_fr, default=str)[:6000]
+                    # The investigation's MEASURED telemetry — the exact numbers it showed (so a
+                    # follow-up like "total successful events from above investigation" answers
+                    # from THESE, not a fresh divergent query). Compact, every number labelled.
+                    _ev = _res.get("events") or {}
+                    if isinstance(_ev, dict) and _ev.get("total_events") and not _numbers_line:
+                        _nums = {
+                            "total_events": _ev.get("total_events"),
+                            "failed": _ev.get("failure_events"),
+                            "succeeded": _ev.get("success_events"),
+                            "neutral": _ev.get("neutral_events"),
+                            "distinct_users": _ev.get("distinct_actors"),
+                            "users_with_a_failure": _ev.get("failure_actor_count"),
+                            "by_integration": _ev.get("by_integration_outcome"),
+                            "successful_event_types": _ev.get("success_by_name"),
+                            "by_version": _ev.get("version_breakdown"),
+                            "top_errors": _ev.get("top_errors"),
+                        }
+                        _numbers_line = ("\n\n[MEASURED NUMBERS — the prior investigation's telemetry; "
+                                         "answer number questions about it from HERE]"
+                                         + json.dumps(_nums, default=str)[:5000])
+                    if _frame_line and _numbers_line:
                         break
         except Exception as _e:
             print("frame extract failed:", _e)
+        _frame_line = _frame_line + _numbers_line
         if (req.context or "").strip() or _frame_line:
             try:
                 fd, ctx_path = tempfile.mkstemp(prefix="atmos_ctx_", suffix=".txt")

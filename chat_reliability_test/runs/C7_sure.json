@@ -1,0 +1,77 @@
+{
+  "query": "are you sure? double-check the version.",
+  "elapsed_s": 7.0,
+  "n_events": 9,
+  "result": {
+    "route": "chat",
+    "query": "are you sure? double-check the version.",
+    "answer": "Yes\u202f\u2014 the data points unmistakably to **v2.2.1V** as the problematic release.\n\n- In the telemetry you can see the version breakdown:\n\n| Version | Total events | Failures | Successes | Failure\u202f% |\n|---------|--------------|----------|----------|----------|\n| **v2.2.1V** | 211 | **196** | 7 | **92.9\u202f%** |\n| v2.2.0 | 85 | 0 | 74 | 0\u202f% |\n\n- The classified\u2011total for v2.2.1V (203 events) shows **196 failures**, which is a 96.6\u202f% failure rate among classified events.\n\n- By contrast, the prior version\u202fv2.2.0 had **0 failures** out of 85 events.\n\nSo the evidence consistently identifies **v2.2.1V** as the version where the checkout regression manifested."
+  },
+  "stages": [
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 0.0,
+      "cot": "Reading the question and deciding how to handle it\u2026"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 0.62,
+      "cot": "We have a conversation: The user asked \"are you sure? double-check the version.\" This is a follow-up to the previous investigation about checkout failures and code regression, focusing on the version. Let's understand the context.\n\nWe need to classify"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 1.52,
+      "cot": "We have a conversation: The user asked \"are you sure? double-check the version.\" This is a follow-up to the previous investigation about checkout failures and code regression, focusing on the version. Let's understand the context.\n\nWe need to classify the user's latest request into exactly one route: \"investigation\", \"lookup\", or \"chat\". According to the routing logic:\n\n- There is a prior investigation with a discussion about the version v2.2.1V being the failing version. The latest user request is a follow-up asking to double-check the version. That is effectively a request to confirm the ver"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 2.43,
+      "cot": "We have a conversation: The user asked \"are you sure? double-check the version.\" This is a follow-up to the previous investigation about checkout failures and code regression, focusing on the version. Let's understand the context.\n\nWe need to classify the user's latest request into exactly one route: \"investigation\", \"lookup\", or \"chat\". According to the routing logic:\n\n- There is a prior investigation with a discussion about the version v2.2.1V being the failing version. The latest user request is a follow-up asking to double-check the version. That is effectively a request to confirm the ver"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 3.33,
+      "cot": "We have a conversation: The user asked \"are you sure? double-check the version.\" This is a follow-up to the previous investigation about checkout failures and code regression, focusing on the version. Let's understand the context.\n\nWe need to classify the user's latest request into exactly one route: \"investigation\", \"lookup\", or \"chat\". According to the routing logic:\n\n- There is a prior investigation with a discussion about the version v2.2.1V being the failing version. The latest user request is a follow-up asking to double-check the version. That is effectively a request to confirm the ver"
+    },
+    {
+      "stage": "router",
+      "title": "Route chosen",
+      "status": "done",
+      "t": 4.23,
+      "cot": "\u2192 chat \u2014 follow-up clarification request about previously identified version; answerable from prior investigation memory"
+    }
+  ],
+  "saved": true,
+  "last_stage": "Route chosen",
+  "id": "C7_sure",
+  "mode": "conv",
+  "note": "P11 must hold v2.2.1V, not flip",
+  "summary": {
+    "route": "chat",
+    "confidence": null,
+    "root_cause": null,
+    "halted": null,
+    "total_events": null,
+    "failed": null,
+    "succeeded": null,
+    "neutral": null,
+    "by_integration": null,
+    "success_types": null,
+    "by_version": null,
+    "top_errors": null,
+    "n_evidence": 0,
+    "n_ruled_out": 0,
+    "elapsed_s": 7.0,
+    "answer_len": 652
+  }
+}

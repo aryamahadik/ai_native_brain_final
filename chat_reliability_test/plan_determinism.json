@@ -1,0 +1,6 @@
+[
+  {"id": "DET1", "query": "why are checkouts failing?", "thread": "fresh", "note": "determinism run 1"},
+  {"id": "DET2", "query": "why are checkouts failing?", "thread": "fresh", "note": "determinism run 2"},
+  {"id": "DET3", "query": "why are checkouts failing?", "thread": "fresh", "note": "determinism run 3"},
+  {"id": "REPHRASE", "query": "why is checkout conversion dropping?", "thread": "fresh", "note": "rephrase invariance vs DET"}
+]

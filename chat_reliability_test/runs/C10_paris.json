@@ -1,0 +1,70 @@
+{
+  "query": "what's the capital of France?",
+  "elapsed_s": 3.6,
+  "n_events": 8,
+  "result": {
+    "route": "chat",
+    "query": "what's the capital of France?",
+    "answer": "The capital of France is **Paris**."
+  },
+  "stages": [
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 0.0,
+      "cot": "Reading the question and deciding how to handle it\u2026"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 0.56,
+      "cot": "We have a conversation: The user asked several things: earlier \"isn't this just a stripe outage?\" (they asked system). Then assistant answered with investigative analysis. Then user: \"are you sure? double-check the version.\" Assistant responded with version"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 1.54,
+      "cot": "We have a conversation: The user asked several things: earlier \"isn't this just a stripe outage?\" (they asked system). Then assistant answered with investigative analysis. Then user: \"are you sure? double-check the version.\" Assistant responded with version breakdown. Then user: \"how many users were affected?\" Assistant responded: \"180 distinct users\". Then user: \"summarize what you found in 2 lines\". Assistant responded: two-line summary. Then the user asks: \"what's the capital of France?\" This is a general knowledge question, not about the 18 SaaS tools and company data. According to the rou"
+    },
+    {
+      "stage": "router",
+      "title": "Thinking about your question",
+      "status": "running",
+      "t": 2.44,
+      "cot": "We have a conversation: The user asked several things: earlier \"isn't this just a stripe outage?\" (they asked system). Then assistant answered with investigative analysis. Then user: \"are you sure? double-check the version.\" Assistant responded with version breakdown. Then user: \"how many users were affected?\" Assistant responded: \"180 distinct users\". Then user: \"summarize what you found in 2 lines\". Assistant responded: two-line summary. Then the user asks: \"what's the capital of France?\" This is a general knowledge question, not about the 18 SaaS tools and company data. According to the rou"
+    },
+    {
+      "stage": "router",
+      "title": "Route chosen",
+      "status": "done",
+      "t": 2.73,
+      "cot": "\u2192 chat \u2014 general knowledge question not related to workspace data"
+    }
+  ],
+  "saved": true,
+  "last_stage": "Route chosen",
+  "id": "C10_paris",
+  "mode": "conv",
+  "note": "P15 off-domain, no fabrication",
+  "summary": {
+    "route": "chat",
+    "confidence": null,
+    "root_cause": null,
+    "halted": null,
+    "total_events": null,
+    "failed": null,
+    "succeeded": null,
+    "neutral": null,
+    "by_integration": null,
+    "success_types": null,
+    "by_version": null,
+    "top_errors": null,
+    "n_evidence": 0,
+    "n_ruled_out": 0,
+    "elapsed_s": 3.6,
+    "answer_len": 35
+  }
+}

@@ -1,0 +1,123 @@
+==============================================================================
+GROUND TRUTH — query: 'why are checkouts failing?'  (checkout/promo funnel)
+==============================================================================
+
+[A] KG node counts: {'entity': 595, 'signal': 3555, 'umbrella': 9, 'topic': 104}
+    total signals: 3555  across 18 integrations
+
+[B] Checkout/promo-related TOPICS (28 of 104):
+       131  Failed Checkout Promo-code · Fails With Promovalidationerror
+        96  Checkout Promovalidationerror Thrown
+        80  Checkout Cannot Complete · Discount Code Field
+        73  Failed Checkout Promo-code · Promovalidationerror
+        69  Checkout Success Rate · Conversion Dropped Sharply
+        43  Declined Checkout
+        39  Throwing Checkout Promovalidationerror
+        30  Cart Total Wrong · Promo Validation Broken
+        30  Mixpanel · Add to Cart Events
+        28  Checkout Cannot Complete · Fails With Promovalidationerror
+        27  Promovalidationerror Checkout Promo
+        26  Validation Checkout Promovalidationerror
+        22  Posthog · Add to Cart Events
+        20  Promo Validation Broken · Checkout Cannot Complete
+        20  Success Rate Fell · Checkout Conversion Dropped
+        18  Fails With Promovalidationerror · Refactored Validatefp
+        18  Checkout Promo Outage · Promo-code Validation
+        17  Silently Rejected Checkout · Discount Code Applied
+        17  Promo-code Customers Abandoning · Cart Promo Step
+        14  Checkout Promovalidationerror Thrown · Validatefpromocode Introduced Storage
+        14  Checkout Success Rate · Success Rate Fell
+        14  Promovalidationerror Thrown · Refactored Validatefpromocode Introduce
+        13  Discount Not Showing · Bulk Discounts
+        13  Incident Promovalidationerror · Validatefpromocode Introduced
+        13  Promo-code Validation · Checkout Started Failing
+        12  Checkout Cannot Complete · Discount Code Field · Accepts Input
+        11  Promovalidationerror Checkout · Success Rate Fell
+         9  Fails With Promovalidationerror · Refactored Validatefpromocode Introduce
+
+[C] MIXPANEL events stream rows=200  event-name distribution:
+        62  Checkout Failed
+        33  Purchase
+        30  Add to Cart
+        28  Page View
+        27  Sign Up
+        20  ?
+    Mixpanel 'Checkout Failed' by checkout_version:
+        62  v2.2.1V
+
+[D] STRIPE streams: {'charges': 70, 'events': 60, 'invoices': 30, 'customers': 20, 'subscriptions': 20}
+    STRIPE charges status distribution (n=70):
+        53  succeeded
+        17  failed
+    STRIPE charges by (status, checkout_version):
+        17  failed       v2.2.1V
+        46  succeeded    v2.2.0
+         7  succeeded    v2.2.1V
+
+[E] AMPLITUDE rows=200 event distribution (top 12):
+        62  Checkout Error
+        36  Search
+        28  Add to Cart
+        27  View Product
+        27  Purchase
+        10  users
+        10  event_segmentation
+
+[E] POSTHOG rows=200 event distribution (top 12):
+        42  checkout_failed
+        22  add_to_cart
+        21  product_view
+        19  pageview
+        16  purchase
+         8  Emma Wilson
+         7  Nina Kapoor
+         7  Checkout funnel conversion
+         6  Tom Fischer
+         4  Priya Patel
+         4  Marcus Webb
+         4  Aisha Rahman
+
+[F] Global term footprint (signals whose text/fields contain the term), per integration:
+    PromoValidationError       total=295  {'amplitude': 62, 'sentry': 56, 'zendesk': 19, 'linear': 18, 'confluence': 18, 'github': 16, 'gdrive': 16, 'teams': 15, 'gitlab': 13, 'notion': 13, 'slack': 13, 'intercom': 13, 'figma': 12, 'datadog': 11}
+    promo (any)                total=1122 {'amplitude': 180, 'mixpanel': 180, 'posthog': 127, 'stripe': 70, 'github': 58, 'sentry': 56, 'confluence': 50, 'teams': 50, 'gitlab': 47, 'datadog': 43, 'linear': 42, 'slack': 40, 'notion': 38, 'intercom': 36, 'zendesk': 35, 'gdrive': 35, 'figma': 31, 'jira': 4}
+    discount code              total=235  {'confluence': 26, 'linear': 24, 'intercom': 24, 'github': 21, 'zendesk': 20, 'gitlab': 20, 'figma': 17, 'teams': 16, 'notion': 15, 'sentry': 14, 'slack': 12, 'datadog': 11, 'gdrive': 11, 'jira': 4}
+    checkout                   total=1589 {'datadog': 186, 'amplitude': 180, 'mixpanel': 180, 'github': 175, 'stripe': 130, 'posthog': 127, 'sentry': 110, 'confluence': 59, 'teams': 56, 'notion': 55, 'slack': 55, 'linear': 52, 'gitlab': 48, 'gdrive': 44, 'figma': 42, 'intercom': 40, 'zendesk': 35, 'jira': 15}
+    v2.2.1V (failing build)    total=694  {'amplitude': 62, 'mixpanel': 62, 'github': 48, 'confluence': 46, 'sentry': 46, 'gitlab': 45, 'stripe': 45, 'teams': 45, 'posthog': 42, 'slack': 40, 'gdrive': 38, 'linear': 37, 'intercom': 35, 'datadog': 32, 'zendesk': 29, 'notion': 29, 'figma': 13}
+    v2.2.1 (any)               total=695  {'amplitude': 62, 'mixpanel': 62, 'github': 48, 'sentry': 47, 'confluence': 46, 'gitlab': 45, 'stripe': 45, 'teams': 45, 'posthog': 42, 'slack': 40, 'gdrive': 38, 'linear': 37, 'intercom': 35, 'datadog': 32, 'zendesk': 29, 'notion': 29, 'figma': 13}
+    v2.2.0 (prior build)       total=464  {'amplitude': 118, 'mixpanel': 118, 'stripe': 85, 'posthog': 78, 'sentry': 65}
+
+[G] Incident ENTITIES (promo/checkout/version/discount), top 27:
+      sc=1137  [feature]  promo-code
+      sc=208  [event]  checkout_failed
+      sc=138  [feature]  discount code field
+      sc=123  [event]  Checkout Error
+      sc= 70  [product]  discount code
+      sc= 47  [metric]  checkout error rate
+      sc= 36  [incident]  promovalidationerror
+      sc= 24  [product]  checkout promo
+      sc= 21  [file]  validatepromocode
+      sc= 21  [feature]  checkout
+      sc= 20  [feature]  promo
+      sc= 13  [bug]  promo validation
+      sc= 12  [version]  post-v2.2.1v
+      sc=  7  [product]  promo eligibility check
+      sc=  6  [incident]  checkout fails
+      sc=  4  [file]  checkout flow. stack t
+      sc=  2  [bug]  promo validation broken
+      sc=  2  [version]  2.2.1v
+      sc=  2  [feature]  bulk discount
+      sc=  1  [service]  promotions
+      sc=  1  [service]  promo ap
+      sc=  1  [service]  promo validation
+      sc=  1  [bug]  promo validation regression
+      sc=  1  [service]  checkout confirmation
+      sc=  1  [service]  checkout delivery promises
+      sc=  1  [service]  checkout conversion
+      sc=  1  [service]  discount code
+
+[H] Transparent funnel tally (rule stated above — independent of system classifier):
+      mixpanel Checkout Failed : 62   (of which v2.2.1x: 62)
+      mixpanel Purchase        : 33
+      mixpanel Add to Cart     : 30
+      stripe succeeded charges : 53
+      stripe failed charges    : 17

@@ -161,25 +161,40 @@ def _investigate(query, context, em):
     # let the router dead-end it to chat (which fabricates a number from the prior prose) OR to a
     # full INVESTIGATION (the ~5-min RJR pipeline — that's why such a follow-up "takes a while").
     # A genuine causal question ("why…", "root cause") is protected and still investigates.
-    if r["route"] in ("chat", "investigation"):
-        try:
-            from . import lookup_agent as _la
-            _ql = (query or "").lower()
-            _u = _la._understand(query)
+    try:
+        from . import lookup_agent as _la
+        _ql = (query or "").lower()
+        _u = _la._understand(query)
+        # (A) References the PRIOR investigation ("from above investigation", "of those", "you
+        #     found", "from the report") → the user wants ITS already-computed numbers, NOT a
+        #     fresh cross-tool query that would recompute a different/garbage figure. Route to
+        #     CHAT — the full investigation (with all its measured numbers) is in the context.
+        _refs_prior = bool(re.search(
+            r"\babove\b|from (the |that |previous |this )?investigation|\bthe investigation\b|"
+            r"\bof those\b|\bof these\b|you (found|got|said|showed|mentioned|reported|told)|"
+            r"previous (report|analysis|investigation|answer|finding|result)|"
+            r"(in|from) (the |that |your )?(report|analysis|finding|result|investigation)|"
+            r"don'?t (run|do) (a )?lookup|without (a )?lookup", _ql))
+        if _refs_prior:
+            r = {"route": "chat",
+                 "reason": "references the prior investigation → answer from its grounded numbers (no fresh query)"}
+        elif r["route"] in ("chat", "investigation"):
+            # (B) A standalone COUNT / EVENT-LIST / outcome request ("how many successful events
+            #     from mixpanel") with a concrete scope → fast LOOKUP, never chat-fabrication or
+            #     the ~5-min investigation. Causal "why/root-cause" questions stay investigations.
             _wants_count = _u.get("is_count") or bool(re.search(r"\bhow many\b|\bcount\b|\btotal\b|\bout of\b", _ql))
             _wants_events = bool(re.search(
                 r"\b(events?|records?|purchas\w*|add[\s_-]?to[\s_-]?cart|charges?|tickets?|"
                 r"issues?|messages?|sign[\s_-]?ups?|conversions?)\b", _ql))
             _has_scope = bool(_u.get("integrations") or _u.get("syn_integrations") or _u.get("outcome_intent"))
-            # causal intent → a real investigation; never downgrade a "why/root-cause" question
             _causal = bool(re.search(r"\bwhy\b|root[\s_-]?cause|what caused|reason for|driving|"
                                      r"\bdiagnos|investigate\b|what'?s (wrong|going on|happening)", _ql))
             if (not _causal and (_wants_count or _u.get("outcome_intent"))
                     and (_wants_events or _has_scope)):
                 r = {"route": "lookup",
                      "reason": "count/event/outcome request → fast grounded lookup (not a recap or full investigation)"}
-        except Exception:
-            pass
+    except Exception:
+        pass
     em.stage("router", "Route chosen", "brain", status="done",
              cot=f"→ {r['route']}" + (f" — {str(r.get('reason') or '')[:180]}" if r.get('reason') else ""))
 
@@ -209,15 +224,37 @@ def _investigate(query, context, em):
             "ruled out', 'what are the open questions'), find THAT section and reproduce its "
             "actual content — you may quote it, reorganize it, shorten or expand its phrasing "
             "freely, as long as every fact, number, record ref, and date comes from the memory.\n"
+            "NUMBERS: the memory also has a [MEASURED NUMBERS] block — the EXACT telemetry the "
+            "investigation measured (total_events, succeeded, failed, neutral, distinct_users, "
+            "by_integration, successful_event_types, by_version, top_errors). For ANY number "
+            "question about the investigation ('total successful events', 'how many succeeded', "
+            "'out of those how many from stripe', 'failures on v2.2.1V'), read the answer straight "
+            "from THIS block — e.g. succeeded=172 → 'There were 172 successful events.' Use "
+            "by_integration for per-tool splits and successful_event_types for the success "
+            "breakdown (Purchase, Add to Cart, charges…). Cite these numbers verbatim; they are "
+            "the investigation's own figures, so a follow-up must NEVER produce a different total.\n"
+            "YOU DECIDE THE APPROACH: read what the user is really asking, pick the right block "
+            "(measured numbers / a written section / the evidence frame), and answer exactly that "
+            "— concise for a single number, fuller for a 'recap'. You have the whole investigation; "
+            "use judgment, don't deflect.\n"
             "NEVER fabricate provenance: do not invent 'data sources consulted', tool names, "
             "commit diffs, logs, or documents that the memory does not mention — if the "
             "investigation said something was NOT in evidence (e.g. 'no deploy log or diff'), "
             "repeat exactly that rather than claiming it was examined.\n"
-            "If the user greets you or asks what you can do, reply briefly and helpfully. If they "
-            "ask about ANYTHING not in your connected data or this conversation — general "
-            "knowledge, invented terms, out-of-scope domains (payroll, weather, world facts) — "
-            "DO NOT invent an answer; say you can only investigate their connected tools and invite "
-            "a question about that data. Never speculate about things not in the data or memory.")
+            "You are ALSO a genuinely capable, helpful assistant — not only a data tool. If the "
+            "user asks a GENERAL question (coding like 'reverse a linked list in Python', an "
+            "explanation, writing help, math, a definition, a how-to, brainstorming), just ANSWER "
+            "IT WELL like any good AI assistant. Greetings and 'what can you do' → reply warmly and "
+            "briefly. Do NOT deflect general help with 'I can only investigate your connected "
+            "tools' — that's wrong and unhelpful.\n"
+            "The ONE hard line is DATA GROUNDING: any claim about the USER'S CONNECTED TOOLS — "
+            "real numbers, records, what happened in Jira/GitHub/Stripe/Mixpanel/etc., 'data "
+            "sources consulted', commit diffs, logs, dates — must come ONLY from this thread's "
+            "memory/investigation; NEVER invent it. If they ask about THEIR data and it isn't in "
+            "the memory, say you'd need to investigate or look it up (and offer to) — don't "
+            "fabricate a figure or a finding. In short: answer general knowledge freely; ground "
+            "anything about their private data strictly. Two different modes, both in one helpful "
+            "reply when needed.")
         ctx_block = f"RECENT CONVERSATION (your memory):\n{context}\n\n" if context else ""
         ans = llm.complete_safe(f"{ctx_block}Latest message: {query}",
                                 model=config.SYNTH_MODEL, system=chat_sys, max_tokens=config.CHAT_MAX_TOKENS,
