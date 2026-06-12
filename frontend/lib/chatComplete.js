@@ -1,0 +1,57 @@
+// Streaming client for the NVIDIA-backed chat completion (/api/chat/complete).
+// Parses the SSE stream and dispatches live reasoning + answer deltas. The model is
+// picked in the UI; no Anthropic, no paid API (NVIDIA's free integrate endpoint).
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+
+export async function streamChat({ messages, model, onStart, onReasoning, onContent, onError, onDone }) {
+  let finished = false;
+  const finish = () => { if (!finished) { finished = true; onDone?.(); } };
+
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/api/chat/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages, model }),
+    });
+  } catch (e) {
+    onError?.(`Could not reach the backend — is server.py running? (${e.message})`);
+    finish();
+    return;
+  }
+  if (!res.ok || !res.body) {
+    onError?.(`Backend returned HTTP ${res.status}`);
+    finish();
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop() ?? '';
+      for (const part of parts) {
+        const line = part.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload) continue;
+        let evt;
+        try { evt = JSON.parse(payload); } catch { continue; }
+        if (evt.type === 'start') onStart?.(evt.model);
+        else if (evt.type === 'reasoning') onReasoning?.(evt.delta);
+        else if (evt.type === 'content') onContent?.(evt.delta);
+        else if (evt.type === 'error') onError?.(evt.message);
+        else if (evt.type === 'done') finish();
+      }
+    }
+  } catch (e) {
+    onError?.(`Stream interrupted (${e.message})`);
+  }
+  finish();
+}

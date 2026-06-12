@@ -5,12 +5,13 @@ import './chat.css';
 import ChatThreadPanel from './ChatThreadPanel';
 import ChatView from './ChatView';
 import { listThreads, createThread, getThreadMessages, addMessage, deleteThread } from '@/lib/chatThreadsApi';
+import { streamChat } from '@/lib/chatComplete';
+import { DEFAULT_MODEL } from '@/lib/chatModels';
 
-// Chat shell with ArcadeDB persistence (foundation only — the AI responder is NOT
-// wired yet, so only the user's messages are saved; the schema is ready for assistant
-// replies). Threads + messages live in ArcadeDB via the FastAPI thread endpoints;
-// local React state is an optimistic mirror that falls back to in-memory if the
-// backend is unreachable.
+// Chat shell: threads + messages persist to ArcadeDB; answers stream from an
+// NVIDIA-hosted open model picked in the UI (GPT-OSS 120B · Kimi K2.6 · GLM 5.1),
+// showing the model's live reasoning ("thinking") then the reply. No Anthropic /
+// paid API. Local React state mirrors the DB and falls back to in-memory if offline.
 
 let _seq = 0;
 const uid = (p) => `${p}-${++_seq}-${Math.random().toString(36).slice(2, 7)}`;
@@ -21,16 +22,18 @@ function titleFrom(text) {
   return t.length > 42 ? `${t.slice(0, 42).trimEnd()}…` : t;
 }
 
+const HISTORY_TURNS = 20; // how much prior conversation to send the model
+
 export default function ChatWorkspace({ theme, onToggleTheme }) {
-  const [threads, setThreads] = useState([]); // [{ id, title, messages: [{id, role, text}] }]
+  const [threads, setThreads] = useState([]); // [{ id, title, messages: [{id, role, text, reasoning?, streaming?, error?}] }]
   const [activeId, setActiveId] = useState(null);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
-  const [loadingId, setLoadingId] = useState(null); // thread whose messages are being fetched
-  const loadedRef = useRef(new Set()); // thread ids whose messages have been fetched
-  const creatingRef = useRef(false); // a createThread() is in flight (guards a double-create race)
+  const [loadingId, setLoadingId] = useState(null);
+  const [model, setModel] = useState(DEFAULT_MODEL);
+  const [busy, setBusy] = useState(false); // a response is currently streaming
+  const loadedRef = useRef(new Set());
+  const creatingRef = useRef(false);
 
-  // Load the persisted thread list from ArcadeDB on mount. Messages are lazy-loaded
-  // when a thread is opened (the list call stays cheap even with many threads).
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -43,10 +46,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
 
   const active = threads.find((t) => t.id === activeId) || null;
 
-  const handleNew = useCallback(() => {
-    // Fresh composer — the thread is created in ArcadeDB on the first send.
-    setActiveId(null);
-  }, []);
+  const handleNew = useCallback(() => setActiveId(null), []);
 
   const handleSelect = useCallback(async (id) => {
     setActiveId(id);
@@ -64,40 +64,78 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
   }, []);
 
   const handleDelete = useCallback((id) => {
-    deleteThread(id); // persist (fire-and-forget)
+    deleteThread(id);
     loadedRef.current.delete(id);
     setThreads((prev) => prev.filter((t) => t.id !== id));
     setActiveId((cur) => (cur === id ? null : cur));
   }, []);
 
+  // patch one message inside one thread
+  const patchMsg = useCallback((tid, mid, fn) => {
+    setThreads((prev) => prev.map((t) => (t.id !== tid ? t : {
+      ...t, messages: t.messages.map((m) => (m.id !== mid ? m : fn(m))),
+    })));
+  }, []);
+
   const handleSend = useCallback(async (text) => {
-    const body = (text || '').trim();
-    if (!body) return;
-    const localMsg = { id: uid('m'), role: 'user', text: body };
+    const bodyText = (text || '').trim();
+    if (!bodyText || busy) return;
 
-    if (activeId && threads.some((t) => t.id === activeId)) {
-      // append to the open thread — optimistic UI, then persist
-      setThreads((prev) => prev.map((t) => (t.id === activeId ? { ...t, messages: [...t.messages, localMsg] } : t)));
-      addMessage(activeId, 'user', body);
-      return;
+    const userMsg = { id: uid('m'), role: 'user', text: bodyText };
+    const aMsg = { id: uid('a'), role: 'assistant', text: '', reasoning: '', streaming: true };
+
+    // conversation history (prior turns + this user turn) sent to the model
+    const prior = (active?.messages || []).slice(-HISTORY_TURNS)
+      .filter((m) => m.text && !m.streaming)
+      .map((m) => ({ role: m.role, content: m.text }));
+    const history = [...prior, { role: 'user', content: bodyText }];
+
+    // resolve the thread, drop in the user message + a streaming assistant placeholder
+    let tid = activeId;
+    if (tid && threads.some((t) => t.id === tid)) {
+      setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, messages: [...t.messages, userMsg, aMsg] } : t)));
+      addMessage(tid, 'user', bodyText);
+    } else {
+      if (creatingRef.current) return;
+      creatingRef.current = true;
+      try {
+        const server = await createThread(titleFrom(bodyText));
+        tid = server?.id || uid('t');
+        loadedRef.current.add(tid);
+        setThreads((prev) => [{ id: tid, title: server?.title || titleFrom(bodyText), messages: [userMsg, aMsg] }, ...prev]);
+        setActiveId(tid);
+        if (server?.id) addMessage(tid, 'user', bodyText);
+      } finally {
+        creatingRef.current = false;
+      }
     }
 
-    // first message → create the thread in ArcadeDB to get a real id, then persist the
-    // message under it. creatingRef guards against a rapid second send spawning a
-    // duplicate empty thread. Falls back to a local id if the backend is unreachable.
-    if (creatingRef.current) return;
-    creatingRef.current = true;
-    try {
-      const server = await createThread(titleFrom(body));
-      const tid = server?.id || uid('t');
-      loadedRef.current.add(tid);
-      setThreads((prev) => [{ id: tid, title: server?.title || titleFrom(body), messages: [localMsg] }, ...prev]);
-      setActiveId(tid);
-      if (server?.id) addMessage(tid, 'user', body);
-    } finally {
-      creatingRef.current = false;
-    }
-  }, [activeId, threads]);
+    // stream the answer (+ live reasoning) from the selected NVIDIA model
+    setBusy(true);
+    let acc = '';
+    let thinkStart = 0;
+    let thinkMs = 0;
+    await streamChat({
+      model,
+      messages: history,
+      onReasoning: (d) => {
+        if (!thinkStart) thinkStart = Date.now();
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, reasoning: (m.reasoning || '') + d }));
+      },
+      onContent: (d) => {
+        if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; // thinking ends when the answer begins
+        acc += d;
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, text: (m.text || '') + d, thinkMs }));
+      },
+      onError: (msg) => patchMsg(tid, aMsg.id, (m) => ({ ...m, error: msg })),
+      onDone: () => {
+        if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart;
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
+        if (acc.trim()) addMessage(tid, 'assistant', acc); // persist the finished reply
+        setBusy(false);
+      },
+    });
+  }, [activeId, threads, active, model, busy, patchMsg]);
 
   return (
     <div className="cw-root">
@@ -112,6 +150,9 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       <ChatView
         thread={active}
         loading={loadingId !== null && loadingId === activeId}
+        busy={busy}
+        model={model}
+        onModelChange={setModel}
         panelCollapsed={panelCollapsed}
         onTogglePanel={() => setPanelCollapsed((c) => !c)}
         onSend={handleSend}

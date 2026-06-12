@@ -252,6 +252,194 @@ def delete_thread(tid: str):
     return {"ok": True}
 
 
+# ── Chat completion — NVIDIA open models + Gemini, model selector + live reasoning ──
+# NVIDIA integrate endpoint (free; reuses NVIDIA_API_KEY) for gpt-oss / kimi / glm, and
+# Google's native Gemini API (GEMINI_API_KEY) for gemini-3.1-flash-lite. The UI picks a
+# model; we stream its live reasoning (thinking) + answer as SSE. No Anthropic.
+NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0.6"))
+CHAT_SYSTEM_PROMPT = "You are Atmosphor, a helpful AI assistant. Answer clearly and concisely."
+
+# UI id → provider + model id + max OUTPUT tokens (sized to each model's full output window
+# so long answers/thinking aren't truncated) + per-model extras.
+#   gpt-oss-120b          → NVIDIA, thinking via reasoning_effort.       128k ctx / 131k out
+#   kimi-k2.6             → NVIDIA, answers directly.                    256k ctx / 256k out
+#   glm-5.1              → NVIDIA, MAX thinking via chat_template_kwargs  200k ctx / 131k out
+#                           enable_thinking (binary — on IS highest); streams reasoning_content.
+#   gemini-3.1-flash-lite → Google native, MAX thinking (level "high").   1M ctx /  64k out
+CHAT_MODELS = {
+    "gpt-oss-120b":          {"provider": "nvidia", "id": "openai/gpt-oss-120b",   "max_tokens": 131072, "extra": {"reasoning_effort": "medium"}},
+    "kimi-k2.6":             {"provider": "nvidia", "id": "moonshotai/kimi-k2.6",  "max_tokens": 262144, "extra": {}},
+    "glm-5.1":               {"provider": "nvidia", "id": "z-ai/glm-5.1",          "max_tokens": 131072, "extra": {"chat_template_kwargs": {"enable_thinking": True}}},
+    "gemini-3.1-flash-lite": {"provider": "gemini", "id": "gemini-3.1-flash-lite", "max_tokens": 65536,  "extra": {}},
+}
+DEFAULT_CHAT_MODEL = "gpt-oss-120b"
+_CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
+
+
+class CompleteReq(BaseModel):
+    messages: list = []
+    model: str = DEFAULT_CHAT_MODEL
+
+
+class _ChatError(Exception):
+    pass
+
+
+@app.get("/api/chat/models")
+def chat_models():
+    """Models the UI can pick from (display order)."""
+    return {"models": [
+        {"id": "gpt-oss-120b", "label": "GPT-OSS 120B", "thinks": True},
+        {"id": "kimi-k2.6", "label": "Kimi K2.6", "thinks": False},
+        {"id": "glm-5.1", "label": "GLM 5.1", "thinks": True},
+        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash Lite", "thinks": True},
+    ], "default": DEFAULT_CHAT_MODEL}
+
+
+def _stream_nvidia(spec, msgs):
+    """Yield ('reasoning'|'content', text) from NVIDIA's OpenAI-compatible stream."""
+    body = {"model": spec["id"], "messages": msgs, "temperature": CHAT_TEMPERATURE,
+            "top_p": 1.0, "max_tokens": spec["max_tokens"], "stream": True, **spec["extra"]}
+    headers = {"Authorization": f"Bearer {NVIDIA_API_KEY}",
+               "Content-Type": "application/json", "Accept": "text/event-stream"}
+    with httpx.Client(timeout=_CHAT_TIMEOUT) as c:
+        with c.stream("POST", NVIDIA_CHAT_URL, headers=headers, json=body) as r:
+            if r.status_code != 200:
+                raise _ChatError(f"NVIDIA {r.status_code}: {r.read().decode('utf-8', 'ignore')[:300]}")
+            for line in r.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    d = json.loads(data)
+                except Exception:
+                    continue
+                delta = (d.get("choices") or [{}])[0].get("delta") or {}
+                if delta.get("reasoning_content"):
+                    yield ("reasoning", delta["reasoning_content"])
+                if delta.get("content"):
+                    yield ("content", delta["content"])
+
+
+def _to_gemini(msgs):
+    """Split OpenAI-style msgs into (Gemini `contents`, system-instruction text)."""
+    system, contents = [], []
+    for m in msgs:
+        role, text = m.get("role"), m.get("content") or ""
+        if role == "system":
+            system.append(text)
+        else:
+            contents.append({"role": "model" if role == "assistant" else "user",
+                             "parts": [{"text": text}]})
+    return contents, "\n".join(s for s in system if s)
+
+
+def _gemini_objects(r):
+    """Yield JSON objects from a Gemini streamGenerateContent?alt=sse response. Gemini puts
+    literal newlines inside the JSON (multi-line thought summaries), so a line-by-line SSE
+    parse drops them — decode balanced JSON objects from a rolling buffer instead."""
+    dec = json.JSONDecoder()
+    buf = ""
+    for chunk in r.iter_text():
+        if not chunk:
+            continue
+        buf += chunk
+        while True:
+            start = buf.find("{")
+            if start == -1:
+                buf = ""
+                break
+            try:
+                obj, end = dec.raw_decode(buf, start)
+            except json.JSONDecodeError:
+                buf = buf[start:]
+                break
+            yield obj
+            buf = buf[end:]
+
+
+def _stream_gemini(spec, msgs):
+    """Yield ('reasoning'|'content', text) from Gemini's native streaming API (max thinking:
+    thinkingLevel 'high' + includeThoughts; thought parts are flagged part.thought=true)."""
+    contents, system = _to_gemini(msgs)
+    body = {
+        "contents": contents,
+        "generationConfig": {
+            "temperature": CHAT_TEMPERATURE,
+            "maxOutputTokens": spec["max_tokens"],
+            "thinkingConfig": {"thinkingLevel": "high", "includeThoughts": True},
+        },
+    }
+    if system.strip():
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    url = f"{GEMINI_BASE}/models/{spec['id']}:streamGenerateContent?alt=sse"
+    headers = {"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}
+    with httpx.Client(timeout=_CHAT_TIMEOUT) as c:
+        with c.stream("POST", url, headers=headers, json=body) as r:
+            if r.status_code != 200:
+                raise _ChatError(f"Gemini {r.status_code}: {r.read().decode('utf-8', 'ignore')[:300]}")
+            for d in _gemini_objects(r):
+                if isinstance(d, dict) and d.get("error"):
+                    raise _ChatError(f"Gemini error: {json.dumps(d['error'])[:200]}")
+                parts = (((d.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
+                for part in parts:
+                    text = part.get("text")
+                    if not text:
+                        continue
+                    yield ("reasoning" if part.get("thought") else "content", text)
+
+
+@app.post("/api/chat/complete")
+def chat_complete(req: CompleteReq):
+    """Stream a chat answer from the picked model — NVIDIA open models (gpt-oss/kimi/glm) or
+    Google Gemini (gemini-3.1-flash-lite, max thinking). Forwards live reasoning + answer as
+    SSE so the frontend shows the thinking then the reply. Persists nothing — the frontend
+    saves the finished assistant message via POST /api/chat/threads/{tid}/messages."""
+    spec = CHAT_MODELS.get(req.model) or CHAT_MODELS[DEFAULT_CHAT_MODEL]
+    msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")}
+            for m in (req.messages or []) if (m.get("content") or "").strip()]
+    if not any(m["role"] == "system" for m in msgs):
+        msgs = [{"role": "system", "content": CHAT_SYSTEM_PROMPT}] + msgs
+
+    def gen():
+        provider = spec.get("provider", "nvidia")
+        if provider == "gemini" and not GEMINI_API_KEY:
+            yield sse({"type": "error", "message": "GEMINI_API_KEY is not set on the server (.env)."}); return
+        if provider == "nvidia" and not NVIDIA_API_KEY:
+            yield sse({"type": "error", "message": "NVIDIA_API_KEY is not set on the server (.env)."}); return
+        if len(msgs) <= 1:
+            yield sse({"type": "error", "message": "empty message"}); return
+        yield sse({"type": "start", "model": req.model})
+        got_content = False
+        streamer = _stream_gemini if provider == "gemini" else _stream_nvidia
+        try:
+            for kind, delta in streamer(spec, msgs):
+                if kind == "reasoning":
+                    yield sse({"type": "reasoning", "delta": delta})
+                else:
+                    got_content = True
+                    yield sse({"type": "content", "delta": delta})
+        except _ChatError as e:
+            yield sse({"type": "error", "message": str(e)}); return
+        except httpx.HTTPError as e:
+            # hung / empty stream (e.g. glm read-timeout) → fall through to the empty message
+            print("chat stream error:", e)
+        if not got_content:
+            yield sse({"type": "error",
+                       "message": "The model returned an empty response — it may be temporarily unavailable. Try again or pick another model."})
+            return
+        yield sse({"type": "done"})
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 # ── AI Brain (write path: integration_raw → knowledge graph) ─────────────────
 def _count(sql):
     try:

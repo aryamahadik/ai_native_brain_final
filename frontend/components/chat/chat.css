@@ -221,7 +221,7 @@
 }
 .cw-msg { display: flex; animation: fadeUp var(--dur-2) var(--ease-out) both; }
 .cw-msg--user { justify-content: flex-end; }
-.cw-msg--ai { justify-content: flex-start; }
+.cw-msg--assistant { justify-content: flex-start; flex-direction: column; align-items: flex-start; gap: var(--s-2); }
 .cw-bubble {
   font-size: var(--t-body);
   line-height: 1.55;
@@ -236,7 +236,226 @@
   border: 1px solid var(--accent-weak-line);
   border-radius: var(--r-lg);
 }
-.cw-msg--ai .cw-bubble { max-width: 100%; }
+.cw-msg--assistant .cw-bubble { max-width: 100%; }
+
+/* ── Assistant answer: premium markdown ── */
+.cw-answer { max-width: 100%; width: 100%; }
+.cw-md { font-size: var(--t-body); line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
+.cw-md > :first-child { margin-top: 0; }
+.cw-md > :last-child { margin-bottom: 0; }
+.cw-md p { margin: 0 0 12px; }
+.cw-md h1, .cw-md h2, .cw-md h3, .cw-md h4, .cw-md h5, .cw-md h6 {
+  margin: 22px 0 10px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; color: var(--ink);
+}
+.cw-md h1 { font-size: 1.5em; }
+.cw-md h2 { font-size: 1.3em; }
+.cw-md h3 { font-size: 1.13em; }
+.cw-md h4 { font-size: 1em; }
+.cw-md h5, .cw-md h6 { font-size: 0.92em; color: var(--ink-2); }
+.cw-md > h1:first-child, .cw-md > h2:first-child, .cw-md > h3:first-child { margin-top: 0; }
+.cw-md strong { font-weight: 650; color: var(--ink); }
+.cw-md em { font-style: italic; }
+.cw-md del { color: var(--ink-4); }
+.cw-md ul, .cw-md ol { margin: 0 0 12px; padding-left: 1.5em; }
+.cw-md li { margin: 4px 0; }
+.cw-md li > ul, .cw-md li > ol { margin: 4px 0; }
+.cw-md ul { list-style: disc; }
+.cw-md ol { list-style: decimal; }
+.cw-md li::marker { color: var(--ink-4); }
+.cw-md li > p { margin: 0 0 4px; }
+.cw-md li input[type="checkbox"] { margin-right: 8px; accent-color: var(--accent); }
+.cw-md ul:has(> li > input[type="checkbox"]) { list-style: none; padding-left: 0.2em; }
+.cw-md blockquote {
+  margin: 0 0 12px; padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--hairline-strong); color: var(--ink-3);
+}
+.cw-md blockquote > :last-child { margin-bottom: 0; }
+.cw-md hr { margin: 18px 0; border: 0; border-top: 1px solid var(--hairline); }
+.cw-md-link { color: var(--accent); text-decoration: none; font-weight: 500; word-break: break-word; }
+.cw-md-link:hover { text-decoration: underline; }
+.cw-md img { max-width: 100%; border-radius: var(--r-sm); }
+
+/* inline code */
+.cw-icode {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  padding: 0.12em 0.4em;
+  border-radius: 5px;
+  background: var(--sunken);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* code block */
+.cw-code {
+  margin: 0 0 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  overflow: hidden;
+}
+.cw-code-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 8px 6px 12px;
+  background: var(--pearl);
+  border-bottom: 1px solid var(--hairline);
+}
+.cw-code-lang {
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-4);
+}
+.cw-code-copy {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 9px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: var(--t-2xs);
+  font-weight: 500;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.cw-code-copy:hover { background: var(--hairline-soft); color: var(--ink); }
+.cw-code-copy svg { width: 13px; height: 13px; }
+.cw-code-plain {
+  margin: 0; padding: 14px 16px;
+  font-family: var(--font-mono);
+  font-size: 12.5px; line-height: 1.65;
+  color: var(--ink-2);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* tables (GFM) */
+.cw-md-tablewrap { margin: 0 0 14px; overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--r-md); }
+.cw-md table { border-collapse: collapse; width: 100%; font-size: var(--t-sm); }
+.cw-md th, .cw-md td {
+  padding: 8px 12px; text-align: left; vertical-align: top;
+  border-bottom: 1px solid var(--hairline); border-right: 1px solid var(--hairline);
+}
+.cw-md th:last-child, .cw-md td:last-child { border-right: 0; }
+.cw-md tr:last-child td { border-bottom: 0; }
+.cw-md thead th { background: var(--pearl); font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.cw-md tbody tr:hover { background: var(--pearl); }
+
+/* streaming caret */
+.cw-caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--ink-3);
+  border-radius: 1px;
+  animation: cursorBlink 1s step-end infinite;
+}
+
+/* pending "Thinking…" indicator (before any reasoning/content arrives) */
+.cw-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-4);
+  font-size: var(--t-sm);
+}
+
+/* ── Thinking block — minimal (Claude-style): no card, shimmering "Thinking…"
+      while live → collapses to "Thought for Ns" with a thin left-rule body ── */
+.cw-think { max-width: 100%; }
+.cw-think-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  color: var(--ink-4);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  text-align: left;
+  transition: color var(--dur-1) var(--ease);
+}
+.cw-think-head:hover { color: var(--ink-2); }
+.cw-think-chev { width: 12px; height: 12px; flex: none; transition: transform var(--dur-2) var(--ease); }
+.cw-think-chev--open { transform: rotate(90deg); }
+.cw-think-label--live {
+  background: linear-gradient(90deg, var(--ink-4) 0%, var(--ink-2) 50%, var(--ink-4) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: cwShimmer 1.8s linear infinite;
+}
+.cw-think-body {
+  margin: 6px 0 2px;
+  padding: 2px 0 2px 13px;
+  border-left: 2px solid var(--hairline);
+  font-size: var(--t-xs);
+  line-height: 1.6;
+  color: var(--ink-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 340px;
+  overflow-y: auto;
+}
+@keyframes cwShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+/* ── Composer: model selector bar ── */
+.cw-composer-bar {
+  max-width: 768px;
+  margin: 0 auto var(--s-1);
+  display: flex;
+}
+.cw-model { position: relative; }
+.cw-model-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: var(--pearl);
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+}
+.cw-model-btn:hover:not(:disabled) { background: var(--sunken); border-color: var(--hairline-strong); }
+.cw-model-btn:disabled { opacity: 0.6; cursor: default; }
+.cw-model-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex: none; }
+.cw-model-chev { width: 13px; height: 13px; color: var(--ink-4); }
+.cw-model-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  min-width: 184px;
+  padding: 5px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-modal);
+  z-index: var(--z-dropdown);
+  animation: fadeInUp var(--dur-2) var(--ease-out) both;
+}
+.cw-model-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  text-align: left;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.cw-model-item:hover { background: var(--hairline-soft); color: var(--ink); }
+.cw-model-item--active { color: var(--ink); font-weight: 500; }
+.cw-model-item svg { width: 14px; height: 14px; color: var(--accent); flex: none; }
 
 /* ── Composer ───────────────────────────────────────────────────────────── */
 .cw-composer {
