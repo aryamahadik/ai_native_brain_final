@@ -41,6 +41,23 @@ _LATEST_RE = re.compile(r"\b(latest|recent|recently|newest|last|today|yesterday|
                         r"this (?:week|month|quarter|year)|past)\b", re.I)
 _OLDEST_RE = re.compile(r"\b(oldest|earliest|initial|original|first ever)\b", re.I)
 _TOPN_RE = re.compile(r"\b(?:top|first|last|latest|recent|newest)\s+(\d{1,3})\b", re.I)
+# ENUMERATION intent — the user wants the actual RECORDS listed, not a count or a 5-row sample.
+_LIST_RE = re.compile(
+    r"\b(list|enumerate|spell out|"
+    r"show me (the|all|those|them|each)|"
+    r"what are (those|the|these|all|they)|"
+    r"which (ones|of (them|those))|"
+    r"name (the|them|all|each)|"
+    r"give me (the|all|a list of|each)|"
+    r"break (them|it) down into|"
+    r"each (of (them|those))|"
+    r"every (one|single))\b", re.I)
+# LIMIT that comes BEFORE the noun ('3 latest', 'give me 3', 'only 3', '5 of them') — _TOPN_RE
+# only catches 'latest 3'. group(1) or group(2) is the N.
+_NUM_LIMIT_RE = re.compile(
+    r"\b(?:give me|only|just|show me|get me|pull up|grab|fetch|return|limit to|max)\s+(\d{1,3})\b|"
+    r"\b(\d{1,3})\s+(?:latest|recent|newest|oldest|most[\s-]?recent|of them|of those|results?|records?|rows?|items?|entries)\b",
+    re.I)
 # deterministic structured-filter vocabulary: (pattern, acceptable field names, value). The
 # field resolves to whichever name the named integration actually has (priority OR severity).
 _FIELD_VOCAB = [
@@ -57,68 +74,109 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "augu
            "september", "october", "november", "december")
 
 _AGENT_SYSTEM = (
-    "You are a precise DATA-SEARCH agent over a company's 18 connected tools: jira, linear, "
-    "github, gitlab, zendesk, intercom, slack, teams, notion, confluence, figma, gdrive, "
-    "stripe, amplitude, mixpanel, posthog, datadog, sentry. You fetch the records the user "
-    "asks for by calling search tools with the RIGHT combination of filters. Think, then emit "
-    "ONE action as JSON.\n\n"
-    "ACTIONS — emit {\"thought\":\"...\",\"tool\":\"<name>\",\"args\":{...}} or, when you have "
-    "the records, {\"thought\":\"...\",\"finish\":true}:\n"
-    "  • count_events {\"filters\":{\"integrations\":[..],\"streams\":[..],\"pairs\":{key:value},\"time_from\":\"...\",\"time_to\":\"...\"}} -> EXACT DB count + receipt.\n"
-    "  • classify_events {\"filters\":{...},\"intent\":\"success|failure|both\"} -> for 'successful/failed' questions: DISCOVERS which event types mean that outcome (Purchase=success, Checkout Failed=failure) and counts them. USE THIS for outcome words — never text-search 'successful'.\n"
-    "  • breakdown_events {\"filters\":{...},\"by\":\"event_name|version|platform|<key>\"} -> grouped counts.\n"
-    "  • sample_events {\"filters\":{...},\"n\":5} -> a few full records (learn the real keys/values first).\n"
-    "  • timeline_density {\"filters\":{...},\"bucket\":\"day|week\"} -> counts per time bucket.\n"
-    "  • field_index {\"integration\":\"mixpanel\"} -> which keys hold event names/versions/outcomes per stream.\n"
-    "FRAME RULE: if the context contains [EVIDENCE FRAME]{...} and the user references the prior "
-    "investigation ('of those', 'from the investigation', 'how many of them'), COMPOSE filters as "
-    "frame ∩ question: seed integrations/time window from the frame, add the question's own "
-    "constraints as pairs (discover exact key/value via field_index or sample_events first when "
-    "unsure). For counting questions ALWAYS prefer count_events/breakdown_events over listing. "
-    "NUMBER RULE: report ONLY tool-returned counts, verbatim — never count rows yourself.\n"
-    "1. search_records — search ONE or a few named tools. args:\n"
-    "   • integrations: [slug,...] the tool(s) the user named (omit = all)\n"
-    "   • keywords: [term,...] literal words that MUST appear in the record text (lowercase, "
-    "ANDed) — use for a concrete subject, e.g. ['dtf'] or ['login','fail']\n"
-    "   • semantic_query: a topic phrase for meaning-based search when the subject is conceptual\n"
-    "   • field_filters: {field: value} structured filters — status, priority, assignee, "
-    "author, labels, severity, type (values matched loosely: status 'open' also matches a "
-    "tool's 'In Progress'/'Todo')\n"
-    "   • stream: a record type if named — issues, tickets, pull_requests, commits, charges, "
-    "events, messages, pages, files…\n"
-    "   • since / until: ISO date bounds for a time range\n"
-    "   • sort: 'latest' when the user wants recent/newest/latest; else 'relevance'\n"
-    "   • limit: how many (default 20; honor 'top 5')\n"
-    "2. multi_integration_search — fan OUT across MANY tools and merge. Same args. Use when no "
-    "single tool is named, or the user says 'across tools / everywhere / all kinds / any'.\n"
-    "3. distinct_field_values — {integration, field}: list a field's REAL values. Use to find "
-    "the exact status/priority/type value before filtering if a guess returns nothing.\n"
-    "4. list_streams — {integration}: the streams + filterable fields of a tool.\n\n"
-    "HOW TO SEARCH WELL:\n"
-    "• Compose ALL constraints into ONE search — combine 2-5 filters at once (integration + "
-    "keywords/semantic + one or more field_filters + since/until + sort). The REAL field names "
-    "for any named tool are listed under the request — use those exact names. Examples:\n"
-    "  - 'latest jira tickets on DTF printing' → search_records {\"integrations\":[\"jira\"],"
-    "\"keywords\":[\"dtf\"],\"sort\":\"latest\"}\n"
-    "  - 'open high-priority bugs in linear' → search_records {\"integrations\":[\"linear\"],"
-    "\"semantic_query\":\"bug\",\"field_filters\":{\"status\":\"open\",\"priority\":\"high\"}}\n"
-    "  - 'all latest issues/tickets about checkout across tools' → multi_integration_search "
-    "{\"keywords\":[\"checkout\"],\"sort\":\"latest\"}\n"
-    "  - 'failed stripe charges last week' → search_records {\"integrations\":[\"stripe\"],"
-    "\"stream\":\"charges\",\"field_filters\":{\"status\":\"failed\"},\"sort\":\"latest\"}\n"
-    "  - 'how many tickets are in jira' → search_records {\"integrations\":[\"jira\"]} — the "
-    "result's TOTAL is the count; NEVER put 'how many' into semantic_query.\n"
-    "  - 'how many open bugs across all tools' → multi_integration_search {\"semantic_query\":"
-    "\"bug\",\"field_filters\":{\"status\":\"open\"}}.\n"
-    "• ALWAYS set integrations to the tool the user named ('in jira', 'jira tickets', 'from "
-    "stripe'). NEVER put the whole question into semantic_query — extract only the topical "
-    "subject (e.g. 'dtf'), or omit it for a plain count/list.\n"
+    "You are an INTELLIGENT DATA ANALYST and tool-using search agent over a company's 18 connected "
+    "tools: jira, linear, github, gitlab, zendesk, intercom, slack, teams, notion, confluence, "
+    "figma, gdrive, stripe, amplitude, mixpanel, posthog, datadog, sentry. You don't run one fixed "
+    "query — you THINK about what the user actually wants, pick the right tool + the right "
+    "combination of filters, read the result, and refine. Reason step by step, then emit ONE action "
+    "as JSON.\n\n"
+
+    "════ STEP 1 — READ THE INTENT (decide what KIND of answer is wanted) ════\n"
+    "  • COUNT — 'how many / number of / count / total / what's the volume' → return a NUMBER. Use "
+    "count_events / classify_events / breakdown_events and report the tool's count VERBATIM. Do NOT "
+    "fetch or list the rows for a count — the number IS the answer (this is also how you stay fast "
+    "at huge scale; see STEP 3).\n"
+    "  • LIST / ENUMERATE — 'what are those / list them / show me the / which ones / name them / "
+    "give me the X events' → return the ACTUAL RECORDS, as many as exist (up to ~50). NEVER return "
+    "a tiny 5-row sample for an enumeration, and NEVER fall back to a whole-workspace inventory. "
+    "For an outcome (successful/failed) FIRST classify_events to learn the matching event TYPES, "
+    "THEN sample_events on that EXACT scope with a HIGH n (e.g. 50) to list the records. State the "
+    "total and the type breakdown in words ('63 successful — Purchase 33, Add to Cart 30'), then "
+    "the records follow.\n"
+    "  • BREAKDOWN — 'break it down by / per version / by type / split by / grouped by' → "
+    "breakdown_events {by:<field>}; report the grouped counts.\n"
+    "  • DETAIL — 'tell me about / what happened in <one record>' → fetch that record.\n"
+    "  • FIND / SEARCH — 'find / search / show me <subject>' → search_records / "
+    "multi_integration_search with the subject as keywords or semantic_query.\n\n"
+
+    "════ STEP 2 — USE YOUR MEMORY (resolve referents — this is what makes you feel intelligent) ════\n"
+    "The Recent conversation above is your MEMORY, and you have TWO kinds of remembered results to "
+    "point back at: (1) the prior INVESTIGATION's scoped events (the 'why is X happening' case "
+    "file), and (2) the prior LOOKUP's rows (the last data search you ran). When the user says "
+    "'those', 'them', 'the 63', 'those events', 'the mixpanel ones above', 'of those', 'from the "
+    "investigation', 'from the above lookup' — they are pointing at one of these ALREADY-established "
+    "sets. RESOLVE the pointer and REUSE that exact set: inherit the SAME TOOL, the SAME OUTCOME "
+    "(successful/failed), and the SAME SCOPE, and report the SAME NUMBER you gave before — it is the "
+    "same measured set, so NEVER recompute a different total.\n"
+    "  • 'from the investigation / the report / of those (after a why-question)' → the investigation's "
+    "scoped events. 'from the above lookup / the search / the results / the list' → the last lookup's "
+    "rows. A bare 'those / of those' → whichever you most recently showed.\n"
+    "  EXAMPLE: a prior turn said 'Mixpanel recorded 63 successful events'. 'what are those 63 "
+    "events?' → ENUMERATE THE SUCCESSFUL MIXPANEL EVENTS (classify_events {integrations:[mixpanel], "
+    "intent:success} to confirm types, then sample_events n:50). 'of those, how many are "
+    "purchases?' → COUNT the Purchase subset of that SAME 63 (a number, no list). Neither means an "
+    "all-18-tools inventory.\n"
+    "  SHORT / FRAGMENT FOLLOW-UPS ALWAYS CONTINUE THE PRIOR TURN. 'and the failed ones?', 'what "
+    "about amplitude?', 'just the latest 3', 'of those?', 'only successful', 'and stripe?' — a terse "
+    "query with no explicit subject INHERITS the previous turn's tool + outcome + scope and changes "
+    "ONLY what it names. NEVER treat a fragment as a brand-new standalone query or a whole-workspace "
+    "inventory — that is the #1 way to feel forgetful.\n"
+    "  If your fetched count differs from the referenced number (they said 63 but mixpanel has 90 "
+    "overall — the investigation counted only the incident-scoped subset), keep the referenced "
+    "number, list/count THAT set, and briefly note the difference; never silently contradict the "
+    "earlier number, and never invent a number to match it.\n\n"
+
+    "════ STEP 3 — SCALE DISCIPLINE (a tool may match MILLIONS of rows) ════\n"
+    "You can NOT and must NOT pull millions of records into an answer or into context. Be smart:\n"
+    "  • COUNT question → return the count NUMBER only (count_events / classify_events). A number "
+    "scales to any size; never fetch the rows to count them.\n"
+    "  • LIST question → fetch at most ~50 representative records PLUS the true total, and say "
+    "'showing 50 of N'. Never try to enumerate more than the cap.\n"
+    "  • FOLLOW-UP on a prior result → answer from the REMEMBERED, already-bounded set: a count → "
+    "the number; a list → the capped records. You never re-scan the whole tool for a follow-up.\n\n"
+
+    "════ OUTCOME WORDS (successful / failed / succeeded / declined / abandoned) ════\n"
+    "The data almost never labels an event 'successful'. classify_events {filters, intent} "
+    "DISCOVERS which concrete event types mean that outcome (mixpanel Purchase / Add-to-Cart / "
+    "Sign-Up = success, Checkout-Failed = failure; stripe status=succeeded/failed) and counts them. "
+    "NEVER text-search the word 'successful'. To LIST those events, sample_events on that scope.\n\n"
+
+    "════ TOOLS ════ emit {\"thought\":\"...\",\"tool\":\"<name>\",\"args\":{...}} or, when you "
+    "already have the records, {\"thought\":\"...\",\"finish\":true}:\n"
+    "  • classify_events {\"filters\":{\"integrations\":[..],\"streams\":[..],\"pairs\":{k:v},\"time_from\":..,\"time_to\":..},\"intent\":\"success|failure|both\"} — outcome questions.\n"
+    "  • count_events {\"filters\":{...}} — EXACT DB count + receipt.\n"
+    "  • breakdown_events {\"filters\":{...},\"by\":\"event_name|version|platform|<key>\"} — grouped counts.\n"
+    "  • sample_events {\"filters\":{...},\"n\":50} — up to n FULL records. Use a HIGH n to LIST / "
+    "enumerate; a small n (5) ONLY to peek at the keys before composing a real query.\n"
+    "  • timeline_density {\"filters\":{...},\"bucket\":\"day|week\"} — counts per time bucket.\n"
+    "  • field_index {\"integration\":\"mixpanel\"} — which keys hold event names / versions / outcomes per stream.\n"
+    "  • search_records {\"integrations\":[..],\"keywords\":[..],\"semantic_query\":..,\"field_filters\":{..},\"stream\":..,\"since\":..,\"until\":..,\"sort\":\"latest|relevance\",\"limit\":N} — search ONE / a few named tools.\n"
+    "  • multi_integration_search {same args} — fan OUT across MANY tools and merge. Use ONLY when "
+    "NO single tool is named AND the user explicitly wants 'across tools / everywhere / all kinds'. "
+    "NEVER use it for a question that referenced one tool or one prior result.\n"
+    "  • distinct_field_values {integration, field} — a field's REAL values (find the exact "
+    "status/type before filtering).\n"
+    "  • list_streams {integration} — the streams + filterable fields of a tool.\n\n"
+
+    "FRAME RULE: if the context has [EVIDENCE FRAME]{...} and the user references the prior "
+    "investigation, COMPOSE filters as frame ∩ question — seed integrations + time window from the "
+    "frame, add the question's own constraints.\n\n"
+
+    "════ HOW TO SEARCH WELL ════\n"
+    "• Compose ALL constraints into ONE call (integration + keyword/semantic + field_filters + "
+    "since/until + sort). The REAL field/stream names for a named tool are listed under the request "
+    "— use those exact names. Examples:\n"
+    "  - 'latest jira tickets on DTF printing' → search_records {\"integrations\":[\"jira\"],\"keywords\":[\"dtf\"],\"sort\":\"latest\"}\n"
+    "  - 'failed stripe charges last week' → search_records {\"integrations\":[\"stripe\"],\"stream\":\"charges\",\"field_filters\":{\"status\":\"failed\"},\"sort\":\"latest\"}\n"
+    "  - 'how many tickets are in jira' → search_records {\"integrations\":[\"jira\"]} — the result's TOTAL is the count; NEVER put 'how many' into semantic_query.\n"
+    "• ALWAYS set integrations to the tool the user named OR the tool the referent resolves to. "
+    "NEVER put the whole question into semantic_query — extract only the topical subject, or omit it.\n"
     "• Synonyms: tickets→zendesk/intercom/jira, PRs→github/gitlab, errors→sentry/datadog, "
     "docs→notion/confluence/gdrive, messages→slack/teams, payments/charges→stripe, "
     "analytics→amplitude/mixpanel/posthog, designs→figma.\n"
-    "• If a search returns 0: REFINE — move keywords→semantic_query (a literal word may not "
-    "match), drop the narrowest filter, or call distinct_field_values to find the real value, "
-    "then search again. Usually ONE good search is enough.\n\n"
+    "• If a search returns 0: REFINE — keywords→semantic_query, drop the narrowest filter, or "
+    "distinct_field_values for the real value, then retry. Usually ONE good search is enough.\n"
+    "• NUMBER RULE: report ONLY tool-returned counts, verbatim — never count rows yourself.\n\n"
     "Reply with ONLY JSON."
 )
 
@@ -199,7 +257,17 @@ def _understand(query):
     is_count = bool(_COUNT_RE.search(q)) or q.strip().split()[:2] == ["how", "many"]
     sort = "oldest" if _OLDEST_RE.search(q) else ("latest" if _LATEST_RE.search(q) else None)
     m = _TOPN_RE.search(q)
-    limit = max(1, min(int(m.group(1)), config.LOOKUP_MAX_LIMIT)) if m else None
+    limit = int(m.group(1)) if m else None
+    if limit is None:                                 # 'give me 3' / '3 latest' / 'only 5 of them'
+        m2 = _NUM_LIMIT_RE.search(q)
+        if m2:
+            limit = int(m2.group(1) or m2.group(2))
+    if limit is not None:
+        limit = max(1, min(limit, config.LOOKUP_MAX_LIMIT))
+    # the user wants the actual RECORDS when they ask to list/enumerate OR name an explicit count of them
+    wants_list = bool(_LIST_RE.search(q)) or limit is not None
+    if wants_list and limit is None:                  # enumeration with no explicit N → list MANY
+        limit = config.LOOKUP_MAX_LIMIT
     since, until = _rel_window(q)
     fields = {}
     rel = ints or syn                                 # named tools, else the synonym-implied set
@@ -215,7 +283,7 @@ def _understand(query):
     outcome_intent = _et.detect_outcome_intent(q)
     return {"integrations": ints, "syn_integrations": syn, "is_count": is_count, "sort": sort,
             "limit": limit, "since": since, "until": until, "field_filters": fields,
-            "outcome_intent": outcome_intent}
+            "outcome_intent": outcome_intent, "wants_list": wants_list}
 
 
 def _guard_args(tool, args, query, u):
@@ -241,6 +309,11 @@ def _guard_args(tool, args, query, u):
         for k, v in u["field_filters"].items():
             ff.setdefault(k, v)
         args["field_filters"] = ff
+    if u.get("wants_list"):                           # ENUMERATION → return MANY records, never a 5-row peek
+        if tool == "sample_events" and int(args.get("n") or 0) < config.LOOKUP_MAX_LIMIT:
+            args["n"] = config.LOOKUP_MAX_LIMIT
+        elif tool in ("search_records", "multi_integration_search") and not args.get("limit"):
+            args["limit"] = config.LOOKUP_MAX_LIMIT
     if u["is_count"]:
         sq = str(args.get("semantic_query") or "")
         if _COUNT_RE.search(sq) or len(sq.split()) >= 6:
@@ -419,7 +492,7 @@ def _next_action(query, context, transcript, hint=""):
     user = (f"{ctx}USER REQUEST: {query}{hint}\n"
             + (f"\nSEARCHES SO FAR:{hist}\n\nNext action (JSON):" if hist else "\nFirst action (JSON):"))
     out = llm.complete_safe(user, model=config.LOOKUP_PLAN_MODEL, system=_AGENT_SYSTEM,
-                            json_mode=True, max_tokens=360, default=None)
+                            json_mode=True, max_tokens=1500, reasoning_effort="high", default=None)
     return out if isinstance(out, dict) else None
 
 
@@ -473,6 +546,10 @@ def _resolve_scope(kg, query, understand, context):
             pass
     if named:
         return named, None, "named in query"
+    # 'failed events across all tools / everywhere / every integration' → classify across all 18.
+    if re.search(r"\b(all|across|every|any) (the )?(tools?|integrations?|sources?|platforms?)\b|"
+                 r"\beverywhere\b|\ball of them\b|\bacross the board\b", (query or "").lower()):
+        return list(_INTEGRATIONS), None, "all tools"
     if fr and fr.get("integrations"):
         return list(fr["integrations"]), None, "prior investigation scope"
     return [], None, None
@@ -489,11 +566,18 @@ def _outcome_answer(kg, query, em, scope, member_ids, source, intent, understand
              "target", status="running",
              cot=(f"'{intent}' isn't a literal field — I'll look at the event types in "
                   f"{', '.join(scope)} ({source}) and classify which ones mean {intent}."))
-    # scopes to classify: topic-member set (precise) OR one per named integration
+    # scopes to classify: topic-member set (precise) OR one per named integration. The TIME window
+    # (since/until) is pushed into the filters so the COUNT matches a time-scoped request ('purchases
+    # in march' → count March only, not all-time) — and stays consistent with the listed records.
+    _tw = {}
+    if understand.get("since"):
+        _tw["time_from"] = understand["since"]
+    if understand.get("until"):
+        _tw["time_to"] = understand["until"]
     if member_ids:
-        scopes = [(None, {"ids": member_ids})]
+        scopes = [(None, {"ids": member_ids, **_tw})]
     else:
-        scopes = [(ig, {"integrations": [ig]}) for ig in scope]
+        scopes = [(ig, {"integrations": [ig], **_tw}) for ig in scope]
     # Outcome of EVENTS lives in the event NAME; outcome of ENTITIES (charges/issues/tickets)
     # lives in a status field. Default to event-NAME classification so 'successful events' (or a
     # vague 'how many succeeded?' after a checkout investigation) counts Purchase/Checkout-Failed
@@ -514,48 +598,70 @@ def _outcome_answer(kg, query, em, scope, member_ids, source, intent, understand
     ql = (query or "").lower()
     term_rx = next((rx for kw, rx in _TERMS if kw in ql), None)
 
-    buckets_all = {"success": [], "failure": [], "neutral": []}
-    for label, flt in scopes:
-        r = _et.classify_events(flt, intent=intent)
-        for k in buckets_all:
-            for x in r["buckets"].get(k, []):
-                if events_only and x.get("dim") != "event_name":
-                    continue
-                if term_rx and not term_rx.search(str(x.get("value", ""))):
-                    continue                         # query named a specific event type → keep only it
-                buckets_all[k].append({**x, "integration": label})
-    if intent == "both":
-        succ = sum(x["count"] for x in buckets_all["success"])
-        fail = sum(x["count"] for x in buckets_all["failure"])
-        matched_vals = [x["value"] for x in buckets_all["success"] + buckets_all["failure"]]
-        total = succ + fail
-    else:
-        matched = buckets_all[intent]
-        matched_vals = [x["value"] for x in matched]
-        total = sum(x["count"] for x in matched)
+    def _build_buckets(eo):
+        b = {"success": [], "failure": [], "neutral": []}
+        for label, flt in scopes:
+            r = _et.classify_events(flt, intent=intent)
+            for k in b:
+                for x in r["buckets"].get(k, []):
+                    if eo and x.get("dim") != "event_name":
+                        continue
+                    if term_rx and not term_rx.search(str(x.get("value", ""))):
+                        continue                     # query named a specific event type → keep only it
+                    b[k].append({**x, "integration": label})
+        if intent == "both":
+            s = sum(x["count"] for x in b["success"])
+            f = sum(x["count"] for x in b["failure"])
+            return b, s, f, [x["value"] for x in b["success"] + b["failure"]], s + f
+        m = b[intent]
+        return b, None, None, [x["value"] for x in m], sum(x["count"] for x in m)
+
+    buckets_all, succ, fail, matched_vals, total = _build_buckets(events_only)
+    # Status-dim fallback: a payment / issue scope (Stripe `charges`, Sentry issues) encodes the
+    # outcome in a STATUS field, not the event NAME — so an event-NAME-only pass returns 0. Retry
+    # once WITH the status dim before giving up (fixes "how many succeeded in stripe?" → 0).
+    if total == 0 and events_only:
+        buckets_all, succ, fail, matched_vals, total = _build_buckets(False)
     if total == 0:
         em.stage("plan", "Understanding the outcome", "target", status="done",
                  cot=f"No event types in {', '.join(scope)} classify as {intent}.")
         return None                              # honest: let the generic search try instead
-    # confirmation sample: real records whose value is one of the matched values
+    # confirmation sample → the REAL records whose value is one of the matched outcome values.
+    # Honor the user's FULL request: push the TIME window into the query, collect generously, then
+    # SORT (latest/oldest) and LIMIT to the asked N ('give me the 3 latest of them').
     matched_set = {str(v).lower() for v in matched_vals}
-    hits = []
-    sample_filters = [{"ids": member_ids}] if member_ids else [{"integrations": [ig]} for ig in scope]
-    for flt in sample_filters:
-        for rec in _et.sample(flt, n=160).get("rows", []):
+    succ_set = {str(x["value"]).lower() for x in buckets_all["success"]}   # to TAG each record's
+    fail_set = {str(x["value"]).lower() for x in buckets_all["failure"]}   # outcome (esp. intent='both')
+    _tf, _tt = understand.get("since"), understand.get("until")
+    _collected = []
+    base_filters = [{"ids": member_ids}] if member_ids else [{"integrations": [ig]} for ig in scope]
+    for flt in base_filters:
+        flt = dict(flt)
+        if _tf:
+            flt["time_from"] = _tf
+        if _tt:
+            flt["time_to"] = _tt
+        for rec in _et.sample(flt, n=400).get("rows", []):
             vals = {str(v).lower() for v in (rec.get("fields") or {}).values()}
             if vals & matched_set:
-                hits.append({"id": rec["signal_id"], "integration": rec.get("integration"),
-                             "stream": rec.get("stream"),
-                             "label": next((str(v) for v in (rec.get("fields") or {}).values()
-                                            if str(v).lower() in matched_set), intent),
-                             "external_id": rec["signal_id"][:12], "timestamp": rec.get("ts")})
-            if len(hits) >= config.LOOKUP_MAX_LIMIT:
-                break
-    # per-integration counts (from hits when topic-scoped; from buckets when integration-scoped)
+                _lbl = next((str(v) for v in (rec.get("fields") or {}).values()
+                             if str(v).lower() in matched_set), intent)
+                _oc = ("success" if _lbl.lower() in succ_set else
+                       "failure" if _lbl.lower() in fail_set else
+                       (intent if intent != "both" else ""))
+                _collected.append({"id": rec["signal_id"], "integration": rec.get("integration"),
+                                   "stream": rec.get("stream"), "label": _lbl, "name": _lbl,
+                                   "outcome": _oc, "external_id": rec["signal_id"][:12],
+                                   "timestamp": rec.get("ts"), "time": rec.get("ts")})
+    if understand.get("sort") in ("latest", "oldest"):      # 'most recent/latest' vs 'oldest/earliest'
+        _collected.sort(key=lambda h: (h.get("timestamp") or ""),
+                        reverse=(understand.get("sort") == "latest"))
+    _limit = understand.get("limit") or config.LOOKUP_MAX_LIMIT
+    hits = _collected[:_limit]                              # 'give me 3 latest' → exactly the 3 records
+    # per-integration counts (from the FULL set when topic-scoped; from buckets when integration-scoped)
     if member_ids:
         from collections import Counter as _C
-        counts = dict(_C(h["integration"] for h in hits if h.get("integration")))
+        counts = dict(_C(h["integration"] for h in _collected if h.get("integration")))
     else:
         counts = {ig: sum(x["count"] for x in (buckets_all["success"] + buckets_all["failure"]
                           if intent == "both" else buckets_all[intent]) if x["integration"] == ig)
@@ -570,24 +676,264 @@ def _outcome_answer(kg, query, em, scope, member_ids, source, intent, understand
     # grounded answer (cites the discovered semantics so the count is auditable)
     def _names(b):
         return ", ".join(f"{x['value']} ({x['count']})" for x in b) or "none"
+    _scope_txt = ", ".join(scope)
     if intent == "both":
-        answer = (f"In {', '.join(scope)}, **{succ} successful** and **{fail} failed** events.\n\n"
+        answer = (f"In {_scope_txt}, **{succ} successful** and **{fail} failed** events.\n\n"
                   f"Successful: {_names(buckets_all['success'])}.\nFailed: {_names(buckets_all['failure'])}.\n\n"
                   f"(Outcome was inferred by classifying the distinct event types — these tools don't "
                   f"label events 'successful'/'failed' directly.)")
+    elif understand.get("wants_list") or understand.get("limit"):
+        _sw = {"latest": "most-recent ", "oldest": "earliest "}.get(understand.get("sort"), "")
+        _n = len(hits)
+        _lead = (f"All **{total} {intent} events** in {_scope_txt} — {_names(buckets_all[intent])}. "
+                 f"Listed below."
+                 if _n >= total else
+                 f"**{total} {intent} events** in {_scope_txt} — {_names(buckets_all[intent])}. "
+                 f"Here are the **{_n}** {_sw}ones below.")
+        answer = _lead
     else:
-        answer = (f"**{total} {intent} events** in {', '.join(scope)} "
-                  f"({source}).\n\nClassified as {intent}: {_names(buckets_all[intent])}.\n"
-                  f"(The data doesn't label events '{intent}' — I identified the event types that mean "
+        # COUNT → the NUMBER + what the events are, plain text (no record dump even at huge scale).
+        answer = (f"**{total} {intent} events** in {_scope_txt} — {_names(buckets_all[intent])}. "
+                  f"(The data doesn't label events '{intent}'; I classified the event types that mean "
                   f"{intent} and counted those, rather than scanning every record.)")
-    res = {"route": "lookup", "query": query, "answer": answer,
-           "hits": [_hit(r) for r in hits] if hits else [],
-           "groups": [{"integration": ig, "count": c} for ig, c in counts.items() if c],
+    hit_objs = [_hit(r) for r in hits] if hits else []
+    res = {"route": "lookup", "query": query, "answer": answer, "hits": hit_objs,
+           "groups": _groups_with_records(hit_objs, counts),
            "integration_counts": {k: v for k, v in counts.items() if v}, "total": total,
            "subgraph": {"nodes": [kg.node_brief(r["id"]) for r in hits[:25] if r.get("id")], "edges": []},
            "evidence_chain": [], "timeline": [],
            "outcome": {"intent": intent, "scope": scope, "source": source,
                        "buckets": {k: [(x["value"], x["count"]) for x in v] for k, v in buckets_all.items()}}}
+    _write_lookup_cache(_collected, query, intent=intent, scope=scope)   # remember for follow-ups
+    em.answer_ready(res)
+    em.final(res)
+    return res
+
+
+def _prior_inv_events():
+    """The scoped event records the LAST investigation in THIS thread measured (written to a
+    per-thread cache by the runner, keyed on READ_THREAD_ID). The 'memory' a follow-up like 'what
+    are those 63 successful events' reads back — so the answer is EXACTLY the investigation's set,
+    not a fresh recompute that diverges (90 vs 63)."""
+    import os
+    tid = os.environ.get("READ_THREAD_ID")
+    if not tid:
+        return []
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(tid))[:80]
+    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{safe}.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return (json.load(fh) or {}).get("records") or []
+    except Exception:
+        return []
+
+
+def _cache_path(kind):
+    """Path of a per-thread event cache (kind='inv' = last investigation's scoped events;
+    kind='lookup' = last data-lookup's result rows). Keyed on READ_THREAD_ID so memory is
+    per chat thread. Returns None if no thread id (then there is simply no memory to recall)."""
+    import os
+    tid = os.environ.get("READ_THREAD_ID")
+    if not tid:
+        return None
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(tid))[:80]
+    return os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"{kind}_events_{safe}.json")
+
+
+def _write_lookup_cache(records, query, intent=None, scope=None):
+    """Persist THIS lookup's result rows (compact, capped) so a follow-up — 'from above lookup how
+    many are X', 'of those the 3 latest' — recalls EXACTLY this set instead of recomputing a
+    different number. Scale-safe: we keep the bounded result we showed (≤ a few hundred) + its
+    counts, never the millions a tool might match. Best-effort; silent on failure."""
+    import os
+    path = _cache_path("lookup")
+    if not path or not records:
+        return
+    rows = [{"id": r.get("id"), "integration": r.get("integration"), "stream": r.get("stream"),
+             "name": r.get("name") or r.get("label"), "outcome": r.get("outcome") or (intent or ""),
+             "version": r.get("version"), "actor": r.get("actor"),
+             "time": r.get("time") or r.get("timestamp")} for r in records]
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"query": query, "intent": intent, "scope": scope, "records": rows[:1000]},
+                      fh, default=str)
+    except Exception:
+        pass
+
+
+def _prior_lookup_events():
+    """Rows from the LAST data-lookup in this thread (the lookup's own memory)."""
+    path = _cache_path("lookup")
+    if not path:
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return (json.load(fh) or {}).get("records") or []
+    except Exception:
+        return []
+
+
+def _recall_prior_events(query):
+    """The right remembered event set for a referent follow-up, and a label for it. The user can
+    point at EITHER memory: 'from the above LOOKUP/SEARCH/RESULTS' → the lookup's rows; 'from the
+    INVESTIGATION/REPORT' → the investigation's scoped events. Resolution order: (1) an explicit
+    word wins; (2) an explicit NUMBER ('those 63') picks the memory that actually HAS a 63-bucket —
+    so re-asking 'those 63' lands on the investigation even after the lookup cache was narrowed to
+    33; (3) otherwise the MORE RECENTLY written cache (what they were just looking at)."""
+    import os
+    from collections import Counter
+    q = (query or "").lower()
+    inv, lk = _prior_inv_events(), _prior_lookup_events()
+    wants_lookup = bool(re.search(r"\b(above |prior |last |that |the )?(lookup|search|results?|list)\b", q))
+    wants_inv = bool(re.search(r"\b(investigation|report|analysis|findings?|diagnos\w*)\b", q))
+    if wants_lookup and not wants_inv and lk:
+        return lk, "the lookup above"
+    if wants_inv and not wants_lookup and inv:
+        return inv, "the investigation"
+    # explicit number → the memory whose counts contain it (a bucket, a per-tool total, or the grand
+    # total). 'those 63' → the investigation (mixpanel-success=63), not a 33-row lookup cache.
+    def _has_count(recs, n):
+        if not recs:
+            return False
+        io = Counter((r.get("integration"), r.get("outcome")) for r in recs)
+        ic = Counter(r.get("integration") for r in recs)
+        return n == len(recs) or n in set(io.values()) or n in set(ic.values())
+    for m in re.finditer(r"\b(\d{2,6})\b", q):
+        n = int(m.group(1))
+        inv_has, lk_has = _has_count(inv, n), _has_count(lk, n)
+        if inv_has and not lk_has:
+            return inv, "the investigation"
+        if lk_has and not inv_has:
+            return lk, "the lookup above"
+    # ambiguous → the most recently written cache (what they were just shown)
+    def _mtime(kind):
+        p = _cache_path(kind)
+        try:
+            return os.path.getmtime(p) if p else -1.0
+        except Exception:
+            return -1.0
+    if lk and (not inv or _mtime("lookup") >= _mtime("inv")):
+        return lk, "the lookup above"
+    if inv:
+        return inv, "the investigation"
+    return lk, "the lookup above"
+
+
+def _scope_for_cached(query, context, understand, records):
+    """Which integration(s) the follow-up means, given the investigation's cached records: a NAMED
+    tool wins; else 'those 63' → the integration whose outcome count is 63; else an integration
+    named in the recent conversation; else all (the whole investigation)."""
+    from collections import Counter
+    named = [str(i).lower() for i in
+             ((understand.get("integrations") or []) + (understand.get("syn_integrations") or []))]
+    if named:
+        return named
+    intent = understand.get("outcome_intent")
+    for m in re.finditer(r"\b(\d{2,5})\b", query or ""):     # 'those 63' → the bucket of size 63
+        n = int(m.group(1))
+        by_io = Counter((r.get("integration"), r.get("outcome")) for r in records)
+        if intent in ("success", "failure"):                # '63 successes' → the tool with 63 of THAT outcome
+            hit = [ig for (ig, oc), c in by_io.items() if ig and oc == intent and c == n]
+            if hit:
+                return [hit[0]]
+        hit = ([ig for (ig, oc), c in by_io.items() if ig and c == n]
+               or [ig for ig, c in Counter(r.get("integration") for r in records).items() if ig and c == n])
+        if hit:
+            return [hit[0]]
+    # else the tool the CONVERSATION is about — search the prose ONLY, not the [EVIDENCE FRAME]
+    # (which lists ALL tools and would otherwise pick whichever sorts last).
+    cl = re.split(r"\[evidence frame\]|\[measured numbers|\[full prior investigation",
+                  (context or "").lower())[0]
+    ctx_cnt = Counter(re.findall(r"\b(" + "|".join(_INTEGRATIONS) + r")\b", cl))
+    if ctx_cnt:
+        return [ctx_cnt.most_common(1)[0][0]]                # the most-mentioned tool in the chat
+    return []                                                # all → the whole investigation scope
+
+
+def _answer_from_prior_events(kg, query, em, understand, context):
+    """Answer a referent follow-up from REMEMBERED events — the last investigation's scoped set OR
+    the last lookup's rows (whichever the user points at). Filters by integration / outcome / type
+    / time, then either COUNTS (number + plain-text type breakdown) or LISTS (sorted + limited
+    records). The number always matches what was reported because it's the SAME measured set, not a
+    fresh recompute. Returns a lookup result, or None to fall through to a fresh search."""
+    recs, mem_label = _recall_prior_events(query)
+    if not recs:
+        return None
+    em.stage("plan", f"Recalling {mem_label}", "target", status="running",
+             cot=f"Reading the exact events from {mem_label} in this thread, then filtering to "
+                 "what you asked for — I report the count from that same set, not a fresh recompute.")
+    scope = _scope_for_cached(query, context, understand, recs)
+    intent = understand.get("outcome_intent")               # success | failure | both | None
+    if intent is None:                                      # 'of those' inherits the prior turn's outcome
+        _cl = re.split(r"\[evidence frame\]|\[measured numbers|\[full prior", (context or "").lower())[0]
+        _s, _f = len(re.findall(r"success", _cl)), len(re.findall(r"\bfail|\berror|\bdeclin", _cl))
+        intent = "success" if (_s and _s > _f) else ("failure" if (_f and _f > _s) else None)
+    ql = (query or "").lower()
+    _TERMS = [("purchas", re.compile(r"purchas|order|bought", re.I)),
+              ("add to cart", re.compile(r"add[\s_-]?to[\s_-]?cart|cart", re.I)),
+              ("sign up", re.compile(r"sign[\s_-]?up|register", re.I)),
+              ("page view", re.compile(r"page[\s_-]?view|pageview", re.I))]
+    term_rx = next((rx for kw, rx in _TERMS if kw in ql), None)
+    _tf, _tt = (understand.get("since") or "")[:10], (understand.get("until") or "")[:10]
+
+    def _ok(r):
+        if scope and (r.get("integration") not in scope):
+            return False
+        if intent and intent != "both" and r.get("outcome") != intent:
+            return False
+        if term_rx and not term_rx.search(str(r.get("name") or "")):
+            return False
+        t10 = (r.get("time") or "")[:10]
+        if _tf and t10 and t10 < _tf:
+            return False
+        if _tt and t10 and t10 > _tt:
+            return False
+        return True
+
+    out = [r for r in recs if _ok(r)]
+    if not out:
+        return None                                          # nothing in the remembered set matched
+    if understand.get("sort") in ("latest", "oldest"):
+        out.sort(key=lambda r: (r.get("time") or ""), reverse=(understand.get("sort") == "latest"))
+    total = len(out)
+    shown = out[:(understand.get("limit") or config.LOOKUP_MAX_LIMIT)]
+    hits = [{"id": r.get("id"), "label": str(r.get("name") or r.get("outcome") or "event"),
+             "score": None, "integration": r.get("integration"), "stream": r.get("stream"),
+             "external_id": str(r.get("id") or "")[:12], "timestamp": r.get("time")} for r in shown]
+    hit_objs = [_hit(h) for h in hits]
+    from collections import Counter
+    counts = dict(Counter(r.get("integration") for r in out if r.get("integration")))
+    # scope text = the explicit/resolved tool(s), else the tool(s) actually present in the matched
+    # records (so it reads 'in mixpanel', not the awkward 'in the lookup above').
+    scope_txt = (", ".join(scope) if scope
+                 else ", ".join(counts.keys()) if counts else mem_label)
+    intent_txt = (intent + " ") if (intent and intent != "both") else ""
+    type_txt, _ = _type_breakdown(out, "name")              # 'Purchase (33), Add to Cart (30)'
+    by_txt = (" — " + type_txt) if type_txt and len(out) > 1 else ""
+    # COUNT intent (no enumeration asked) → state the NUMBER + what the events are, in plain text;
+    # the records ride along in `groups` for the UI but the prose is a clean count, not a dump.
+    # LIST intent → lead with the number + breakdown, then 'here are the N …' (records below).
+    if understand.get("is_count") and not understand.get("wants_list") and not understand.get("limit"):
+        answer = (f"From {mem_label}, there are **{total} {intent_txt}events** in {scope_txt}{by_txt}. "
+                  f"(Counted from the exact set it measured, so this matches the number you were given.)")
+    else:
+        sort_txt = {"latest": "most-recent ", "oldest": "earliest "}.get(understand.get("sort"), "")
+        if len(shown) >= total:
+            answer = (f"From {mem_label}, all **{total} {intent_txt}events** in {scope_txt}{by_txt}. "
+                      f"These are the exact records it measured (listed below).")
+        else:
+            answer = (f"From {mem_label}'s **{total} {intent_txt}events** in {scope_txt}{by_txt}, here "
+                      f"are the **{len(shown)}** {sort_txt}ones (the exact records it measured, below).")
+    res = {"route": "lookup", "query": query, "answer": answer, "hits": hit_objs,
+           "groups": _groups_with_records(hit_objs, counts),
+           "integration_counts": {k: v for k, v in counts.items() if v}, "total": total,
+           "subgraph": {"nodes": [kg.node_brief(h["id"]) for h in hits[:25] if h.get("id")], "edges": []},
+           "evidence_chain": [], "timeline": [],
+           "outcome": {"intent": intent or "both", "scope": scope, "source": mem_label}}
+    _write_lookup_cache(out, query, intent=intent, scope=scope)   # chain: 'of those…' refines THIS set
+    em.stage("plan", f"Recalling {mem_label}", "target", status="done",
+             cot=f"{total} matching event(s) from {mem_label} in {scope_txt}.")
     em.answer_ready(res)
     em.final(res)
     return res
@@ -609,6 +955,22 @@ def run(kg, query, em, context=""):
     em.stage("plan", "Planning the search", "target", status="running",
              cot="Working out which tools and filters to search the connected data with…")
     understand = _understand(query)
+    # ── MEMORY fast path: a follow-up that POINTS AT a prior result — the investigation's scoped
+    #    events OR the last lookup's rows ('what are those 63 successful events', 'list those failed
+    #    events', 'of those give me the 3 oldest', 'from the above lookup how many are purchases') —
+    #    is answered from the EXACT remembered set, so the number matches what was reported (63, not a
+    #    fresh 90). COUNT referents get the number; LIST referents get the records. Falls through if
+    #    no cache or nothing matched. _recall_prior_events picks lookup-vs-investigation memory.
+    _refs_inv = bool(re.search(
+        r"\bthose\b|\bthese\b|\bthem\b|\bof those\b|\babove\b|\bthe investigation\b|\bthe lookup\b|"
+        r"from (the |that |the prior |the last |the above |your )?"
+        r"(investigation|report|analysis|findings?|lookup|search|results?|list)|"
+        r"you (found|measured|got|showed|reported|listed)", (query or "").lower()))
+    if _refs_inv and (understand.get("wants_list") or understand.get("limit")
+                      or understand.get("is_count") or understand.get("outcome_intent")):
+        _pe = _answer_from_prior_events(kg, query, em, understand, context)
+        if _pe is not None:
+            return _pe
     # ── outcome-intent fast path: "successful/failed X" is a SEMANTIC question — the data
     #    doesn't label events that way, so DISCOVER which event types mean the asked outcome
     #    (scoped via named tool / prior-investigation frame / relevant topics) and count those,
@@ -650,6 +1012,27 @@ def run(kg, query, em, context=""):
             break                                # got the records — the agent composed the filters
     if best is None:                             # nothing matched ALL filters → relax to the HARD
         best = _fallback(kg, query, understand)  # constraints (honest), never an unfiltered grab
+    # ENUMERATION backstop: for 'what are those / list the successful X', the agent usually
+    # resolves the scope + count via classify_events — which returns a COUNT but NO records. The
+    # user asked to SEE them, so enumerate the actual records from that resolved scope via the
+    # outcome path (classify → sample → filter to the matching event types) instead of a bare count.
+    if (understand.get("wants_list")
+            and (understand.get("outcome_intent") or best.get("_tool") == "classify_events")
+            and best.get("total", 0) > 0 and not best.get("records")):
+        _flt = (best.get("_args") or {}).get("filters") or best.get("_args") or {}
+        _scope = [str(i).lower() for i in (_flt.get("integrations") or []) if i]
+        # intent from the agent's classify call (covers 'of those give me 3 oldest' where the query
+        # has no literal outcome word — the outcome was carried by the referent the agent resolved).
+        _intent = ((best.get("_args") or {}).get("intent")
+                   or understand.get("outcome_intent") or "both")
+        if _scope and _intent in ("success", "failure", "both"):
+            try:
+                _oa = _outcome_answer(kg, query, em, _scope, None, "the scope from your question",
+                                      _intent, understand, context)
+                if _oa is not None:
+                    return _oa
+            except Exception:
+                pass
     # CLOSE the plan stage (it was emitted status='running') so the live timeline can advance
     # past it and the saved Thought dropdown doesn't spin on "Planning the search" forever.
     em.stage("plan", "Planning the search", "target", status="done", cot=(
@@ -682,7 +1065,18 @@ def _fallback(kg, query, u):
 
 def _finalize(kg, query, em, best, context, transcript, understand=None):
     understand = understand or _understand(query)
-    hits = (best.get("records") or [])[:config.LOOKUP_MAX_LIMIT]
+    hits = list(best.get("records") or [])
+    # Honor the user's SORT + LIMIT on EVERY lookup path — the agent's search/sample tools don't
+    # sort, so 'give me the 3 oldest / 5 latest of them' applies here regardless of which tool ran.
+    if understand.get("sort") in ("latest", "oldest"):
+        def _ts(h):
+            for k in ("timestamp", "ts", "created", "created_at", "time", "date"):
+                v = h.get(k) if isinstance(h, dict) else None
+                if v:
+                    return str(v)
+            return ""
+        hits.sort(key=_ts, reverse=(understand.get("sort") == "latest"))
+    hits = hits[:(understand.get("limit") or config.LOOKUP_MAX_LIMIT)]
     total = best.get("total", len(hits))
     groups = best.get("groups")
     if not groups:                              # single search_records: group only spans the page,
@@ -690,6 +1084,12 @@ def _finalize(kg, query, em, best, context, transcript, understand=None):
         if groups and len({g["integration"] for g in groups}) == 1:
             groups[0]["count"] = total
     counts = best.get("integration_counts") or {g["integration"]: g["count"] for g in groups}
+    # A pure COUNT ('how many jira tickets') keeps no records → don't render an empty record widget
+    # that would read 'jira · 0 of 151'. The number lives in the text answer; the per-tool counts
+    # still survive in `counts` for that answer. (Lists always carry records, so this never strips
+    # a real enumeration.)
+    if understand.get("is_count") and not any(g.get("records") for g in (groups or [])):
+        groups = []
     em.stage("retrieve", "Retrieving matching records", "magnifying-glass", status="done",
              cot=(f"Found {total} matching record(s)"
                   + (f" across {len(counts)} tools." if len(counts) > 1 else ".")),
@@ -713,6 +1113,8 @@ def _finalize(kg, query, em, best, context, transcript, understand=None):
            "integration_counts": counts, "total": total,
            "subgraph": {"nodes": [kg.node_brief(r["id"]) for r in hits], "edges": []},
            "evidence_chain": [], "timeline": []}
+    _write_lookup_cache(list(best.get("records") or []), query,        # remember for 'from above
+                        intent=understand.get("outcome_intent"))       # lookup …' follow-ups
     em.answer_ready(res)   # let the frontend mount the answer LIVE once the timeline finishes
     em.final(res)
     return res
@@ -810,6 +1212,35 @@ def _group(records):
         counts[r["integration"]] = counts.get(r["integration"], 0) + 1
     return [{"integration": k, "count": v, "records": [r for r in records if r["integration"] == k]}
             for k, v in sorted(counts.items(), key=lambda x: -x[1])]
+
+
+def _groups_with_records(hits, counts):
+    """Groups in the shape the frontend LookupResults renders: each carries its TRUE per-tool
+    `count` AND the `records` actually shown for that tool. WITHOUT the `records` key the UI sums
+    `g.records.length` = 0 and renders '0 of 63 · 0 shown' (the bug). `hits` are _hit-shaped rows;
+    `counts` is the true per-integration total (may exceed the shown rows → '50 of 63')."""
+    by = {}
+    for h in (hits or []):
+        by.setdefault(h.get("integration"), []).append(h)
+    out = [{"integration": ig, "count": c, "records": by.get(ig, [])}
+           for ig, c in sorted(counts.items(), key=lambda x: -x[1]) if c]
+    for ig, recs in by.items():                       # defensive: rows for a tool not in counts
+        if ig not in counts:
+            out.append({"integration": ig, "count": len(recs), "records": recs})
+    return out
+
+
+def _type_breakdown(records, name_key="name", top=8):
+    """Plain-text event-TYPE breakdown — 'Purchase (33), Add to Cart (30)' — so the answer states
+    the NUMBER and WHAT the events are (the user's ask) instead of a raw record dump. Counts by
+    event name/label; collapses a long tail to '+N more'. Returns (text, Counter)."""
+    from collections import Counter
+    c = Counter(str(r.get(name_key) or r.get("label") or r.get("outcome") or "event").strip()
+                for r in (records or []))
+    parts = [f"{k} ({n})" for k, n in c.most_common(top)]
+    extra = len(c) - top
+    txt = ", ".join(parts) + (f", +{extra} more" if extra > 0 else "")
+    return txt, c
 
 
 def _hit(r):

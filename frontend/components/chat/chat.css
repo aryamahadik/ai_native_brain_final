@@ -1,0 +1,291 @@
+/* ============================================================================
+   CHAT WORKSPACE — thread panel + chat view (plain frontend shell)
+   Fully theme-driven: every color/space/radius is a design-system token, so it
+   auto-switches on [data-theme]. No backend wiring lives here.
+   ============================================================================ */
+
+.cw-root {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+/* ── Thread panel ───────────────────────────────────────────────────────── */
+.cw-panel {
+  width: 264px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--parchment);
+  border-right: 1px solid var(--hairline);
+  overflow: hidden;
+  transition: width var(--dur-2) var(--ease);
+}
+.cw-panel--collapsed { width: 0; border-right-color: transparent; }
+
+.cw-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s-4) var(--s-3) var(--s-2) var(--s-4);
+  flex-shrink: 0;
+}
+.cw-panel-title {
+  font-size: var(--t-sm);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.cw-new-btn {
+  width: 30px; height: 30px;
+  display: grid; place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  border: 1px solid transparent;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+.cw-new-btn:hover { background: var(--hairline-soft); color: var(--ink); }
+.cw-new-btn:active { transform: scale(0.94); }
+.cw-new-btn svg { width: 17px; height: 17px; }
+
+.cw-search {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 var(--s-3) var(--s-2);
+  height: 34px; padding: 0 12px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  color: var(--ink-4);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.cw-search:focus-within { border-color: var(--accent-bright); box-shadow: var(--ring); }
+.cw-search svg { width: 15px; height: 15px; flex: none; }
+.cw-search input {
+  flex: 1; min-width: 0;
+  background: none; border: none;
+  color: var(--ink); font-size: var(--t-sm);
+}
+.cw-search input::placeholder { color: var(--ink-4); }
+
+.cw-thread-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--s-1) var(--s-2) var(--s-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cw-empty-threads {
+  padding: var(--s-6) var(--s-4);
+  text-align: center;
+  font-size: var(--t-xs);
+  line-height: 1.5;
+  color: var(--ink-4);
+}
+
+.cw-thread {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 10px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  color: var(--ink-2);
+  transition: background var(--dur-1) var(--ease);
+  animation: slideInItem var(--dur-2) var(--ease-out) both;
+}
+.cw-thread:hover { background: var(--hairline-soft); }
+.cw-thread--active { background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline); }
+.cw-thread-body { flex: 1; min-width: 0; }
+.cw-thread-title {
+  font-size: var(--t-sm);
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cw-thread-sub {
+  margin-top: 1px;
+  font-size: var(--t-2xs);
+  color: var(--ink-4);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cw-thread-del {
+  width: 24px; height: 24px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 6px;
+  color: var(--ink-4);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease), background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.cw-thread:hover .cw-thread-del,
+.cw-thread--active .cw-thread-del { opacity: 1; }
+.cw-thread-del:hover { background: var(--danger-weak); color: var(--danger); }
+.cw-thread-del svg { width: 14px; height: 14px; }
+
+/* ── Chat main ──────────────────────────────────────────────────────────── */
+.cw-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100vh;
+  background: var(--canvas);
+}
+
+.cw-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  height: 48px;
+  padding: 0 var(--s-3);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--parchment);
+  flex-shrink: 0;
+  animation: fadeInDown var(--dur-2) var(--ease-out) both;
+}
+.cw-topbar-left { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.cw-topbar-right { display: flex; align-items: center; gap: var(--s-1); }
+.cw-title {
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cw-iconbtn {
+  width: 30px; height: 30px;
+  display: grid; place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  border: 1px solid transparent;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+.cw-iconbtn:hover { background: var(--hairline-soft); color: var(--ink); }
+.cw-iconbtn:active { transform: scale(0.94); }
+.cw-iconbtn svg { width: 18px; height: 18px; }
+
+/* ── Scroll area: messages or empty welcome ─────────────────────────────── */
+.cw-scroll {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.cw-welcome {
+  margin: auto;
+  padding: var(--s-6);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--s-3);
+  animation: fadeUp var(--dur-3) var(--ease-out) both;
+}
+.cw-welcome-mark { opacity: 0.95; margin-bottom: var(--s-1); }
+.cw-welcome-title {
+  font-size: var(--t-title);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.cw-welcome-sub {
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--ink-3);
+  max-width: 46ch;
+}
+
+.cw-loading {
+  margin: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-4);
+  font-size: var(--t-sm);
+  animation: fadeIn var(--dur-2) var(--ease-out) both;
+}
+
+.cw-messages {
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: var(--s-5) var(--s-5) var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.cw-msg { display: flex; animation: fadeUp var(--dur-2) var(--ease-out) both; }
+.cw-msg--user { justify-content: flex-end; }
+.cw-msg--ai { justify-content: flex-start; }
+.cw-bubble {
+  font-size: var(--t-body);
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cw-msg--user .cw-bubble {
+  max-width: 80%;
+  padding: 10px 14px;
+  background: var(--accent-weak);
+  border: 1px solid var(--accent-weak-line);
+  border-radius: var(--r-lg);
+}
+.cw-msg--ai .cw-bubble { max-width: 100%; }
+
+/* ── Composer ───────────────────────────────────────────────────────────── */
+.cw-composer {
+  flex-shrink: 0;
+  padding: var(--s-2) var(--s-5) var(--s-4);
+}
+.cw-composer-inner {
+  max-width: 768px;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-pop);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.cw-composer-inner:focus-within { border-color: var(--accent-bright); box-shadow: var(--ring); }
+.cw-textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  background: none;
+  border: none;
+  color: var(--ink);
+  font-size: var(--t-body);
+  line-height: 1.5;
+  max-height: 200px;
+  padding: 7px 0;
+}
+.cw-textarea::placeholder { color: var(--ink-4); }
+.cw-send {
+  width: 34px; height: 34px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  transition: filter var(--dur-2) var(--ease), background var(--dur-2) var(--ease), transform var(--dur-1) var(--ease);
+}
+.cw-send:hover:not(:disabled) { filter: brightness(0.96); }
+.cw-send:active:not(:disabled) { transform: scale(0.92); }
+.cw-send:disabled { background: var(--sunken); color: var(--ink-disabled); cursor: not-allowed; }
+.cw-send svg { width: 18px; height: 18px; }
+.cw-composer-hint {
+  max-width: 768px;
+  margin: 6px auto 0;
+  text-align: center;
+  font-size: var(--t-2xs);
+  color: var(--ink-4);
+}

@@ -310,11 +310,38 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
     })
 
 
+# Transactional streams = the canonical per-event record for payments/orders. The generic
+# webhook/log streams below MIRROR them (Stripe `events` = charge.* webhooks duplicating
+# `charges`), so when BOTH appear for one integration we keep the transactional record and
+# drop the mirror — otherwise that integration's outcome is double-counted (the "stripe
+# failures = 30 vs the true 17" over-count seen in testing).
+_TXN_STREAMS = {"charges", "transactions", "invoices", "subscriptions", "disputes",
+                "refunds", "payment_intents", "payments", "orders"}
+_MIRROR_STREAMS = {"events", "logs"}
+
+
+def _dedup_mirror_streams(recs):
+    """Drop an integration's webhook/log records when it ALSO contributed a transactional
+    stream to this scope (they mirror the same outcome). Reversible via READ_EVENT_DEDUP_WEBHOOKS.
+    Telemetry-only tools (amplitude/mixpanel/posthog: `events`, no transactional stream) are
+    untouched — their `events` ARE the primary record."""
+    if not getattr(config, "READ_EVENT_DEDUP_WEBHOOKS", True):
+        return recs
+    txn_integs = {r.get("integration") for r in recs
+                  if (r.get("stream") or "").strip().lower() in _TXN_STREAMS and r.get("integration")}
+    if not txn_integs:
+        return recs
+    return [r for r in recs
+            if not ((r.get("stream") or "").strip().lower() in _MIRROR_STREAMS
+                    and r.get("integration") in txn_integs)]
+
+
 def _build_result(recs, scope_meta):
     """Aggregate a set of telemetry records → the measured-impact dict (outcome split, version
     breakdown, errors, actors, samples). Shared by the cosine scan and the graph-grounded scan
     so both produce the identical shape + identical (resolver-consistent) classification."""
     from collections import Counter, defaultdict
+    recs = _dedup_mirror_streams(recs)          # remove mirror-webhook double-counts (Stage 2)
     total = len(recs)
     by_outcome = Counter(r["outcome"] for r in recs)
     by_name = Counter(r["name"] for r in recs)
@@ -382,6 +409,12 @@ def _build_result(recs, scope_meta):
         "top_errors": [{"message": m, "count": c} for m, c in errors.most_common(6)],
         "top_affected_actors": top_actors,
         "sample_failures": sample_failures,
+        # EVERY scoped record (compact) so a FOLLOW-UP can enumerate exactly what the investigation
+        # measured ('what are those 63 successful events') — written to a thread cache by the runner
+        # and popped from the shipped result so it never bloats the wire/frontend. One source of truth.
+        "scope_records": [{"id": r["id"], "integration": r["integration"], "stream": r["stream"],
+                           "name": r["name"], "outcome": r["outcome"], "version": r["version"],
+                           "actor": r["actor"], "time": r["time"]} for r in recs],
         "relevance_floor": scope_meta.get("relevance_floor"),
         "scope": {k: v for k, v in scope_meta.items() if k != "relevance_floor"},
     }

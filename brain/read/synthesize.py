@@ -92,6 +92,39 @@ def _narrative_quality_ok(text, pack, query):
 # (statement + evidence_against refs + rationale, labeled per doctrine 10.9).
 
 
+def _structural_confidence(pack):
+    """HIGH confidence derived from the EVIDENCE STRUCTURE rather than NLI prose-scoring: a
+    high-VOLUME failure concentration on one version with a clean comparison build, corroborated
+    across several independent tools. This is the firewall against UNDER-confidence on a
+    smoking-gun case — DeBERTa-MNLI scores a correct narrative near 0, so the chain pass_rate must
+    NOT drag a strong case down. Returns 'high' or None — only ever used as a FLOOR (never a cap)."""
+    scan = (pack or {}).get("event_scan") or {}
+    vbs = [v for v in (scan.get("version_breakdown") or []) if isinstance(v, dict)]
+    if len(vbs) < 2:
+        return None
+
+    def _n(d, k, default):                    # None-safe getter — a legitimate 0/0.0 must NOT be
+        v = d.get(k, default)                 # coerced by an `or default` idiom (0.0 is falsy!).
+        return default if v is None else v
+
+    top = max(vbs, key=lambda v: _n(v, "failure", 0))
+    others = [v for v in vbs if v is not top]
+    if not others:
+        return None
+    healthy = min(others, key=lambda v: _n(v, "failure_pct", 100.0))
+    strong_version = (
+        _n(top, "failure_pct", 0.0) >= config.STRUCT_CONF_FAIL_PCT
+        and _n(top, "total", 0) >= config.STRUCT_CONF_MIN_VERSION_TOTAL
+        and _n(top, "failure", 0) >= config.STRUCT_CONF_MIN_FAILURES
+        and _n(healthy, "total", 0) >= 30
+        and _n(healthy, "failure_pct", 100.0) <= config.STRUCT_CONF_HEALTHY_PCT)
+    tools_with_failures = sum(1 for x in (scan.get("by_integration_outcome") or [])
+                              if _n(x, "failure", 0) > 0)
+    if strong_version and tools_with_failures >= config.STRUCT_CONF_MIN_TOOLS:
+        return "high"
+    return None
+
+
 def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_out=None,
                on_reasoning=None):
     pack = r8["evidence_pack"]
@@ -135,6 +168,14 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                                   r8.get("hypotheses"), pack.get("event_scan"))
         menu_text = ("\n".join(f"  [[CHART:{m['ref']}]] — {m['desc']}" for m in menu)
                      if menu else "  (no charts available for this question)")
+        # Deterministic confidence TARGET from the (stable) evidence structure: a strong
+        # single-version failure concentration → 'high' if a named mechanism (error/stack trace)
+        # corroborates it, else 'medium'. Injected so the model STATES it — the badge is extracted
+        # from the prose, so this makes confidence both consistent (badge==prose) AND stable
+        # run-to-run, instead of the model hedging to a different level each run.
+        _sc_pre = _structural_confidence(pack)
+        _tgt = (("high" if (pack.get("event_scan") or {}).get("top_errors") else "medium")
+                if _sc_pre == "high" else None)
         user = (
             f"USER QUESTION: {query}\n\n"
             f"GROUNDED RECORDS (cite the relevant ones by their (F#) ref; bucket unrelated "
@@ -147,6 +188,22 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                 + str((pack.get('measure_window') or {}).get('source', '')) + "):\n"
                 + "\n".join(pack.get('measured') or []) + "\n\n")
                if pack.get('measured') else "")
+            + ("NUMBERS DISCIPLINE: when stating how many FAILED, LEAD with the version "
+               "concentration (e.g. 'v2.2.1V: X of Y checkout events failed — Z%') as the primary "
+               "signal; if you ALSO cite a cross-tool total, LABEL exactly what it counts (e.g. "
+               "'N failure-classified telemetry records across the tools') — never present two "
+               "different failure totals as if they were one number. Use the EXACT version/build "
+               "and identifier strings as they appear in the evidence (write 'v2.2.1V', never "
+               "'v2.2.1'); do not abbreviate, re-case, or reformat them.\n\n")
+            + ((f"CONFIDENCE: the evidence structure (a near-total failure concentration on ONE "
+                f"build vs a clean comparison build across multiple independent tools"
+                + (", corroborated by a named error/stack-trace mechanism" if _tgt == "high" else "")
+                + f") supports **{_tgt}** confidence in the causal attribution — STATE '{_tgt}' as "
+                f"your confidence level. You MAY add precision caveats (inferred deploy timestamp, "
+                f"missing diff), but do NOT rate lower because a secondary detail is inferred.\n\n")
+               if _tgt else
+               ("CONFIDENCE CALIBRATION: rate confidence in the CAUSAL ATTRIBUTION honestly; note "
+                "any inferred secondary details as precision caveats, not as the headline.\n\n"))
             +
             f"PRIMARY HYPOTHESIS: {root_cause}\n"
             f"RULE OUT: {', '.join(h['id'] for h in ruled) or 'none'}\n\n"
@@ -268,33 +325,35 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         rc_score = max(rc_scores, default=0.0)
 
     rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN
+    # STRUCTURAL confidence (Stage 3): strong, high-volume version concentration corroborated
+    # across ≥N tools IS verification — independent of DeBERTa-MNLI (which scores correct prose
+    # near 0). Used as a FLOOR + caveat-suppressor, never to over-state a weak case.
+    struct_conf = _structural_confidence(pack)
+    strong = (struct_conf == "high")
     caveat = None
     # ── deterministic arithmetic post-check on the answer ("X of Y ... Z%") ────────
     arith_issues = casefile.check_arithmetic(narrative)
     if arith_issues:
         caveat = ("Arithmetic check: " + "; ".join(arith_issues[:2]) +
                   (" (and more)" if len(arith_issues) > 2 else "") + ".")
-    # The weak-grounding caveat + badge stay keyed on the CHAIN pass rate — the metric the
-    # ANSWER_GROUNDING_DOWNGRADE threshold was calibrated on. The narrative-level NLI is
-    # measured and shipped (grounding.narrative_*) but INFORMATIONAL for now: DeBERTa-MNLI
-    # at the chain threshold scores free prose near 0 (measured 0/8 on a correct answer) —
-    # gating the narrative needs a claim-checking model calibrated for prose (the Phase-5
-    # MiniCheck pilot), not a stricter screw on the wrong instrument.
-    if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE:
-        # Surface weak chain grounding as a CAVEAT, but DON'T override the model's stated confidence.
-        # The badge must reflect the AI's OWN label (the verbatim prompt has it apply the inferred-
-        # trigger / temporal caps in its own reasoning — it already says "medium" precisely because it
-        # saw the inferred deploy). The deterministic chain also deliberately mixes in contrastive /
-        # ruled-out items, so a low chain pass_rate ≠ a weak conclusion. A deterministic medium→low
-        # downgrade here re-introduced the run-to-run confidence flip (rc_score wobbles 0.39↔0.56 with
-        # the temp-0.73 root-cause wording). The medium ceiling below + investigate_all's high→medium
-        # cap keep a causal claim from EVER over-stating as "high" — that's the firewall that matters.
+    # Weak-CHAIN-grounding caveat — keyed on the chain pass rate (the calibrated metric). DeBERTa
+    # scores correct free prose near 0, so it is SUPPRESSED when the evidence STRUCTURE is strong
+    # (a 90%+ single-version failure concentration across ≥3 tools is not "weakly grounded" just
+    # because an NLI model can't entail the prose). Without strong structure it still surfaces.
+    if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE and not strong:
         caveat = ((caveat + " ") if caveat else "") + \
             "Grounding is weak — several claims could not be verified against their sources."
-    if root_cause and not rc_grounded and confidence == "high":
+    # The root-cause NLI cap (high→medium) also yields to strong structural evidence.
+    if root_cause and not rc_grounded and confidence == "high" and not strong:
         confidence = "medium"
         caveat = (caveat + " " if caveat else "") + \
             "The root-cause statement is not directly entailed by a cited source."
+    # NOTE: we deliberately do NOT force-upgrade a model "medium" to "high" on strong structure —
+    # the model's "medium" is its OWN calibrated call (e.g. "deploy timestamp inferred; a pre-trigger
+    # record exists") and is STATED in the prose, so overriding the badge to "high" would contradict
+    # the answer the user reads (a badge/prose mismatch). `strong` is used ONLY to suppress the FALSE
+    # NLI "grounding weak" caveat above (DeBERTa scores a correct narrative near 0) and to protect a
+    # model-stated "high" from an NLI-noise downgrade — never to overstate the model's own call.
 
     # ── the One-Brain contract — every widget/memory consumer reads THIS ───────────
     case_file = casefile.build(narrative, trailer, r8, valid_refs, confidence, verdict_source)

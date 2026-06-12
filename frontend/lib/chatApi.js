@@ -1,28 +1,8 @@
-// Thread/message persistence API (ArcadeDB-backed FastAPI server).
+// Integrations + AI-Brain backend API (ArcadeDB-backed FastAPI server).
+// (The chat thread/token-budget helpers that used to live here were removed with the
+//  AI chat UI; these four power the Integrations section.)
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
-
-export async function listThreads() {
-  try {
-    const r = await fetch(`${API_BASE}/api/chat/threads`);
-    if (!r.ok) return [];
-    return await r.json();
-  } catch { return []; }
-}
-
-export async function getThreadMessages(id) {
-  try {
-    const r = await fetch(`${API_BASE}/api/chat/threads/${id}/messages`);
-    if (!r.ok) return [];
-    return await r.json();
-  } catch { return []; }
-}
-
-export async function deleteThread(id) {
-  try {
-    await fetch(`${API_BASE}/api/chat/threads/${id}`, { method: 'DELETE' });
-  } catch { /* ignore */ }
-}
 
 export async function getIntegrations() {
   try {
@@ -56,17 +36,6 @@ export async function getBrainTrace(signalId) {
     const url = signalId
       ? `${API_BASE}/api/brain/trace?signal_id=${encodeURIComponent(signalId)}`
       : `${API_BASE}/api/brain/trace`;
-    const r = await fetch(url);
-    if (!r.ok) return null;
-    return await r.json();
-  } catch { return null; }
-}
-
-export async function getTokenBudget(threadId) {
-  try {
-    const url = threadId
-      ? `${API_BASE}/api/chat/token-budget?thread_id=${encodeURIComponent(threadId)}`
-      : `${API_BASE}/api/chat/token-budget`;
     const r = await fetch(url);
     if (!r.ok) return null;
     return await r.json();

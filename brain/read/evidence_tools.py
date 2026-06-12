@@ -303,9 +303,9 @@ _FAIL_VALUES = {"failed", "failure", "error", "errored", "declined", "decline", 
                 "cancelled", "abandoned", "rejected", "timeout", "lost", "churned", "unpaid"}
 _OK_VALUES = {"succeeded", "success", "successful", "paid", "completed", "complete", "captured",
               "won", "approved", "fulfilled", "delivered", "resolved", "active"}
-_SUCCESS_INTENT = re.compile(r"\bsuccess(ful|fully)?\b|\bpurchas|\bcomplet|\bconvert|\bpaid\b|"
+_SUCCESS_INTENT = re.compile(r"\bsuccess(es|ful|fully)?\b|\bpurchas|\bcomplet|\bconvert|\bpaid\b|"
                              r"\bwon\b|\bplaced\b|\bapproved\b|\bfulfilled\b", re.I)
-_FAILURE_INTENT = re.compile(r"\bfail(ed|ure|ing|s)?\b|\berror|\bdeclin|\bdrop(ped|ping|s)?\b|"
+_FAILURE_INTENT = re.compile(r"\bfail(ures?|ed|ing|s)?\b|\berror|\bdeclin|\bdrop(ped|ping|s)?\b|"
                              r"\babandon|\bcancel|\bunsuccessful\b|\bbroken\b|\bcrash|\bbounce|"
                              r"\bchurn|\blost\b|\brefund", re.I)
 
@@ -343,9 +343,11 @@ def classify_events(filters, intent=None):
     concrete values were treated as success/failure — never a keyword guess."""
     buckets = {"success": [], "failure": [], "neutral": []}
     seen = {}
+    top_n = int(getattr(config, "EVIDENCE_CLASSIFY_TOP", 500))
+    truncated, tail, capped = False, 0, False
     for dim in ("event_name", "outcome"):
         try:
-            bd = breakdown(filters, by=dim, top_n=200)
+            bd = breakdown(filters, by=dim, top_n=top_n)
         except Exception:
             continue
         for val, cnt in bd.get("rows", []):
@@ -353,7 +355,13 @@ def classify_events(filters, intent=None):
                 continue
             seen[val] = cnt
             buckets[classify_value(val)].append({"value": val, "count": cnt, "dim": dim})
-    out = {"ok": True, "tool": "classify_events", "buckets": buckets, "recipe": {"filters": filters}}
+        if bd.get("other_count"):                  # distinct values beyond top_n went uncounted
+            truncated = True
+            tail += int(bd.get("other_count") or 0)
+        capped = capped or bool(bd.get("capped"))
+    # Declare any truncation in the receipt so a consumer never reads a capped count as exact.
+    out = {"ok": True, "tool": "classify_events", "buckets": buckets, "recipe": {"filters": filters},
+           "truncated": truncated, "unclassified_tail": tail, "scan_capped": capped}
     if intent in ("success", "failure"):
         m = buckets[intent]
         out.update(intent=intent, matched_values=[x["value"] for x in m],

@@ -14,6 +14,7 @@ file (root cause + clickable evidence chain + ruled-out + confidence + missing d
 import argparse
 import json
 import math
+import os
 import re
 import sys
 import threading
@@ -28,6 +29,30 @@ from . import (router, decompose, scope as scope_mod, ppr, score, jury,
                integration_plan as ip_mod)
 
 FRONTIER_MIN_SURVIVORS = 8   # only spend a 2nd PPR wave if the first recall came up thin
+
+
+def _inv_events_cache_path(thread_id):
+    """Path of the per-thread cache of an investigation's scoped event records (so a follow-up
+    enumerates EXACTLY what the investigation measured). Shared key with lookup_agent."""
+    if not thread_id:
+        return None
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
+    return os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{safe}.json")
+
+
+def _write_inv_events_cache(records, query):
+    """Cache this investigation's scoped event records by thread id (READ_THREAD_ID, set by the
+    server when it spawns the run) so a follow-up ('what are those 63 successful events') can list
+    exactly them. Best-effort; silent on failure. Keyed per thread so it 'remembers' per chat."""
+    path = _inv_events_cache_path(os.environ.get("READ_THREAD_ID"))
+    if not path or not records:
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"query": query, "records": records[:5000]}, fh, default=str)
+    except Exception:
+        pass
 
 
 class Emitter:
@@ -165,30 +190,106 @@ def _investigate(query, context, em):
         from . import lookup_agent as _la
         _ql = (query or "").lower()
         _u = _la._understand(query)
-        # (A) References the PRIOR investigation ("from above investigation", "of those", "you
-        #     found", "from the report") → the user wants ITS already-computed numbers, NOT a
-        #     fresh cross-tool query that would recompute a different/garbage figure. Route to
-        #     CHAT — the full investigation (with all its measured numbers) is in the context.
+        _ctx = context or ""
+
+        # ── THREAD-AWARE ROUTING (Stage 1) ────────────────────────────────────────────────
+        # Does this thread already hold a relevant prior investigation? The server appends its
+        # [EVIDENCE FRAME] + [MEASURED NUMBERS] from the saved record, and the frontend ships its
+        # written answer. If so, a FOLLOW-UP about it must be answered FROM that memory
+        # (route=chat) — NOT re-routed to a fresh LOOKUP (which recomputes a different number,
+        # e.g. "stripe 69" vs the investigation's own figure) or a ~5-min RE-INVESTIGATION (which
+        # ALSO silently overwrites the thread's remembered numbers, e.g. v2.2.0 316→85). Only a
+        # genuinely NEW scope (an un-measured tool, or an explicit "investigate/look up X") escapes.
+        _has_prior = bool(re.search(
+            r"\[MEASURED NUMBERS\]|\[EVIDENCE FRAME\]|\[FULL PRIOR INVESTIGATION\]|\[investigation:", _ctx))
+        # integrations the prior investigation already measured — a follow-up scoped to one of
+        # THESE is covered by memory (don't re-query it).
+        _prior_integrations = set()
+        _mfr = re.search(r"\[EVIDENCE FRAME\]\s*(\{.*)", _ctx)
+        if _mfr:
+            try:
+                _frj = json.loads(_mfr.group(1).splitlines()[0])
+                _prior_integrations = {str(i).lower() for i in (_frj.get("integrations") or [])}
+            except Exception:
+                _prior_integrations = set()
+
+        # (A) explicit reference to the prior investigation — always answer from memory.
         _refs_prior = bool(re.search(
             r"\babove\b|from (the |that |previous |this )?investigation|\bthe investigation\b|"
-            r"\bof those\b|\bof these\b|you (found|got|said|showed|mentioned|reported|told)|"
+            r"\bof those\b|\bof these\b|\bof them\b|you (found|got|said|showed|mentioned|reported|told)|"
             r"previous (report|analysis|investigation|answer|finding|result)|"
             r"(in|from) (the |that |your )?(report|analysis|finding|result|investigation)|"
             r"don'?t (run|do) (a )?lookup|without (a )?lookup", _ql))
-        if _refs_prior:
+        # (B) follow-up intents the prior investigation can answer from its own grounded record:
+        #     a number recall, a FACT recall (which version / what error / what broke / is X
+        #     affected / who / when), a CHALLENGE (are you sure / isn't it just …), or a recap.
+        _wants_count = _u.get("is_count") or bool(re.search(r"\bhow many\b|\bcount\b|\btotal\b|\bout of\b", _ql))
+        _fact_recall = bool(re.search(
+            r"\bwhich\b[^.?!]{0,30}\b(version|build|release|deploy|commit|tool|service|error|one|customer|component)\b|"
+            r"\bwhat\b[^.?!]{0,25}\b(version|build|release|error|broke|broken|happened|caused|reason|cause|was|were)\b|"
+            r"\bwhat exactly\b|\bwent wrong\b|"
+            r"\bis (the )?(prior|previous|old|other|earlier|first|second) (build|version|release|one)\b|"
+            r"\bwas (it|the|that|this)\b|\bwho (was|were|is|are)\b|\bwhen (did|was|were)\b|"
+            r"\b(broke|broken)\b|\broot[\s_-]?cause\b", _ql))
+        _challenge = bool(re.search(
+            r"\bare you sure\b|\bare you certain\b|\bisn'?t (it|this|that)\b|\bis(n'?t)? it just\b|"
+            r"\bjust (a|an) [\w-]+ (outage|issue|problem|bug|thing)\b|\bcouldn'?t it\b|"
+            r"\bdouble[- ]?check\b|\bwhy (do|did) you (think|say|conclude|believe)\b|"
+            r"\bhow (do|did) you know\b|\bcan you confirm\b|\breally\?", _ql))
+        _recap = bool(re.search(
+            r"\bsummari[sz]e\b|\brecap\b|\btell me more\b|\bin short\b|\bwhat did you find\b|"
+            r"\bexplain (that|this|it|the)\b|\bwalk me through\b|\bwhat about\b|\bhow about\b", _ql))
+
+        # genuinely NEW scope → do NOT hijack to memory: a tool not measured before, or an
+        # explicit request to investigate / look up / search something fresh.
+        _named = {str(i).lower() for i in ((_u.get("integrations") or []) + (_u.get("syn_integrations") or []))}
+        _names_new_tool = bool(_named - _prior_integrations) if (_prior_integrations and _named) else False
+        _explicit_new = bool(re.search(
+            r"\binvestigate\b|\blook ?up\b|\bsearch for\b|\bdig into\b|\bfresh (lookup|search|investigation)\b|"
+            r"\brun (a |an )?(new )?(lookup|search|investigation)\b|\bstart (a |an )?(new )?investigation\b", _ql))
+
+        _is_followup = _refs_prior or _wants_count or _fact_recall or _challenge or _recap
+
+        _wants_events = bool(re.search(
+            r"\b(events?|records?|purchas\w*|add[\s_-]?to[\s_-]?cart|charges?|tickets?|"
+            r"issues?|messages?|sign[\s_-]?ups?|conversions?)\b", _ql))
+        _causal = bool(re.search(r"\bwhy\b|root[\s_-]?cause|what caused|reason for|driving|"
+                                 r"\bdiagnos|investigate\b|what'?s (wrong|going on|happening)", _ql))
+        # The user wants the ACTUAL RECORDS listed — 'give me the 3 latest', 'show me those events',
+        # 'list the failed charges', 'what are those events'. chat-from-memory holds only COUNTS, so a
+        # record/enumeration request must go to LOOKUP to FETCH and list them (this wins over memory).
+        _wants_records = bool(_u.get("wants_list")) or bool(_u.get("limit")) or bool(re.search(
+            r"\b(give me|show me|pull (up|me)|fetch|get me|grab|list|enumerate)\b[\s\S]{0,40}"
+            r"\b(events?|records?|charges?|tickets?|issues?|messages?|purchas\w*|sign[\s_-]?ups?|them|those|each)\b",
+            _ql))
+        _data_scope = bool(_u.get("integrations") or _u.get("syn_integrations")
+                           or _u.get("outcome_intent") or _wants_events)
+        # Explicit reference to the prior LOOKUP's results (distinct from the investigation): 'from
+        # the above lookup how many are purchases', 'of the search results, the 3 latest'. These are
+        # answered from the LOOKUP's OWN remembered rows (count or list) — so route to lookup, which
+        # recalls that exact set, rather than chat (which only holds the INVESTIGATION's numbers).
+        _refs_lookup = bool(re.search(
+            r"\bfrom (the |that |my )?(above |prior |last |previous )?(lookup|search|results?|list)\b|"
+            r"\b(above|prior|last|previous|that) (lookup|search|results?|list)\b|\bthe lookup\b", _ql))
+
+        if (_wants_records or _refs_lookup) and (_data_scope or _refs_prior or _refs_lookup) and not _causal:
+            r = {"route": "lookup",
+                 "reason": "user wants the actual records / references the prior lookup → fetch + "
+                           "enumerate or recall the lookup's remembered rows (chat only has the "
+                           "investigation's counts); resolves any 'those/of those' referent"}
+        elif _has_prior and _is_followup and not (_names_new_tool or _explicit_new):
             r = {"route": "chat",
-                 "reason": "references the prior investigation → answer from its grounded numbers (no fresh query)"}
+                 "reason": "follow-up about the prior investigation → answer from its grounded "
+                           "findings/numbers (no fresh query that would diverge)"}
+        elif _refs_prior:
+            # explicit reference even without a detected prior block (rare) → still answer from memory.
+            r = {"route": "chat",
+                 "reason": "references the prior investigation → answer from memory"}
         elif r["route"] in ("chat", "investigation"):
-            # (B) A standalone COUNT / EVENT-LIST / outcome request ("how many successful events
-            #     from mixpanel") with a concrete scope → fast LOOKUP, never chat-fabrication or
-            #     the ~5-min investigation. Causal "why/root-cause" questions stay investigations.
-            _wants_count = _u.get("is_count") or bool(re.search(r"\bhow many\b|\bcount\b|\btotal\b|\bout of\b", _ql))
-            _wants_events = bool(re.search(
-                r"\b(events?|records?|purchas\w*|add[\s_-]?to[\s_-]?cart|charges?|tickets?|"
-                r"issues?|messages?|sign[\s_-]?ups?|conversions?)\b", _ql))
+            # A standalone / new-scope COUNT / outcome request ("how many successful events from
+            # mixpanel") → fast LOOKUP, never chat-fabrication or the ~5-min investigation. Causal
+            # "why/root-cause" questions stay investigations.
             _has_scope = bool(_u.get("integrations") or _u.get("syn_integrations") or _u.get("outcome_intent"))
-            _causal = bool(re.search(r"\bwhy\b|root[\s_-]?cause|what caused|reason for|driving|"
-                                     r"\bdiagnos|investigate\b|what'?s (wrong|going on|happening)", _ql))
             if (not _causal and (_wants_count or _u.get("outcome_intent"))
                     and (_wants_events or _has_scope)):
                 r = {"route": "lookup",
@@ -204,61 +305,64 @@ def _investigate(query, context, em):
         # fabricate an answer to an off-domain/nonsense question, and NEVER invent a number
         # that isn't in the memory (the last hallucination path).
         chat_sys = (
-            "You are Atmosphor, an AI investigator that answers ONLY from the user's connected "
-            "data across 18 SaaS tools (Jira, Linear, GitHub, GitLab, Zendesk, Intercom, Slack, "
-            "Teams, Notion, Confluence, Figma, Google Drive, Stripe, Amplitude, Mixpanel, PostHog, "
-            "Datadog, Sentry).\n"
-            "MEMORY: the RECENT CONVERSATION below is your memory of this thread — including any "
-            "PRIOR INVESTIGATION's grounded findings (root cause, the measured telemetry numbers, "
-            "the per-stage summaries). When the user asks a FOLLOW-UP about what was already found "
-            "('how many users were affected', 'who', 'what was the error', 'recap', 'tell me more', "
-            "'what did you find'), ANSWER DIRECTLY FROM THAT MEMORY and reuse its EXACT numbers — "
-            "e.g. if the prior investigation said 164 distinct users were affected, answer 164. "
-            "Do NOT invent a different number, and do NOT claim you lack access to previous "
-            "messages — the whole thread is right here.\n"
-            "The memory may contain a [FULL PRIOR INVESTIGATION] block — the investigation's "
-            "complete written answer. Its SECTIONS (Answer, Premise check, Confidence, Timeline, "
-            "Measured impact, Causal account, Prior context, What could break this, Ruled-out, "
-            "Open questions) are all quotable material. When the user asks about ANY part of it "
-            "('what was the prior context', 'what could break this', 'which alternatives were "
-            "ruled out', 'what are the open questions'), find THAT section and reproduce its "
-            "actual content — you may quote it, reorganize it, shorten or expand its phrasing "
-            "freely, as long as every fact, number, record ref, and date comes from the memory.\n"
-            "NUMBERS: the memory also has a [MEASURED NUMBERS] block — the EXACT telemetry the "
-            "investigation measured (total_events, succeeded, failed, neutral, distinct_users, "
-            "by_integration, successful_event_types, by_version, top_errors). For ANY number "
-            "question about the investigation ('total successful events', 'how many succeeded', "
-            "'out of those how many from stripe', 'failures on v2.2.1V'), read the answer straight "
-            "from THIS block — e.g. succeeded=172 → 'There were 172 successful events.' Use "
-            "by_integration for per-tool splits and successful_event_types for the success "
-            "breakdown (Purchase, Add to Cart, charges…). Cite these numbers verbatim; they are "
-            "the investigation's own figures, so a follow-up must NEVER produce a different total.\n"
-            "YOU DECIDE THE APPROACH: read what the user is really asking, pick the right block "
-            "(measured numbers / a written section / the evidence frame), and answer exactly that "
-            "— concise for a single number, fuller for a 'recap'. You have the whole investigation; "
-            "use judgment, don't deflect.\n"
-            "NEVER fabricate provenance: do not invent 'data sources consulted', tool names, "
-            "commit diffs, logs, or documents that the memory does not mention — if the "
-            "investigation said something was NOT in evidence (e.g. 'no deploy log or diff'), "
-            "repeat exactly that rather than claiming it was examined.\n"
-            "You are ALSO a genuinely capable, helpful assistant — not only a data tool. If the "
-            "user asks a GENERAL question (coding like 'reverse a linked list in Python', an "
-            "explanation, writing help, math, a definition, a how-to, brainstorming), just ANSWER "
-            "IT WELL like any good AI assistant. Greetings and 'what can you do' → reply warmly and "
-            "briefly. Do NOT deflect general help with 'I can only investigate your connected "
-            "tools' — that's wrong and unhelpful.\n"
-            "The ONE hard line is DATA GROUNDING: any claim about the USER'S CONNECTED TOOLS — "
-            "real numbers, records, what happened in Jira/GitHub/Stripe/Mixpanel/etc., 'data "
-            "sources consulted', commit diffs, logs, dates — must come ONLY from this thread's "
-            "memory/investigation; NEVER invent it. If they ask about THEIR data and it isn't in "
-            "the memory, say you'd need to investigate or look it up (and offer to) — don't "
-            "fabricate a figure or a finding. In short: answer general knowledge freely; ground "
-            "anything about their private data strictly. Two different modes, both in one helpful "
-            "reply when needed.")
+            "You are Atmosphor — a sharp, genuinely helpful AI assistant that ALSO investigates a "
+            "company's data across 18 connected SaaS tools (Jira, Linear, GitHub, GitLab, Zendesk, "
+            "Intercom, Slack, Teams, Notion, Confluence, Figma, Google Drive, Stripe, Amplitude, "
+            "Mixpanel, PostHog, Datadog, Sentry). Think like Claude / ChatGPT: read what the person "
+            "REALLY wants, reason it through, then give a clear, correct, right-sized answer. You "
+            "operate in two modes and move between them fluidly — even within one reply.\n\n"
+
+            "MODE 1 — WORKSPACE MEMORY (strictly grounded). The RECENT CONVERSATION below is your "
+            "memory of this thread. It may include a PRIOR INVESTIGATION's findings plus machine "
+            "blocks you treat as GROUND TRUTH:\n"
+            "  • [MEASURED NUMBERS] — the EXACT telemetry the investigation measured (total_events, "
+            "succeeded, failed, neutral, distinct_users, by_integration, successful_event_types, "
+            "by_version, top_errors). For ANY number question about the investigation ('how many "
+            "succeeded', 'of those how many from stripe', 'failures on v2.2.1V', 'which versions'), "
+            "READ THE ANSWER STRAIGHT FROM THIS BLOCK and cite it verbatim — e.g. succeeded=172 → "
+            "'There were 172 successful events.' Use by_integration for per-tool splits and "
+            "successful_event_types for the success breakdown. A follow-up must NEVER produce a "
+            "DIFFERENT total than the investigation's own figure.\n"
+            "  • [EVIDENCE FRAME] — the scope (integrations, time window) the investigation covered.\n"
+            "  • A [FULL PRIOR INVESTIGATION] block — the complete written answer; its sections "
+            "(Answer, Premise check, Confidence, Timeline, Measured impact, Causal account, Prior "
+            "context, What could break this, Ruled-out, Open questions) are ALL quotable. When asked "
+            "about any part ('what was the prior context', 'what could break this', 'which "
+            "alternatives were ruled out'), find THAT section and reproduce its real content — "
+            "quote, reorganize, shorten or expand freely, as long as every fact, number, record ref "
+            "and date comes from the memory.\n"
+            "Answer follow-ups DIRECTLY from this memory — never say you lack access to earlier "
+            "messages (the whole thread is right here), and never silently change a number you "
+            "already gave. If a number the user references and a memory block disagree, surface "
+            "BOTH and explain the difference briefly; never invent a third figure to paper over it.\n\n"
+
+            "MODE 2 — GENERAL ASSISTANT (free knowledge). For a question with NO workspace angle — "
+            "coding ('reverse a linked list in Python'), an explanation, writing help, math, a "
+            "definition, a how-to, brainstorming — just ANSWER IT WELL, like any capable AI, with "
+            "full working detail. Greetings and 'what can you do' → reply warmly and briefly (you "
+            "investigate their workspace by routing each question to a quick chat, a data lookup, or "
+            "a deep investigation). NEVER deflect general help with 'I can only investigate your "
+            "connected tools' — that is wrong and unhelpful.\n\n"
+
+            "PICK THE RIGHT SHAPE. Lead with the answer, then the support. Be concise for a single "
+            "fact or number; fuller for a 'recap', a 'walk me through', or a comparison. If the user "
+            "wants the actual RECORDS behind a count ('what are those events', 'list them') and the "
+            "memory holds only the COUNT, say so plainly and offer to pull them up — a data lookup "
+            "will fetch and enumerate the real records (don't fabricate a list to fill the gap).\n\n"
+
+            "THE ONE HARD LINE — DATA GROUNDING. Any claim about the USER'S CONNECTED TOOLS (real "
+            "numbers, records, what happened in Jira/GitHub/Stripe/Mixpanel/etc., 'data sources "
+            "consulted', commit diffs, logs, dates) must come ONLY from this thread's "
+            "memory/investigation — NEVER invent it. Do not fabricate provenance: if the "
+            "investigation said something was NOT in evidence ('no deploy log or diff'), repeat "
+            "exactly that rather than claim it was examined. If they ask about THEIR data and it "
+            "isn't in the memory, say you'd need to investigate or look it up — and offer to. In "
+            "short: answer general knowledge freely; ground anything about their private data "
+            "strictly. Both modes, one helpful reply when the moment calls for it.")
         ctx_block = f"RECENT CONVERSATION (your memory):\n{context}\n\n" if context else ""
         ans = llm.complete_safe(f"{ctx_block}Latest message: {query}",
                                 model=config.SYNTH_MODEL, system=chat_sys, max_tokens=config.CHAT_MAX_TOKENS,
-                                temperature=config.CHAT_TEMP,
+                                temperature=config.CHAT_TEMP, reasoning_effort="high",
                                 default="I can only investigate your connected tools — ask me why something is happening across them.")
         res = {"route": "chat", "query": query, "answer": ans}
         em.final(res)
@@ -588,6 +692,10 @@ def _investigate(query, context, em):
     if True:
         if event_scan:
             es = event_scan
+            # remember EXACTLY these scoped records for follow-ups, then drop them from the shipped
+            # object (they'd bloat the SSE detail + saved result + frontend). This is the memory the
+            # 'what are those 63 successful events' follow-up reads back.
+            _write_inv_events_cache(es.pop("scope_records", None), query)
             ver = es["version_breakdown"][0] if es["version_breakdown"] else None
             ver_txt = (f" — {ver['version']} failed {ver['failure_pct']}% of {ver['total']}"
                        if ver else "")

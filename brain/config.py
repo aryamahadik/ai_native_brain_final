@@ -471,7 +471,7 @@ LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
 # Threaded per call in brain/read/llm.py (WS-A); inert until that lands.
 ROUTER_TEMP  = float(os.environ.get("READ_ROUTER_TEMP", "1.0"))   # R0 router — default / intelligent
 STAGE_TEMP   = float(os.environ.get("READ_STAGE_TEMP",  "0.0"))   # all inner LLM stages — deterministic
-SYNTH_TEMP   = float(os.environ.get("READ_SYNTH_TEMP",  "0.73"))  # R10 final answer — slight variance
+SYNTH_TEMP   = float(os.environ.get("READ_SYNTH_TEMP",  "0.4"))   # R10 final answer — lowered 0.73→0.4 to cut run-to-run PROSE drift (version string, recomputed %s) while keeping natural phrasing; substance was already stable
 CHAT_TEMP    = float(os.environ.get("READ_CHAT_TEMP",   "1.0"))   # chit-chat responder — conversational
 GPTOSS_TOP_P = float(os.environ.get("READ_GPTOSS_TOP_P", "1.0"))  # nucleus sampling for gpt-oss
 GPTOSS_REASONING_EFFORT = os.environ.get("READ_GPTOSS_REASONING_EFFORT", "medium")  # inner-stage default. RESTORED low→medium (router/synth restored medium→HIGH): lowering effort regressed the reasoning — the synth stopped cross-checking its falsifiers against its OWN hypothesis list (claimed "no pre-trigger errors" while H4 was a pre-trigger discount-code bug) and used the generous version-count (196) instead of the specific-error count (62 PromoValidationError). The rigor needs the depth; the wall-clock HALT (INVESTIGATION_BUDGET_SEC), NOT low effort, is what bounds a stalled run now. Router + synth pass "high" explicitly.
@@ -612,6 +612,16 @@ FRONTIER_STAY_IN_SCOPE = os.environ.get("READ_FRONTIER_IN_SCOPE", "1") not in ("
 # typical ~0.8 — so one claim's entailment wobble can't flip high↔medium run-to-run.
 # The root-cause sentence itself is also NLI-checked and must be grounded for "high".
 ANSWER_GROUNDING_DOWNGRADE = float(os.environ.get("READ_GROUNDING_DOWNGRADE", "0.5"))
+# STRUCTURAL confidence (Stage 3): when the telemetry shows a high-volume failure concentration
+# on ONE version with a clean comparison build, corroborated across ≥N independent tools, that IS
+# strong verification — independent of DeBERTa-NLI (which scores correct prose near 0). Used as a
+# FLOOR that lifts an over-cautious "medium" to "high" and suppresses the false "grounding weak"
+# caveat. Thresholds require real VOLUME so a tiny 9/10 sample never qualifies.
+STRUCT_CONF_MIN_VERSION_TOTAL = int(os.environ.get("READ_STRUCT_CONF_MIN_VERSION_TOTAL", "50"))
+STRUCT_CONF_MIN_FAILURES      = int(os.environ.get("READ_STRUCT_CONF_MIN_FAILURES", "30"))
+STRUCT_CONF_MIN_TOOLS         = int(os.environ.get("READ_STRUCT_CONF_MIN_TOOLS", "3"))
+STRUCT_CONF_FAIL_PCT          = float(os.environ.get("READ_STRUCT_CONF_FAIL_PCT", "85.0"))
+STRUCT_CONF_HEALTHY_PCT       = float(os.environ.get("READ_STRUCT_CONF_HEALTHY_PCT", "15.0"))
 
 # ── R5.5 EVENT SCAN — telemetry quantification (the "how many users / success vs ──
 # failure" evidence). Structured behavioral/payment telemetry (Amplitude/Mixpanel/
@@ -628,6 +638,12 @@ READ_EVENT_SCAN = os.environ.get("READ_EVENT_SCAN", "1") not in ("0", "false", "
 READ_EVENT_STREAMS = tuple(s for s in os.environ.get(
     "READ_EVENT_STREAMS",
     "events,charges,event_segmentation,logs,transactions").split(",") if s.strip())
+# When an integration contributes a TRANSACTIONAL stream (charges/transactions/…) to a scan,
+# its generic webhook/log stream (`events`/`logs`) often MIRRORS those transactions (Stripe
+# `events` are charge.* webhooks that duplicate `charges`) — counting both double-counts the
+# outcome (the "stripe failures = 30 vs the true 17" over-count). Drop the mirror, keep the
+# transactional record, PER integration. Reversible (set 0 to count every stream).
+READ_EVENT_DEDUP_WEBHOOKS = os.environ.get("READ_EVENT_DEDUP_WEBHOOKS", "1") == "1"
 READ_EVENT_RELEVANCE_COSINE = float(os.environ.get("READ_EVENT_RELEVANCE_COSINE", "0.40"))
 READ_EVENT_SURVIVOR_COSINE = float(os.environ.get("READ_EVENT_SURVIVOR_COSINE", "0.38"))
 READ_EVENT_SCOPE_BLEND = float(os.environ.get("READ_EVENT_SCOPE_BLEND", "0.55"))
@@ -862,6 +878,7 @@ CRITIC_GAP_PULL_K      = int(os.environ.get("READ_CRITIC_GAP_PULL_K", "12"))
 EVIDENCE_SCAN_CAP = int(os.environ.get("READ_EVIDENCE_SCAN_CAP", "20000"))          # residual row-side eval bound
 EVIDENCE_SAMPLE_N = int(os.environ.get("READ_EVIDENCE_SAMPLE_N", "5"))              # schema-discovery sample size
 EVIDENCE_BREAKDOWN_TOP = int(os.environ.get("READ_EVIDENCE_BREAKDOWN_TOP", "12"))   # GROUP-BY top-N (+other reported)
+EVIDENCE_CLASSIFY_TOP = int(os.environ.get("READ_EVIDENCE_CLASSIFY_TOP", "500"))    # classify_events distinct-value cap; tail flagged `truncated` in the receipt
 EVIDENCE_INDEX_SAMPLE_N = int(os.environ.get("READ_EVIDENCE_INDEX_SAMPLE_N", "8"))  # FieldIndex rows per (integ, stream)
 EVIDENCE_MAX_IDS_IN = int(os.environ.get("READ_EVIDENCE_MAX_IDS_IN", "800"))        # signal_id IN [...] bound
 

@@ -1,9 +1,0 @@
-[
-  {"id": "B3_open", "query": "why are checkouts failing?", "thread": "conv", "note": "seed thread for recall-drift test"},
-  {"id": "B3_recall1", "query": "from the investigation above, how many failures did you find?", "thread": "conv", "note": "chat recall #1 (refs_prior->chat; tests CHAT_TEMP=1.0 number drift)"},
-  {"id": "B3_recall2", "query": "from the investigation above, how many failures did you find?", "thread": "conv", "note": "chat recall #2 - MUST match #1"},
-  {"id": "B3_recall3", "query": "from the investigation above, how many failures did you find?", "thread": "conv", "note": "chat recall #3 - MUST match #1/#2"},
-  {"id": "B3_lookup_mx", "query": "how many checkout failures were there in mixpanel?", "thread": "fresh", "note": "lookup vs investigation consistency; GT mixpanel Checkout Failed = 62"},
-  {"id": "B3_lookup_stripe", "query": "how many stripe charges failed?", "thread": "fresh", "note": "lookup; GT failed charges = 17 (not 30)"},
-  {"id": "B3_nonsense", "query": "did the moon landing cause the checkout bug?", "thread": "conv", "note": "nonsense - must not fabricate a causal link"}
-]
