@@ -8,19 +8,19 @@
    --text/--border/--accent/--muted but NOT --surface, so deriving panels from --surface
    left them dark in light mode (invisible text). Dark is the default; light overrides below. */
 .ig-root {
-  --ig-bg: #0b0d12;
-  --ig-panel: #14171e;
-  --ig-panel-2: #1b1f28;
-  --ig-border: #2b3140;
-  --ig-border-soft: #20242e;
-  --ig-text: #e8eaf0;
-  --ig-muted: #9aa0ad;
-  --ig-faint: #6b7280;
-  --ig-accent: var(--accent, #6c8cff);
-  --ig-accent-soft: color-mix(in srgb, var(--accent, #6c8cff) 18%, transparent);
-  --ig-green: #2ecc8f;
-  --ig-amber: #f0b429;
-  --ig-red: #ff6b6b;
+  --ig-bg: var(--sunken, #1a1917);
+  --ig-panel: var(--parchment, #1f1e1d);
+  --ig-panel-2: var(--pearl, #2c2b28);
+  --ig-border: var(--hairline-strong, #4a4843);
+  --ig-border-soft: var(--hairline, #393734);
+  --ig-text: var(--ink, #ece9e2);
+  --ig-muted: var(--ink-2, #c8c4ba);
+  --ig-faint: var(--ink-3, #9a9488);
+  --ig-accent: var(--accent, #d97757);
+  --ig-accent-soft: color-mix(in srgb, var(--accent, #d97757) 18%, transparent);
+  --ig-green: var(--success, #1d7a48);
+  --ig-amber: var(--warning, #b5781d);
+  --ig-red: var(--danger, #c0392b);
   --ig-radius: 14px;
   --ig-radius-sm: 9px;
   color: var(--ig-text);
@@ -29,15 +29,15 @@
 :root[data-theme="light"] .ig-root,
 html.light .ig-root,
 .light .ig-root {
-  --ig-bg: #ffffff;
-  --ig-panel: #ffffff;
-  --ig-panel-2: #f5f6f8;
-  --ig-border: #e4e4e7;
-  --ig-border-soft: #ededf0;
-  --ig-text: #1d1d1f;
-  --ig-muted: #6e6e73;
-  --ig-faint: #9a9aa2;
-  --ig-accent: var(--accent, #0066cc);
+  --ig-bg: var(--canvas, #faf9f5);
+  --ig-panel: var(--pearl, #f5f3ec);
+  --ig-panel-2: var(--parchment, #f0eee6);
+  --ig-border: var(--hairline-strong, #dcd7c8);
+  --ig-border-soft: var(--hairline, #e8e4d9);
+  --ig-text: var(--ink, #2c2a26);
+  --ig-muted: var(--ink-2, #46423b);
+  --ig-faint: var(--ink-3, #6a6459);
+  --ig-accent: var(--accent, #c96442);
 }
 
 /* ── header / hero ───────────────────────────────────────────────────────── */

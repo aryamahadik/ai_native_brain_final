@@ -402,12 +402,7 @@
 }
 @keyframes cwShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
-/* ── Composer: model selector bar ── */
-.cw-composer-bar {
-  max-width: 768px;
-  margin: 0 auto var(--s-1);
-  display: flex;
-}
+/* ── Composer: in-bar model selector (Claude/Grok-style — lives inside the input) ── */
 .cw-model { position: relative; }
 .cw-model-btn {
   display: inline-flex;
@@ -466,9 +461,9 @@
   max-width: 768px;
   margin: 0 auto;
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 8px 8px 8px 16px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 10px 10px 16px;
   background: var(--canvas);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--r-xl);
@@ -476,17 +471,24 @@
   transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 .cw-composer-inner:focus-within { border-color: var(--accent-bright); box-shadow: var(--ring); }
+/* bottom control row inside the bar: model picker (left) · send (right) */
+.cw-composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .cw-textarea {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   resize: none;
   background: none;
   border: none;
   color: var(--ink);
   font-size: var(--t-body);
-  line-height: 1.5;
+  line-height: 1.55;
   max-height: 200px;
-  padding: 7px 0;
+  padding: 4px 4px 2px;
 }
 .cw-textarea::placeholder { color: var(--ink-4); }
 .cw-send {
@@ -508,3 +510,56 @@
   font-size: var(--t-2xs);
   color: var(--ink-4);
 }
+
+/* ============================================================================
+   CLAUDE LOOK — scoped to the chat section ONLY (.cw-root).
+   Warm cream / charcoal surfaces + terracotta accent override the app's blue
+   design tokens locally, so nothing outside the chat changes. Plus the Claude
+   editorial serif for the conversation prose. Both light + dark.
+   ============================================================================ */
+.cw-root {
+  --accent: #c96442;
+  --accent-bright: #d97757;
+  --accent-weak: #f1ece3;
+  --accent-weak-line: #e4dccc;
+  --canvas: #faf9f5;
+  --parchment: #f0eee6;
+  --pearl: #f5f3ec;
+  --sunken: #eceadf;
+  --hairline: #e8e4d9;
+  --hairline-strong: #dcd7c8;
+  --hairline-soft: rgba(70, 55, 30, 0.05);
+  --ink: #2c2a26;
+  --ink-2: #46423b;
+  --ink-3: #6a6459;
+  --ink-4: #938c7e;
+  --ink-disabled: #b6b0a2;
+  --ring: 0 0 0 4px rgba(201, 100, 66, 0.16);
+}
+[data-theme="dark"] .cw-root {
+  --accent: #d97757;
+  --accent-bright: #e08a6c;
+  --accent-weak: #2c2521;
+  --accent-weak-line: #3b3029;
+  --canvas: #262624;
+  --parchment: #1f1e1d;
+  --pearl: #2c2b28;
+  --sunken: #1a1917;
+  --hairline: #393734;
+  --hairline-strong: #4a4843;
+  --hairline-soft: rgba(255, 250, 240, 0.06);
+  --ink: #ece9e2;
+  --ink-2: #c8c4ba;
+  --ink-3: #9a9488;
+  --ink-4: #6f6a60;
+  --ink-disabled: #565249;
+  --ring: 0 0 0 4px rgba(217, 119, 87, 0.28);
+}
+
+/* Claude editorial serif — only the chat's conversation text */
+.cw-md {
+  font-family: 'Lora', Georgia, 'Times New Roman', serif;
+  font-size: 16.5px;
+  line-height: 1.72;
+}
+.cw-welcome-title { font-family: 'Lora', Georgia, 'Times New Roman', serif; }

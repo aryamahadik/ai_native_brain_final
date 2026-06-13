@@ -59,16 +59,16 @@ function nodeColor(n) {
 // accent reserved for the cross-integration backbone + the focused neighborhood.
 const THEME = {
   dark: {
-    bg: '#161617', label: '#f5f5f7', dimNode: 'rgba(152,152,157,0.16)',
-    edgeMentions: 'rgba(152,152,157,0.18)', edgeShared: 'rgba(41,151,255,0.17)',
-    edgeRel: 'rgba(86,184,110,0.30)', edgeBase: 'rgba(152,152,157,0.15)',
-    edgeFocus: 'rgba(41,151,255,0.92)', edgeFade: 'rgba(152,152,157,0.045)',
+    bg: '#262624', label: '#ece9e2', dimNode: 'rgba(111,106,96,0.16)',
+    edgeMentions: 'rgba(111,106,96,0.18)', edgeShared: 'rgba(217,119,87,0.17)',
+    edgeRel: 'rgba(86,184,110,0.30)', edgeBase: 'rgba(111,106,96,0.15)',
+    edgeFocus: 'rgba(217,119,87,0.92)', edgeFade: 'rgba(111,106,96,0.045)',
   },
   light: {
-    bg: '#ffffff', label: '#1d1d1f', dimNode: 'rgba(110,110,115,0.18)',
-    edgeMentions: 'rgba(110,110,115,0.26)', edgeShared: 'rgba(0,113,227,0.20)',
-    edgeRel: 'rgba(29,138,78,0.42)', edgeBase: 'rgba(110,110,115,0.22)',
-    edgeFocus: 'rgba(0,113,227,0.92)', edgeFade: 'rgba(150,150,155,0.10)',
+    bg: '#faf9f5', label: '#2c2a26', dimNode: 'rgba(106,100,89,0.18)',
+    edgeMentions: 'rgba(106,100,89,0.26)', edgeShared: 'rgba(217,119,87,0.20)',
+    edgeRel: 'rgba(29,138,78,0.42)', edgeBase: 'rgba(106,100,89,0.22)',
+    edgeFocus: 'rgba(217,119,87,0.92)', edgeFade: 'rgba(106,100,89,0.10)',
   },
 };
 function edgeColor(e, t) {

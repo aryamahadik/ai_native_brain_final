@@ -4,7 +4,7 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
-export async function streamChat({ messages, model, onStart, onReasoning, onContent, onError, onDone }) {
+export async function streamChat({ messages, model, threadId, onStart, onReasoning, onContent, onError, onDone }) {
   let finished = false;
   const finish = () => { if (!finished) { finished = true; onDone?.(); } };
 
@@ -13,7 +13,7 @@ export async function streamChat({ messages, model, onStart, onReasoning, onCont
     res = await fetch(`${API_BASE}/api/chat/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages, model }),
+      body: JSON.stringify({ messages, model, thread_id: threadId || null }),
     });
   } catch (e) {
     onError?.(`Could not reach the backend — is server.py running? (${e.message})`);

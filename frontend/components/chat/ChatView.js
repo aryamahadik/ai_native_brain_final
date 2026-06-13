@@ -178,9 +178,6 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       </div>
 
       <div className="cw-composer">
-        <div className="cw-composer-bar">
-          <ModelPicker model={model} onChange={onModelChange} disabled={busy} />
-        </div>
         <div className="cw-composer-inner">
           <textarea
             ref={taRef}
@@ -192,12 +189,15 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
             onKeyDown={onKeyDown}
             aria-label="Message"
           />
-          <button className="cw-send" onClick={submit} disabled={busy || !draft.trim()} title="Send" aria-label="Send message">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 19V5" />
-              <path d="m6 11 6-6 6 6" />
-            </svg>
-          </button>
+          <div className="cw-composer-row">
+            <ModelPicker model={model} onChange={onModelChange} disabled={busy} />
+            <button className="cw-send" onClick={submit} disabled={busy || !draft.trim()} title="Send" aria-label="Send message">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 19V5" />
+                <path d="m6 11 6-6 6 6" />
+              </svg>
+            </button>
+          </div>
         </div>
         <div className="cw-composer-hint">{busy ? 'Generating…' : 'Press Enter to send · Shift + Enter for a new line'}</div>
       </div>

@@ -1,0 +1,215 @@
+"""
+memory.facts — long-term semantic facts (cross-session, cross-thread).
+
+Each turn a small LLM extracts durable candidate facts; a reconcile manager then decides,
+against the existing memory, whether each is ADD / UPDATE / DELETE / NOOP — so a new value
+for the same attribute REPLACES the old one (entity resolution + DELETE-on-contradiction:
+"my name is Jay" then "actually I'm Arya" ends with one fact, Arya). Facts are embedded in
+the shared space, stored in `memory_facts`, and recalled per turn by cosine with a gentle
+recency aging tiebreak. Best-effort + background — never blocks the turn.
+"""
+
+import json
+import uuid
+from datetime import datetime, timezone
+
+import numpy as np
+
+from . import embed, llm
+from .store import (arcade, ensure_schema, now, USER_ID, RECALL_K, RECALL_FLOOR,
+                    DEDUP, SAME_SUBJECT, MAX_FACTS_PER_TURN, FACT_HALFLIFE_DAYS)
+
+_EXTRACT_SYS = (
+    "You distill DURABLE memory facts from one chat turn — things worth remembering in "
+    "future conversations: the user's role, preferences, ongoing goals, decisions, "
+    "constraints, and stable facts about their work or product. IGNORE greetings, "
+    "acknowledgements, transient one-off Q&A, and anything not worth recalling later. "
+    "Each fact must be a short, standalone sentence. ALWAYS refer to the person as "
+    "\"the user\" — NEVER by their name (the user's name, when stated, is ONE separate "
+    "fact: 'The user's name is X'); this keeps a later name change from staling other "
+    "facts. Resolve pronouns; no bare 'it'/'that'. "
+    'Reply with ONLY JSON: {"facts": ["...", ...]}. Use an empty list if nothing is durable.'
+)
+
+_RECONCILE_SYS = (
+    "You maintain a user's long-term memory. Given NEW candidate facts from the latest turn "
+    "and the EXISTING related memory facts (each with an id), output the operations to keep "
+    "memory correct and non-redundant:\n"
+    "  ADD     — a genuinely new fact (give \"text\").\n"
+    "  NOOP    — a candidate already represented by an existing fact (drop it).\n"
+    "  UPDATE  — a candidate is a NEW VALUE for the SAME attribute as an existing fact "
+    "(e.g. name/role/preference changed): give the existing \"id\" + the new \"text\".\n"
+    "  DELETE  — an existing fact is now contradicted/false: give its \"id\".\n"
+    "Prefer UPDATE over ADD+DELETE when the same attribute simply changed value. "
+    'Reply ONLY JSON: {"ops":[{"op":"ADD","text":"..."},{"op":"UPDATE","id":"..","text":".."},'
+    '{"op":"DELETE","id":".."},{"op":"NOOP"}]}'
+)
+
+
+# ── extraction ──────────────────────────────────────────────────────────────
+def extract(user_text, assistant_text):
+    convo = f"User: {user_text or ''}\nAssistant: {assistant_text or ''}".strip()[:6000]
+    if not convo:
+        return []
+    data = llm.complete_json([{"role": "system", "content": _EXTRACT_SYS},
+                              {"role": "user", "content": convo}])
+    facts = data.get("facts") if isinstance(data, dict) else None
+    out = [f.strip() for f in (facts or []) if isinstance(f, str) and f.strip()]
+    return out[:MAX_FACTS_PER_TURN]
+
+
+# ── row helpers ─────────────────────────────────────────────────────────────
+def _all_facts():
+    return arcade("SELECT id, text, embedding, updated_at FROM memory_facts WHERE user_id=:u",
+                  {"u": USER_ID})
+
+
+def _vec(row):
+    try:
+        return np.asarray(json.loads(row.get("embedding") or "[]"), dtype="float32")
+    except Exception:
+        return np.zeros(0, dtype="float32")
+
+
+def _emb_json(vec):
+    return json.dumps([round(float(z), 6) for z in vec])
+
+
+def _insert(thread_id, text, vec):
+    arcade("INSERT INTO memory_facts SET id=:id, user_id=:u, thread_id=:t, text=:x, "
+           "embedding=:e, created_at=:c, updated_at=:c",
+           {"id": str(uuid.uuid4()), "u": USER_ID, "t": thread_id or "", "x": text,
+            "e": _emb_json(vec), "c": now()}, kind="command")
+
+
+def _update(fid, text, vec):
+    arcade("UPDATE memory_facts SET text=:x, embedding=:e, updated_at=:c WHERE id=:id",
+           {"id": fid, "x": text, "e": _emb_json(vec), "c": now()}, kind="command")
+
+
+def _delete(fid):
+    arcade("DELETE FROM memory_facts WHERE id=:id", {"id": fid}, kind="command")
+
+
+# ── reconcile (ADD / UPDATE / DELETE / NOOP) ─────────────────────────────────
+def _reconcile(candidates, related):
+    """related: {id: text}. Ask the manager for ops; validate ids against `related`."""
+    rel_txt = "\n".join(f"[{i}] {t}" for i, t in related.items())
+    cand_txt = "\n".join(f"- {c}" for c in candidates)
+    data = llm.complete_json([
+        {"role": "system", "content": _RECONCILE_SYS},
+        {"role": "user", "content": f"NEW candidate facts:\n{cand_txt}\n\nEXISTING related facts:\n{rel_txt}"},
+    ], max_tokens=900)
+    ops = data.get("ops") if isinstance(data, dict) else None
+    if not isinstance(ops, list):
+        return None
+    clean = []
+    for o in ops:
+        if not isinstance(o, dict):
+            continue
+        op = (o.get("op") or "").upper()
+        if op == "ADD" and (o.get("text") or "").strip():
+            clean.append({"op": "ADD", "text": o["text"].strip()})
+        elif op == "UPDATE" and o.get("id") in related and (o.get("text") or "").strip():
+            clean.append({"op": "UPDATE", "id": o["id"], "text": o["text"].strip()})
+        elif op == "DELETE" and o.get("id") in related:
+            clean.append({"op": "DELETE", "id": o["id"]})
+        # NOOP / unknown → ignored
+    return clean
+
+
+def _apply(thread_id, ops, existing_vecs):
+    """existing_vecs: list of np vectors already in memory (for ADD dedup)."""
+    added = updated = deleted = 0
+    for o in ops:
+        op = o["op"]
+        if op == "ADD":
+            vec = embed.embed(o["text"])
+            if any(ev.size and embed.cosine(vec, ev) >= DEDUP for ev in existing_vecs):
+                continue  # near-duplicate safety net
+            _insert(thread_id, o["text"], vec)
+            existing_vecs.append(vec)
+            added += 1
+        elif op == "UPDATE":
+            _update(o["id"], o["text"], embed.embed(o["text"]))
+            updated += 1
+        elif op == "DELETE":
+            _delete(o["id"])
+            deleted += 1
+    return added, updated, deleted
+
+
+def remember_turn(thread_id, user_text, assistant_text):
+    """Extract candidate facts, reconcile them against memory, and apply. Background-safe.
+    Returns the number of facts changed (added + updated + deleted)."""
+    try:
+        ensure_schema()
+        candidates = extract(user_text, assistant_text)
+        if not candidates:
+            return 0
+        if not embed.ensure_model():
+            return 0
+        rows = _all_facts()
+        existing = [(r["id"], r.get("text") or "", _vec(r)) for r in rows]
+        existing_vecs = [v for _, _, v in existing]
+        # entity resolution: gather existing facts "about the same thing" as any candidate
+        related = {}
+        for c in candidates:
+            cv = embed.embed(c)
+            for fid, ftext, fv in existing:
+                if fv.size and embed.cosine(cv, fv) >= SAME_SUBJECT:
+                    related[fid] = ftext
+        if related:
+            ops = _reconcile(candidates, related) or [{"op": "ADD", "text": c} for c in candidates]
+        else:
+            ops = [{"op": "ADD", "text": c} for c in candidates]
+        a, u, d = _apply(thread_id, ops, existing_vecs)
+        if a or u or d:
+            print(f"[memory] facts thread={thread_id}: +{a} ~{u} -{d}")
+        return a + u + d
+    except Exception as e:
+        print("[memory] remember_turn failed:", e)
+        return 0
+
+
+# ── recall (cosine + gentle recency aging) ───────────────────────────────────
+def _age_days(updated_at):
+    try:
+        t = datetime.strptime(updated_at, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        return max(0.0, (datetime.now(timezone.utc) - t).total_seconds() / 86400.0)
+    except Exception:
+        return 0.0
+
+
+def _recency(updated_at):
+    """Decay factor in [0.5, 1.0]: fresher facts win ties, old ones are never hidden."""
+    return max(0.5, 0.5 ** (_age_days(updated_at) / FACT_HALFLIFE_DAYS))
+
+
+def recall_facts(query, k=None, floor=None):
+    """Top facts relevant to `query`: gate on raw cosine ≥ floor, rank by cosine × recency.
+    Returns [] (and warms the model) if the embedder isn't loaded yet — never blocks."""
+    if not (query or "").strip():
+        return []
+    ensure_schema()
+    if not embed.ready():
+        embed.warm_async()
+        return []
+    k = k or RECALL_K
+    floor = RECALL_FLOOR if floor is None else floor
+    try:
+        qv = embed.embed(query)
+        rows = _all_facts()
+    except Exception as e:
+        print("[memory] recall failed:", e)
+        return []
+    scored = []
+    for r in rows:
+        ev = _vec(r)
+        if not ev.size or not (r.get("text") or "").strip():
+            continue
+        s = embed.cosine(qv, ev)
+        if s >= floor:
+            scored.append((s * _recency(r.get("updated_at") or ""), r["text"].strip()))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [t for _, t in scored[:k]]

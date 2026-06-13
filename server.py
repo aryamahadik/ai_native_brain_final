@@ -40,6 +40,8 @@ from mistralai import Mistral
 
 load_dotenv(Path(__file__).parent / ".env")
 
+import memory  # chat memory layer (long-term facts + case-file seam); self-contained
+
 # ── Models ───────────────────────────────────────────────────────────────────
 SMALL_MODEL = "mistral-small-2506"    # reasoning / routing (chain-of-thought)
 MEDIUM_MODEL = "mistral-medium-2505"  # responder
@@ -283,6 +285,7 @@ _CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
 class CompleteReq(BaseModel):
     messages: list = []
     model: str = DEFAULT_CHAT_MODEL
+    thread_id: str | None = None  # lets the memory layer scope the case-file header + learn the turn
 
 
 class _ChatError(Exception):
@@ -407,6 +410,16 @@ def chat_complete(req: CompleteReq):
     if not any(m["role"] == "system" for m in msgs):
         msgs = [{"role": "system", "content": CHAT_SYSTEM_PROMPT}] + msgs
 
+    # ── Memory: recall durable facts + the active case-file header for this thread and
+    # fold them into the system prompt. Best-effort — never blocks or breaks the turn.
+    last_user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
+    try:
+        mem = memory.recall_context(req.thread_id, last_user)
+    except Exception as e:
+        print("memory recall error:", e); mem = ""
+    if mem:
+        msgs[0]["content"] = msgs[0]["content"] + "\n\n" + mem
+
     def gen():
         provider = spec.get("provider", "nvidia")
         if provider == "gemini" and not GEMINI_API_KEY:
@@ -417,6 +430,7 @@ def chat_complete(req: CompleteReq):
             yield sse({"type": "error", "message": "empty message"}); return
         yield sse({"type": "start", "model": req.model})
         got_content = False
+        acc = []  # accumulate the answer so the memory layer can learn from this turn
         streamer = _stream_gemini if provider == "gemini" else _stream_nvidia
         try:
             for kind, delta in streamer(spec, msgs):
@@ -424,6 +438,7 @@ def chat_complete(req: CompleteReq):
                     yield sse({"type": "reasoning", "delta": delta})
                 else:
                     got_content = True
+                    acc.append(delta)
                     yield sse({"type": "content", "delta": delta})
         except _ChatError as e:
             yield sse({"type": "error", "message": str(e)}); return
@@ -435,9 +450,32 @@ def chat_complete(req: CompleteReq):
                        "message": "The model returned an empty response — it may be temporarily unavailable. Try again or pick another model."})
             return
         yield sse({"type": "done"})
+        # Learn durable facts from the finished turn (background; never blocks the reply).
+        if req.thread_id:
+            threading.Thread(target=memory.remember_turn,
+                             args=(req.thread_id, last_user, "".join(acc)), daemon=True).start()
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ── Case-file artifact store (heavy-data memory tier) ────────────────────────
+# SEAM: the investigation route will call memory.store_case_file() with its final result
+# dict to make that case file the thread's active context. These endpoints expose the
+# same store for testing + external wiring until that hookup lands.
+class CaseFileIn(BaseModel):
+    thread_id: str
+    payload: dict = {}
+
+
+@app.get("/api/casefile/{handle}")
+def casefile_get(handle: str, version: int | None = None):
+    return memory.get_case_file(handle, version) or {"error": "not found"}
+
+
+@app.post("/api/casefile")
+def casefile_store(req: CaseFileIn):
+    return {"ok": True, "handle": memory.store_case_file(req.thread_id, req.payload)}
 
 
 # ── AI Brain (write path: integration_raw → knowledge graph) ─────────────────

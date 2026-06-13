@@ -161,8 +161,8 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
       <div className="intg-tabs" style={{ display: 'flex', gap: 4, padding: '0 28px', borderBottom: '1px solid var(--ig-border-soft, rgba(255,255,255,.08))' }}>
         {['connect', 'brain'].map((t) => (
           <button key={t} className={`intg-tab${tab === t ? ' intg-tab--on' : ''}`} onClick={() => setTab(t)}
-            style={{ background: 'none', border: 'none', borderBottom: tab === t ? '2px solid var(--accent,#6c8cff)' : '2px solid transparent',
-              color: tab === t ? 'var(--text)' : 'var(--text-muted, #8a8f98)', fontSize: 13.5, fontWeight: 580, padding: '12px 14px', cursor: 'pointer', marginBottom: -1 }}>
+            style={{ background: 'none', border: 'none', borderBottom: tab === t ? '2px solid var(--accent,#d97757)' : '2px solid transparent',
+              color: tab === t ? 'var(--text)' : 'var(--text-muted, #9a9488)', fontSize: 13.5, fontWeight: 580, padding: '12px 14px', cursor: 'pointer', marginBottom: -1 }}>
             {t === 'connect' ? 'Connect & Sync' : 'Run AI Brain'}
           </button>
         ))}

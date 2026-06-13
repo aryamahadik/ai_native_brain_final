@@ -118,6 +118,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     await streamChat({
       model,
       messages: history,
+      threadId: tid,
       onReasoning: (d) => {
         if (!thinkStart) thinkStart = Date.now();
         patchMsg(tid, aMsg.id, (m) => ({ ...m, reasoning: (m.reasoning || '') + d }));
