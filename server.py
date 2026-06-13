@@ -412,7 +412,7 @@ def _thread_investigation_context(thread_id, max_chars=None):
     generic advice. '' if the thread has no investigation."""
     if not thread_id:
         return ""
-    max_chars = max_chars or int(os.environ.get("CHAT_INV_CONTEXT_MAX", "16000"))
+    max_chars = max_chars or int(os.environ.get("CHAT_INV_CONTEXT_MAX", "32000"))
     try:
         rows = arcade_query(
             "SELECT investigation FROM chat_messages WHERE conversation_id=:c "
@@ -434,13 +434,27 @@ def _thread_investigation_context(thread_id, max_chars=None):
     if not res and not stages:
         return ""
     parts = ["[PRIOR INVESTIGATION IN THIS THREAD — the user's follow-ups refer to THIS "
-             "investigation. Answer from its specifics (versions, errors, numbers, steps); do "
-             "NOT give generic advice.]"]
+             "investigation. Answer from its specifics (versions, errors, numbers, steps). Do NOT "
+             "give generic advice, and do NOT say you don't have a number — EVERY measured count "
+             "(including per-integration totals) is in MEASURED TELEMETRY below.]"]
     if res.get("query"):
         parts.append("Question investigated: " + str(res["query"]))
     if res.get("confidence"):
         parts.append("Confidence: " + str(res["confidence"]) +
                      (" — " + str(res["caveat"]) if res.get("caveat") else ""))
+    # FULL measured telemetry FIRST so it can never be truncated — the EXACT, COMPLETE counts
+    # behind every chart, so a follow-up can answer ANY count question per integration / source /
+    # event type / version / outcome (the prior bug: per-integration counts were dropped).
+    ev = res.get("events") or {}
+    if ev:
+        parts.append(
+            "MEASURED TELEMETRY — the EXACT, COMPLETE counts behind every chart in this "
+            "investigation. Answer ANY count question DIRECTLY and EXACTLY from this:\n"
+            "  • events per integration (amplitude/mixpanel/stripe/…) → `by_integration_outcome` "
+            "(each has success/failure/neutral/total)\n"
+            "  • events per source → `by_source` · per event type → `by_event_name` · per version "
+            "→ `version_breakdown` · per outcome → `by_outcome` · errors → `top_errors`\n"
+            + json.dumps(ev, default=str))
     if res.get("answer"):
         parts.append("Conclusion (the full cited answer):\n" + str(res["answer"]))
     if stages:
@@ -452,12 +466,6 @@ def _thread_investigation_context(thread_id, max_chars=None):
             extra = (" · data: " + json.dumps(det, default=str)[:220]) if isinstance(det, dict) and det else ""
             lines.append(f"• {title}: {str(cot)[:320]}{extra}")
         parts.append("Steps the investigator ran (each step + what it found):\n" + "\n".join(lines))
-    ev = res.get("events") or {}
-    if ev.get("total_events"):
-        nums = {k: ev.get(k) for k in ("total_events", "failure_events", "success_events",
-                "distinct_actors", "version_breakdown", "top_errors", "success_by_name")
-                if ev.get(k) is not None}
-        parts.append("Measured telemetry: " + json.dumps(nums, default=str)[:1500])
     return "\n\n".join(parts)[:max_chars]
 
 
