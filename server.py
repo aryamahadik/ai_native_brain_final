@@ -469,6 +469,146 @@ def _thread_investigation_context(thread_id, max_chars=None):
     return "\n\n".join(parts)[:max_chars]
 
 
+def _chat_fresh_lookup_stream(query, thread_id):
+    """FRESH, funnel-scoped data lookup for a data question with no cached scope (e.g. a new chat).
+    Spawns brain.read.chat_lookup in system python (it needs the embedder; the chat server's .venv
+    has none) and STREAMS its live progress: yields ('progress', text) as each step runs, then
+    ('answer', text|None) — so the chat shows a real-time 'what's going on' animation, then the
+    exact, grounded, funnel-scoped answer (never the corpus, never a guess)."""
+    proc = None
+    answer = None
+    try:
+        env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"}
+        if thread_id:
+            env["READ_THREAD_ID"] = thread_id
+        proc = subprocess.Popen(
+            [BRAIN_PYTHON, "-m", "brain.read.chat_lookup", query, "--thread", thread_id or ""],
+            cwd=str(PROJECT_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, bufsize=1)
+        deadline = time.time() + int(os.environ.get("CHAT_LOOKUP_TIMEOUT", "90"))
+        for line in proc.stdout:
+            if time.time() > deadline:
+                break
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("###CHATLK###"):
+                try:
+                    r = json.loads(line[len("###CHATLK###"):])
+                    answer = r.get("answer_text") if r.get("ok") else None
+                except Exception:
+                    pass
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if ev.get("type") == "progress" and ev.get("text"):
+                yield ("progress", ev["text"])
+    except Exception as e:
+        print("fresh lookup stream failed:", e)
+    finally:
+        if proc and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    yield ("answer", answer)
+
+
+def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b"):
+    """One non-streaming NVIDIA completion (used for the data-query contextualizer). temp=0 +
+    reasoning_effort low for a fast, stable rewrite. Returns the final message content ('' on miss)."""
+    body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1.0,
+            "max_tokens": max_tokens, "stream": False, "reasoning_effort": "low"}
+    headers = {"Authorization": f"Bearer {NVIDIA_API_KEY}", "Content-Type": "application/json"}
+    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=40.0, write=10.0, pool=10.0)) as c:
+        r = c.post(NVIDIA_CHAT_URL, headers=headers, json=body)
+        if r.status_code != 200:
+            raise _ChatError(f"NVIDIA {r.status_code}: {r.text[:200]}")
+        d = r.json()
+        return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+
+
+# A follow-up that LEANS ON the conversation: a referent ("those", "of those", "which one are which"),
+# a continuation ("do the same for X", "what about X", "break it down"), or a bare integration name.
+_REFERENT_RX = re.compile(
+    r"\b(those|these|them|that one|of (those|these|them|that)|which one|which ones|which are|"
+    r"the same|do (the |that )?same|same (for|with|in)|what about|how about|and (for |in |with )?"
+    r"|break ?(it|them|those|that)|broken down|of the above|from above|above)\b", re.I)
+
+
+def _thread_has_data_cache(thread_id):
+    """True if this thread has a scoped-event cache (a prior investigation or a prior fresh lookup),
+    so a referent like 'those' actually refers to a DATA result worth contextualizing."""
+    if not thread_id:
+        return False
+    cdir = memory.datalookup.CACHE_DIR
+    return (cdir / f"inv_events_{thread_id}.json").exists() or \
+           (cdir / f"lookup_events_{thread_id}.json").exists()
+
+
+_DATA_ANSWER_RX = re.compile(r"_Source:|\*\*\d+\*\*[^\n]*event", re.I)
+
+
+def _history_has_data(msgs):
+    """True if the conversation already contains a DATA turn — a prior user data question or a prior
+    grounded data answer. Lets a referent ('do the same for X', 'out of those') be contextualized
+    from the live history even when no per-thread cache file exists yet (e.g. a thread whose first
+    lookup predates caching)."""
+    for m in msgs[:-1]:   # everything before the current user message
+        c = m.get("content") or ""
+        if m.get("role") == "assistant" and _DATA_ANSWER_RX.search(c):
+            return True
+        if m.get("role") == "user" and memory.datalookup.is_datalookup(c):
+            return True
+    return False
+
+
+def _contextualize_data_query(msgs, last_user, thread_id):
+    """Rewrite a referent/continuation follow-up into ONE self-contained data question using the
+    conversation — so 'out of those which one are which' / 'do the same for mixpanel' carry the prior
+    integration + subject/funnel + qualifier. Returns the rewritten query (or last_user unchanged).
+    The caller already verified this is a referent in a data conversation; just rewrite."""
+    convo = [m for m in msgs if m["role"] in ("user", "assistant")]
+    if len(convo) < 2 or not _REFERENT_RX.search(last_user or ""):
+        return last_user
+    lines = []
+    for m in convo[-7:-1]:   # recent turns, excluding the current (last) user message
+        who = "User" if m["role"] == "user" else "Assistant"
+        txt = re.sub(r"\s+", " ", (m["content"] or "")).strip()
+        if who == "Assistant" and len(txt) > 280:
+            txt = txt[:280] + "…"
+        if txt:
+            lines.append(f"{who}: {txt}")
+    transcript = "\n".join(lines)
+    sys = (
+        "You rewrite a user's latest message into ONE clear, self-contained question about their event "
+        "telemetry data, for a downstream lookup tool. Use the conversation for context. Rules: "
+        "(1) Carry over the integration (stripe, mixpanel, amplitude, …), the subject/funnel (e.g. "
+        "'checkout'), and any qualifier (successful/failed, a version) from earlier turns. "
+        "(2) 'do the same for X' / 'what about X' / 'and X' → repeat the PRIOR question but for "
+        "integration X. (3) 'which one are which' / 'break it/those down' / 'of those' → ask to break "
+        "down the SAME events from the previous turn by event type and outcome. Do NOT list specific "
+        "outcome values (do not write 'successful', 'failed', or 'neutral') unless the user is "
+        "filtering to exactly one of them — for a breakdown just say 'by outcome'. (4) If the latest "
+        "message is already a clear self-contained data question, return it unchanged. Output ONLY the "
+        "rewritten question — no preamble, no quotes, one line.")
+    user = (f"Conversation so far:\n{transcript}\n\nLatest message: {last_user}\n\n"
+            "Rewritten self-contained data question:")
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
+                               max_tokens=int(os.environ.get("CHAT_CTX_MAX_TOKENS", "300")))
+    except Exception as e:
+        print("contextualize error:", e)
+        return last_user
+    out = (out or "").strip().strip('"').strip()
+    out = out.split("\n")[0].strip() if out else ""
+    if not out or len(out) > 240:
+        return last_user
+    return out
+
+
 @app.post("/api/chat/complete")
 def chat_complete(req: CompleteReq):
     """Stream a chat answer from the picked model — NVIDIA open models (gpt-oss/kimi/glm) or
@@ -484,19 +624,80 @@ def chat_complete(req: CompleteReq):
     # ── Memory: recall durable facts + the active case-file header for this thread and
     # fold them into the system prompt. Best-effort — never blocks or breaks the turn.
     last_user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
-    # Investigation follow-ups: give the chat model the FULL prior investigation in this thread
-    # (answer + every step + measured numbers) so it answers with specifics, not generic advice.
-    inv_ctx = _thread_investigation_context(req.thread_id)
+    # DATA LOOKUP fast path: a count/list/breakdown follow-up ("how many successful mixpanel
+    # events", "stripe events", "Purchase events on v2.2.1V") is answered EXACTLY by filtering the
+    # investigation's own cached scoped funnel events — consistent (never regresses), funnel-scoped
+    # (off-funnel events excluded), instant, scale-safe. The grounded block is authoritative.
+    # A count/list/breakdown question is answered with an EXACT, GROUNDED number — computed by
+    # filtering the thread's cached scoped events (instant) or, with no cache, a FRESH funnel-scoped
+    # KG lookup (subprocess). The result is streamed VERBATIM (never via the model) so the number is
+    # 100% accurate and never confabulated/embellished. data_answer != None ⇒ skip the model entirely.
+    data_answer = None   # exact answer from the in-process cache filter (instant)
+    need_fresh = False   # no cache → stream a live fresh funnel-scoped lookup
+    is_dl = False
+    # CONTEXTUALIZE: a referent/continuation follow-up ("out of those which one are which",
+    # "do the same for mixpanel") is rewritten into a self-contained data query using the
+    # conversation, so it carries the prior integration + funnel + qualifier. Self-contained
+    # questions pass through unchanged. effective_q drives detection, the cache filter, AND the
+    # fresh lookup so the whole path "knows what we're talking about".
+    convo_turns = [m for m in msgs if m["role"] in ("user", "assistant")]
+    referent = (len(convo_turns) >= 2 and bool(_REFERENT_RX.search(last_user or ""))
+                and (_thread_has_data_cache(req.thread_id) or _history_has_data(msgs)))
+    effective_q = last_user
+    if referent:
+        try:
+            effective_q = _contextualize_data_query(msgs, last_user, req.thread_id)
+        except Exception as e:
+            print("contextualize error:", e)
     try:
-        mem = memory.recall_context(req.thread_id, last_user)
+        # a referent in a data conversation IS a data turn even if the rewrite lacks keywords
+        is_dl = memory.datalookup.is_datalookup(effective_q) or referent
+        dl = memory.data_lookup(req.thread_id, effective_q)   # in-process: filter the thread's cached scope
+        if dl and dl.get("miss"):
+            dl = None   # named integration absent from this cache → re-scope freshly below
+        if dl:
+            data_answer = dl.get("answer_text")
     except Exception as e:
-        print("memory recall error:", e); mem = ""
-    extra = "\n\n".join(x for x in (inv_ctx, mem) if x)
-    if extra:
-        msgs[0]["content"] = msgs[0]["content"] + "\n\n" + extra
+        print("data_lookup error:", e)
+    if data_answer is None and is_dl:
+        need_fresh = True
+    if data_answer is None and not need_fresh:
+        # general follow-up: the FULL prior investigation (answer + steps + measured numbers) + memory
+        inv_ctx = _thread_investigation_context(req.thread_id)
+        try:
+            mem = memory.recall_context(req.thread_id, last_user)
+        except Exception as e:
+            print("memory recall error:", e); mem = ""
+        extra = "\n\n".join(x for x in (inv_ctx, mem) if x)
+        if extra:
+            msgs[0]["content"] = msgs[0]["content"] + "\n\n" + extra
 
     def gen():
         provider = spec.get("provider", "nvidia")
+        # DATA LOOKUP (cached): instant in-process filter → a brief note + the exact answer VERBATIM
+        # (never through the model, so a count is 100% accurate and never embellished/confabulated).
+        if data_answer is not None:
+            yield sse({"type": "start", "model": req.model})
+            yield sse({"type": "reasoning", "delta": "Filtered the investigation's scoped events for an exact, grounded count.\n"})
+            yield sse({"type": "content", "delta": data_answer})
+            yield sse({"type": "done"})
+            return
+        # DATA LOOKUP (fresh): stream the live lookup steps as the thinking animation, then the
+        # exact funnel-scoped answer VERBATIM.
+        if need_fresh:
+            yield sse({"type": "start", "model": req.model})
+            ans = None
+            for kind, text in _chat_fresh_lookup_stream(effective_q, req.thread_id):
+                if kind == "progress":
+                    yield sse({"type": "reasoning", "delta": text + "\n"})
+                elif kind == "answer":
+                    ans = text
+            yield sse({"type": "content", "delta": ans or (
+                "I don't have that figure yet — there's no investigation in this chat to draw it from, "
+                "and a live lookup found no matching data. Want me to run an investigation on this topic "
+                "so I can give you exact counts?")})
+            yield sse({"type": "done"})
+            return
         if provider == "gemini" and not GEMINI_API_KEY:
             yield sse({"type": "error", "message": "GEMINI_API_KEY is not set on the server (.env)."}); return
         if provider == "nvidia" and not NVIDIA_API_KEY:

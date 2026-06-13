@@ -17,11 +17,24 @@ ORCHESTRATES them — pure read/observe of the conversation; never writes the KG
 """
 
 from .store import MEMORY_ENABLED
-from . import facts, casefile, session, profile, grounding, freshness, episodic
+from . import facts, casefile, session, profile, grounding, freshness, episodic, datalookup
 from .casefile import store_case_file, get_case_file, active_header, case_file_header  # noqa: F401
 
 __all__ = ["recall_context", "remember_turn", "store_case_file", "get_case_file",
-           "active_header", "case_file_header"]
+           "active_header", "case_file_header", "data_lookup"]
+
+
+def data_lookup(thread_id, query):
+    """EXACT, consistent, funnel-scoped answer to a data-count/list/breakdown follow-up, computed
+    by filtering the investigation's cached scoped events. None if not a data lookup / no scope —
+    then the caller falls back to the static investigation context. Pure + in-process (no torch)."""
+    if not MEMORY_ENABLED:
+        return None
+    try:
+        return datalookup.lookup(thread_id, query)
+    except Exception as e:
+        print("[memory] data_lookup error:", e)
+        return None
 
 
 def _case_file_block(thread_id, query):

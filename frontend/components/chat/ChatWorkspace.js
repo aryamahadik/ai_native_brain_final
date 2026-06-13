@@ -25,9 +25,12 @@ function titleFrom(text) {
 
 const HISTORY_TURNS = 20; // how much prior conversation to send the model
 
-// Heuristic: does this turn want the deep investigator (data / "why" questions) vs plain chat?
-// Just decides which stream to open — the backend R0 router still makes the final call.
-const INV_PATTERN = /\b(why|how many|how much|what caused|what'?s causing|root[- ]?cause|investigate|diagnose|fail(?:ing|ed|ure)?|drop(?:ping|ped)?|broke|broken|spike[ds]?|regression|outage|incident|error rate|conversion|churn|anomaly|what happened|which version|impact|trend)\b/i;
+// Routing heuristic. CAUSAL / "why" questions open the deep investigator. Everything else —
+// including data questions ("how many successful mixpanel events", "stripe events") — goes to the
+// chat path, where the backend answers data lookups EXACTLY from the investigation's cached scoped
+// events (consistent, funnel-scoped) rather than a fresh corpus scan. This keeps every data
+// follow-up on one accurate, consistent path.
+const INV_PATTERN = /\b(why|what caused|what'?s causing|what is causing|root[- ]?cause|investigate|diagnose|what happened|what went wrong|what'?s wrong|what broke|why (?:is|are|did|do|does|were|was))\b/i;
 function looksLikeInvestigation(text) { return INV_PATTERN.test(text || ''); }
 
 // Merge a streamed investigation event into a message's stages array (stage upsert + progress).
