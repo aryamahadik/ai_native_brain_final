@@ -448,13 +448,22 @@ def _event_topics(kg, event_ids, min_events=None):
                 f += 1
         out.append({"tid": tid, "label": kg.label(tid) or "", "events": members,
                     "samples": names[:4], "succ": s, "fail": f})
+    out.sort(key=lambda t: str(t["tid"]))   # stable order → deterministic listing + selection cache
     return out
 
 
 def _select_event_topics(query_text, topics, survivor_topic_ids):
     """Pick the event topics relevant to the query — the LLM's job (it knows 'Purchase events'
     and 'Checkout-failed events' are two sides of the SAME checkout funnel; cosine/labels can't).
-    Survivor topics are always kept (grounded). Falls back to query-term label matching."""
+    Survivor topics are always kept (grounded). Falls back to query-term label matching.
+
+    CONSISTENCY: hosted gpt-oss is non-deterministic even at temp=0, so a SINGLE pick would drop a
+    funnel topic on some runs (e.g. the Mixpanel·Purchase topic → mixpanel success flips 63↔30 / the
+    scope swings 153↔120 run-to-run). Fix: run the pick K times CONCURRENTLY and UNION (the relevant
+    topics are picked by the large majority, so the union is stable + complete), then CACHE the union
+    on (query, topic-listing signature) so the SAME question on the SAME KG returns the IDENTICAL
+    selection every run — 'same query → same events'. Survivor topics are layered on top (not cached,
+    they're already grounded)."""
     chosen = {t["tid"] for t in topics if t["tid"] in (survivor_topic_ids or set())}
     if not topics:
         return chosen
@@ -462,6 +471,29 @@ def _select_event_topics(query_text, topics, survivor_topic_ids):
         f"{i}: {t['label']}  | e.g. {', '.join(t['samples']) or 'n/a'}  "
         f"| {t['succ']}✓/{t['fail']}✗ in sample, {len(t['events'])} records"
         for i, t in enumerate(topics))
+
+    import os as _os
+    import json as _json
+    import hashlib as _hl
+    from pathlib import Path as _Path
+
+    # cache the LLM picks (as tids) on (normalized query + topic listing) — same query+KG ⇒ identical
+    use_cache = getattr(config, "READ_EVENT_TOPIC_CACHE", True)
+    sig = _hl.sha1((re.sub(r"\s+", " ", (query_text or "").strip().lower()) + "|" + listing
+                    ).encode("utf-8")).hexdigest()[:16]
+    cdir = _Path(_os.path.expanduser("~/.cache/atmos_kg"))
+    cpath = cdir / f"evtopic_{sig}.json"
+    valid_tids = {t["tid"] for t in topics}
+    if use_cache and cpath.exists():
+        try:
+            cached = _json.loads(cpath.read_text(encoding="utf-8"))
+            chosen.update(tid for tid in cached if tid in valid_tids)
+            if chosen:
+                return chosen
+        except Exception:
+            pass
+
+    picks = set()  # tids the LLM selected (unioned over K samples)
     try:
         from . import llm
         if llm.have_keys():
@@ -475,24 +507,39 @@ def _select_event_topics(query_text, topics, survivor_topic_ids):
                 'Return ONLY JSON {"topics":[<indices>]}.')
             usr = (f"Question: {query_text}\n\nEvent topics:\n{listing}\n\n"
                    "Indices of the topics whose events are relevant to this question:")
-            out = llm.complete(usr, model=config.GPTOSS_MODEL, system=sys_p, json_mode=True,
-                               max_tokens=400, temperature=0, reasoning_effort="low",
-                               timeout=getattr(config, "READ_EVENT_TOPIC_SELECT_TIMEOUT", 25))
-            # json_mode → already a parsed dict/list (not a string)
-            if isinstance(out, str):
-                import json as _json
-                out = _json.loads(out)
-            idxs = out.get("topics", []) if isinstance(out, dict) else (out if isinstance(out, list) else [])
-            for i in idxs:
-                if isinstance(i, int) and 0 <= i < len(topics):
-                    chosen.add(topics[i]["tid"])
+            timeout = getattr(config, "READ_EVENT_TOPIC_SELECT_TIMEOUT", 25)
+
+            def _one(_):
+                out = llm.complete(usr, model=config.GPTOSS_MODEL, system=sys_p, json_mode=True,
+                                   max_tokens=400, temperature=0, reasoning_effort="low", timeout=timeout)
+                if isinstance(out, str):
+                    out = _json.loads(out)
+                idxs = out.get("topics", []) if isinstance(out, dict) else (out if isinstance(out, list) else [])
+                return {topics[i]["tid"] for i in idxs if isinstance(i, int) and 0 <= i < len(topics)}
+
+            K = max(1, int(getattr(config, "READ_EVENT_TOPIC_SAMPLES", 3)))
+            if K == 1:
+                picks |= _one(0)
+            else:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=K) as ex:
+                    for got in ex.map(_one, range(K)):
+                        picks |= (got or set())
     except Exception as e:
         print("event-topic LLM select failed:", str(e)[:80])
+
+    chosen |= picks
     if not chosen:                              # fallback: query-term label match
         terms = {w for w in re.findall(r"[a-z]{4,}", (query_text or "").lower()) if w not in _STOP_LITE}
         for t in topics:
             if any(term in t["label"].lower() for term in terms):
                 chosen.add(t["tid"])
+    if use_cache and picks:                     # persist the union so re-runs are identical
+        try:
+            cdir.mkdir(parents=True, exist_ok=True)
+            cpath.write_text(_json.dumps(sorted(picks)), encoding="utf-8")
+        except Exception:
+            pass
     return chosen
 
 

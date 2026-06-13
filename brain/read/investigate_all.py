@@ -181,12 +181,21 @@ def _investigate(query, context, em):
              cot="Reading the question and deciding how to handle it…")
     r = router.route(query, context,
                      on_reasoning=_live("router", "Thinking about your question", "brain"))
+    # FORCE-ROUTE: the chat router already classified this turn (e.g. escalated a strategic/root-cause
+    # question like "top 3 to improve NPS" to a DEEP investigation) — honor it over R0 + the guard, so
+    # the user gets the full RJR they asked for instead of a downgraded lookup.
+    _forced = os.environ.get("READ_FORCE_ROUTE", "").strip()
+    if _forced in ("investigation", "lookup", "chat"):
+        r = {**(r if isinstance(r, dict) else {}), "route": _forced, "query": query}
     # Deterministic guard: a COUNT / EVENT-LIST / outcome request ("how many successful events
     # from mixpanel", "purchased events", "out of 110 how many from X") is a fast LOOKUP — never
     # let the router dead-end it to chat (which fabricates a number from the prior prose) OR to a
     # full INVESTIGATION (the ~5-min RJR pipeline — that's why such a follow-up "takes a while").
     # A genuine causal question ("why…", "root cause") is protected and still investigates.
+    # SKIPPED when the chat router force-escalated this turn (READ_FORCE_ROUTE) — honor that decision.
     try:
+        if _forced in ("investigation", "lookup", "chat"):
+            raise RuntimeError("force-route set — skip the lookup guard")  # caught by `except` below
         from . import lookup_agent as _la
         _ql = (query or "").lower()
         _u = _la._understand(query)

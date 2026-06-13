@@ -121,6 +121,21 @@ hit returns byte-identical hypotheses, different KG-sig regenerates.
 
 ## 0k. INTELLIGENT EVENT RETRIEVAL — graph-grounded, not cosine-scan-all (2026-06-10)
 
+**CONSISTENCY FIX (2026-06-13):** the funnel-topic SELECTION (`events._select_event_topics`) was a
+SINGLE hosted-gpt-oss call (temp=0, but gpt-oss isn't reproducible — see §0l), so two runs of the
+SAME investigation scoped DIFFERENTLY: one picked the Mixpanel·Purchase topic, another dropped it →
+mixpanel swung **153↔120**, success **63↔30** ("it forgot the purchased events"), total **646↔599**.
+Fix (same pattern as the chat lookup + §0l): the selector now runs the pick **K times CONCURRENTLY
+and UNIONs** (`READ_EVENT_TOPIC_SAMPLES=3` — relevant topics are picked by the majority so the union
+is stable + complete; Purchase no longer dropped) and **CACHES the union on (query, topic-listing
+sig)** → `~/.cache/atmos_kg/evtopic_*.json` so the SAME question on the SAME KG returns the IDENTICAL
+event scope every run (`READ_EVENT_TOPIC_CACHE`, auto-invalidates when the KG/listing changes).
+`_event_topics` now sorts by tid (stable listing → stable cache key). ONE source of truth — the
+investigation AND `chat_lookup` both call this selector (chat_lookup's external K-loop removed → no
+K×K). Verified: 3 fresh runs of "why are checkouts dropping" → mixpanel **153 / success 63 / Purchase
+included** every time (was 153↔120). Residual scope variance from survivor-connected events is bounded
+by the §0l prelim-hypothesis cache. Knobs READ_EVENT_TOPIC_SAMPLES / READ_EVENT_TOPIC_CACHE.
+
 The investigation's "Measured impact" no longer cosine-ranks ALL telemetry. UPDATE 2026-06-10b: the KG clusters SUCCESS vs FAILURE events of the same funnel into SEPARATE entity-disjoint topics (Mixpanel·Purchase-Events vs Checkout-PromoValidationError), so survivor-traversal alone is FAILURE-BIASED (got 7 successes when checkout had 138). `events.intelligent_scan` is now TOPIC-FIRST: enumerate every event topic (with a success/failure sample), the LLM SELECTS the topics belonging to the query's funnel — BOTH sides (gpt-oss, json_mode returns a DICT not a string — parse accordingly) — scope = selected topics' events ∪ survivor-connected, classify, aggregate. Generalizes (shipping query→shipping topics). Verified: checkout→427 events 224F/138S (Purchase 33, Add to Cart 30, charges 53), mixpanel 62F/63S — matches the lookup. Knobs READ_EVENT_TOPIC_MIN/SELECT_TIMEOUT.
 `events.intelligent_scan` (primary; `READ_EVENTS_INTELLIGENT=1`) ENTERS from the jury survivors
 and traverses the KG to events the graph STRUCTURALLY ties to the incident — events sharing a

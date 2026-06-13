@@ -190,6 +190,10 @@ class ThreadCreate(BaseModel):
 class MessageCreate(BaseModel):
     role: str = "user"
     text: str = ""
+    # optional render payload for an assistant turn (chat reasoning + the lookup operation timeline)
+    # so the thinking dropdown + timeline survive a thread reload — stored in the `investigation` JSON
+    # column (a chat payload has no `result`, which is how the frontend tells it from an investigation)
+    render: dict | None = None
 
 
 def sse(obj: dict) -> str:
@@ -236,7 +240,7 @@ def add_message(tid: str, req: MessageCreate):
     in practice only role='user' messages arrive for now (assistant is schema-ready)."""
     role = req.role if req.role in ("user", "assistant") else "user"
     try:
-        mid = save_message(tid, role, req.text or "")
+        mid = save_message(tid, role, req.text or "", investigation=req.render or None)
         touch_thread(tid)
     except Exception as e:
         print("add_message failed:", e)
@@ -264,19 +268,21 @@ GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0.6"))
 CHAT_SYSTEM_PROMPT = (
-    "You are Atmosphor, a helpful AI assistant. Answer clearly and concisely. "
-    "When the context includes a PRIOR INVESTIGATION, memory, or findings about the user's own "
-    "systems and data, answer from those specifics — cite the actual versions, errors, numbers, "
-    "and investigation steps — and NEVER fall back to generic advice when grounded data is present.\n"
-    "ABSOLUTE ANTI-FABRICATION RULE: You have NO direct access to the user's live data, integrations, "
-    "or telemetry. The ONLY real data you may use is what appears verbatim in a GROUNDED CONTEXT block "
-    "below (a prior investigation / memory). If a question is about the user's own events, telemetry, "
-    "metrics, integrations (stripe, mixpanel, posthog, amplitude, datadog, sentry, github, …), "
-    "customers, versions, counts, rates, dates, or trends, and there is NO grounded context for it, "
-    "you MUST say plainly that you don't have that data in this chat and offer to look it up or run an "
-    "investigation. NEVER produce a telemetry summary, snapshot, table, count, percentage, timeline, "
-    "or trend from imagination — not even a plausible-looking or illustrative one. A fabricated data "
-    "report is the worst possible answer; an honest 'I don't have that here' is correct."
+    "You are Atmosphor, a helpful AI assistant having a natural conversation. Answer clearly and "
+    "concisely, like a knowledgeable teammate.\n"
+    "WHAT DATA YOU MAY USE: any numbers/facts ALREADY PROVIDED — in a GROUNDED CONTEXT / PRIOR "
+    "INVESTIGATION block below, OR earlier in THIS conversation (a previous answer that showed event "
+    "counts, a breakdown, or a `_Source:` line came from a REAL grounded lookup). Treat all of that as "
+    "trustworthy and answer from those specifics — cite the actual versions, errors, and numbers; "
+    "NEVER fall back to generic advice when such data is present. When the user comments on, refers to, "
+    "or asks about data already shown ('but we have these events', 'so the issue is the promo bug?'), "
+    "respond naturally USING those shown numbers — do NOT claim you don't have the data.\n"
+    "WHAT YOU MUST NOT DO: invent data that has never been computed or shown. You have no direct access "
+    "to the user's live integrations. If the user asks for a NEW number / slice / rate / date / trend "
+    "that is NOT in the context or the conversation, do not guess — say you'll look it up (a fresh "
+    "lookup runs automatically for genuine data requests). Never fabricate a telemetry summary, table, "
+    "count, or percentage. For ordinary conversation (comments, thanks, clarifications, opinions), just "
+    "reply naturally and briefly."
 )
 
 # UI id → provider + model id + max OUTPUT tokens (sized to each model's full output window
@@ -512,8 +518,10 @@ def _chat_fresh_lookup_stream(query, thread_id):
                 ev = json.loads(line)
             except Exception:
                 continue
-            if ev.get("type") == "progress" and ev.get("text"):
-                yield ("progress", ev["text"])
+            if ev.get("type") == "step" and ev.get("title"):
+                yield ("step", {"title": ev["title"], "detail": ev.get("detail")})
+            elif ev.get("type") == "progress" and ev.get("text"):   # backward-compat
+                yield ("step", {"title": ev["text"], "detail": None})
     except Exception as e:
         print("fresh lookup stream failed:", e)
     finally:
@@ -547,7 +555,24 @@ _REFERENT_RX = re.compile(
     r"|break ?(it|them|those|that)|broken down|of the above|from above|above"
     # bare ordering/temporal follow-ups refer to the prior scope ("the latest one by time",
     # "earliest one", "the 3 most recent") — gated by data-context so general chat is unaffected
-    r"|latest|most recent|newest|oldest|earliest|by time|recent ones?|first one|last one)\b", re.I)
+    r"|latest|most recent|newest|oldest|earliest|by time|recent ones?|first one|last one"
+    r"|that data|this data|that one|those ones)\b", re.I)
+
+# Explicit reference to a PRIOR RESULT set → answer by FILTERING the thread's cached scope (so a
+# follow-up stays consistent with the exact numbers already shown). Everything else is a NEW question
+# answered by a complete FRESH KG lookup.
+_PRIOR_RESULT_RX = re.compile(
+    r"\bof those\b|\bof these\b|\bof them\b|\bout of (those|these|them|that|the \d)|\bthose \d|"
+    r"\bfrom (the |that )?(investigation|report|above|analysis)\b|\bin the investigation\b|"
+    r"\byou (found|measured|reported|showed)\b|\bthe investigation'?s\b|\bfrom above\b|\babove\b", re.I)
+
+# The user wants a REAL/FRESH lookup over the data, NOT the investigation's cached scope ("not from
+# investigation", "look it up", "search the data", "from the actual data") → force a fresh KG lookup.
+_FORCE_FRESH_RX = re.compile(
+    r"\bnot (from )?(the )?investigation\b|\bnot investigation\b|\bwithout (the )?investigation\b|"
+    r"\b(look|looking|search|searching|query|querying|pull|fetch|check) (it |that |the )?(up|data|kg|database|directly)\b|"
+    r"\blook ?up\b|\blookup\b|\bsearch the data\b|\bfrom (the )?(actual|real|raw) data\b|"
+    r"\bfrom (the )?(kg|knowledge graph|database|data)\b|\bfresh\b|\bdirectly\b", re.I)
 
 
 def _thread_has_data_cache(thread_id):
@@ -577,6 +602,18 @@ def _history_has_data(msgs):
     return False
 
 
+def _last_user_data_question(msgs):
+    """The most recent PRIOR user message that is itself a data question — used to re-run it FRESH
+    on a bare correction/lookup instruction ('not from the investigation', 'look it up') that carries
+    no new content. Deterministic (verbatim re-run) — more reliable than paraphrasing."""
+    for m in reversed(msgs[:-1]):
+        if m.get("role") == "user":
+            c = (m.get("content") or "").strip()
+            if c and memory.datalookup.is_datalookup(c):
+                return c
+    return ""
+
+
 def _contextualize_data_query(msgs, last_user, thread_id):
     """Rewrite a referent/continuation follow-up into ONE self-contained data question using the
     conversation — so 'out of those which one are which' / 'do the same for mixpanel' carry the prior
@@ -600,7 +637,11 @@ def _contextualize_data_query(msgs, last_user, thread_id):
         "(1) Carry over the integration (stripe, mixpanel, amplitude, …), the subject/funnel (e.g. "
         "'checkout'), and any qualifier (successful/failed, a version) from earlier turns. "
         "(2) 'do the same for X' / 'what about X' / 'and X' → repeat the PRIOR question but for "
-        "integration X. (3) 'which one are which' / 'break it/those down' / 'of those' → ask to break "
+        "integration X. (2b) A CORRECTION or lookup instruction with no new content ('not from the "
+        "investigation', 'look it up', 'search the data', 'can you look up that data') → restate the "
+        "user's PREVIOUS data question as a clear self-contained question (e.g. after 'does mixpanel "
+        "have add to cart events?' → 'does mixpanel have add to cart events?'). (3) 'which one are "
+        "which' / 'break it/those down' / 'of those' → ask to break "
         "down the SAME events from the previous turn by event type and outcome. Do NOT list specific "
         "outcome values (do not write 'successful', 'failed', or 'neutral') unless the user is "
         "filtering to exactly one of them — for a breakdown just say 'by outcome'. (4) If the latest "
@@ -619,6 +660,104 @@ def _contextualize_data_query(msgs, last_user, thread_id):
     if not out or len(out) > 240:
         return last_user
     return out
+
+
+# trivial conversational turns — never a data lookup (greeting / acknowledgment / filler)
+_TRIVIAL_CHAT_RX = re.compile(
+    r"^(hi+|hey+|hello+|yo|sup|thanks?|thank you|thx|ok(ay)?|k|cool|nice|great|perfect|awesome|"
+    r"got it|gotcha|sure|yes|yeah|yep|ya|no|nope|nah|hmm+|huh|lol|haha|wait|right|i see|ic|fine|"
+    r"good|alright|wow|oh|ah|hm)\W*$", re.I)
+
+# hints that a query wants the DEEP INVESTIGATION (causal/strategic/root-cause across the whole KG) —
+# used only to ensure the LLM router actually RUNS on these (so a "run a deep investigation" message
+# isn't quick-skipped to chat). The LLM makes the final call.
+_INV_HINT_RX = re.compile(
+    r"\binvestigat|root[- ]?cause|diagnos|\bwhy (is|are|did|do|does|were|was|aren'?t|isn'?t)\b|"
+    r"what'?s causing|what is causing|what'?s driving|what is driving|what (went|is going) wrong|"
+    r"where (are|do) we (losing|loosing|drop|lose)|why are we (losing|loosing)|"
+    r"top \d+ .*(improve|fix|reduce|increase|boost|retain|reduce)|deep (dive|investigation|analysis)|"
+    r"analy[sz]e|check (the )?(entire |whole )?(knowledge graph|kg|graph|data)|"
+    r"what should we (do|fix|improve|change)|how (do|can) we (improve|fix|reduce|increase)", re.I)
+
+
+def _route_chat_turn(msgs, last_user, thread_id):
+    """INTELLIGENT INTENT ROUTER (like Claude/GPT tool-use): decide whether the user's latest message
+    needs a DATA LOOKUP (a NEW number / slice / existence from the event data) or is a CONVERSATIONAL
+    turn (a comment, correction, acknowledgment, observation, or a question answerable from what's
+    already on screen) or a DEEP INVESTIGATION. The LLM makes the decision for EVERY non-trivial turn
+    (no hardcoded routing rules — like Claude/GPT deciding when to use a tool); the only short-circuit
+    is an EXACT greeting/ack, and the regexes are used ONLY as a fallback if the model is unreachable.
+    Returns {intent:'investigation'|'lookup'|'chat', query, scope:'fresh'|'prior_result', reason}."""
+    t = (last_user or "").strip()
+    if not t or _TRIVIAL_CHAT_RX.match(t):   # bare "hi"/"thanks"/"ok" — unambiguously chat, skip the call
+        return {"intent": "chat", "query": "", "scope": "fresh", "reason": False}
+
+    convo = [m for m in msgs if m["role"] in ("user", "assistant")][-7:]
+    lines = []
+    for m in convo:
+        who = "User" if m["role"] == "user" else "Assistant"
+        txt = re.sub(r"\s+", " ", (m["content"] or "")).strip()
+        if who == "Assistant" and len(txt) > 240:
+            txt = txt[:240] + "…"
+        if txt:
+            lines.append(f"{who}: {txt}")
+    transcript = "\n".join(lines)
+    sys = (
+        "You are the INTENT ROUTER for a chat about the user's event telemetry (integrations: stripe, "
+        "mixpanel, amplitude, posthog, datadog, sentry, github; event types like Purchase, Add to Cart, "
+        "Checkout Failed, Sign Up, charges; outcomes success/failure/neutral). Decide if the LAST user "
+        "message needs a DEEP INVESTIGATION, a DATA LOOKUP, or is a normal CONVERSATIONAL turn.\n"
+        "intent='investigation' when the user wants a DEEP root-cause or STRATEGIC analysis that needs "
+        "reasoning across the WHOLE knowledge graph (the slow multi-step investigator, with a live "
+        "timeline) — a causal 'why is X happening / what's causing/driving X / what went wrong', 'run a "
+        "(deep) investigation', 'find/diagnose the root cause', 'where are we losing customers / "
+        "satisfaction / revenue', 'top N things to fix/improve X (NPS, retention, conversion)', "
+        "'analyze / check the entire knowledge graph', 'what should we do to improve X'. These are NOT "
+        "a single number — they need the investigator.\n"
+        "intent='lookup' when the user wants a NEW number, count, list, breakdown, rate, existence, "
+        "comparison, trend, or specific slice of the event data that is NOT already shown. e.g. 'how "
+        "many sign up events in mixpanel', 'does mixpanel have add to cart', 'show me the latest "
+        "failures', 'of those how many failed', 'failure rate by version', AND comparative/analytical "
+        "data questions like 'did add-to-carts go up or down after the v2.2.1V release', 'did stripe or "
+        "mixpanel have more failures', 'compare signups to purchases', 'is checkout failing more on "
+        "v2.2.1V', 'how many people converted vs abandoned' — these need a data lookup (a comparison/"
+        "trend over the events), so intent='lookup'.\n"
+        "intent='chat' for everything else — a comment, observation, correction, agreement, push-back, "
+        "acknowledgment, greeting, opinion, or a question answerable from what was ALREADY said. e.g. "
+        "'but we have these events', 'i just said we have these events', 'that's wrong', 'why is it doing "
+        "that', 'what do you mean', 'so the issue is the promo bug?', 'ok thanks'. A statement that merely "
+        "REFERS to data already on screen is CHAT, not a new lookup.\n"
+        "If intent='lookup', write `query` as a clear STANDALONE data question carrying the integration / "
+        "event-type / funnel / outcome from the conversation (resolve 'those','it','that' from context). "
+        "If the user says to look it up fresh / not from the investigation / search the data, set "
+        "intent='lookup', scope='fresh', and query = restate their most recent data question.\n"
+        "scope='prior_result' when they explicitly refer to a prior result set ('of those','from the "
+        "investigation','from above'); else 'fresh'.\n"
+        "reason=true when the user wants you to INTERPRET / EXPLAIN / JUDGE / RELATE / reason about the "
+        "data in your OWN words (e.g. 'are these related to checkout?', 'why are they failing', 'is "
+        "that a lot', 'what does this mean', 'which of these matter', 'are these significant') — even "
+        "if they also ask for the data. reason=false for a PURE fetch (a raw count / list / breakdown / "
+        "existence, e.g. 'how many X', 'list those', 'what are those events').\n"
+        'Output ONLY JSON: {"intent":"investigation"|"lookup"|"chat","query":"...","scope":"fresh"|'
+        '"prior_result","reason":true|false}')
+    user = f"Conversation:\n{transcript}\n\nClassify the LAST user message. JSON:"
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
+                               max_tokens=int(os.environ.get("CHAT_ROUTER_MAX_TOKENS", "260")))
+        m = re.search(r"\{.*\}", out or "", re.S)
+        d = json.loads(m.group(0)) if m else {}
+        iv = str(d.get("intent")).lower()
+        intent = iv if iv in ("investigation", "lookup", "chat") else "chat"
+        query = (d.get("query") or t).strip() or t
+        scope = "prior_result" if str(d.get("scope")).lower() in ("prior_result", "investigation", "cache") else "fresh"
+        return {"intent": intent, "query": query, "scope": scope, "reason": bool(d.get("reason"))}
+    except Exception as e:
+        print("route error:", str(e)[:80])
+        # FALLBACK ONLY (model unreachable) — a coarse regex guess: investigation hint wins, else
+        # lookup-vs-chat. The LLM is the real decider; this just keeps the turn working when it's down.
+        return {"intent": "investigation" if _INV_HINT_RX.search(t)
+                else ("lookup" if memory.datalookup.is_datalookup(t) else "chat"),
+                "query": t, "scope": "fresh", "reason": False}
 
 
 @app.post("/api/chat/complete")
@@ -645,32 +784,38 @@ def chat_complete(req: CompleteReq):
     # KG lookup (subprocess). The result is streamed VERBATIM (never via the model) so the number is
     # 100% accurate and never confabulated/embellished. data_answer != None ⇒ skip the model entirely.
     data_answer = None   # exact answer from the in-process cache filter (instant)
+    data_steps = None    # the operation timeline (scope → plan/filter → execute) for the lookup
     need_fresh = False   # no cache → stream a live fresh funnel-scoped lookup
     is_dl = False
-    # CONTEXTUALIZE: a referent/continuation follow-up ("out of those which one are which",
-    # "do the same for mixpanel") is rewritten into a self-contained data query using the
-    # conversation, so it carries the prior integration + funnel + qualifier. Self-contained
-    # questions pass through unchanged. effective_q drives detection, the cache filter, AND the
-    # fresh lookup so the whole path "knows what we're talking about".
-    convo_turns = [m for m in msgs if m["role"] in ("user", "assistant")]
-    referent = (len(convo_turns) >= 2 and bool(_REFERENT_RX.search(last_user or ""))
-                and (_thread_has_data_cache(req.thread_id) or _history_has_data(msgs)))
-    effective_q = last_user
-    if referent:
+    # INTELLIGENT INTENT ROUTER (Claude/GPT-style tool-use): an LLM decides whether THIS message
+    # needs a data lookup or is a conversational turn — so a plain remark ("but we have these events",
+    # "i just said…", "why is it wrong") is answered IN CHAT from context, NOT with a random lookup.
+    # For a lookup it returns the self-contained query + whether it refers to a PRIOR RESULT (→ cache).
+    last = last_user or ""
+    route = _route_chat_turn(msgs, last, req.thread_id)
+    # the router can escalate to the DEEP INVESTIGATION — the chat endpoint can't run it (it's the
+    # /api/investigate route), so signal the frontend to switch this turn to the investigator.
+    route_investigation = route.get("intent") == "investigation"
+    is_dl = route.get("intent") == "lookup"
+    effective_q = (route.get("query") or last).strip() or last
+    # FRESH-KG-FIRST: a NEW data question does a complete fresh KG lookup (bounded by integration/topic
+    # — never feeds all events) so it finds ANY slice; the CACHE is used ONLY for an explicit prior-
+    # result reference. "not from investigation"/"look it up" always forces fresh.
+    force_fresh = bool(_FORCE_FRESH_RX.search(last))
+    # reason=true → after the lookup grounds the data, the MODEL reasons over it in its OWN words
+    # (e.g. "are these related to checkout?"), instead of streaming the raw count/list verbatim.
+    route_reason = is_dl and bool(route.get("reason"))
+    use_cache = is_dl and route.get("scope") == "prior_result" and not force_fresh
+    if use_cache:
         try:
-            effective_q = _contextualize_data_query(msgs, last_user, req.thread_id)
+            dl = memory.data_lookup(req.thread_id, effective_q)
+            if dl and dl.get("miss"):
+                dl = None   # named integration absent from the cached scope → re-scope freshly
+            if dl:
+                data_answer = dl.get("answer_text")
+                data_steps = dl.get("steps")
         except Exception as e:
-            print("contextualize error:", e)
-    try:
-        # a referent in a data conversation IS a data turn even if the rewrite lacks keywords
-        is_dl = memory.datalookup.is_datalookup(effective_q) or referent
-        dl = memory.data_lookup(req.thread_id, effective_q)   # in-process: filter the thread's cached scope
-        if dl and dl.get("miss"):
-            dl = None   # named integration absent from this cache → re-scope freshly below
-        if dl:
-            data_answer = dl.get("answer_text")
-    except Exception as e:
-        print("data_lookup error:", e)
+            print("data_lookup error:", e)
     if data_answer is None and is_dl:
         need_fresh = True
     if data_answer is None and not need_fresh:
@@ -686,37 +831,58 @@ def chat_complete(req: CompleteReq):
 
     def gen():
         provider = spec.get("provider", "nvidia")
-        # DATA LOOKUP (cached): instant in-process filter → a brief note + the exact answer VERBATIM
-        # (never through the model, so a count is 100% accurate and never embellished/confabulated).
-        if data_answer is not None:
+        # ESCALATE to the deep investigation: tell the frontend to run /api/investigate for this turn
+        # (it streams the live RJR timeline + cited root-cause answer). Dynamic — the LLM router decided.
+        if route_investigation:
             yield sse({"type": "start", "model": req.model})
-            yield sse({"type": "reasoning", "delta": "Filtered the investigation's scoped events for an exact, grounded count.\n"})
-            yield sse({"type": "content", "delta": data_answer})
+            yield sse({"type": "route", "to": "investigation", "query": effective_q or last_user})
             yield sse({"type": "done"})
             return
-        # DATA LOOKUP (fresh): stream the live lookup steps as the thinking animation, then the
-        # exact funnel-scoped answer VERBATIM.
-        if need_fresh:
-            yield sse({"type": "start", "model": req.model})
+        started = False
+        grounded = None   # the lookup's exact grounded answer (verbatim, or fed to the model to reason)
+        # DATA LOOKUP (cached, instant): emit the operation timeline (scope → plan → execute) as steps.
+        if data_answer is not None:
+            yield sse({"type": "start", "model": req.model}); started = True
+            for st in (data_steps or []):
+                yield sse({"type": "step", "step": st})
+            grounded = data_answer
+        # DATA LOOKUP (fresh): stream the live operation timeline, capture the exact answer.
+        elif need_fresh:
+            yield sse({"type": "start", "model": req.model}); started = True
             ans = None
             for kind, text in _chat_fresh_lookup_stream(effective_q, req.thread_id):
-                if kind == "progress":
-                    yield sse({"type": "reasoning", "delta": text + "\n"})
+                if kind == "step":
+                    yield sse({"type": "step", "step": text})
                 elif kind == "answer":
                     ans = text
-            yield sse({"type": "content", "delta": ans or (
-                "I don't have that figure yet — there's no investigation in this chat to draw it from, "
-                "and a live lookup found no matching data. Want me to run an investigation on this topic "
-                "so I can give you exact counts?")})
-            yield sse({"type": "done"})
-            return
+            if ans is None:
+                yield sse({"type": "content", "delta": (
+                    "I don't have that figure yet — there's no investigation in this chat to draw it from, "
+                    "and a live lookup found no matching data. Want me to run an investigation on this topic "
+                    "so I can give you exact counts?")})
+                yield sse({"type": "done"})
+                return
+            grounded = ans
+        # PURE FETCH (no reasoning asked) → stream the exact answer VERBATIM (100% accurate, never
+        # embellished). REASONING asked → fall through: feed the grounded data to the model so it
+        # answers the user's question (e.g. "are these checkout-related?") in its OWN words.
+        if grounded is not None:
+            if not route_reason:
+                yield sse({"type": "content", "delta": grounded})
+                yield sse({"type": "done"})
+                return
+            msgs[0]["content"] = msgs[0]["content"] + (
+                "\n\n[GROUNDED DATA — just retrieved for this question; AUTHORITATIVE, use these EXACT "
+                "numbers and event types, never invent others. Answer the user's actual question by "
+                "reasoning over this data in your own words:]\n" + grounded)
         if provider == "gemini" and not GEMINI_API_KEY:
             yield sse({"type": "error", "message": "GEMINI_API_KEY is not set on the server (.env)."}); return
         if provider == "nvidia" and not NVIDIA_API_KEY:
             yield sse({"type": "error", "message": "NVIDIA_API_KEY is not set on the server (.env)."}); return
         if len(msgs) <= 1:
             yield sse({"type": "error", "message": "empty message"}); return
-        yield sse({"type": "start", "model": req.model})
+        if not started:
+            yield sse({"type": "start", "model": req.model})
         got_content = False
         acc = []  # accumulate the answer so the memory layer can learn from this turn
         streamer = _stream_gemini if provider == "gemini" else _stream_nvidia
@@ -1565,6 +1731,9 @@ class InvestigateReq(BaseModel):
     query: str
     context: str = ""
     thread_id: str | None = None
+    # the chat router can ESCALATE a strategic/root-cause query here and FORCE the deep RJR path
+    # (so the investigation's own R0 router doesn't downgrade e.g. "top 3 to improve NPS" to a lookup)
+    force_route: str | None = None
 
 
 @app.post("/api/investigate")
@@ -1674,6 +1843,8 @@ def investigate(req: InvestigateReq):
             # models to the config.py defaults (gpt-oss stages + the ministral jury) so stale exports
             # can't win, regardless of how the server was launched.
             _inv_env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_THREAD_ID": str(thread_id or "")}
+            if (req.force_route or "").strip() in ("investigation", "lookup", "chat"):
+                _inv_env["READ_FORCE_ROUTE"] = req.force_route.strip()
             for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                        "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
                 _inv_env[_k] = "openai/gpt-oss-120b"

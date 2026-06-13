@@ -37,9 +37,10 @@ def _emit(obj):
     print(_MARK + json.dumps(obj, default=str), flush=True)
 
 
-def _progress(text):
-    """A live step line the server relays into the chat's thinking box (real-time animation)."""
-    print(json.dumps({"type": "progress", "text": text}), flush=True)
+def _progress(title, detail=None):
+    """A live operation STEP the server relays into the chat's lookup timeline (real-time): a short
+    title + an optional detail line (the 'how it's executing' info — scope, the plan, the result)."""
+    print(json.dumps({"type": "step", "title": title, "detail": detail}), flush=True)
 
 
 def _norm(q):
@@ -60,18 +61,18 @@ def main():
         _emit({"ok": False, "reason": "empty"})
         return
 
-    _progress("Connecting to the knowledge graph…")
-    from concurrent.futures import ThreadPoolExecutor
+    _progress("Connecting to the knowledge graph")
     from brain.read import graph, events
-    from memory import datalookup
+    from memory import datalookup, dataquery
 
-    _progress("Loading the knowledge graph into memory…")
+    _progress("Loading the graph")
     kg = graph.KG()
     kg.load()
     if kg.looks_empty():
         _emit({"ok": False, "reason": "kg_empty"})
         return
-    _progress(f"Graph ready — {kg.stats.get('nodes', 0):,} nodes, {kg.stats.get('signals', 0):,} signals.")
+    _progress("Loading the graph",
+              f"{kg.stats.get('nodes', 0):,} nodes · {kg.stats.get('signals', 0):,} signals")
 
     sig = f"{kg.stats.get('nodes')}-{kg.stats.get('edges')}-{kg.stats.get('signals')}"
     cdir = Path(_os.path.expanduser("~/.cache/atmos_kg"))
@@ -98,7 +99,7 @@ def main():
     # lookup scope so a follow-up referent still works after a cache hit)
     if cpath.exists():
         try:
-            _progress("Reusing the cached result for this exact question…")
+            _progress("Reusing the cached result", "same question · same graph")
             cached = json.loads(cpath.read_text(encoding="utf-8"))
             _persist_scope(cached.get("records") or [])
             print(_MARK + json.dumps(cached, default=str), flush=True)
@@ -110,28 +111,32 @@ def main():
         event_ids = sorted(events._event_signal_ids(kg))
         named = [i for i in datalookup.INTEGRATIONS if re.search(rf"\b{re.escape(i)}\b", query.lower())]
         funnel = bool(_FUNNEL_RX.search(query))
-        if named and not funnel:
+        # an EXISTENCE check naming an integration ("does mixpanel have shipping events") scopes to
+        # the INTEGRATION (then checks the event type) — NOT the type's funnel topics, so the answer
+        # is "mixpanel has 0 shipping events" not "shipping isn't in mixpanel's scope".
+        exists_q = bool(dataquery._EXISTS_RX.search(query))
+        direct = bool(named and (not funnel or exists_q))
+        if direct:
             # INTEGRATION-DIRECT: a named integration with NO funnel qualifier ("all events from
             # stripe", "successful posthog events") means ALL of that integration's events. Scope them
             # directly + dedup — DETERMINISTIC (no LLM topic lottery → consistent run-to-run) and
             # COMPLETE (includes the FAILURE side the funnel topic-selection kept dropping). The
             # query's outcome/name/version filters are applied afterwards by answer_over.
-            _progress(f"Gathering all {', '.join(named)} events from the knowledge graph…")
+            _progress("Scoping the events", f"all {', '.join(named)} events (direct)")
             raw = [events._record(kg, sid) for sid in event_ids]
             scope_recs = [r for r in raw if r and r.get("integration") in named]
             built = events._build_result(scope_recs, {"method": "chat-lookup integration-direct"})
             recs = built.get("scope_records") or []
+            _progress("Scoping the events", f"{len(recs):,} {', '.join(named)} events (direct, deduped)")
         else:
             # FUNNEL: the LLM picks the funnel's topics (both success & failure sides). Non-deterministic
             # per call, so run K times CONCURRENTLY and UNION so the whole funnel is reliably covered.
-            _progress("Scanning the event topics in the graph…")
+            _progress("Scanning the event topics")
             topics = events._event_topics(kg, set(event_ids))
-            K = max(1, int(os.environ.get("CHAT_LOOKUP_TOPIC_SAMPLES", "3")))
-            _progress(f"Selecting the topics in your funnel ({K}× and unioned, so the whole funnel is covered)…")
-            selected = set()
-            with ThreadPoolExecutor(max_workers=K) as ex:
-                for picks in ex.map(lambda _: events._select_event_topics(query, topics, set()) or set(), range(K)):
-                    selected |= picks
+            # the shared selector now K-samples + UNIONS + CACHES internally (one source of truth with
+            # the investigation) → the whole funnel is reliably covered + consistent run-to-run
+            _progress("Selecting your funnel topics", "LLM picks the funnel (K-sampled + cached)")
+            selected = events._select_event_topics(query, topics, set()) or set()
             tmap = {t["tid"]: t for t in topics}
             scope = set()
             for sel_tid in selected:      # NOTE: not `tid` — that's the thread id used by _persist_scope
@@ -143,6 +148,7 @@ def main():
             built = events._build_result([events._record(kg, sid) for sid in sorted(scope)],
                                          {"method": "chat-lookup topic-union"})
             recs = built.get("scope_records") or []
+            _progress("Selecting your funnel topics", f"{len(recs):,} events in the funnel scope")
     except Exception as e:
         _emit({"ok": False, "reason": "scan_error", "err": str(e)[:160]})
         return
@@ -153,15 +159,16 @@ def main():
 
     _persist_scope(recs)
 
-    scope_label = "a fresh, funnel-scoped lookup over the knowledge graph"
+    scope_label = ("a fresh lookup over the knowledge graph" if direct
+                   else "a fresh, funnel-scoped lookup over the knowledge graph")
     # ordering/time/superlative/aggregation ("latest by time", "5 most recent") → the dynamic engine
     # (plan → deterministic execute → grounded render); a plain count/filter stays on the flat path.
-    from memory import dataquery
     if dataquery.needs_dynamic(query):
-        _progress(f"Planning the query over {len(recs):,} scoped events…")
-        ans = dataquery.answer_dynamic(recs, query, scope_label=scope_label, source="fresh")
+        # stream the model's PLAN + EXECUTE as live timeline steps ('how it's executing')
+        ans = dataquery.answer_dynamic(recs, query, scope_label=scope_label, source="fresh",
+                                       on_step=lambda k, t, d: _progress(t, d))
     else:
-        _progress(f"Classifying & counting across {len(recs):,} scoped events…")
+        _progress("Counting & breaking down", f"{len(recs):,} scoped events")
         ans = datalookup.answer_over(recs, query, scope_label=scope_label, source="fresh")
     if not ans:
         _emit({"ok": False, "reason": "no_answer"})

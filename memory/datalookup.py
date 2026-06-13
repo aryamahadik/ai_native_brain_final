@@ -295,6 +295,14 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
                 answer_text += f"\n…and {total - MAX_LIST} more."
     answer_text += f"\n\n_Source: {recipe} over {len(recs)} {source} events._"
 
+    # operation timeline (mirrors the dynamic engine's steps) so the chat can show HOW it answered
+    _bd = (", ".join(f"{n} ({c})" for n, c in by_name[:6]) if by_name else "")
+    steps = [
+        {"title": "Reading the scoped events", "detail": f"{len(recs):,} events · {source}"},
+        {"title": "Filtering", "detail": recipe},
+        {"title": "Counting & breaking down",
+         "detail": f"{total} event{'s' if total != 1 else ''}" + (f" · {_bd}" if _bd else "")},
+    ]
     return {
         "count": total,
         "recipe": recipe,
@@ -306,4 +314,5 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
         "source": source,
         "block": "\n".join(lines),
         "answer_text": answer_text,
+        "steps": steps,
     }

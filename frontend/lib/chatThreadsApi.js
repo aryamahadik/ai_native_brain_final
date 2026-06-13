@@ -34,12 +34,14 @@ export async function getThreadMessages(tid) {
   } catch { return []; }
 }
 
-export async function addMessage(tid, role, text) {
+export async function addMessage(tid, role, text, render) {
   try {
     const r = await fetch(`${API_BASE}/api/chat/threads/${encodeURIComponent(tid)}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role, text }),
+      // `render` (assistant): the chat reasoning + lookup operation timeline, so the thinking
+      // dropdown survives a thread reload. null for user turns / a plain reply.
+      body: JSON.stringify({ role, text, render: render || null }),
     });
     if (!r.ok) return null;
     return await r.json(); // { ok, id }

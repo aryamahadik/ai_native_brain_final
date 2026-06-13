@@ -14,11 +14,42 @@ function fmtThought(ms) {
   return r ? `${m}m ${r}s` : `${m}m`;
 }
 
+// render **bold** inline (the lookup step details emphasize the operation, e.g. "operation **latest**")
+function inlineBold(text) {
+  return String(text || '').split(/(\*\*[^*]+\*\*)/g).map((seg, i) => {
+    const m = seg.match(/^\*\*([^*]+)\*\*$/);
+    return m ? <b key={i}>{m[1]}</b> : <span key={i}>{seg}</span>;
+  });
+}
+
+// The data-lookup OPERATION TIMELINE — a compact, live "how it's executing" list (scope → plan →
+// execute), like the investigation timeline but lightweight. The last step pulses while live.
+function LookupTimeline({ steps, live }) {
+  return (
+    <ol className="cw-steps">
+      {steps.map((s, i) => {
+        const running = live && i === steps.length - 1;
+        return (
+          <li key={`${s.title}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}`}>
+            <span className="cw-step-rail" aria-hidden="true">
+              <span className="cw-step-dot">{running ? <span className="cw-step-spin" /> : null}</span>
+            </span>
+            <div className="cw-step-body">
+              <span className="cw-step-title">{s.title}</span>
+              {s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 // Minimal Claude-style thinking block: shimmering "Thinking…" while the model reasons
 // (expanded, live), then auto-collapses to "Thought for …" with a chevron. Used for BOTH the
 // plain-chat reasoning (`text`) AND the investigation timeline (`children`) so the thinking
 // UI + animation are identical everywhere in the chat.
-function ThinkingBlock({ text, children, active, ms, bodyClass = '' }) {
+function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 'Thinking…', doneText = 'Thought for' }) {
   const [open, setOpen] = useState(active);
   const wasActive = useRef(active);
   useEffect(() => {
@@ -33,7 +64,7 @@ function ThinkingBlock({ text, children, active, ms, bodyClass = '' }) {
           <path d="m6 4 4 4-4 4" />
         </svg>
         <span className={`cw-think-label${active ? ' cw-think-label--live' : ''}`}>
-          {active ? 'Thinking…' : `Thought for ${fmtThought(ms)}`}
+          {active ? liveText : `${doneText} ${fmtThought(ms)}`}
         </span>
       </button>
       {open && body ? <div className={`cw-think-body${bodyClass ? ' ' + bodyClass : ''}`}>{body}</div> : null}
@@ -132,13 +163,14 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   const [showJump, setShowJump] = useState(false);
   const last = messages[messages.length - 1];
   const lastStages = last?.stages ? last.stages.length : 0;
+  const lastSteps = last?.lookupSteps ? last.lookupSteps.length : 0;
 
   // stick to bottom as messages arrive AND as the last message streams (text / reasoning /
-  // investigation steps grow) — but only if the user hasn't scrolled up to read.
+  // investigation steps / lookup steps grow) — but only if the user hasn't scrolled up to read.
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, thread?.id, last?.text, last?.reasoning, lastStages]);
+  }, [messages.length, thread?.id, last?.text, last?.reasoning, lastStages, lastSteps]);
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -254,16 +286,25 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                   </div>
                 );
               }
-              // plain chat turn
+              // plain chat turn — a data lookup shows its OPERATION TIMELINE (scope → plan →
+              // execute), a normal model turn shows its reasoning; both use the same collapsible block.
+              const hasSteps = m.lookupSteps && m.lookupSteps.length > 0;
               return (
                 <div key={m.id} className="cw-msg cw-msg--assistant">
-                  {m.reasoning ? <ThinkingBlock text={m.reasoning} active={m.streaming && !m.text} ms={m.thinkMs} /> : null}
+                  {hasSteps ? (
+                    <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs} bodyClass="cw-think-body--steps"
+                      liveText="Looking it up…" doneText="Looked it up in">
+                      <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
+                    </ThinkingBlock>
+                  ) : m.reasoning ? (
+                    <ThinkingBlock text={m.reasoning} active={m.streaming && !m.text} ms={m.thinkMs} />
+                  ) : null}
                   {m.text ? (
                     <div className="cw-answer">
                       <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} />
                       {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
                     </div>
-                  ) : (m.streaming && !m.reasoning ? (
+                  ) : (m.streaming && !m.reasoning && !hasSteps ? (
                     <div className="cw-pending"><span className="spin spin--sm" aria-hidden="true" />Thinking…</div>
                   ) : null)}
                 </div>

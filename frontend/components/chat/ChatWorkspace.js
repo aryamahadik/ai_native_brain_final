@@ -82,6 +82,10 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       let inv = m.investigation;
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
       if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
+      // restore a chat turn's thinking (reasoning + lookup operation timeline) so the dropdown is preserved
+      if (inv && (inv.reasoning || inv.lookupSteps)) {
+        return { ...base, reasoning: inv.reasoning || '', lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs };
+      }
       return base;
     });
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, messages: msgs } : t)));
@@ -167,18 +171,34 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       return;
     }
 
-    // CHAT path — /api/chat/complete does not persist, so we save user + assistant here.
-    addMessage(tid, 'user', bodyText);
+    // CHAT path — /api/chat/complete. The server's LLM router may ESCALATE this turn to the deep
+    // investigation (emits a `route` event); we then run /api/investigate for it (live RJR timeline).
     let acc = '';
+    let accReasoning = '';     // mirror the streamed thinking so we can persist it on done
+    let accSteps = [];         // mirror the lookup timeline (upsert by title)
     let thinkStart = 0;
     let thinkMs = 0;
+    let routedTo = null;       // set if the router escalated (e.g. → investigation)
     await streamChat({
       model,
       messages: history,
       threadId: tid,
+      onRoute: (r) => { routedTo = r; },
       onReasoning: (d) => {
         if (!thinkStart) thinkStart = Date.now();
+        accReasoning += d;
         patchMsg(tid, aMsg.id, (m) => ({ ...m, reasoning: (m.reasoning || '') + d }));
+      },
+      // data-lookup operation timeline: upsert each step by title (so a step's detail fills in
+      // when it completes), keeping the live "what's it doing now" feel like the investigation.
+      onStep: (step) => {
+        if (!step || !step.title) return;
+        if (!thinkStart) thinkStart = Date.now();
+        const i = accSteps.findIndex((s) => s.title === step.title);
+        if (i >= 0) accSteps[i] = { ...accSteps[i], detail: step.detail ?? accSteps[i].detail };
+        else accSteps.push({ title: step.title, detail: step.detail });
+        const snapshot = accSteps.map((s) => ({ ...s }));
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, lookupSteps: snapshot }));
       },
       onContent: (d) => {
         if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; // thinking ends when the answer begins
@@ -186,13 +206,44 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         patchMsg(tid, aMsg.id, (m) => ({ ...m, text: (m.text || '') + d, thinkMs }));
       },
       onError: (msg) => patchMsg(tid, aMsg.id, (m) => ({ ...m, error: msg })),
-      onDone: () => {
-        if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart;
-        patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
-        if (acc.trim()) addMessage(tid, 'assistant', acc); // persist the finished reply
-        setBusy(false);
-      },
+      onDone: () => { if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; },
     });
+
+    // ESCALATION → run the deep investigation in place of the chat reply (the investigator persists
+    // both turns itself, so we don't addMessage here — avoiding a double user save).
+    if (routedTo && routedTo.to === 'investigation') {
+      patchMsg(tid, aMsg.id, (m) => ({ ...m, kind: 'investigation', stages: [], result: null,
+        reasoning: '', lookupSteps: undefined, text: '', startedAt: Date.now(), streaming: true }));
+      await runInvestigation({
+        query: routedTo.query || bodyText,
+        threadId: tid,
+        forceRoute: 'investigation',   // the chat router already decided — run the DEEP RJR, not a lookup
+        onEvent: (evt) => {
+          if (evt.type === 'stage' || evt.type === 'progress') {
+            patchMsg(tid, aMsg.id, (m) => ({ ...m, stages: applyEvent(m.stages, evt) }));
+          } else if (evt.type === 'answer_ready' || evt.type === 'final') {
+            patchMsg(tid, aMsg.id, (m) => ({ ...m, result: evt.result }));
+          } else if (evt.type === 'error') {
+            patchMsg(tid, aMsg.id, (m) => ({ ...m, error: evt.message }));
+          }
+        },
+        onError: (msg) => patchMsg(tid, aMsg.id, (m) => ({ ...m, error: msg })),
+      });
+      patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false }));
+      setBusy(false);
+      return;
+    }
+
+    // normal CHAT finalize — persist user + assistant (with its thinking) so the thread reloads intact.
+    patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
+    addMessage(tid, 'user', bodyText);
+    if (acc.trim() || accSteps.length) {
+      const render = (accReasoning || accSteps.length)
+        ? { reasoning: accReasoning || undefined, lookupSteps: accSteps.length ? accSteps : undefined, thinkMs }
+        : null;
+      addMessage(tid, 'assistant', acc, render);
+    }
+    setBusy(false);
   }, [activeId, threads, active, model, busy, patchMsg]);
 
   return (

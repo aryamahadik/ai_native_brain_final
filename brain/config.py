@@ -894,5 +894,7 @@ EVENTS_INTELLIGENT = os.environ.get("READ_EVENTS_INTELLIGENT", "1") == "1"   # g
 READ_EVENT_TOPIC_MIN = int(os.environ.get("READ_EVENT_TOPIC_MIN", "3"))            # min events for a topic to be selectable
 READ_EVENT_AGG_MAX = int(os.environ.get("READ_EVENT_AGG_MAX", "20000"))    # in-memory aggregation bound (scale guard); above this the DB measure pass carries exact numbers
 READ_EVENT_TOPIC_SELECT_TIMEOUT = int(os.environ.get("READ_EVENT_TOPIC_SELECT_TIMEOUT", "25"))  # LLM topic-pick timeout
+READ_EVENT_TOPIC_SAMPLES = int(os.environ.get("READ_EVENT_TOPIC_SAMPLES", "3"))  # K-sample union of the funnel-topic pick (consistency: hosted gpt-oss is non-deterministic; the union is stable + complete so the scope doesn't swing run-to-run)
+READ_EVENT_TOPIC_CACHE = os.environ.get("READ_EVENT_TOPIC_CACHE", "1") not in ("0", "false", "")  # cache the topic union on (query, KG) so the SAME question returns the IDENTICAL event scope every run
 READ_EVENT_ENTITY_HUB_MAX = int(os.environ.get("READ_EVENT_ENTITY_HUB_MAX", "400"))  # skip hub entities in event traversal                       # bulk R5.5 scan on/off
 EVENTS_LEGACY_MAX_ROWS = int(os.environ.get("READ_EVENTS_LEGACY_MAX_ROWS", "50000"))   # auto-skip above this

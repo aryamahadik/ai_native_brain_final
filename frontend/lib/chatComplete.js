@@ -4,7 +4,7 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
-export async function streamChat({ messages, model, threadId, onStart, onReasoning, onContent, onError, onDone }) {
+export async function streamChat({ messages, model, threadId, onStart, onReasoning, onContent, onStep, onRoute, onError, onDone }) {
   let finished = false;
   const finish = () => { if (!finished) { finished = true; onDone?.(); } };
 
@@ -46,6 +46,8 @@ export async function streamChat({ messages, model, threadId, onStart, onReasoni
         if (evt.type === 'start') onStart?.(evt.model);
         else if (evt.type === 'reasoning') onReasoning?.(evt.delta);
         else if (evt.type === 'content') onContent?.(evt.delta);
+        else if (evt.type === 'step') onStep?.(evt.step);
+        else if (evt.type === 'route') onRoute?.(evt);   // router escalated (e.g. → investigation)
         else if (evt.type === 'error') onError?.(evt.message);
         else if (evt.type === 'done') finish();
       }

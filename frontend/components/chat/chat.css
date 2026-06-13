@@ -462,6 +462,61 @@
 }
 @keyframes cwShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
+/* ── Data-lookup operation timeline (scope → plan → execute) — a compact live "how it's running" ── */
+.cw-think-body--steps { white-space: normal; padding-left: 2px; border-left-color: transparent; }
+.cw-steps { list-style: none; margin: 2px 0; padding: 0; }
+.cw-step {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 0 0 11px;
+  animation: cwStepIn var(--dur-2) var(--ease);
+}
+.cw-step:last-child { padding-bottom: 2px; }
+.cw-step-rail { position: relative; flex: none; width: 12px; display: flex; justify-content: center; }
+/* the connecting line down the rail (not under the last step) */
+.cw-step:not(:last-child) .cw-step-rail::after {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: -4px;
+  width: 1.5px;
+  background: var(--hairline-strong);
+}
+.cw-step-dot {
+  position: relative;
+  z-index: 1;
+  margin-top: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-5, var(--ink-4));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cw-step--running .cw-step-dot { background: transparent; }
+.cw-step-spin {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent-weak-line, var(--hairline-strong));
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+}
+.cw-step-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding-top: 0; }
+.cw-step-title { font-size: var(--t-xs); font-weight: 500; color: var(--ink-3); line-height: 1.4; }
+.cw-step--running .cw-step-title { color: var(--ink-2); }
+.cw-step-detail {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.cw-step-detail b { color: var(--accent); font-weight: 600; }
+@keyframes cwStepIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+
 /* ── Composer: in-bar model selector (Claude/Grok-style — lives inside the input) ── */
 .cw-model { position: relative; }
 .cw-model-btn {
