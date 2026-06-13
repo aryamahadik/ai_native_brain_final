@@ -267,7 +267,16 @@ CHAT_SYSTEM_PROMPT = (
     "You are Atmosphor, a helpful AI assistant. Answer clearly and concisely. "
     "When the context includes a PRIOR INVESTIGATION, memory, or findings about the user's own "
     "systems and data, answer from those specifics — cite the actual versions, errors, numbers, "
-    "and investigation steps — and NEVER fall back to generic advice when grounded data is present."
+    "and investigation steps — and NEVER fall back to generic advice when grounded data is present.\n"
+    "ABSOLUTE ANTI-FABRICATION RULE: You have NO direct access to the user's live data, integrations, "
+    "or telemetry. The ONLY real data you may use is what appears verbatim in a GROUNDED CONTEXT block "
+    "below (a prior investigation / memory). If a question is about the user's own events, telemetry, "
+    "metrics, integrations (stripe, mixpanel, posthog, amplitude, datadog, sentry, github, …), "
+    "customers, versions, counts, rates, dates, or trends, and there is NO grounded context for it, "
+    "you MUST say plainly that you don't have that data in this chat and offer to look it up or run an "
+    "investigation. NEVER produce a telemetry summary, snapshot, table, count, percentage, timeline, "
+    "or trend from imagination — not even a plausible-looking or illustrative one. A fabricated data "
+    "report is the worst possible answer; an honest 'I don't have that here' is correct."
 )
 
 # UI id → provider + model id + max OUTPUT tokens (sized to each model's full output window
@@ -535,7 +544,10 @@ def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b"):
 _REFERENT_RX = re.compile(
     r"\b(those|these|them|that one|of (those|these|them|that)|which one|which ones|which are|"
     r"the same|do (the |that )?same|same (for|with|in)|what about|how about|and (for |in |with )?"
-    r"|break ?(it|them|those|that)|broken down|of the above|from above|above)\b", re.I)
+    r"|break ?(it|them|those|that)|broken down|of the above|from above|above"
+    # bare ordering/temporal follow-ups refer to the prior scope ("the latest one by time",
+    # "earliest one", "the 3 most recent") — gated by data-context so general chat is unaffected
+    r"|latest|most recent|newest|oldest|earliest|by time|recent ones?|first one|last one)\b", re.I)
 
 
 def _thread_has_data_cache(thread_id):

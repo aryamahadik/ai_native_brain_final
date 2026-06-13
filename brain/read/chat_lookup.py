@@ -153,10 +153,16 @@ def main():
 
     _persist_scope(recs)
 
-    _progress(f"Classifying & counting across {len(recs):,} scoped events…")
-    ans = datalookup.answer_over(
-        recs, query,
-        scope_label="a fresh, funnel-scoped lookup over the knowledge graph", source="fresh")
+    scope_label = "a fresh, funnel-scoped lookup over the knowledge graph"
+    # ordering/time/superlative/aggregation ("latest by time", "5 most recent") → the dynamic engine
+    # (plan → deterministic execute → grounded render); a plain count/filter stays on the flat path.
+    from memory import dataquery
+    if dataquery.needs_dynamic(query):
+        _progress(f"Planning the query over {len(recs):,} scoped events…")
+        ans = dataquery.answer_dynamic(recs, query, scope_label=scope_label, source="fresh")
+    else:
+        _progress(f"Classifying & counting across {len(recs):,} scoped events…")
+        ans = datalookup.answer_over(recs, query, scope_label=scope_label, source="fresh")
     if not ans:
         _emit({"ok": False, "reason": "no_answer"})
         return

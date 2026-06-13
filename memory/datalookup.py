@@ -41,6 +41,12 @@ _LIST_RX = re.compile(r"\b(list|show me|show|what are|which (ones|events|records
 _BREAKDOWN_RX = re.compile(r"\b(break ?down|broken down|by (integration|source|tool|type|version|event|outcome)|"
                            r"per (integration|source|tool|type|version|event))\b", re.I)
 _EVENTS_RX = re.compile(r"\bevents?\b|\brecords?\b", re.I)
+# nouns that mark a question as being about the user's telemetry DATA (so a dynamic/superlative
+# phrasing routes to the GROUNDED engine instead of free-form chat that could fabricate)
+_DATA_NOUN_RX = re.compile(
+    r"\b(events?|records?|customers?|users?|actors?|versions?|purchases?|sign ?ups?|"
+    r"checkouts?|carts?|charges?|failures?|errors?|successe?s?|sessions?|page ?views?|"
+    r"transactions?|deploys?|incidents?|tickets?|issues?)\b", re.I)
 # A "which one are which" / "break those down" / "by type/outcome" ask — a breakdown of the SCOPE by
 # event type + outcome. Specific enough that a generic "which is better X or Y" does NOT match.
 _WHICH_RX = re.compile(r"\bbreak ?(it|them|those|that)?\s*down\b|\bbroken down\b|"
@@ -125,13 +131,22 @@ def is_datalookup(query):
     """A turn worth answering from the scoped events: an explicit count/list/breakdown, or a
     dimension (integration / outcome / event-type) paired with 'events/records'."""
     q = query or ""
+    from memory import dataquery
     has_count = bool(_COUNT_RX.search(q))
     has_list = bool(_LIST_RX.search(q))
     has_breakdown = bool(_BREAKDOWN_RX.search(q))
     has_which = bool(_WHICH_RX.search(q))
     has_events = bool(_EVENTS_RX.search(q))
-    has_dim = bool(_outcome_intent(q) or any(re.search(rf"\b{i}\b", q.lower()) for i in INTEGRATIONS))
-    return has_count or has_breakdown or has_which or (has_list and has_events) or (has_dim and has_events)
+    has_integration = any(re.search(rf"\b{i}\b", q.lower()) for i in INTEGRATIONS)
+    has_dim = bool(_outcome_intent(q) or has_integration)
+    has_noun = bool(_DATA_NOUN_RX.search(q))
+    # an ordering/time/superlative/aggregation ask ("latest event by time", "which customer made the
+    # most purchases", "failure rate", "did stripe or mixpanel have more failures") is a data question
+    # when it's about events / a named tool / a data noun. Routing it to the GROUNDED engine (which
+    # returns honest no-data when it can't) keeps it off the free-chat path that could fabricate.
+    has_dynamic = dataquery.needs_dynamic(q) and (has_events or has_dim or has_noun)
+    return (has_count or has_breakdown or has_which or has_dynamic
+            or (has_list and has_events) or (has_dim and has_events))
 
 
 def lookup(thread_id, query):
@@ -142,7 +157,12 @@ def lookup(thread_id, query):
     recs, kind = _records(thread_id)
     if not recs:
         return None
-    return answer_over(recs, query, scope_label="the investigation's scoped funnel events", source=kind)
+    scope_label = "the investigation's scoped funnel events"
+    # ordering/time/superlative/aggregation → the dynamic engine; else the flat filter
+    from memory import dataquery
+    if dataquery.needs_dynamic(query):
+        return dataquery.answer_dynamic(recs, query, scope_label=scope_label, source=kind)
+    return answer_over(recs, query, scope_label=scope_label, source=kind)
 
 
 def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
