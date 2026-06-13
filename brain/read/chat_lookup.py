@@ -107,9 +107,76 @@ def main():
         except Exception:
             pass
 
+    # which integrations actually carry EVENTS (data-driven — the event engine below only covers these;
+    # the other ~11 are record-only: jira / zendesk / slack / notion / …).
+    event_ids = sorted(events._event_signal_ids(kg))
+    _ev_ints = set()
+    for _s in event_ids[:1500]:
+        _r = events._record(kg, _s)
+        if _r and _r.get("integration"):
+            _ev_ints.add(_r["integration"])
+    _named = [i for i in datalookup.INTEGRATIONS if re.search(rf"\b{re.escape(i)}\b", query.lower())]
+    _record_named = [i for i in _named if i not in _ev_ints]   # named tools that are records, not events
+    _record_kw = bool(re.search(
+        r"\b(tickets?|issues?|messages?|files?|pages?|comments?|prs?|pull[- ]?requests?|docs?|documents?|"
+        r"cards?|threads?|conversations?|incidents?|tasks?|stories?|epics?|channels?)\b", query, re.I))
+    # AGENTIC ALL-18 PATH: a record-only tool, a record-type ask with no event tool, or a multi-tool
+    # query → the multi-step lookup agent (search_records / count / breakdown / multi_integration over
+    # the FULL corpus, reasoning step by step). The event engine below only handles the 7 event tools.
+    _use_agent = bool(_record_named) or (_record_kw and not any(i in _ev_ints for i in _named))
+    if _use_agent:
+        _progress("Searching across your integrations", "agentic multi-step lookup over all 18 tools")
+        from brain.read import lookup_agent
+        from brain import config as _cfg
+        _cfg.LOOKUP_AGENT_MAX_STEPS = max(int(getattr(_cfg, "LOOKUP_AGENT_MAX_STEPS", 4) or 4), 6)
+
+        class _Cap:   # capture the agent's stages/tool-calls → chat timeline, and its final answer
+            def __init__(self):
+                self.result = None
+            def stage(self, st, ti, ic, status="done", cot="", detail=None, **ex):
+                if ti and status != "running":
+                    _progress(ti, (cot or "").strip()[:170] or None)
+                return {}
+            def progress(self, *a, **k):
+                pass
+            def note(self, t):
+                _progress("Tool call", str(t)[:180])
+            def final(self, r):
+                self.result = r
+            def answer_ready(self, r):
+                self.result = r
+
+        cap = _Cap()
+        try:
+            res = lookup_agent.run(kg, query, cap, "")
+            result = (cap.result or res) or {}
+            ans = result.get("answer")
+        except Exception as e:
+            _emit({"ok": False, "reason": "agent_error", "err": str(e)[:160]})
+            return
+        if not ans:
+            _emit({"ok": False, "reason": "no_answer"})
+            return
+        _total = result.get("total", 0)
+        # persist the FULL scoped set so a follow-up referent ('out of those how many from amplitude',
+        # 'which integration had the most') is answered EXACTLY from this set — not a fresh corpus scan.
+        _scope = result.get("scope_records") or []
+        _persist_scope(_scope)
+        # the agent's answer is ALREADY a complete, grounded, reasoned summary (its own LLM wrote it
+        # over the real records + the question) → stream it VERBATIM, don't re-run it through the chat
+        # model (which recompresses + drops the per-tool tables + adds citation-bracket noise).
+        out = {"ok": True, "answer_text": ans, "block": ans, "count": _total, "verbatim": True,
+               "recipe": "agentic lookup across all 18 integrations", "scope_size": _total,
+               "records": _scope}
+        try:
+            cpath.write_text(json.dumps(out, default=str), encoding="utf-8")
+        except Exception:
+            pass
+        print(_MARK + json.dumps({k: v for k, v in out.items() if k != "records"}, default=str))
+        return
+
     try:
-        event_ids = sorted(events._event_signal_ids(kg))
-        named = [i for i in datalookup.INTEGRATIONS if re.search(rf"\b{re.escape(i)}\b", query.lower())]
+        named = _named
         funnel = bool(_FUNNEL_RX.search(query))
         # an EXISTENCE check naming an integration ("does mixpanel have shipping events") scopes to
         # the INTEGRATION (then checks the event type) — NOT the type's funnel topics, so the answer

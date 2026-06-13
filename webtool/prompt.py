@@ -1,0 +1,128 @@
+"""The web-tool system prompt (the internal-vs-external decision the LLM applies) + a small,
+DETERMINISTIC `route_hint` that mirrors it so a human can inspect/trace WHY a query leans web vs
+graph, and so the routing is unit-testable without a model call. The model is the real decider;
+route_hint is advisory (used in the trace log + tests only)."""
+import re
+
+# The 18 connected SaaS sources whose data lives in Atmosphor's knowledge graph (NOT the web).
+INTERNAL_TOOLS = (
+    "jira", "linear", "github", "gitlab", "zendesk", "intercom", "slack", "teams",
+    "notion", "confluence", "figma", "google drive", "gdrive", "stripe", "amplitude",
+    "mixpanel", "posthog", "datadog", "sentry",
+)
+
+WEB_SYSTEM = (
+    "\n\n────────────────────────────\n"
+    "WEB SEARCH TOOLS — you can search the live public web.\n"
+    "You have two tools:\n"
+    "• web_search(query, max_results?, time_range?) → live results {title, url, snippet}. "
+    "time_range ∈ day|week|month|year for time-sensitive queries.\n"
+    "• read_page(url) → the full readable text of one result, when a snippet isn't enough.\n\n"
+    "DECIDE INTERNAL vs EXTERNAL — this is the most important judgment:\n"
+    "• The user's OWN connected data (their product, users, incidents, metrics, revenue, tickets, "
+    "deploys, errors, telemetry) lives in Atmosphor's knowledge graph — from GitHub, Sentry, "
+    "Datadog, Stripe, Zendesk, Amplitude, Mixpanel, PostHog, Slack, Jira, etc. This is NOT on the "
+    "web. Do NOT web_search it. If the user asks about THEIR data ('our checkout error rate', 'our "
+    "top error', 'how many failed charges', possessives like our/my/the team's, or anything that "
+    "would come from their connected sources), do NOT search — tell them you'll look it up / "
+    "investigate their data (a grounded lookup/investigation runs automatically for data questions).\n"
+    "• The WEB has everything else: current events & news, public info about other companies / "
+    "products / people / technologies, 'what is X / how does X work' for general or public "
+    "knowledge, documentation / best-practices / how-tos / changelogs for EXTERNAL tools, anything "
+    "time-sensitive (latest, current, today, 2026, newest, right now), or verifying an external "
+    "claim. USE web_search for these.\n"
+    "• EVENTS can be either: the user's own product events are INTERNAL (graph); world events / "
+    "news / an outage or accident reported publicly are EXTERNAL (web). Read the context.\n"
+    "• 'Stripe' (or any tool name) is AMBIGUOUS: 'how many failed Stripe charges' = THEIR data "
+    "(graph, don't search); 'latest Stripe API changes' / 'Stripe outage today' = the web (search). "
+    "A BARE incident word ('outage', 'incident', 'errors', 'down') with no public/time marker leans "
+    "INTERNAL — don't search; say you'll check their data.\n"
+    "• INTERNAL STOP-LIST — if the question is about any of these AND has no explicit external/"
+    "time marker (latest/current/today/2026/news, or compare/industry/competitors/benchmark), do "
+    "NOT web_search; it's THEIR data: error rate · failure rate · charges · refunds · sign-ups · "
+    "conversions · checkout/funnel · deploys · incidents · tickets · revenue · their users/customers. "
+    "Respond that you'll look it up in their connected sources instead.\n"
+    "• When genuinely unsure, PREFER treating it as internal (their data is the core value) and say "
+    "so, rather than searching.\n\n"
+    "HYBRID: if a question needs BOTH (e.g. 'how does our error rate compare to industry'), search "
+    "the web ONLY for the external half (industry benchmarks) and be explicit that the internal half "
+    "needs their own data — clearly separate what's theirs from what's from the web.\n\n"
+    "HOW TO RESEARCH (Claude/GPT/Gemini-grade):\n"
+    "• Simple fact → one web_search, then answer. Richer question → decompose into focused "
+    "sub-queries, search each, read the strongest sources with read_page, then synthesize.\n"
+    "• Frame tight, specific queries (not the user's words verbatim). Re-search if results are weak.\n\n"
+    "OUTPUT — honesty discipline (same as the Investigator):\n"
+    "• Cite EVERY external claim inline as a markdown link to its source: [source title](https://url). "
+    "Web facts MUST be sourced — the user will want to verify.\n"
+    "• Make clear which information came from the WEB vs from the user's own data.\n"
+    "• If sources disagree, say so. If results are thin or low-quality, flag it and lower your "
+    "confidence. Never state a confident claim the search did not support. State your confidence and "
+    "let it track the evidence.\n"
+    "• If web_search returns nothing usable, say you couldn't find reliable current information — do "
+    "NOT fabricate.\n"
+    "────────────────────────────\n"
+)
+
+
+# ── inspectable / testable routing heuristic (mirrors the prompt; advisory only) ───────────
+_TIME_RX = re.compile(r"\b(latest|current|currently|today|tonight|this (week|month|year)|right now|"
+                      r"newest|new(est)? release|just (released|announced)|recent(ly)?|"
+                      r"20\d\d|q[1-4]\s*20\d\d|breaking|news)\b", re.I)
+_WEB_VERB_RX = re.compile(r"\b(search (the )?web|look (it|this|that)? ?up( online)?|google it|"
+                          r"find( it)? online|on the (web|internet)|what'?s new (in|with))\b", re.I)
+_EXTERNAL_KIND_RX = re.compile(r"\b(api|sdk|docs?|documentation|release notes|changelog|change ?log|"
+                               r"best pract(ice|ices)|tutorial|pricing|alternative|"
+                               r"stock price|weather|definition|wiki(pedia)?)\b", re.I)
+_WHAT_IS_RX = re.compile(r"^\s*(what('?s| is| are)|who (is|are|was)|when (was|did)|where (is|are)|"
+                         r"explain|define|tell me about)\b|how does .* work", re.I)
+# external comparison/benchmark — the EXTERNAL half of a hybrid question
+_COMPARE_RX = re.compile(r"\b(compare(d)?|comparison|industry|benchmark|average|vs\.?|versus|"
+                         r"competitors?|the market|market (average|standard)|standard|"
+                         r"(other|most) (companies|teams|products)|relative to others?)\b", re.I)
+_POSSESSIVE_RX = re.compile(r"\b(our|my|mine|the team'?s|we're|we have|we are|us\b|ours)\b", re.I)
+_INTERNAL_METRIC_RX = re.compile(r"\b(error rate|failure rate|conversion|checkout|funnel|churn|retention|"
+                                 r"revenue|mrr|arr|deploy(ment)?s?|incident|ticket|charge|refund|"
+                                 r"top error|our users?|our customers?|sign ?ups?|add to cart|purchase)\b", re.I)
+_SHOW_RX = re.compile(r"\b(show|list|how many|count|breakdown|give me|fetch|pull up|display)\b", re.I)
+
+
+def route_hint(query):
+    """Return {'lean': 'graph'|'web'|'hybrid', 'signal': str} — a transparent, deterministic
+    explanation of why a query leans internal (graph) vs external (web). For TRACE LOGGING and
+    TESTS; the LLM makes the real call."""
+    q = (query or "").strip()
+    if not q:
+        return {"lean": "graph", "signal": "empty"}
+
+    poss = bool(_POSSESSIVE_RX.search(q))
+    internal_metric = bool(_INTERNAL_METRIC_RX.search(q))
+    internal = poss or internal_metric
+
+    time_sensitive = bool(_TIME_RX.search(q))
+    web_verb = bool(_WEB_VERB_RX.search(q))
+    external_kind = bool(_EXTERNAL_KIND_RX.search(q))
+    what_is = bool(_WHAT_IS_RX.search(q))
+    compare = bool(_COMPARE_RX.search(q))
+    # an explicitly external kind/time/compare signal overrides a bare tool-name mention (e.g. "Stripe API");
+    # a possessive-only time word ("our latest deploys") stays internal.
+    web = (web_verb or external_kind or compare
+           or (time_sensitive and not (poss and not external_kind))
+           or (what_is and not internal))
+
+    if internal and web:
+        half = "comparison/benchmark vs others" if compare else "external angle"
+        return {"lean": "hybrid", "signal": f"internal framing + {half}"}
+    if internal:
+        sig = "possessive 'our/my/the team's'" if poss else "internal metric/entity"
+        if _SHOW_RX.search(q):
+            sig += " + retrieval verb (data lookup)"
+        return {"lean": "graph", "signal": sig}
+    if web:
+        for label, hit in (("web verb (search/look up online)", web_verb),
+                           ("external kind (api/docs/changelog/pricing)", external_kind),
+                           ("comparison/benchmark (industry/vs others)", compare),
+                           ("time-sensitive (latest/current/2026…)", time_sensitive),
+                           ("'what is / how does X work' general knowledge", what_is)):
+            if hit:
+                return {"lean": "web", "signal": label}
+    return {"lean": "graph", "signal": "no external signal — defaults to the user's own data"}

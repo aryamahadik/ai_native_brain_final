@@ -195,8 +195,9 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         if (!step || !step.title) return;
         if (!thinkStart) thinkStart = Date.now();
         const i = accSteps.findIndex((s) => s.title === step.title);
-        if (i >= 0) accSteps[i] = { ...accSteps[i], detail: step.detail ?? accSteps[i].detail };
-        else accSteps.push({ title: step.title, detail: step.detail });
+        // merge the WHOLE step (web steps carry kind/query/sources/url/favicon, not just detail)
+        if (i >= 0) accSteps[i] = { ...accSteps[i], ...step };
+        else accSteps.push({ ...step });
         const snapshot = accSteps.map((s) => ({ ...s }));
         patchMsg(tid, aMsg.id, (m) => ({ ...m, lookupSteps: snapshot }));
       },

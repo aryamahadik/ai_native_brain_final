@@ -22,21 +22,94 @@ function inlineBold(text) {
   });
 }
 
-// The data-lookup OPERATION TIMELINE — a compact, live "how it's executing" list (scope → plan →
-// execute), like the investigation timeline but lightweight. The last step pulses while live.
+// A website logo (favicon) with a graceful globe fallback if the favicon 404s.
+function Favicon({ src, domain }) {
+  const [bad, setBad] = useState(false);
+  if (!src || bad) {
+    return (
+      <span className="cw-fav cw-fav--fallback" aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+          <circle cx="8" cy="8" r="6.2" /><path d="M1.8 8h12.4M8 1.8c2.2 2 2.2 10.4 0 12.4M8 1.8c-2.2 2-2.2 10.4 0 12.4" />
+        </svg>
+      </span>
+    );
+  }
+  return <img className="cw-fav" src={src} alt="" title={domain} loading="lazy" onError={() => setBad(true)} />;
+}
+
+// One web_search step: the query + the source cards it surfaced (favicon · title · domain · snippet),
+// each clickable to verify — the "what query ran / what was seen" half of the Claude-style timeline.
+function WebSources({ s }) {
+  const sources = s.sources || [];
+  return (
+    <div className="cw-web">
+      {s.query ? (
+        <div className="cw-web-q">
+          <svg className="cw-web-q-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5" /><path d="m11 11 3 3" strokeLinecap="round" />
+          </svg>
+          <span>{s.query}</span>
+        </div>
+      ) : null}
+      {s.error ? <div className="cw-web-err">Couldn’t search: {s.error}</div> : null}
+      {sources.length > 0 ? (
+        <ul className="cw-web-srcs">
+          {sources.map((src, i) => (
+            <li key={`${src.url || 'src'}-${i}`} className="cw-web-src">
+              <a href={src.url} target="_blank" rel="noopener noreferrer" className="cw-web-link">
+                <Favicon src={src.favicon} domain={src.domain} />
+                <span className="cw-web-src-main">
+                  <span className="cw-web-src-title">{src.title}</span>
+                  <span className="cw-web-src-dom">{src.domain}</span>
+                </span>
+              </a>
+              {src.snippet ? <div className="cw-web-src-snip">{src.snippet}</div> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+// One read_page step: the site whose full page was actually READ (favicon + page title).
+function WebRead({ s }) {
+  return (
+    <a href={s.url} target="_blank" rel="noopener noreferrer" className="cw-web-read">
+      <Favicon src={s.favicon} domain={s.domain} />
+      <span className="cw-web-read-main">
+        <span className="cw-web-read-dom">Read {s.domain || 'page'}</span>
+        {s.detail ? <span className="cw-web-read-title">{s.detail}</span> : null}
+      </span>
+    </a>
+  );
+}
+
+// The OPERATION TIMELINE — a compact, live "how it's executing" list (data lookup: scope → plan →
+// execute; web search: query → sources → read), like the investigation timeline but lightweight.
+// The last step pulses while live.
 function LookupTimeline({ steps, live }) {
   return (
     <ol className="cw-steps">
       {steps.map((s, i) => {
         const running = live && i === steps.length - 1;
+        const isWebSearch = s.kind === 'web_sources' || s.kind === 'web_query';
+        const isWebRead = s.kind === 'web_read';
         return (
-          <li key={`${s.title}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}`}>
+          <li key={`${s.title}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${(isWebSearch || isWebRead) ? ' cw-step--web' : ''}`}>
             <span className="cw-step-rail" aria-hidden="true">
               <span className="cw-step-dot">{running ? <span className="cw-step-spin" /> : null}</span>
             </span>
             <div className="cw-step-body">
-              <span className="cw-step-title">{s.title}</span>
-              {s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
+              {isWebRead ? (
+                <WebRead s={s} />
+              ) : (
+                <>
+                  <span className="cw-step-title">{s.title}</span>
+                  {isWebSearch ? <WebSources s={s} />
+                    : s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
+                </>
+              )}
             </div>
           </li>
         );
@@ -289,11 +362,13 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               // plain chat turn — a data lookup shows its OPERATION TIMELINE (scope → plan →
               // execute), a normal model turn shows its reasoning; both use the same collapsible block.
               const hasSteps = m.lookupSteps && m.lookupSteps.length > 0;
+              const isWebTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web'));
               return (
                 <div key={m.id} className="cw-msg cw-msg--assistant">
                   {hasSteps ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs} bodyClass="cw-think-body--steps"
-                      liveText="Looking it up…" doneText="Looked it up in">
+                      liveText={isWebTurn ? 'Searching the web…' : 'Looking it up…'}
+                      doneText={isWebTurn ? 'Searched the web in' : 'Looked it up in'}>
                       <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
                     </ThinkingBlock>
                   ) : m.reasoning ? (

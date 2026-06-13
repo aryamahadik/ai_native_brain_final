@@ -41,6 +41,7 @@ from mistralai import Mistral
 load_dotenv(Path(__file__).parent / ".env")
 
 import memory  # chat memory layer (long-term facts + case-file seam); self-contained
+import webtool  # web-search tool for the picked chat model (SearXNG; new self-contained package)
 
 # ── Models ───────────────────────────────────────────────────────────────────
 SMALL_MODEL = "mistral-small-2506"    # reasoning / routing (chain-of-thought)
@@ -492,6 +493,7 @@ def _chat_fresh_lookup_stream(query, thread_id):
     exact, grounded, funnel-scoped answer (never the corpus, never a guess)."""
     proc = None
     answer = None
+    verbatim = False   # the agent path returns a complete, already-reasoned answer → stream as-is
     try:
         env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"}
         if thread_id:
@@ -511,6 +513,7 @@ def _chat_fresh_lookup_stream(query, thread_id):
                 try:
                     r = json.loads(line[len("###CHATLK###"):])
                     answer = r.get("answer_text") if r.get("ok") else None
+                    verbatim = bool(r.get("verbatim"))
                 except Exception:
                     pass
                 continue
@@ -530,6 +533,8 @@ def _chat_fresh_lookup_stream(query, thread_id):
                 proc.kill()
             except Exception:
                 pass
+    if verbatim:
+        yield ("verbatim", True)
     yield ("answer", answer)
 
 
@@ -727,6 +732,13 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "'but we have these events', 'i just said we have these events', 'that's wrong', 'why is it doing "
         "that', 'what do you mean', 'so the issue is the promo bug?', 'ok thanks'. A statement that merely "
         "REFERS to data already on screen is CHAT, not a new lookup.\n"
+        "ALSO intent='chat' for EXTERNAL / PUBLIC / CURRENT-WORLD questions that are NOT the user's own "
+        "event data — 'what is X', 'how does <external tool> work', 'latest <product> API changes / news', "
+        "external docs / best-practices / how-tos, competitor or industry info, anything time-sensitive "
+        "(latest/current/today/2026/newest). The chat assistant has a WEB SEARCH tool and fetches these "
+        "live, so they do NOT need a data lookup. Only use 'lookup' for the user's OWN connected event "
+        "data (counts/slices/breakdowns); a tool name alone does NOT make it internal — 'how many failed "
+        "Stripe charges' is THEIR data (lookup), but 'latest Stripe API changes' is public web info (chat).\n"
         "If intent='lookup', write `query` as a clear STANDALONE data question carrying the integration / "
         "event-type / funnel / outcome from the conversation (resolve 'those','it','that' from context). "
         "If the user says to look it up fresh / not from the investigation / search the data, set "
@@ -797,7 +809,15 @@ def chat_complete(req: CompleteReq):
     # /api/investigate route), so signal the frontend to switch this turn to the investigator.
     route_investigation = route.get("intent") == "investigation"
     is_dl = route.get("intent") == "lookup"
-    effective_q = (route.get("query") or last).strip() or last
+    # A FRESH, standalone data question carries ALL its own filters (integrations, time window, theme) —
+    # the router's RESTATEMENT can silently drop one (lossy LLM compression: "top jira tickets on
+    # checkout in april-may + amplitude + zendesk" was rewritten to bare "jira/amplitude/zendesk
+    # totals" → 428 instead of 112). So for scope='fresh' use the user's ORIGINAL words verbatim; the
+    # rewrite is only needed to fold conversation context into a prior-result FOLLOW-UP.
+    if route.get("scope") == "fresh":
+        effective_q = last
+    else:
+        effective_q = (route.get("query") or last).strip() or last
     # FRESH-KG-FIRST: a NEW data question does a complete fresh KG lookup (bounded by integration/topic
     # — never feeds all events) so it finds ANY slice; the CACHE is used ONLY for an explicit prior-
     # result reference. "not from investigation"/"look it up" always forces fresh.
@@ -840,6 +860,7 @@ def chat_complete(req: CompleteReq):
             return
         started = False
         grounded = None   # the lookup's exact grounded answer (verbatim, or fed to the model to reason)
+        force_verbatim = False   # set by the agent lookup path (answer already complete & reasoned)
         # DATA LOOKUP (cached, instant): emit the operation timeline (scope → plan → execute) as steps.
         if data_answer is not None:
             yield sse({"type": "start", "model": req.model}); started = True
@@ -853,6 +874,8 @@ def chat_complete(req: CompleteReq):
             for kind, text in _chat_fresh_lookup_stream(effective_q, req.thread_id):
                 if kind == "step":
                     yield sse({"type": "step", "step": text})
+                elif kind == "verbatim":
+                    force_verbatim = True   # agent answer is already complete & reasoned → stream as-is
                 elif kind == "answer":
                     ans = text
             if ans is None:
@@ -867,7 +890,7 @@ def chat_complete(req: CompleteReq):
         # embellished). REASONING asked → fall through: feed the grounded data to the model so it
         # answers the user's question (e.g. "are these checkout-related?") in its OWN words.
         if grounded is not None:
-            if not route_reason:
+            if not route_reason or force_verbatim:
                 yield sse({"type": "content", "delta": grounded})
                 yield sse({"type": "done"})
                 return
@@ -885,6 +908,29 @@ def chat_complete(req: CompleteReq):
             yield sse({"type": "start", "model": req.model})
         got_content = False
         acc = []  # accumulate the answer so the memory layer can learn from this turn
+        # ── WEB SEARCH (additive): the picked model gets a web_search tool and DECIDES when to use
+        # it (Claude/GPT/Gemini "web on" behavior). Only on a pure-chat turn — never on a graph
+        # lookup/investigation or when grounded internal data is being recited. Any failure BEFORE
+        # the model emits text re-raises and we fall through to the plain stream below, so a down
+        # SearXNG / API hiccup degrades to normal chat instead of breaking the turn.
+        if webtool.web_enabled() and grounded is None and not route_investigation:
+            try:
+                for ev in webtool.stream_web_chat(spec, msgs, last_user, thread_id=req.thread_id):
+                    if ev.get("type") == "done":
+                        continue   # canonical done is emitted below
+                    if ev.get("type") == "content" and ev.get("delta"):
+                        got_content = True
+                        acc.append(ev["delta"])
+                    yield sse(ev)
+                if got_content:
+                    yield sse({"type": "done"})
+                    if req.thread_id:
+                        threading.Thread(target=memory.remember_turn,
+                                         args=(req.thread_id, last_user, "".join(acc)), daemon=True).start()
+                    return
+                # model produced nothing usable → fall through to the plain streamer (safe fallback)
+            except Exception as e:
+                print("web chat failed, falling back to plain stream:", e)
         streamer = _stream_gemini if provider == "gemini" else _stream_nvidia
         try:
             for kind, delta in streamer(spec, msgs):

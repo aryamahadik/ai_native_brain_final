@@ -33,6 +33,18 @@ _STOP = set((
     "critical blocker minor trivial priority severity pending today yesterday week month year").split())
 _SYN_WORDS = {w for k in config.LOOKUP_INTEGRATION_SYNONYMS for w in k.split()}
 _ALIAS_WORDS = {w for a in _ALIAS_TOKENS for w in a.split()}
+# an EXPLICIT success/failure/abandon ask → the outcome-classification path owns it (even for a
+# multi-tool query). A bare topic word ("error", "promo", "checkout") is a THEME, not this.
+_EXPLICIT_OUTCOME_RX = re.compile(
+    r"\b(success(ful|fully)?|succeed(ed|s)?|fail(ed|ing|ure|ures|s)?|abandon\w*|"
+    r"convert(ed|s|ing)?|conversion)\b", re.I)
+# "top N FROM EACH integration / from all 18 tools / per integration" → list N records PER integration
+# (a grouped listing), NOT a global sample.
+_PER_EACH_RX = re.compile(
+    r"\bfrom\s+(all|each|every)\b|\bper\s+(integration|tool|source|connector|platform)\b|"
+    r"\b(each|every|all)\s+(of\s+)?(the\s+)?(18|eighteen\s+)?"
+    r"(integrations?|tools?|sources?|connectors?|platforms?)\b|"
+    r"\beach\s+one\b|\ball\s+of\s+them\b|\ball\s+18\b|\bevery\s+one\b", re.I)
 
 # logical fields each integration actually has (from the curated catalog) — used to add a
 # deterministic field_filter ONLY for a field the NAMED tool supports (no false filters).
@@ -209,15 +221,28 @@ def _rel_window(q):
     for unit, days in (("week", 7), ("month", 30), ("quarter", 90), ("year", 365)):
         if re.search(rf"\b(?:last|past|this)\s+{unit}\b", q):
             return (now - timedelta(days=days)).isoformat(), None
-    for i, name in enumerate(_MONTHS, 1):              # "in May" / "since April" → that month
-        if re.search(rf"\b(?:in|during|for)\s+{name}\b", q):
-            yr = now.year if i <= now.month else now.year - 1
-            start = datetime(yr, i, 1, tzinfo=timezone.utc)
-            end = datetime(yr + i // 12, i % 12 + 1, 1, tzinfo=timezone.utc)
-            return start.isoformat(), end.isoformat()
+    _mi = {name: i for i, name in enumerate(_MONTHS, 1)}
+    _alt = "|".join(_MONTHS)
+
+    def _mstart(i):
+        yr = now.year if i <= now.month else now.year - 1
+        return yr, datetime(yr, i, 1, tzinfo=timezone.utc)
+
+    def _mend(i, yr):                                   # exclusive end = first day of the next month
+        return datetime(yr + i // 12, i % 12 + 1, 1, tzinfo=timezone.utc)
+    # month RANGE: "april to may", "from march through june", "jan - feb"
+    rng = re.search(rf"\b(?:from\s+|between\s+)?({_alt})\s*(?:to|through|thru|till|until|and|[-–—])\s*({_alt})\b", q)
+    if rng:
+        i1, i2 = _mi[rng.group(1)], _mi[rng.group(2)]
+        yr1, start = _mstart(i1)
+        yr2, _ = _mstart(i2)
+        return start.isoformat(), _mend(i2, yr2).isoformat()
+    for name, i in _mi.items():                         # "in May" / "from April" / "during March"
+        if re.search(rf"\b(?:in|during|for|from|of)\s+{name}\b", q):
+            yr, start = _mstart(i)
+            return start.isoformat(), _mend(i, yr).isoformat()
         if re.search(rf"\bsince\s+{name}\b", q):
-            yr = now.year if i <= now.month else now.year - 1
-            return datetime(yr, i, 1, tzinfo=timezone.utc).isoformat(), None
+            return _mstart(i)[1].isoformat(), None
     return None, None
 
 
@@ -286,6 +311,32 @@ def _understand(query):
             "outcome_intent": outcome_intent, "wants_list": wants_list}
 
 
+def _detect_stream(kg, query, named):
+    """If the query names a record type that is an ACTUAL stream of the (single) named tool — 'sentry
+    issues' → sentry/issues, 'github commits' → github/commits, 'github pull requests' →
+    github/pull_requests — return that stream so a count/list scopes to it DETERMINISTICALLY (no LLM
+    lottery on whether to apply the stream → 'how many sentry issues' is 60 every run, not sometimes
+    200). Singular/plural tolerant; prefers the most specific (multi-word) stream match."""
+    if not named or len(named) != 1:
+        return None
+    ql = set(re.findall(r"[a-z]+", (query or "").lower()))
+
+    def _present(t):
+        return t in ql or t.rstrip("s") in ql or (t + "s") in ql
+    best = None
+    try:
+        streams = lookup_tools.list_streams(kg, named[0]).get("streams", [])
+    except Exception:
+        return None
+    for s in streams:
+        st = (s.get("stream") or "").lower()
+        toks = [t for t in re.split(r"[_\s]+", st) if t]
+        if toks and all(_present(t) for t in toks):
+            if best is None or len(toks) > best[1]:
+                best = (st, len(toks))
+    return best[0] if best else None
+
+
 def _guard_args(tool, args, query, u):
     """Apply the deterministic understanding to the model's tool args: a named integration is
     ALWAYS set, and any sort / top-N / time-window / field-filter the model MISSED is filled in
@@ -314,6 +365,14 @@ def _guard_args(tool, args, query, u):
             args["n"] = config.LOOKUP_MAX_LIMIT
         elif tool in ("search_records", "multi_integration_search") and not args.get("limit"):
             args["limit"] = config.LOOKUP_MAX_LIMIT
+    if u.get("stream"):                               # a named record-type that IS a real stream of the
+        if tool == "search_records" and not args.get("stream"):   # single named tool → scope to it
+            args["stream"] = u["stream"]
+        elif tool in ("count_events", "breakdown_events", "sample_events", "classify_events"):
+            f = dict(args.get("filters") or {})
+            if not f.get("streams"):
+                f["streams"] = [u["stream"]]
+                args["filters"] = f
     if u["is_count"]:
         sq = str(args.get("semantic_query") or "")
         if _COUNT_RE.search(sq) or len(sq.split()) >= 6:
@@ -955,6 +1014,7 @@ def run(kg, query, em, context=""):
     em.stage("plan", "Planning the search", "target", status="running",
              cot="Working out which tools and filters to search the connected data with…")
     understand = _understand(query)
+    understand["stream"] = _detect_stream(kg, query, understand.get("integrations"))
     # ── MEMORY fast path: a follow-up that POINTS AT a prior result — the investigation's scoped
     #    events OR the last lookup's rows ('what are those 63 successful events', 'list those failed
     #    events', 'of those give me the 3 oldest', 'from the above lookup how many are purchases') —
@@ -971,6 +1031,28 @@ def run(kg, query, em, context=""):
         _pe = _answer_from_prior_events(kg, query, em, understand, context)
         if _pe is not None:
             return _pe
+    # ── PER-EACH listing (deterministic): "latest top 2 FROM EACH of the 18 integrations / from all
+    #    tools / per integration" wants N records PER integration (a grouped listing), NOT a global
+    #    top-N sample (which would just show the 2 latest overall). Lists N per tool, every tool shown.
+    if _PER_EACH_RX.search(query or "") and (understand.get("wants_list") or understand.get("limit")) \
+            and not understand.get("is_count"):
+        pe = _per_each_listing(kg, query, em, understand, context)
+        if pe is not None:
+            return pe
+    # ── MULTI-INTEGRATION fast path (deterministic): the user named >=2 tools ("top jira tickets +
+    #    amplitude events + zendesk tickets + total"). The free-form planner is non-deterministic about
+    #    which tool / integration-set it picks (one run dropped jira and scanned the whole corpus →
+    #    total 551 instead of 112), so for an explicit multi-tool ask we FORCE one
+    #    multi_integration_search across EXACTLY the named tools → the SAME correct per-tool counts +
+    #    grand total every run. The deterministic time-window / field-filters come from _understand; the
+    #    theme keyword is extracted deterministically too (no LLM lottery on the tool choice). Runs
+    #    BEFORE the outcome path so a THEME word like "error"/"promo" (which trips the failure detector)
+    #    still gets the multi-tool breakdown; we defer to the outcome path ONLY for an EXPLICIT
+    #    success/failure ask ("how many FAILED events in sentry and datadog").
+    if len(understand.get("integrations") or []) >= 2 and not _EXPLICIT_OUTCOME_RX.search(query or ""):
+        mi = _multi_integration_answer(kg, query, em, understand, context)
+        if mi is not None:
+            return mi
     # ── outcome-intent fast path: "successful/failed X" is a SEMANTIC question — the data
     #    doesn't label events that way, so DISCOVER which event types mean the asked outcome
     #    (scoped via named tool / prior-investigation frame / relevant topics) and count those,
@@ -1166,6 +1248,171 @@ def _execute(kg, plan):
             "total": res["total"]}
 
 
+# record-type / aggregation / ordering / month words that are NEVER a search theme (keywords are
+# AND-matched in search_records, so any stray token over-filters — keep only true theme nouns).
+_THEME_DROP = {
+    "tickets", "ticket", "issues", "issue", "events", "event", "records", "record", "messages",
+    "message", "comments", "comment", "files", "file", "pages", "page", "docs", "doc", "document",
+    "documents", "cards", "card", "prs", "pull", "requests", "request", "threads", "thread",
+    "conversations", "conversation", "incidents", "incident", "tasks", "task", "stories", "story",
+    "epics", "epic", "channels", "channel", "rows", "items", "entries",
+    "total", "totals", "sum", "top", "latest", "newest", "recent", "oldest", "earliest", "first",
+    "last", "count", "counts", "number", "numbers", "give", "show", "tell", "list", "data", "point",
+    "points", "within", "between", "also", "those", "them", "these", "all", "many", "much", "how",
+    "what", "which", "and", "with", "from", "for", "the", "of", "on", "in", "me", "us", "our", "get",
+    "want", "need", "please", "across", "various", "each", "any", "some", "more", "about", "regarding",
+    "related", "relating", "concerning", "involving", "containing", "mentioning", "mention", "mentions",
+    "named", "called", "titled", "grand", "given", "made", "send", "sent", "their", "there", "have",
+    "has", "had", "are", "were", "was", "only", "just", "can", "could", "would", "you", "they", "this",
+    "that", "month", "months", "year", "years", "day", "days", "week", "weeks", "date", "dates",
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+    "november", "december", "q1", "q2", "q3", "q4", "quarter"}
+
+
+def _theme_keywords(query, understand):
+    """The THEME noun(s) of a multi-tool query, deterministically: drop integration names, record-type
+    words, aggregation/ordering words, month names and stop words. Keep at most 2 (AND-matched — extra
+    tokens over-filter). Empty = no theme (count everything per tool)."""
+    # NB: do NOT drop _SYN_WORDS here — words like "error"/"bug"/"crash" are integration synonyms but
+    # also legitimate THEMES, and the tools are already explicitly named on this path, so the synonym
+    # mapping is moot. Keep _ALIAS_WORDS (bare tool aliases like "gh") out of the theme.
+    drop = (set(_INTEGRATIONS) | _STOP | _THEME_DROP | _ALIAS_WORDS
+            | set(understand.get("integrations") or []))
+    seen, kws = set(), []
+    for t in re.findall(r"[a-z][a-z0-9_-]{2,}", (query or "").lower()):
+        if t in drop or t in seen:
+            continue
+        seen.add(t)
+        kws.append(t)
+    return kws[:2]
+
+
+def _multi_fetch(kg, ints, keywords, understand):
+    """Per-tool FULL search across the named tools (bounded — named tools + theme/time, so a few
+    hundred rows max). Returns (per-tool true counts, all matching records). The page cap is lifted
+    here so the persisted scope is COMPLETE — a referent ('out of those how many from amplitude') then
+    re-counts the real set (62), not a 5-row sample."""
+    counts, recs = {}, []
+    _cap = config.LOOKUP_MAX_LIMIT
+    try:
+        config.LOOKUP_MAX_LIMIT = max(_cap, 10000)
+        for ig in ints:
+            rr = lookup_tools.search_records(
+                kg, integrations=[ig], keywords=keywords,
+                field_filters=understand.get("field_filters") or None,
+                since=understand.get("since"), until=understand.get("until"),
+                sort=understand.get("sort") or "latest", limit=10000)
+            counts[ig] = rr["total"]
+            recs.extend(rr["records"])
+    finally:
+        config.LOOKUP_MAX_LIMIT = _cap
+    return counts, recs
+
+
+def _multi_integration_answer(kg, query, em, understand, context):
+    """Deterministic multi-tool retrieval: one search across EXACTLY the named tools with the shared
+    theme keywords + the deterministic time window / field filters. Renders per-tool counts + a
+    grounded grand total, and persists the FULL matching set so follow-up referents are exact — never
+    a corpus scan, same query → same answer."""
+    from . import events as _events
+    ints = list(dict.fromkeys(understand["integrations"]))
+    kws = _theme_keywords(query, understand)
+    win = " in the requested window" if (understand["since"] or understand["until"]) else ""
+    em.stage("plan", "Planning the search", "target", status="running",
+             cot=(f"Searching {', '.join(ints)} together"
+                  + (f" for '{' '.join(kws)}'" if kws else "") + win + "."))
+    try:
+        counts, recs = _multi_fetch(kg, ints, kws or None, understand)
+        # keywords are AND-matched, so a stray 2nd token ('grand' from 'grand total') zeroes it →
+        # retry with the most-salient keyword, then drop the theme entirely (honestly labeled).
+        if sum(counts.values()) == 0 and len(kws) > 1:
+            counts, recs = _multi_fetch(kg, ints, kws[:1], understand)
+        if sum(counts.values()) == 0 and kws:
+            counts, recs = _multi_fetch(kg, ints, None, understand)
+            if sum(counts.values()):
+                em.note("Theme keyword matched no records — showing each tool's records instead.")
+    except Exception:
+        return None
+    total = sum(counts.values())
+    # display groups (search-record shape, capped sample) for the answer + the search detail
+    by_ig = {}
+    for r in recs:
+        by_ig.setdefault(r.get("integration"), []).append(r)
+    groups = [{"integration": ig, "count": counts.get(ig, 0),
+               "records": by_ig.get(ig, [])[:config.LOOKUP_PER_INTEGRATION]}
+              for ig in ints if counts.get(ig)]
+    groups.sort(key=lambda g: -g["count"])
+    args = {"integrations": ints, "keywords": kws or None, "since": understand.get("since"),
+            "until": understand.get("until"), "field_filters": understand.get("field_filters") or None}
+    args = {k: v for k, v in args.items() if v not in (None, "", {}, [])}
+    best = {"records": recs[:config.LOOKUP_FANOUT_TOTAL], "groups": groups,
+            "integration_counts": {ig: c for ig, c in counts.items() if c}, "total": total,
+            "_tool": "multi_integration_search", "_args": args}
+    em.stage("plan", "Planning the search", "target", status="done",
+             cot=f"Searched {', '.join(ints)} → {total} matching record(s).",
+             detail={"steps": [{"tool": "multi_integration_search", "args": args}]})
+    res = _finalize(kg, query, em, best, context, [], understand)
+    # the FULL set in the uniform shape the referent/memory layer filters on (integration/name/outcome)
+    res["scope_records"] = [r for r in (_events._record(kg, x["id"]) for x in recs) if r]
+    return res
+
+
+def _per_each_listing(kg, query, em, understand, context):
+    """Top-N records FROM EACH integration ('latest top 2 from all 18 integrations', '5 from each
+    tool'). Lists N PER integration (not a global sample) — deterministic, grouped, every tool shown,
+    with a grand total. Honors a named subset; otherwise spans every integration present."""
+    from . import events as _events
+    n = max(1, min(int(understand.get("limit") or 2), 20))
+    named = list(dict.fromkeys(understand.get("integrations") or []))
+    ints = named or sorted(lookup_tools._present_integrations(kg))
+    sort = understand.get("sort") or "latest"
+    em.stage("plan", "Planning the search", "target", status="running",
+             cot=f"Pulling the {sort} {n} record(s) from each of {len(ints)} integration(s).")
+    groups, recs_all, counts = [], [], {}
+    _cap = config.LOOKUP_MAX_LIMIT
+    try:
+        config.LOOKUP_MAX_LIMIT = max(_cap, 10000)
+        for ig in ints:
+            try:
+                rr = lookup_tools.search_records(
+                    kg, integrations=[ig], field_filters=understand.get("field_filters") or None,
+                    since=understand.get("since"), until=understand.get("until"), sort=sort, limit=n)
+            except Exception:
+                continue
+            top = rr["records"][:n]
+            counts[ig] = rr["total"]
+            if top:
+                groups.append({"integration": ig, "count": rr["total"], "records": top})
+                recs_all.extend(top)
+    finally:
+        config.LOOKUP_MAX_LIMIT = _cap
+    if not groups:
+        return None
+    groups.sort(key=lambda g: -g["count"])
+    grand = sum(counts.values())
+    # deterministic grouped listing (no LLM → exact, EVERY integration shown, never a global sample)
+    lines = [f"**{sort.capitalize()} {n} record(s) from each of {len(groups)} integrations** "
+             f"— {grand:,} records in total", ""]
+    for g in groups:
+        lines.append(f"**{g['integration']}** — {g['count']:,} total")
+        for r in g["records"]:
+            ext = f" ({r['external_id']})" if r.get("external_id") else ""
+            dt = f" · {r['timestamp'][:10]}" if r.get("timestamp") else ""
+            lines.append(f"- [{r['integration']}/{r.get('stream', '')}] {r.get('label', '')}{ext}{dt}")
+        lines.append("")
+    answer = "\n".join(lines).strip()
+    args = {"integrations": ints if named else "all", "sort": sort, "per_integration": n}
+    best = {"records": recs_all, "groups": groups,
+            "integration_counts": {k: v for k, v in counts.items() if v}, "total": grand,
+            "_tool": "search_records (per integration)", "_args": args, "_answer": answer}
+    em.stage("plan", "Planning the search", "target", status="done",
+             cot=f"Pulled the {sort} {n} from each of {len(groups)} integrations.",
+             detail={"steps": [{"tool": "search_records", "args": args}]})
+    res = _finalize(kg, query, em, best, context, [], understand)
+    res["scope_records"] = [r for r in (_events._record(kg, x["id"]) for x in recs_all) if r]
+    return res
+
+
 def _relax(plan):
     p = dict(plan)
     if p.get("field_filters"):
@@ -1271,11 +1518,25 @@ def _summarize(query, records, total, counts, context):
         + (f" · {r['timestamp'][:10]}" if r.get("timestamp") else "")
         for r in records[:30])
     by = ", ".join(f"{k}:{v}" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
+    shown = len(records[:30])
+    multi = len(counts) > 1
     ctx = (f"RECENT CONVERSATION (stay consistent with any numbers already established):\n"
            f"{context}\n\n") if context else ""
     return llm.complete_safe(
-        f"{ctx}Summarize these records for the user's request. Be concise; group by tool; cite "
-        f"integrations; state the count ({total} total — by tool: {by}). Use ONLY these records "
-        f"— never invent records or numbers.\n\nRequest: {query}\n\nRecords:\n{lines}\n\nAnswer:",
-        model=config.SYNTH_MODEL, max_tokens=500,
+        f"{ctx}You are answering a data-retrieval request over the company's integrations.\n\n"
+        f"AUTHORITATIVE COUNTS (computed by the database — the ONLY correct numbers to cite):\n"
+        f"  - Total matching records: {total}\n"
+        f"  - By tool: {by}\n\n"
+        f"The records below are a SAMPLE (top few per tool) — NOT the full set: {total} match in "
+        f"all, only {shown} are shown.\n\n"
+        f"RULES:\n"
+        f"- For ANY count, subtotal, or grand total, cite the AUTHORITATIVE COUNTS above VERBATIM. "
+        f"NEVER count or sum the sample rows below (that undercounts to {shown}).\n"
+        f"- Group highlights by tool; cite integration / id / date from the sample; be concise.\n"
+        f"- Use only real values from the data; never invent records or numbers.\n\n"
+        f"Request: {query}\n\nSAMPLE records:\n{lines}\n\n"
+        + (f"Answer (lead with the per-tool counts ({by}) and the {total} grand total, then a few "
+           f"example records per tool):" if multi
+           else f"Answer (state the {total} total, then the example records):"),
+        model=config.SYNTH_MODEL, max_tokens=550,
         default=_template_answer(records, total, counts))

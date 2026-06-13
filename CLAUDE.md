@@ -100,6 +100,63 @@ different total) + a "YOU DECIDE THE APPROACH" clause (LLM picks numbers-block v
 vs frame). Verified E2E: "total successful events from above investigation"→chat→172; "out of
 those from stripe"→53; "successful event types"→Purchase 33/charges 53/Add-to-Cart 30.
 
+## 0n. ALL-18 AGENTIC LOOKUP — record/multi-integration/complex queries (2026-06-13)
+
+The chat data-lookup now retrieves SPECIFIC data across ALL 18 integrations (not just the 7 event
+tools the `dataquery`/`datalookup` event engine covers). `chat_lookup` data-drivenly samples which
+integrations carry events (`events._event_signal_ids`+`_record`) → the other ~11 are record-only
+(jira/zendesk/slack/notion/…). A query naming a RECORD tool, using a record-type word
+(tickets/issues/messages/files/pages/PRs/…) with no event tool, or naming ≥2 tools routes to the
+agentic **`lookup_agent.run`** (search_records / multi_integration_search / count over the FULL
+corpus, multi-step); the event engine still owns single-event-tool behavioral/outcome queries. The
+agent's complete, already-reasoned answer is streamed VERBATIM (chat_lookup emits `verbatim:true`;
+server `_chat_fresh_lookup_stream` yields a `("verbatim",True)` marker that forces verbatim, so the
+chat model never recompresses it / adds `【】` citation noise). Its tool-call stages surface as the
+live lookup timeline via a `_Cap` emitter→`_progress`. Verified: "latest top 5 jira tickets"→the 5
+newest issues; "how many zendesk tickets"→100.
+
+**Consistency + correctness (the hard part).** The free-form planner (gpt-oss) is non-deterministic
+about which tool/integration-set it picks — one run dropped jira and corpus-scanned (total **551**
+instead of **112**). Fix: a DETERMINISTIC multi-integration fast path (`_multi_integration_answer`,
+fires for ≥2 named tools, BEFORE the outcome path so a THEME word like "error"/"promo" — which trips
+the failure detector — still gets the multi-tool breakdown; defers to outcome only on an EXPLICIT
+success/failure/abandon word via `_EXPLICIT_OUTCOME_RX`). It runs ONE `search_records` per named tool
+(theme keyword + time + field filters), so the per-tool counts + grand total are LLM-free and
+identical every run; only the prose wording (the `_summarize` LLM) varies. Theme keywords are
+extracted deterministically (`_theme_keywords`: drop integration/record-type/aggregation/month
+words; AND-matched so capped at 2 with a top-1 retry then drop-theme ladder — fixes "grand total"
+leaking "grand" as a 2nd keyword). Time windows are deterministic too — `_rel_window` now parses
+"from <month>" + month RANGES ("april to may"). Single-integration stream scoping is deterministic
+via `_detect_stream` (a named record-type that IS a real stream → "how many sentry issues"=60 every
+run, not sometimes 200). `_summarize` was hardened to cite the DB's authoritative total/per-tool
+counts and NEVER count the displayed SAMPLE rows (was reporting 15 for a 112 set).
+
+**Follow-up referents on a multi-tool scope.** `_multi_integration_answer` persists the FULL matching
+set (page cap lifted in `_multi_fetch`, bounded by named tools) as `res["scope_records"]` in the
+uniform `events._record` shape; chat_lookup `_persist_scope`s it → `lookup_events_<tid>.json`, so
+"out of those how many from amplitude"→62, "which integration had the most"→amplitude (62 of 112),
+"how many from zendesk"→35 are EXACT (not a 5-row sample, not a fresh corpus scan).
+
+**Router fix:** for a FRESH standalone question (`scope=='fresh'`) the server now passes the user's
+ORIGINAL words to the lookup, NOT the router's restatement — the LLM rewrite was silently dropping a
+filter ("…on checkout in april-may + amplitude + zendesk" → bare totals → 428 instead of 112). The
+rewrite is used only to fold context into a prior-result follow-up.
+
+**Per-each listing (2026-06-13):** "latest top 2 FROM EACH of the 18 integrations / from all tools /
+per integration" wants N records PER tool (a grouped listing), not a global top-N sample (which only
+showed the 2 latest overall — figma+confluence). `_PER_EACH_RX` (gated on wants_list/limit, not
+count) → `_per_each_listing` lists the sort'd top-N from EVERY integration deterministically (one
+search_records per tool, every tool shown, grand total), persists the full set for referents. Honors
+a named subset ("5 from each of jira and zendesk"). Verified: all 18 listed with their top-2, 36
+records; doesn't trip the 112/stripe/single-stream paths.
+
+**Verified:** 46/46 in-process matrix (`_verify_agent.py`, ground truth via the same `lookup_tools`)
+— all 18 whole-tool counts, 6 stream counts, 15 stream record-retrievals, keyword+time, and 6
+multi-integration shapes incl. the headline jira+amplitude+zendesk+total (**112** = 15+62+35, stable
+3×), a 4-tool query (**158**), error-across-dev-tools (**262**), april window (**195**). Knob:
+`READ_LOOKUP_AGENT_MAX_STEPS` (chat path bumps to ≥6). E2E through the server confirmed for the
+user's exact queries + the 3-turn referent flow.
+
 ## 0l. PRE-JURY DETERMINISM — same query + same data → same survivors (2026-06-10, 11-agent audit)
 
 11-agent audit of every pre-jury stage found the run-to-run survivor swing (14↔31↔38) has ONE
