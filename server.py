@@ -263,7 +263,12 @@ NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0.6"))
-CHAT_SYSTEM_PROMPT = "You are Atmosphor, a helpful AI assistant. Answer clearly and concisely."
+CHAT_SYSTEM_PROMPT = (
+    "You are Atmosphor, a helpful AI assistant. Answer clearly and concisely. "
+    "When the context includes a PRIOR INVESTIGATION, memory, or findings about the user's own "
+    "systems and data, answer from those specifics — cite the actual versions, errors, numbers, "
+    "and investigation steps — and NEVER fall back to generic advice when grounded data is present."
+)
 
 # UI id → provider + model id + max OUTPUT tokens (sized to each model's full output window
 # so long answers/thinking aren't truncated) + per-model extras.
@@ -398,6 +403,64 @@ def _stream_gemini(spec, msgs):
                     yield ("reasoning" if part.get("thought") else "content", text)
 
 
+def _thread_investigation_context(thread_id, max_chars=None):
+    """Build the FULL prior-investigation context for a chat follow-up: the cited answer +
+    EVERY step the investigator ran (each step's reasoning + data) + the measured numbers.
+    Sourced from the persisted investigation in chat_messages (authoritative — always present
+    once an investigation ran in the thread, independent of the case-file memory tier). This is
+    what lets a plain chat follow-up answer about the investigation with specifics instead of
+    generic advice. '' if the thread has no investigation."""
+    if not thread_id:
+        return ""
+    max_chars = max_chars or int(os.environ.get("CHAT_INV_CONTEXT_MAX", "16000"))
+    try:
+        rows = arcade_query(
+            "SELECT investigation FROM chat_messages WHERE conversation_id=:c "
+            "AND investigation IS NOT NULL ORDER BY created_at DESC, seq DESC LIMIT 1",
+            {"c": thread_id})
+    except Exception as e:
+        print("inv context query failed:", e)
+        return ""
+    if not rows:
+        return ""
+    inv = rows[0].get("investigation")
+    if isinstance(inv, str):
+        try:
+            inv = json.loads(inv)
+        except Exception:
+            return ""
+    res = (inv or {}).get("result") or {}
+    stages = (inv or {}).get("stages") or []
+    if not res and not stages:
+        return ""
+    parts = ["[PRIOR INVESTIGATION IN THIS THREAD — the user's follow-ups refer to THIS "
+             "investigation. Answer from its specifics (versions, errors, numbers, steps); do "
+             "NOT give generic advice.]"]
+    if res.get("query"):
+        parts.append("Question investigated: " + str(res["query"]))
+    if res.get("confidence"):
+        parts.append("Confidence: " + str(res["confidence"]) +
+                     (" — " + str(res["caveat"]) if res.get("caveat") else ""))
+    if res.get("answer"):
+        parts.append("Conclusion (the full cited answer):\n" + str(res["answer"]))
+    if stages:
+        lines = []
+        for s in stages:
+            title = s.get("title") or s.get("stage") or ""
+            cot = s.get("cot") or s.get("summary") or ""
+            det = s.get("detail")
+            extra = (" · data: " + json.dumps(det, default=str)[:220]) if isinstance(det, dict) and det else ""
+            lines.append(f"• {title}: {str(cot)[:320]}{extra}")
+        parts.append("Steps the investigator ran (each step + what it found):\n" + "\n".join(lines))
+    ev = res.get("events") or {}
+    if ev.get("total_events"):
+        nums = {k: ev.get(k) for k in ("total_events", "failure_events", "success_events",
+                "distinct_actors", "version_breakdown", "top_errors", "success_by_name")
+                if ev.get(k) is not None}
+        parts.append("Measured telemetry: " + json.dumps(nums, default=str)[:1500])
+    return "\n\n".join(parts)[:max_chars]
+
+
 @app.post("/api/chat/complete")
 def chat_complete(req: CompleteReq):
     """Stream a chat answer from the picked model — NVIDIA open models (gpt-oss/kimi/glm) or
@@ -413,12 +476,16 @@ def chat_complete(req: CompleteReq):
     # ── Memory: recall durable facts + the active case-file header for this thread and
     # fold them into the system prompt. Best-effort — never blocks or breaks the turn.
     last_user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
+    # Investigation follow-ups: give the chat model the FULL prior investigation in this thread
+    # (answer + every step + measured numbers) so it answers with specifics, not generic advice.
+    inv_ctx = _thread_investigation_context(req.thread_id)
     try:
         mem = memory.recall_context(req.thread_id, last_user)
     except Exception as e:
         print("memory recall error:", e); mem = ""
-    if mem:
-        msgs[0]["content"] = msgs[0]["content"] + "\n\n" + mem
+    extra = "\n\n".join(x for x in (inv_ctx, mem) if x)
+    if extra:
+        msgs[0]["content"] = msgs[0]["content"] + "\n\n" + extra
 
     def gen():
         provider = spec.get("provider", "nvidia")
@@ -1430,6 +1497,12 @@ def investigate(req: InvestigateReq):
                         "kind": "rjr", "stages": stages, "result": res,
                         "thinkingSeconds": secs,
                     })
+                    # Close the memory seam: store the case file so follow-ups in this thread
+                    # get the cached header + grounded spans + freshness + episodic digest.
+                    try:
+                        memory.store_case_file(thread_id, res)
+                    except Exception as e:
+                        print("store_case_file failed:", e)
                 touch_thread(thread_id)
                 _saved.update(done=True, secs=secs)
             except Exception as e:

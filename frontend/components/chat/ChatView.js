@@ -4,17 +4,28 @@ import { useRef, useEffect, useState } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import { CHAT_MODELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
+import { RjrTimeline, RjrDetails } from '@/components/Investigation';
+import { VizPanel } from '@/components/InvestigationViz';
 
-// Minimal Claude-style thinking block: shimmering "Thinking…" while the model
-// reasons (expanded, live), then auto-collapses to "Thought for Ns" with a chevron.
-function ThinkingBlock({ text, active, ms }) {
+function fmtThought(ms) {
+  const s = Math.max(1, Math.round((ms || 0) / 1000));
+  if (s < 60) return `${s} second${s === 1 ? '' : 's'}`;
+  const m = Math.floor(s / 60), r = s % 60;
+  return r ? `${m}m ${r}s` : `${m}m`;
+}
+
+// Minimal Claude-style thinking block: shimmering "Thinking…" while the model reasons
+// (expanded, live), then auto-collapses to "Thought for …" with a chevron. Used for BOTH the
+// plain-chat reasoning (`text`) AND the investigation timeline (`children`) so the thinking
+// UI + animation are identical everywhere in the chat.
+function ThinkingBlock({ text, children, active, ms, bodyClass = '' }) {
   const [open, setOpen] = useState(active);
   const wasActive = useRef(active);
   useEffect(() => {
     if (wasActive.current && !active) setOpen(false); // collapse once thinking finishes
     wasActive.current = active;
   }, [active]);
-  const secs = Math.max(1, Math.round((ms || 0) / 1000));
+  const body = children ?? text;
   return (
     <div className="cw-think">
       <button type="button" className="cw-think-head" onClick={() => setOpen((o) => !o)}>
@@ -22,10 +33,10 @@ function ThinkingBlock({ text, active, ms }) {
           <path d="m6 4 4 4-4 4" />
         </svg>
         <span className={`cw-think-label${active ? ' cw-think-label--live' : ''}`}>
-          {active ? 'Thinking…' : `Thought for ${secs} second${secs === 1 ? '' : 's'}`}
+          {active ? 'Thinking…' : `Thought for ${fmtThought(ms)}`}
         </span>
       </button>
-      {open && text ? <div className="cw-think-body">{text}</div> : null}
+      {open && body ? <div className={`cw-think-body${bodyClass ? ' ' + bodyClass : ''}`}>{body}</div> : null}
     </div>
   );
 }
@@ -71,18 +82,79 @@ function ModelPicker({ model, onChange, disabled }) {
   );
 }
 
+// Find the visualization a [[CHART:key]] marker refers to — match by id or type, with the
+// result.charts dict as a fallback. Flexible so the model can reference any chart it emits.
+function findViz(result, key) {
+  const k = String(key || '').toLowerCase().trim();
+  const list = result?.visualizations || [];
+  const hit = list.find((v) => String(v.id).toLowerCase() === k || String(v.type).toLowerCase() === k);
+  if (hit) return hit;
+  const charts = result?.charts || {};
+  return charts[key] || charts[k] || null;
+}
+
+// Render the investigation answer with its charts: each [[CHART:xxx]] marker becomes the live
+// chart inline (via VizPanel — handles timeline/flow/graph/impact/hypotheses), and any chart the
+// model didn't place inline is appended after, so no diagram is lost. Adaptive to whatever the
+// investigation emits.
+function AnswerWithCharts({ text, result, theme }) {
+  const [selectedId, setSelectedId] = useState(null);
+  const used = new Set();
+  const chart = (viz, key) => {
+    if (!viz) return null;
+    used.add(viz.id || viz.type);
+    return (
+      <div className="cw-chart" key={key}>
+        {viz.title ? <div className="cw-chart-title">{viz.title}</div> : null}
+        <VizPanel viz={viz} selectedId={selectedId} onSelect={setSelectedId} />
+        {viz.reason ? <div className="cw-chart-note">{viz.reason}</div> : null}
+      </div>
+    );
+  };
+  const parts = String(text || '').split(/(\[\[CHART:[^\]]+\]\])/g);
+  const body = parts.map((seg, i) => {
+    const m = seg.match(/^\[\[CHART:([^\]]+)\]\]$/);
+    if (m) return chart(findViz(result, m[1]), `c${i}`);
+    return seg.trim() ? <ChatMarkdown key={`t${i}`} text={seg} theme={theme} /> : null;
+  });
+  const extras = (result?.visualizations || [])
+    .filter((v) => !used.has(v.id || v.type))
+    .map((v, i) => chart(v, `e${i}`));
+  return <div className="cw-answer">{body}{extras}</div>;
+}
+
 export default function ChatView({ thread, loading, busy, model, onModelChange, panelCollapsed, onTogglePanel, onSend, theme, onToggleTheme }) {
   const messages = thread?.messages || [];
   const scrollRef = useRef(null);
   const taRef = useRef(null);
+  const stickRef = useRef(true); // auto-stick to bottom only while the user is already at the bottom
   const [draft, setDraft] = useState('');
+  const [showJump, setShowJump] = useState(false);
   const last = messages[messages.length - 1];
+  const lastStages = last?.stages ? last.stages.length : 0;
 
-  // stick to bottom as messages arrive AND as the last message streams (text/reasoning grow)
+  // stick to bottom as messages arrive AND as the last message streams (text / reasoning /
+  // investigation steps grow) — but only if the user hasn't scrolled up to read.
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, thread?.id, last?.text, last?.reasoning]);
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [messages.length, thread?.id, last?.text, last?.reasoning, lastStages]);
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stickRef.current = near;
+    setShowJump(!near);
+  };
+
+  const scrollToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    stickRef.current = true;
+    setShowJump(false);
+  };
 
   // auto-grow the textarea
   useEffect(() => {
@@ -141,7 +213,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       </div>
 
-      <div className="cw-scroll" ref={scrollRef}>
+      <div className="cw-scroll" ref={scrollRef} onScroll={onScroll}>
         {messages.length === 0 ? (
           loading ? (
             <div className="cw-loading"><span className="spin spin--sm" aria-hidden="true" />Loading…</div>
@@ -156,28 +228,60 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           )
         ) : (
           <div className="cw-messages">
-            {messages.map((m) => (m.role === 'assistant' ? (
-              <div key={m.id} className="cw-msg cw-msg--assistant">
-                {m.reasoning ? <ThinkingBlock text={m.reasoning} active={m.streaming && !m.text} ms={m.thinkMs} /> : null}
-                {m.text ? (
-                  <div className="cw-answer">
-                    <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} />
-                    {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
+            {messages.map((m) => {
+              if (m.role !== 'assistant') {
+                return (
+                  <div key={m.id} className="cw-msg cw-msg--user">
+                    <div className="cw-bubble">{m.text}</div>
                   </div>
-                ) : (m.streaming && !m.reasoning ? (
-                  <div className="cw-pending"><span className="spin spin--sm" aria-hidden="true" />Thinking…</div>
-                ) : null)}
-              </div>
-            ) : (
-              <div key={m.id} className="cw-msg cw-msg--user">
-                <div className="cw-bubble">{m.text}</div>
-              </div>
-            )))}
+                );
+              }
+              // INVESTIGATION turn: SAME thinking block as plain chat (shimmer "Thinking…" →
+              // "Thought for …" + chevron), with the live step timeline + evidence as its body,
+              // then the cited case-file answer below.
+              if (m.kind === 'investigation') {
+                const secs = (m.stages || []).reduce((mx, s) => Math.max(mx, s.t || 0), 0);
+                return (
+                  <div key={m.id} className="cw-msg cw-msg--assistant">
+                    <ThinkingBlock active={!!m.streaming} ms={m.thinkMs || secs * 1000} bodyClass="cw-think-body--inv">
+                      <RjrTimeline stages={m.stages || []} live={!!m.streaming} />
+                      {!m.streaming && m.result ? <RjrDetails result={m.result} /> : null}
+                    </ThinkingBlock>
+                    {m.result && m.result.route !== 'chat' && m.result.answer ? (
+                      <AnswerWithCharts text={m.result.answer} result={m.result} theme={theme} />
+                    ) : null}
+                    {m.error ? <div className="cw-answer">⚠️ {m.error}</div> : null}
+                  </div>
+                );
+              }
+              // plain chat turn
+              return (
+                <div key={m.id} className="cw-msg cw-msg--assistant">
+                  {m.reasoning ? <ThinkingBlock text={m.reasoning} active={m.streaming && !m.text} ms={m.thinkMs} /> : null}
+                  {m.text ? (
+                    <div className="cw-answer">
+                      <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} />
+                      {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
+                    </div>
+                  ) : (m.streaming && !m.reasoning ? (
+                    <div className="cw-pending"><span className="spin spin--sm" aria-hidden="true" />Thinking…</div>
+                  ) : null)}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
 
       <div className="cw-composer">
+        {showJump && (
+          <button className="cw-jump" onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 5v14" />
+              <path d="m19 12-7 7-7-7" />
+            </svg>
+          </button>
+        )}
         <div className="cw-composer-inner">
           <textarea
             ref={taRef}

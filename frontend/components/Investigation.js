@@ -740,7 +740,7 @@ function nextStepTitle(stages) {
 // Minimum time each stage stays visible before the next one appears (flow, not burst).
 const MIN_STAGE_MS = 850;
 
-function RjrTimeline({ stages = [], live = false, hidePending = false, onFlowComplete }) {
+export function RjrTimeline({ stages = [], live = false, hidePending = false, onFlowComplete }) {
   const visible = filterMainStages(stages);
   const thinkStage = visible.find((s) => s.stage === 'think');
   const pipelineStages = visible.filter((s) => s.stage !== 'think');

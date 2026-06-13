@@ -6,6 +6,7 @@ import ChatThreadPanel from './ChatThreadPanel';
 import ChatView from './ChatView';
 import { listThreads, createThread, getThreadMessages, addMessage, deleteThread } from '@/lib/chatThreadsApi';
 import { streamChat } from '@/lib/chatComplete';
+import { runInvestigation } from '@/lib/investigateStream';
 import { DEFAULT_MODEL } from '@/lib/chatModels';
 
 // Chat shell: threads + messages persist to ArcadeDB; answers stream from an
@@ -23,6 +24,24 @@ function titleFrom(text) {
 }
 
 const HISTORY_TURNS = 20; // how much prior conversation to send the model
+
+// Heuristic: does this turn want the deep investigator (data / "why" questions) vs plain chat?
+// Just decides which stream to open — the backend R0 router still makes the final call.
+const INV_PATTERN = /\b(why|how many|how much|what caused|what'?s causing|root[- ]?cause|investigate|diagnose|fail(?:ing|ed|ure)?|drop(?:ping|ped)?|broke|broken|spike[ds]?|regression|outage|incident|error rate|conversion|churn|anomaly|what happened|which version|impact|trend)\b/i;
+function looksLikeInvestigation(text) { return INV_PATTERN.test(text || ''); }
+
+// Merge a streamed investigation event into a message's stages array (stage upsert + progress).
+function applyEvent(stages, evt) {
+  const arr = stages ? [...stages] : [];
+  if (evt.type === 'stage') {
+    const i = arr.findIndex((s) => s.stage === evt.stage);
+    if (i >= 0) arr[i] = { ...arr[i], ...evt }; else arr.push(evt);
+  } else if (evt.type === 'progress') {
+    const i = arr.findIndex((s) => s.stage === evt.stage);
+    if (i >= 0) arr[i] = { ...arr[i], done: evt.done, total: evt.total };
+  }
+  return arr;
+}
 
 export default function ChatWorkspace({ theme, onToggleTheme }) {
   const [threads, setThreads] = useState([]); // [{ id, title, messages: [{id, role, text, reasoning?, streaming?, error?}] }]
@@ -54,11 +73,14 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     loadedRef.current.add(id);
     setLoadingId(id);
     const rows = await getThreadMessages(id);
-    const msgs = rows.map((m, i) => ({
-      id: m.id || `m-${id}-${i}`,
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      text: m.text || '',
-    }));
+    const msgs = rows.map((m, i) => {
+      const base = { id: m.id || `m-${id}-${i}`, role: m.role === 'assistant' ? 'assistant' : 'user', text: m.text || '' };
+      // re-render a persisted investigation (timeline + cited answer) from its stored payload
+      let inv = m.investigation;
+      if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
+      if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
+      return base;
+    });
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, messages: msgs } : t)));
     setLoadingId((cur) => (cur === id ? null : cur));
   }, []);
@@ -80,21 +102,30 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
   const handleSend = useCallback(async (text) => {
     const bodyText = (text || '').trim();
     if (!bodyText || busy) return;
+    const investigate = looksLikeInvestigation(bodyText);
 
     const userMsg = { id: uid('m'), role: 'user', text: bodyText };
-    const aMsg = { id: uid('a'), role: 'assistant', text: '', reasoning: '', streaming: true };
+    const aMsg = investigate
+      ? { id: uid('a'), role: 'assistant', kind: 'investigation', stages: [], result: null, streaming: true, startedAt: Date.now() }
+      : { id: uid('a'), role: 'assistant', text: '', reasoning: '', streaming: true };
 
-    // conversation history (prior turns + this user turn) sent to the model
+    // conversation history (prior turns + this user turn) — only the chat path sends it.
+    // Investigation turns become a short marker (the backend injects the full prior investigation
+    // — answer + steps + numbers — into the context, so we don't duplicate its long answer here).
     const prior = (active?.messages || []).slice(-HISTORY_TURNS)
-      .filter((m) => m.text && !m.streaming)
-      .map((m) => ({ role: m.role, content: m.text }));
+      .filter((m) => !m.streaming && (m.text || m.kind === 'investigation'))
+      .map((m) => ({
+        role: m.role,
+        content: m.kind === 'investigation'
+          ? '[An investigation was run here — its full findings, steps, and numbers are provided in the PRIOR INVESTIGATION context.]'
+          : m.text,
+      }));
     const history = [...prior, { role: 'user', content: bodyText }];
 
     // resolve the thread, drop in the user message + a streaming assistant placeholder
     let tid = activeId;
     if (tid && threads.some((t) => t.id === tid)) {
       setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, messages: [...t.messages, userMsg, aMsg] } : t)));
-      addMessage(tid, 'user', bodyText);
     } else {
       if (creatingRef.current) return;
       creatingRef.current = true;
@@ -104,14 +135,37 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         loadedRef.current.add(tid);
         setThreads((prev) => [{ id: tid, title: server?.title || titleFrom(bodyText), messages: [userMsg, aMsg] }, ...prev]);
         setActiveId(tid);
-        if (server?.id) addMessage(tid, 'user', bodyText);
       } finally {
         creatingRef.current = false;
       }
     }
 
-    // stream the answer (+ live reasoning) from the selected NVIDIA model
     setBusy(true);
+
+    // INVESTIGATION path — the backend (/api/investigate) persists BOTH the user and assistant
+    // turns itself, so we must NOT addMessage here (double-persist). Stream the live RJR timeline.
+    if (investigate) {
+      await runInvestigation({
+        query: bodyText,
+        threadId: tid,
+        onEvent: (evt) => {
+          if (evt.type === 'stage' || evt.type === 'progress') {
+            patchMsg(tid, aMsg.id, (m) => ({ ...m, stages: applyEvent(m.stages, evt) }));
+          } else if (evt.type === 'answer_ready' || evt.type === 'final') {
+            patchMsg(tid, aMsg.id, (m) => ({ ...m, result: evt.result }));
+          } else if (evt.type === 'error') {
+            patchMsg(tid, aMsg.id, (m) => ({ ...m, error: evt.message }));
+          }
+        },
+        onError: (msg) => patchMsg(tid, aMsg.id, (m) => ({ ...m, error: msg })),
+      });
+      patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false }));
+      setBusy(false);
+      return;
+    }
+
+    // CHAT path — /api/chat/complete does not persist, so we save user + assistant here.
+    addMessage(tid, 'user', bodyText);
     let acc = '';
     let thinkStart = 0;
     let thinkMs = 0;

@@ -134,6 +134,66 @@
   min-width: 0;
   height: 100vh;
   background: var(--canvas);
+  position: relative;
+}
+
+/* floating "scroll to bottom" arrow — shows when the user has scrolled up, sits just above
+   the composer */
+.cw-jump {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px); /* just above the composer's top edge, any composer height */
+  transform: translateX(-50%);
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--parchment);
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
+  cursor: pointer;
+  z-index: 6;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.12);
+  transition: background 0.15s ease, transform 0.15s ease;
+  /* opacity-only fade — must NOT animate `transform` (fadeUp does), which would override the
+     translateX(-50%) centering during the animation and shift the button off-center */
+  animation: cwJumpIn 0.18s ease;
+}
+@keyframes cwJumpIn { from { opacity: 0; } to { opacity: 1; } }
+.cw-jump:hover { background: var(--pearl); transform: translateX(-50%) translateY(-1px); }
+.cw-jump:active { transform: translateX(-50%) scale(0.94); }
+.cw-jump svg { width: 14px; height: 14px; }
+
+/* the investigation timeline rendered inside the shared thinking block — drop the plain-text
+   styling so the timeline keeps its own layout, and let it grow (page scrolls, no nested box) */
+.cw-think-body--inv {
+  white-space: normal;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  max-height: none;
+  overflow: visible;
+  padding-left: 12px;
+}
+
+/* inline investigation charts/diagrams rendered from [[CHART:…]] markers in the answer */
+.cw-chart {
+  margin: 16px 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.cw-chart-title {
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 6px;
+}
+.cw-chart-note {
+  margin-top: 6px;
+  font-size: var(--t-xs);
+  color: var(--ink-4);
+  line-height: 1.5;
 }
 
 .cw-topbar {
@@ -456,6 +516,7 @@
 .cw-composer {
   flex-shrink: 0;
   padding: var(--s-2) var(--s-5) var(--s-4);
+  position: relative;
 }
 .cw-composer-inner {
   max-width: 768px;
