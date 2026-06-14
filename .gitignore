@@ -29,3 +29,6 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# chat durability file-backup (host-side, contains chat data)
+.chat_backup/

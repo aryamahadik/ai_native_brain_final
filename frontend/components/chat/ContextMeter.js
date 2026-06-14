@@ -40,7 +40,6 @@ export default function ContextMeter({ meter, model, models }) {
           <circle className="cw-ring-fill" cx="12" cy="12" r="9"
             style={{ strokeDasharray: 56.55, strokeDashoffset: 56.55 * (1 - Math.min(100, pct) / 100) }} />
         </svg>
-        <span className="cw-meter-ringpct">{pct >= 1 ? `${Math.round(pct)}%` : ''}</span>
       </button>
 
       {open && (

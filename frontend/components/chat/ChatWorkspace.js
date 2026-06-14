@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import './chat.css';
 import ChatThreadPanel from './ChatThreadPanel';
 import ChatView from './ChatView';
-import { listThreads, createThread, getThreadMessages, addMessage, deleteThread } from '@/lib/chatThreadsApi';
+import { listThreads, createThread, getThreadMessages, addMessage, deleteThread, deleteMessages } from '@/lib/chatThreadsApi';
 import { streamChat } from '@/lib/chatComplete';
 import { runInvestigation } from '@/lib/investigateStream';
 import { DEFAULT_MODEL } from '@/lib/chatModels';
@@ -60,6 +60,8 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
   const [modelMeta, setModelMeta] = useState(null);   // { models:[{id,context,reserve}], tokenizer }
   const [meter, setMeter] = useState(null);           // live context-window token meter
   const [turnSeq, setTurnSeq] = useState(0);          // bumps when a turn finishes → recompute the meter
+  const [feedback, setFeedback] = useState({});       // msgId → 'up' | 'down' (UI-only thumbs for now)
+  const handleFeedback = useCallback((mid, v) => setFeedback((f) => ({ ...f, [mid]: v })), []);
 
   // model context lengths (for the picker + meter denominator), once
   useEffect(() => { fetchModelMeta().then((d) => d && setModelMeta(d)); }, []);
@@ -77,14 +79,24 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, activeId, turnSeq]);
 
+  // Load the thread list on mount. RESILIENT: if the backend is momentarily unreachable (e.g. a
+  // hard reload / Ctrl+Shift+R that lands while uvicorn is restarting), listThreads() returns null —
+  // we keep the current sidebar and retry rather than wiping it to empty. The threads live in
+  // ArcadeDB and are reconstructed server-side from messages, so they are never actually lost.
   useEffect(() => {
     let alive = true;
-    (async () => {
+    let timer = null;
+    const load = async () => {
       const rows = await listThreads();
       if (!alive) return;
-      setThreads(rows.map((t) => ({ id: t.id, title: t.title || 'New chat', messages: [] })));
-    })();
-    return () => { alive = false; };
+      if (rows === null) { timer = setTimeout(load, 1500); return; }  // transient failure → retry, don't clobber
+      setThreads((prev) => {
+        const byId = new Map(prev.map((t) => [t.id, t]));            // preserve any already-loaded messages
+        return rows.map((t) => byId.get(t.id) || { id: t.id, title: t.title || 'New chat', messages: [] });
+      });
+    };
+    load();
+    return () => { alive = false; if (timer) clearTimeout(timer); };
   }, []);
 
   const active = threads.find((t) => t.id === activeId) || null;
@@ -98,7 +110,8 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     setLoadingId(id);
     const rows = await getThreadMessages(id);
     const msgs = rows.map((m, i) => {
-      const base = { id: m.id || `m-${id}-${i}`, role: m.role === 'assistant' ? 'assistant' : 'user', text: m.text || '' };
+      // dbId = the ArcadeDB row id (so edit/regenerate can delete the superseded rows precisely)
+      const base = { id: m.id || `m-${id}-${i}`, dbId: m.id, role: m.role === 'assistant' ? 'assistant' : 'user', text: m.text || '' };
       // re-render a persisted investigation (timeline + cited answer) from its stored payload
       let inv = m.investigation;
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
@@ -141,7 +154,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     setTurnSeq((s) => s + 1);
   }, [patchMsg]);
 
-  const handleSend = useCallback(async (text, deep = false) => {
+  const handleSend = useCallback(async (text, deep = false, priorOverride = null) => {
     const bodyText = (text || '').trim();
     if (!bodyText || busy) return;
     // deep web research is an explicit opt-in (the chat-bar toggle) → always the chat/web path,
@@ -156,7 +169,9 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     // conversation history (prior turns + this user turn) — only the chat path sends it.
     // Investigation turns become a short marker (the backend injects the full prior investigation
     // — answer + steps + numbers — into the context, so we don't duplicate its long answer here).
-    const prior = (active?.messages || []).slice(-HISTORY_TURNS)
+    // priorOverride lets edit/regenerate pass the TRUNCATED history (the closure's `active` is stale
+    // right after the in-memory truncation), so the model never sees the superseded turn.
+    const prior = (priorOverride || active?.messages || []).slice(-HISTORY_TURNS)
       .filter((m) => !m.streaming && (m.text || m.kind === 'investigation'))
       .map((m) => ({
         role: m.role,
@@ -292,19 +307,53 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     // persist it as a completed turn.
     patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
     if (!signal.aborted) {
-      addMessage(tid, 'user', bodyText);
+      // SERIALIZE the two saves (user THEN assistant). Firing them concurrently made ArcadeDB 503
+      // one of them → a dropped user turn. Sequential + the retrying addMessage = both always persist.
+      // Capture the DB row id onto each message so edit/regenerate can delete the exact rows later.
+      const ures = await addMessage(tid, 'user', bodyText);
+      if (ures?.id) patchMsg(tid, userMsg.id, (m) => ({ ...m, dbId: ures.id }));
       if (acc.trim() || accSteps.length) {
         const render = (accReasoning || accRouteThought || accSteps.length)
           ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
               lookupSteps: accSteps.length ? accSteps : undefined, thinkMs }
           : null;
-        addMessage(tid, 'assistant', acc, render);
+        const ares = await addMessage(tid, 'assistant', acc, render);
+        if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));
       }
     }
     inflightRef.current = null;
     setBusy(false);
     setTurnSeq((s) => s + 1);   // turn done → recompute the context meter
   }, [activeId, threads, active, model, busy, patchMsg]);
+
+  // Edit / regenerate share one primitive: truncate the thread FROM a user message, delete the
+  // superseded rows from the DB, then re-run the (possibly edited) query as a fresh turn. The
+  // truncated history is passed explicitly because setThreads hasn't flushed when handleSend runs.
+  const rerunFrom = useCallback(async (userMsgId, newText) => {
+    if (busy) return;
+    const t = threads.find((x) => x.id === activeId);
+    if (!t) return;
+    const idx = t.messages.findIndex((m) => m.id === userMsgId);
+    if (idx < 0) return;
+    const truncated = t.messages.slice(0, idx);                 // everything BEFORE the rerun point
+    const dbIds = t.messages.slice(idx).map((m) => m.dbId).filter(Boolean); // superseded rows
+    setThreads((prev) => prev.map((x) => (x.id === activeId ? { ...x, messages: truncated } : x)));
+    if (dbIds.length) deleteMessages(activeId, dbIds);          // so they don't reload
+    await handleSend(newText, false, truncated);
+  }, [busy, threads, activeId, handleSend]);
+
+  const handleRegenerate = useCallback((assistantMsgId) => {
+    const t = threads.find((x) => x.id === activeId);
+    if (!t) return;
+    const j = t.messages.findIndex((m) => m.id === assistantMsgId);
+    if (j <= 0) return;
+    let u = j - 1;
+    while (u >= 0 && t.messages[u].role !== 'user') u -= 1;     // the user turn that produced it
+    if (u < 0) return;
+    rerunFrom(t.messages[u].id, t.messages[u].text || '');
+  }, [threads, activeId, rerunFrom]);
+
+  const handleEditResend = useCallback((userMsgId, newText) => rerunFrom(userMsgId, newText), [rerunFrom]);
 
   return (
     <div className="cw-root">
@@ -315,6 +364,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         onNew={handleNew}
         onSelect={handleSelect}
         onDelete={handleDelete}
+        onToggle={() => setPanelCollapsed((c) => !c)}
       />
       <ChatView
         thread={active}
@@ -326,6 +376,10 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         onTogglePanel={() => setPanelCollapsed((c) => !c)}
         onSend={handleSend}
         onStop={handleStop}
+        onRegenerate={handleRegenerate}
+        onEditResend={handleEditResend}
+        feedback={feedback}
+        onFeedback={handleFeedback}
         meter={meter}
         models={modelMeta?.models}
         theme={theme}

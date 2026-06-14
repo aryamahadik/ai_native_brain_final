@@ -1,7 +1,6 @@
 'use client';
 
 import { useRef, useEffect, useState } from 'react';
-import { AtmosphorLogo } from '../AtmosphorLogo';
 import { CHAT_MODELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
 import ContextMeter from './ContextMeter';
@@ -37,6 +36,132 @@ function Favicon({ src, domain }) {
     );
   }
   return <img className="cw-fav" src={src} alt="" title={domain} loading="lazy" onError={() => setBad(true)} />;
+}
+
+// ── Message action toolbar (copy · like · dislike · regenerate · sources) ─────
+const ACT_ICONS = {
+  copy: <><rect x="5.3" y="5.3" width="8" height="8" rx="1.6" /><path d="M3.2 10.7V3.4A.8.8 0 0 1 4 2.6h7.3" /></>,
+  check: <path d="m3.4 8.3 3 3 6.2-6.4" />,
+  up: <><path d="M4.6 7.2h-1A1.1 1.1 0 0 0 2.5 8.3v4.1a1.1 1.1 0 0 0 1.1 1.1h1z" /><path d="M4.6 7.2 8 2.4c1 0 1.8.8 1.6 1.9L9.2 6.6h3.2c.9 0 1.6.8 1.4 1.7l-.9 4.1a1.4 1.4 0 0 1-1.4 1.1H4.6z" /></>,
+  down: <><path d="M4.6 8.8h-1A1.1 1.1 0 0 1 2.5 7.7V3.6a1.1 1.1 0 0 1 1.1-1.1h1z" /><path d="M4.6 8.8 8 13.6c1 0 1.8-.8 1.6-1.9L9.2 9.4h3.2c.9 0 1.6-.8 1.4-1.7l-.9-4.1A1.4 1.4 0 0 0 11.5 2.5H4.6z" /></>,
+  regen: <><path d="M13.2 7.6a5.2 5.2 0 1 1-1.4-3.5" /><path d="M13.4 1.8v3h-3" /></>,
+  edit: <><path d="M9.4 2.9 13 6.5l-7 7H2.5V10z" /><path d="M8.4 3.9 12 7.5" /></>,
+};
+function ActIcon({ k }) {
+  return (
+    <svg className="cw-act-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ACT_ICONS[k]}</svg>
+  );
+}
+
+// Aggregate the web sources a turn surfaced (dedup by url), for the "N sources" pill.
+function turnSources(m) {
+  const steps = m?.lookupSteps || [];
+  const seen = new Map();
+  for (const s of steps) {
+    (s.sources || []).forEach((src) => {
+      const key = src.url || src.domain;
+      if (key && !seen.has(key)) seen.set(key, { url: src.url, domain: src.domain, favicon: src.favicon, title: src.title });
+    });
+    if (s.kind === 'web_read' && (s.url || s.domain)) {
+      const key = s.url || s.domain;
+      if (key && !seen.has(key)) seen.set(key, { url: s.url, domain: s.domain, favicon: s.favicon, title: s.detail || s.domain });
+    }
+  }
+  return [...seen.values()];
+}
+
+// The "N sources" pill — a favicon stack + count, click to expand the source list (Claude/GPT style).
+function SourcesPill({ sources }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+  if (!sources || !sources.length) return null;
+  const favs = []; const seen = new Set();
+  for (const s of sources) { const d = s.domain || s.url; if (d && !seen.has(d)) { seen.add(d); favs.push(s); } if (favs.length >= 3) break; }
+  return (
+    <div className="cw-srcpill-wrap" ref={ref}>
+      <button type="button" className="cw-srcpill" onClick={() => setOpen((o) => !o)} title="Sources">
+        <span className="cw-srcpill-favs">{favs.map((s, i) => <Favicon key={i} src={s.favicon} domain={s.domain} />)}</span>
+        <span className="cw-srcpill-n">{sources.length} sources</span>
+      </button>
+      {open ? (
+        <div className="cw-srcpill-pop" role="dialog">
+          <div className="cw-srcpill-head">{sources.length} sources</div>
+          <div className="cw-srcpill-list">
+            {sources.map((s, i) => (
+              <a key={i} href={s.url} target="_blank" rel="noopener noreferrer" className="cw-srcpill-row">
+                <Favicon src={s.favicon} domain={s.domain} />
+                <span className="cw-srcpill-row-main">
+                  <span className="cw-srcpill-row-title">{s.title || s.domain}</span>
+                  <span className="cw-srcpill-row-dom">{s.domain}</span>
+                </span>
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// Toolbar under a completed assistant answer: copy · like · dislike · regenerate, plus the sources
+// pill when the turn used the web. Like/dislike are local UI state for now (no backend wired).
+function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback }) {
+  const [copied, setCopied] = useState(false);
+  const doCopy = async () => {
+    try { await navigator.clipboard.writeText(copyText || ''); } catch { /* clipboard blocked */ }
+    setCopied(true); setTimeout(() => setCopied(false), 1400);
+  };
+  return (
+    <div className="cw-actions">
+      <button type="button" className="cw-act" title={copied ? 'Copied!' : 'Copy'} onClick={doCopy}><ActIcon k={copied ? 'check' : 'copy'} /></button>
+      <button type="button" className={`cw-act${feedback === 'up' ? ' cw-act--on' : ''}`} title="Good response" onClick={() => onFeedback(feedback === 'up' ? null : 'up')}><ActIcon k="up" /></button>
+      <button type="button" className={`cw-act${feedback === 'down' ? ' cw-act--on cw-act--down' : ''}`} title="Bad response" onClick={() => onFeedback(feedback === 'down' ? null : 'down')}><ActIcon k="down" /></button>
+      {onRegenerate ? <button type="button" className="cw-act" title="Regenerate response" onClick={onRegenerate}><ActIcon k="regen" /></button> : null}
+      {sources && sources.length ? <SourcesPill sources={sources} /> : null}
+    </div>
+  );
+}
+
+// The user's message bubble, with an Edit affordance: click ✎ → inline textarea → Send re-runs the
+// (edited) query in place, like Claude/GPT.
+function UserBubble({ m, onEdit, canEdit }) {
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState(m.text || '');
+  const taRef = useRef(null);
+  const grow = (el) => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } };
+  useEffect(() => { if (editing && taRef.current) { taRef.current.focus(); grow(taRef.current); } }, [editing]);
+  const save = () => { const t = val.trim(); setEditing(false); if (t && t !== (m.text || '')) onEdit(t); };
+  const cancel = () => { setEditing(false); setVal(m.text || ''); };
+  if (editing) {
+    return (
+      <div className="cw-msg cw-msg--user">
+        <div className="cw-edit">
+          <textarea ref={taRef} className="cw-edit-ta" value={val}
+            onChange={(e) => { setVal(e.target.value); grow(e.target); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') cancel(); }} />
+          <div className="cw-edit-btns">
+            <button type="button" className="cw-edit-cancel" onClick={cancel}>Cancel</button>
+            <button type="button" className="cw-edit-save" onClick={save} disabled={!val.trim()}>Send</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="cw-msg cw-msg--user">
+      <div className="cw-bubble">{m.text}</div>
+      {canEdit ? (
+        <button type="button" className="cw-edit-btn" title="Edit message" onClick={() => { setVal(m.text || ''); setEditing(true); }}><ActIcon k="edit" /></button>
+      ) : null}
+    </div>
+  );
 }
 
 // One web_search step: the query + the source cards it surfaced (favicon · title · domain · snippet),
@@ -328,14 +453,78 @@ function AnswerWithCharts({ text, result, theme }) {
   return <div className="cw-answer">{body}{extras}</div>;
 }
 
-export default function ChatView({ thread, loading, busy, model, onModelChange, panelCollapsed, onTogglePanel, onSend, onStop, meter, models, theme, onToggleTheme }) {
+// The home/new-chat greeting (Claude-style): a time-of-day greeting + the user's name, with a
+// terracotta sparkle. NAME is the signed-in user (no profile store yet, so it's a constant).
+const USER_NAME = 'Arya';
+// Starter-prompt chips (Claude-style) — click to prefill the composer with a representative query.
+const CHIP_ICONS = {
+  investigate: <path d="M2.5 3.5h11l-4.2 5v3.6l-2.6 1.3V8.5z" />,
+  lookup: <><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.8-2.8" /></>,
+  summarize: <><path d="M4 2.5h5l3 3V13a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 4 13z" /><path d="M8.6 2.6V6H12" /></>,
+  web: <><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" /></>,
+};
+const STARTERS = [
+  { label: 'Investigate', icon: 'investigate', prompt: 'Why are checkouts dropping?' },
+  { label: 'Look up data', icon: 'lookup', prompt: 'How many open Jira tickets are there?' },
+  { label: 'Summarize', icon: 'summarize', prompt: 'Summarize what changed in my data recently.' },
+  { label: 'Web search', icon: 'web', prompt: 'Search the web for ' },
+];
+
+// Claude-style "+" menu in the composer — groups Attach file + Deep research + AI Web scraping into
+// one tidy popover instead of loose inline pills.
+function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, onAttach, disabled }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+  const Item = ({ icon, label, on, onClick }) => (
+    <button type="button" role="menuitem" className={`cw-plus-item${on ? ' cw-plus-item--on' : ''}`} onClick={onClick}>
+      <svg className="cw-plus-item-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
+      <span>{label}</span>
+      {on ? <svg className="cw-plus-item-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg> : null}
+    </button>
+  );
+  return (
+    <div className="cw-plus" ref={ref}>
+      <button type="button" className="cw-plus-btn" onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} aria-label="Add files and tools" title="Add files and tools">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
+      </button>
+      {open && (
+        <div className="cw-plus-menu" role="menu">
+          <Item label="Attach file" on={false} onClick={() => { onAttach(); setOpen(false); }}
+            icon={<><path d="M9.8 3.3 4.2 8.9a2.6 2.6 0 0 0 3.7 3.7l5.4-5.4a1.6 1.6 0 0 0-2.3-2.3L6 10" /></>} />
+          <div className="cw-plus-sep" />
+          <Item label="Deep research" on={deepResearch} onClick={() => setDeepResearch((v) => !v)}
+            icon={<><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
+          <Item label="AI Web scraping" on={scrape} onClick={() => setScrape((v) => !v)}
+            icon={<><rect x="2.5" y="2.5" width="11" height="11" rx="1.6" /><path d="M2.5 6h11M6 13.5V6" /></>} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function ChatView({ thread, loading, busy, model, onModelChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme }) {
   const messages = thread?.messages || [];
   const scrollRef = useRef(null);
   const taRef = useRef(null);
   const stickRef = useRef(true); // auto-stick to bottom only while the user is already at the bottom
   const [draft, setDraft] = useState('');
   const [showJump, setShowJump] = useState(false);
+  // time-of-day greeting computed AFTER mount (client-only → no SSR hydration mismatch)
+  const [greeting, setGreeting] = useState('Hello');
+  useEffect(() => {
+    const h = new Date().getHours();
+    setGreeting(h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening');
+  }, []);
   const [deepResearch, setDeepResearch] = useState(false);   // chat-bar "Deep research" toggle
+  const [scrape, setScrape] = useState(false);               // chat-bar "AI Web scraping" toggle
+  const fileRef = useRef(null);                              // hidden <input type=file> for Attach file
+  const [files, setFiles] = useState([]);                    // selected attachments (shown as chips)
   const last = messages[messages.length - 1];
   const lastStages = last?.stages ? last.stages.length : 0;
   const lastSteps = last?.lookupSteps ? last.lookupSteps.length : 0;
@@ -369,12 +558,13 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     setShowJump(false);
   };
 
-  // auto-grow the textarea
+  // auto-grow the textarea — and only show its scrollbar once the text exceeds the max height
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+    ta.style.overflowY = ta.scrollHeight > 200 ? 'auto' : 'hidden';
   }, [draft]);
 
   const submit = () => {
@@ -388,8 +578,85 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
   };
 
+  // HOME = a brand-new chat (no messages): the composer sits CENTERED with the greeting; once a turn
+  // is sent it docks to the bottom. The composer is one element reused in both layouts.
+  const home = messages.length === 0 && !loading;
+  const composerEl = (
+    <div className="cw-composer">
+      {showJump && (
+        <button className="cw-jump" onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 5v14" />
+            <path d="m19 12-7 7-7-7" />
+          </svg>
+        </button>
+      )}
+      <div className="cw-composer-inner">
+        <textarea
+          ref={taRef}
+          className="cw-textarea"
+          rows={1}
+          value={draft}
+          placeholder="Message Atmosphor…"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={onKeyDown}
+          aria-label="Message"
+        />
+        <div className="cw-composer-row">
+          <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models} />
+          <button
+            type="button"
+            className={`cw-deep${deepResearch ? ' cw-deep--on' : ''}`}
+            onClick={() => setDeepResearch((v) => !v)}
+            disabled={busy}
+            aria-pressed={deepResearch}
+            title={deepResearch ? 'Deep research is ON — runs parallel web research agents' : 'Deep research: run parallel web research agents'}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m21 21-4.3-4.3" />
+              <path d="M11 8v6M8 11h6" />
+            </svg>
+            <span>Deep research</span>
+          </button>
+          <button
+            type="button"
+            className={`cw-deep${scrape ? ' cw-deep--on' : ''}`}
+            onClick={() => setScrape((v) => !v)}
+            disabled={busy}
+            aria-pressed={scrape}
+            title={scrape ? 'AI Web scraping is ON — reads full pages and extracts the data' : 'AI Web scraping: read full pages and extract structured data'}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M3 9h18M9 21V9" />
+            </svg>
+            <span>AI Web scraping</span>
+          </button>
+          <span className="cw-composer-spacer" />
+          <ContextMeter meter={meter} model={model} models={models} />
+          {busy ? (
+            <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="7" y="7" width="10" height="10" rx="2" />
+              </svg>
+            </button>
+          ) : (
+            <button className="cw-send" onClick={submit} disabled={!draft.trim()} title="Send" aria-label="Send message">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 19V5" />
+                <path d="m6 11 6-6 6 6" />
+              </svg>
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="cw-composer-hint">{busy ? 'Generating…' : 'Press Enter to send · Shift + Enter for a new line'}</div>
+    </div>
+  );
+
   return (
-    <main className="cw-main">
+    <main className={`cw-main${home ? ' cw-main--home' : ''}`}>
       <div className="cw-topbar">
         <div className="cw-topbar-left">
           {panelCollapsed && (
@@ -403,14 +670,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           <span className="cw-title">{thread?.title || 'New chat'}</span>
         </div>
         <div className="cw-topbar-right">
-          {!panelCollapsed && (
-            <button className="cw-iconbtn" onClick={onTogglePanel} title="Hide chats" aria-label="Hide chats">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M9 4v16" />
-              </svg>
-            </button>
-          )}
+          {/* the sidebar collapse button now lives in the chat panel's top bar (Claude-style) */}
           <button className="cw-iconbtn" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
             {theme === 'dark' ? (
               <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
@@ -426,27 +686,38 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       </div>
 
-      <div className="cw-scroll" ref={scrollRef} onScroll={onScroll}>
-        {messages.length === 0 ? (
-          loading ? (
-            <div className="cw-loading"><span className="spin spin--sm" aria-hidden="true" />Loading…</div>
-          ) : (
-            <div className="cw-welcome">
-              <div className="cw-welcome-mark"><AtmosphorLogo height={34} /></div>
-              <h2 className="cw-welcome-title">How can I help?</h2>
-              <p className="cw-welcome-sub">
-                Ask anything — pick a model below and watch it think, then answer.
-              </p>
+      {home ? (
+        <div className="cw-home">
+          <div className="cw-home-stack">
+            <h1 className="cw-greeting">
+              <img className="cw-greeting-logo" src="/atmosphor-mark.png" alt="Atmosphor" />
+              <span>{greeting}, {USER_NAME}</span>
+            </h1>
+            {composerEl}
+            <div className="cw-starters">
+              {STARTERS.map((s) => (
+                <button key={s.label} type="button" className="cw-starter"
+                  onClick={() => { setDraft(s.prompt); taRef.current?.focus(); }}>
+                  <svg className="cw-starter-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                    strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{CHIP_ICONS[s.icon]}</svg>
+                  {s.label}
+                </button>
+              ))}
             </div>
-          )
-        ) : (
-          <div className="cw-messages">
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="cw-scroll" ref={scrollRef} onScroll={onScroll}>
+            {loading ? (
+              <div className="cw-loading"><span className="spin spin--sm" aria-hidden="true" />Loading…</div>
+            ) : (
+              <div className="cw-messages">
             {messages.map((m) => {
               if (m.role !== 'assistant') {
                 return (
-                  <div key={m.id} className="cw-msg cw-msg--user">
-                    <div className="cw-bubble">{m.text}</div>
-                  </div>
+                  <UserBubble key={m.id} m={m} canEdit={!busy && !!onEditResend}
+                    onEdit={(t) => onEditResend && onEditResend(m.id, t)} />
                 );
               }
               // INVESTIGATION turn: SAME thinking block as plain chat (shimmer "Thinking…" →
@@ -465,6 +736,11 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       <AnswerWithCharts text={m.result.answer} result={m.result} theme={theme} />
                     ) : null}
                     {m.error ? <div className="cw-answer">⚠️ {m.error}</div> : null}
+                    {!m.streaming && (m.result?.answer || m.text) ? (
+                      <MessageActions copyText={m.result?.answer || m.text} sources={null}
+                        onRegenerate={onRegenerate ? () => onRegenerate(m.id) : null}
+                        feedback={feedback[m.id]} onFeedback={(v) => onFeedback && onFeedback(m.id, v)} />
+                    ) : null}
                   </div>
                 );
               }
@@ -482,10 +758,12 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                   {(m.routeThought || m.reasoning || hasSteps || (m.streaming && !m.text)) ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
                       liveText="Thinking…" doneText="Thought for">
-                      {/* Claude-style nested thinking: the router's decision, then the TOOL (web search /
-                          lookup / deep research) as its OWN collapsible box with the timeline inside,
-                          then the model's reasoning over the results. The answer renders below. */}
-                      {m.routeThought ? <div className="cw-think-reason">{m.routeThought}</div> : null}
+                      {/* Claude-style nested thinking: the router's decision (ONLY when it precedes a
+                          TOOL — there it explains the tool choice; for a plain chat turn it just
+                          restates the model's reasoning, so we don't double it up), then the TOOL
+                          (web search / lookup / deep research) as its OWN collapsible box with the
+                          timeline inside, then the model's reasoning. The answer renders below. */}
+                      {m.routeThought && (hasSteps || !m.reasoning) ? <div className="cw-think-reason">{m.routeThought}</div> : null}
                       {hasSteps ? (
                         <ToolDisclosure active={m.streaming && !m.text}
                           label={isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup'}
@@ -502,70 +780,20 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
                     </div>
                   ) : null}
+                  {!m.streaming && m.text ? (
+                    <MessageActions copyText={m.text} sources={turnSources(m)}
+                      onRegenerate={onRegenerate ? () => onRegenerate(m.id) : null}
+                      feedback={feedback[m.id]} onFeedback={(v) => onFeedback && onFeedback(m.id, v)} />
+                  ) : null}
                 </div>
               );
             })}
-          </div>
-        )}
-      </div>
-
-      <div className="cw-composer">
-        {showJump && (
-          <button className="cw-jump" onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 5v14" />
-              <path d="m19 12-7 7-7-7" />
-            </svg>
-          </button>
-        )}
-        <div className="cw-composer-inner">
-          <textarea
-            ref={taRef}
-            className="cw-textarea"
-            rows={1}
-            value={draft}
-            placeholder="Message Atmosphor…"
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={onKeyDown}
-            aria-label="Message"
-          />
-          <div className="cw-composer-row">
-            <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models} />
-            <button
-              type="button"
-              className={`cw-deep${deepResearch ? ' cw-deep--on' : ''}`}
-              onClick={() => setDeepResearch((v) => !v)}
-              disabled={busy}
-              aria-pressed={deepResearch}
-              title={deepResearch ? 'Deep research is ON — runs parallel web research agents' : 'Deep research: run parallel web research agents'}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="m21 21-4.3-4.3" />
-                <path d="M11 8v6M8 11h6" />
-              </svg>
-              <span>Deep research</span>
-            </button>
-            <span className="cw-composer-spacer" />
-            <ContextMeter meter={meter} model={model} models={models} />
-            {busy ? (
-              <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <rect x="7" y="7" width="10" height="10" rx="2" />
-                </svg>
-              </button>
-            ) : (
-              <button className="cw-send" onClick={submit} disabled={!draft.trim()} title="Send" aria-label="Send message">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 19V5" />
-                  <path d="m6 11 6-6 6 6" />
-                </svg>
-              </button>
+              </div>
             )}
           </div>
-        </div>
-        <div className="cw-composer-hint">{busy ? 'Generating…' : 'Press Enter to send · Shift + Enter for a new line'}</div>
-      </div>
+          {composerEl}
+        </>
+      )}
     </main>
   );
 }

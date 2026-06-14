@@ -71,32 +71,155 @@ def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def arcade_query(sql, params=None):
+# ArcadeDB rejects CONCURRENT writes/reads with a transient 503 (and occasionally 502/504/429 or a
+# 500 carrying a concurrent-modification/rollback message). Two fire-and-forget saves (user +
+# assistant turn) used to race → one got a 503 → was silently dropped → a USER MESSAGE went missing
+# (the "where is my hi chat" bug). Every DB call now RETRIES transient failures with backoff so a
+# concurrent write is never lost. All our writes are id-keyed INSERT/UPSERT/DELETE, so a retry is
+# idempotent; a duplicate-key on a retry means a prior attempt actually committed → treated as success.
+_TRANSIENT_DB_HINTS = ("concurrent", "rollback", "mvcc", "being modified", "cannot modif",
+                       "timeout", "lock", "service unavailable", "try again")
+
+
+def _arcade_http(kind, db, sql, params=None, timeout=20, retries=5):
     body = {"command": sql, "language": "sql"}
     if params:
         body["params"] = params
-    r = httpx.post(f"{ARCADE_URL}/api/v1/query/{ARCADE_DB}", json=body, auth=ARCADE_AUTH, timeout=20)
-    r.raise_for_status()
-    return r.json().get("result", [])
+    url = f"{ARCADE_URL}/api/v1/{kind}/{db}"
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            r = httpx.post(url, json=body, auth=ARCADE_AUTH, timeout=timeout)
+            low = (r.text or "").lower()
+            if r.status_code == 500 and "duplicate" in low and attempt > 0:
+                return []  # a prior retry of this id-keyed write actually committed → idempotent success
+            transient = r.status_code in (409, 425, 429, 500, 502, 503, 504) and (
+                r.status_code != 500 or any(h in low for h in _TRANSIENT_DB_HINTS))
+            if transient and attempt < retries:
+                last = RuntimeError(f"arcade transient {r.status_code}: {low[:140]}")
+                time.sleep(0.12 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            return r.json().get("result", [])
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
+                httpx.WriteTimeout, httpx.PoolTimeout, httpx.RemoteProtocolError) as e:
+            last = e
+            if attempt < retries:
+                time.sleep(0.12 * (attempt + 1))
+                continue
+            raise
+    if last:
+        raise last
+    return []
+
+
+def arcade_query(sql, params=None):
+    return _arcade_http("query", ARCADE_DB, sql, params, timeout=20)
 
 
 def arcade_kg(sql, params=None):
     """Query the knowledge-graph DB (atmos_kg) — separate from the chat DB."""
-    body = {"command": sql, "language": "sql"}
-    if params:
-        body["params"] = params
-    r = httpx.post(f"{ARCADE_URL}/api/v1/query/{ARCADE_KG_DB}", json=body, auth=ARCADE_AUTH, timeout=30)
-    r.raise_for_status()
-    return r.json().get("result", [])
+    return _arcade_http("query", ARCADE_KG_DB, sql, params, timeout=30)
 
 
 def arcade_command(sql, params=None):
-    body = {"command": sql, "language": "sql"}
-    if params:
-        body["params"] = params
-    r = httpx.post(f"{ARCADE_URL}/api/v1/command/{ARCADE_DB}", json=body, auth=ARCADE_AUTH, timeout=20)
-    r.raise_for_status()
-    return r.json().get("result", [])
+    return _arcade_http("command", ARCADE_DB, sql, params, timeout=20)
+
+
+# ── Chat file-backup (durability outside ArcadeDB) ───────────────────────────
+# The atmos chat_conversations / chat_messages types are wiped out-of-band on a recurring cadence
+# (verified: index-rebuild cycles on 2026-05-23/05-31/06-14 with fresh internal ids = the types are
+# recreated empty; not done by any code in this repo). A wipe can take BOTH types, defeating the
+# reconstruct-from-messages heal. So every write is ALSO appended to an append-only JSONL log on the
+# host filesystem (which the ArcadeDB wipe can't touch); on boot we restore anything the DB is
+# missing. This makes a chat preserved-until-the-user-deletes-it regardless of what happens to the DB.
+CHAT_BACKUP_DIR = Path(os.environ.get("CHAT_BACKUP_DIR", str(PROJECT_ROOT / ".chat_backup")))
+CHAT_MSG_LOG = CHAT_BACKUP_DIR / "chat_messages.jsonl"
+CHAT_CONV_LOG = CHAT_BACKUP_DIR / "chat_conversations.jsonl"
+_chat_backup_lock = threading.Lock()
+
+
+def _append_backup(path, record):
+    """O(1) append of one record to a JSONL backup log (best-effort, never blocks a write)."""
+    try:
+        with _chat_backup_lock:
+            CHAT_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+            with open(path, "a") as f:
+                f.write(json.dumps(record) + "\n")
+    except Exception as e:
+        print("chat backup append failed:", e)
+
+
+def _backup_conv(cid, title, created, updated):
+    _append_backup(CHAT_CONV_LOG, {"id": cid, "title": title, "created_at": created, "updated_at": updated})
+
+
+def _backup_delete(cid):
+    _append_backup(CHAT_CONV_LOG, {"_deleted": cid})  # tombstone — restore skips this thread + its messages
+
+
+def _restore_chat_from_backup():
+    """Re-INSERT any thread/message the JSONL backup has but the DB is missing (e.g. after a wipe).
+    Idempotent (UPSERT by id; only fills gaps, never clobbers), honors tombstones. Returns # restored."""
+    if not CHAT_MSG_LOG.exists() and not CHAT_CONV_LOG.exists():
+        return 0
+
+    def _load(path):
+        recs, deleted = {}, set()
+        try:
+            if path.exists():
+                for line in path.read_text().splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        o = json.loads(line)
+                    except Exception:
+                        continue
+                    tomb = o.get("_deleted") or o.get("_deleted_msg")  # thread- or message-level tombstone
+                    if tomb:
+                        deleted.add(tomb); recs.pop(tomb, None); continue
+                    if o.get("id"):
+                        recs[o["id"]] = o            # last write wins
+        except Exception as e:
+            print("chat backup read failed:", e)
+        return recs, deleted
+
+    conv_recs, conv_del = _load(CHAT_CONV_LOG)
+    msg_recs, msg_del = _load(CHAT_MSG_LOG)
+    try:
+        have_conv = {r.get("id") for r in arcade_query("SELECT id FROM chat_conversations") if r.get("id")}
+        have_msg = {r.get("id") for r in arcade_query("SELECT id FROM chat_messages") if r.get("id")}
+    except Exception:
+        have_conv, have_msg = set(), set()
+    restored = 0
+    for cid, o in conv_recs.items():
+        if cid in conv_del or cid in have_conv:
+            continue
+        try:
+            arcade_command("UPDATE chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:u "
+                           "UPSERT WHERE id=:id", {"id": cid, "t": o.get("title") or "New chat",
+                           "c": o.get("created_at") or now_iso(), "u": o.get("updated_at") or o.get("created_at") or now_iso()})
+        except Exception:
+            pass
+    for mid, o in msg_recs.items():
+        cid = o.get("conversation_id")
+        if mid in have_msg or mid in msg_del or (cid in conv_del):
+            continue
+        try:
+            cols = ("id=:id, conversation_id=:cid, role=:role, text=:text, token_count=:tc, "
+                    "attachments=:att, created_at=:c, updated_at=:c, seq=:seq")
+            params = {"id": mid, "cid": cid, "role": o.get("role") or "user", "text": o.get("text") or "",
+                      "tc": str(o.get("token_count") or 0), "att": o.get("attachments") or "[]",
+                      "c": o.get("created_at") or now_iso(), "seq": o.get("seq") or 0}
+            if o.get("investigation") is not None:
+                cols += ", investigation=:inv"; params["inv"] = o["investigation"]
+            arcade_command(f"UPDATE chat_messages SET {cols} UPSERT WHERE id=:id", params)
+            restored += 1
+        except Exception:
+            pass
+    if restored:
+        print(f"chat backup: restored {restored} message(s) the DB had lost")
+    return restored
 
 
 def save_message(cid, role, text, investigation=None, token_count=0, attachments=None):
@@ -113,6 +236,11 @@ def save_message(cid, role, text, investigation=None, token_count=0, attachments
         params["inv"] = json.dumps(investigation)
         cols += ", investigation=:inv"
     arcade_command(f"INSERT INTO chat_messages SET {cols}", params)
+    # mirror to the host-side append-only backup so a DB wipe can't lose this turn
+    _append_backup(CHAT_MSG_LOG, {"id": mid, "conversation_id": cid, "role": role, "text": text or "",
+                                  "token_count": token_count, "attachments": json.dumps(attachments or []),
+                                  "created_at": ts, "seq": seq,
+                                  "investigation": json.dumps(investigation) if investigation is not None else None})
     return mid
 
 
@@ -164,6 +292,87 @@ def generate_thread_title(user_text):
         return _fallback_thread_title(q)
 
 
+# ── Chat durability ──────────────────────────────────────────────────────────
+# ROOT CAUSE (verified): the live `atmos` `chat_conversations` TYPE gets DROPped-and-recreated
+# out-of-band (ArcadeDB logs show its indexes rebuilt with fresh internal ids on separate dates),
+# which empties it — while `chat_messages` (a SEPARATE, INSERT-only type) is never touched. That is
+# why every conversation row can vanish (so the sidebar looks wiped on a section switch / reload)
+# while all messages survive. No code in the repo deletes conversations except the user's trash
+# button (delete_thread), which cascades messages first. Fix = make threads rebuildable from the
+# surviving messages, so a thread is preserved until the USER deletes it.
+def _norm_ts(s):
+    # ArcadeDB renders the same timestamp with a space ("2026-05-28 03:18:38") OR a 'T'
+    # ("2026-06-03T02:21:50") depending on the query shape; ' '(0x20) < 'T'(0x54) lexically, so
+    # normalize to the 'T' form before any string comparison/sort or the sidebar mis-orders.
+    s = s or ""
+    return s.replace(" ", "T", 1) if (" " in s and "T" not in s) else s
+
+
+def _ensure_chat_schema():
+    """Own the chat schema in `atmos` so it survives an out-of-band DROP of the type. Idempotent:
+    create the types + the unique [id] index the UPSERT-heal depends on, and DROP the volatile
+    non-unique [updated_at] index (the 'infinite loop while iterating index' source — list_threads
+    sorts in Python so nothing needs it). Best-effort: a transient DB hiccup is retried next boot."""
+    for ddl in (
+        "CREATE DOCUMENT TYPE chat_conversations IF NOT EXISTS",
+        "CREATE PROPERTY chat_conversations.id IF NOT EXISTS STRING",
+        "CREATE INDEX IF NOT EXISTS ON chat_conversations (id) UNIQUE",
+        "CREATE DOCUMENT TYPE chat_messages IF NOT EXISTS",
+        "CREATE PROPERTY chat_messages.id IF NOT EXISTS STRING",
+        "CREATE PROPERTY chat_messages.conversation_id IF NOT EXISTS STRING",
+        "CREATE INDEX IF NOT EXISTS ON chat_messages (id) UNIQUE",  # the backup-restore UPSERTs by id
+    ):
+        try:
+            arcade_command(ddl)
+        except Exception:
+            pass
+    try:
+        arcade_command("DROP INDEX `chat_conversations[updated_at]`")
+    except Exception:
+        pass  # already dropped / never existed
+
+
+def heal_chat_threads():
+    """Reconstruct any thread that has messages but no chat_conversations row. Invariant: a thread
+    exists IFF it has messages — and delete_thread cascades messages BEFORE the conversation row, so
+    this can never resurrect a user-deleted thread (its messages are already gone). Idempotent
+    (UPSERT by id; only acts on genuinely-missing rows). Returns the number reconstructed."""
+    try:
+        existing = {r.get("id") for r in arcade_query("SELECT id FROM chat_conversations") if r.get("id")}
+    except Exception:
+        return 0
+    try:
+        agg = arcade_query("SELECT conversation_id, min(created_at) as c0, max(created_at) as c1 "
+                           "FROM chat_messages GROUP BY conversation_id")
+    except Exception as e:
+        print("heal_chat_threads: aggregate failed:", e)
+        return 0
+    healed = 0
+    for row in agg:
+        cid = row.get("conversation_id")
+        if not cid or cid in existing:
+            continue
+        title = "New chat"
+        try:
+            ut = arcade_query("SELECT text FROM chat_messages WHERE conversation_id=:cid AND role='user' "
+                              "ORDER BY created_at ASC LIMIT 1", {"cid": cid})
+            if ut and (ut[0].get("text") or "").strip():
+                title = _fallback_thread_title(ut[0]["text"])  # offline truncation — no per-thread LLM call
+        except Exception:
+            pass
+        c0 = _norm_ts(row.get("c0")) or now_iso()
+        c1 = _norm_ts(row.get("c1")) or c0
+        try:
+            arcade_command("UPDATE chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:u "
+                           "UPSERT WHERE id=:id", {"id": cid, "t": title, "c": c0, "u": c1})
+            healed += 1
+        except Exception as e:
+            print("heal_chat_threads: upsert failed for", cid, e)
+    if healed:
+        print(f"heal_chat_threads: reconstructed {healed} thread(s) from surviving messages")
+    return healed
+
+
 app = FastAPI(title="Atmosphor backend")
 app.add_middleware(
     CORSMiddleware,
@@ -184,6 +393,18 @@ try:
 except Exception as _e:
     print("ingest API routes NOT registered:", _e)
 
+# Chat durability at boot: own the schema + reconstruct any threads orphaned by an out-of-band wipe
+# of the chat_conversations type (rows vanish while chat_messages survive). The list_threads drift
+# guard catches any wipe that happens while the server is already up.
+try:
+    _ensure_chat_schema()
+    _restored = _restore_chat_from_backup()   # bring back anything the DB lost but the file backup kept
+    _healed = heal_chat_threads()             # reconstruct conversation rows from messages (belt-and-suspenders)
+    if _restored or _healed:
+        print(f"chat durability: restored {_restored} message(s) + recovered {_healed} thread(s) at startup")
+except Exception as _e:
+    print("chat schema/heal at startup failed:", _e)
+
 
 class ThreadCreate(BaseModel):
     title: str | None = None
@@ -198,6 +419,10 @@ class MessageCreate(BaseModel):
     render: dict | None = None
 
 
+class DeleteMessagesReq(BaseModel):
+    ids: list[str] = []
+
+
 def sse(obj: dict) -> str:
     return f"data: {json.dumps(obj)}\n\n"
 
@@ -205,25 +430,48 @@ def sse(obj: dict) -> str:
 # ── Thread endpoints ─────────────────────────────────────────────────────────
 @app.get("/api/chat/threads")
 def list_threads():
+    # Threads are DURABLE: even if the chat_conversations type is wiped out-of-band, every thread is
+    # rebuilt from its surviving chat_messages (a separate INSERT-only type), so a thread is preserved
+    # until the user deletes it — never lost to a section switch / reload.
     # Sort in PYTHON, never with a SQL `ORDER BY updated_at DESC`: that forces ArcadeDB to iterate the
-    # updated_at index, and a corrupt index there once threw ("infinite loop while iterating index …")
-    # → this endpoint returned [] → the whole chat sidebar looked WIPED even though every thread was
-    # safe in the DB. A plain bucket scan + in-memory sort can't hit that (and is instant at this size).
+    # (now-dropped) updated_at index, which once threw "infinite loop while iterating index …" → [] →
+    # the sidebar looked WIPED. A plain bucket scan + in-memory sort can't hit that.
     try:
         rows = arcade_query("SELECT id, title, created_at, updated_at FROM chat_conversations")
-        rows.sort(key=lambda r: (r.get("updated_at") or r.get("created_at") or ""), reverse=True)
-        return rows
     except Exception as e:
         print("list_threads failed:", e)
-        return []
+        rows = []
+    # DRIFT GUARD (cheap): if any thread has messages but no conversation row, self-heal then re-read.
+    # The GROUP BY returns only DISTINCT conversation_ids (bounded by thread count, not message count),
+    # and the heal only does work on genuine drift — steady state is a no-op. If BOTH tables look empty
+    # (a full out-of-band wipe), restore from the host-side file backup first.
+    try:
+        msg_cids = {r.get("conversation_id") for r in
+                    arcade_query("SELECT conversation_id FROM chat_messages GROUP BY conversation_id")
+                    if r.get("conversation_id")}
+        if not rows and not msg_cids:
+            if _restore_chat_from_backup():
+                heal_chat_threads()
+                rows = arcade_query("SELECT id, title, created_at, updated_at FROM chat_conversations")
+        elif msg_cids - {r.get("id") for r in rows if r.get("id")}:
+            heal_chat_threads()
+            rows = arcade_query("SELECT id, title, created_at, updated_at FROM chat_conversations")
+    except Exception as e:
+        print("list_threads drift-guard:", e)
+    rows.sort(key=lambda r: _norm_ts(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
+    return rows
 
 
 @app.post("/api/chat/threads")
 def create_thread(req: ThreadCreate = ThreadCreate()):
     tid = str(uuid.uuid4())
     ts = now_iso()
-    title = req.title or "New chat"
+    raw = (req.title or "").strip()
+    # AI-name the thread from the first user message (Mistral-Small) — falls back to a clean truncation
+    # if the model/key is unavailable. So the sidebar shows a real title, not the raw message.
+    title = generate_thread_title(raw) if raw and raw.lower() != "new chat" else "New chat"
     arcade_command("INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c", {"id": tid, "t": title, "c": ts})
+    _backup_conv(tid, title, ts, ts)
     return {"id": tid, "title": title, "created_at": ts, "updated_at": ts}
 
 
@@ -261,9 +509,27 @@ def delete_thread(tid: str):
     try:
         arcade_command("DELETE FROM chat_messages WHERE conversation_id=:cid", {"cid": tid})
         arcade_command("DELETE FROM chat_conversations WHERE id=:cid", {"cid": tid})
+        _backup_delete(tid)  # tombstone so a restore never resurrects a user-deleted thread
     except Exception as e:
         print("delete_thread failed:", e)
     return {"ok": True}
+
+
+@app.post("/api/chat/threads/{tid}/messages/delete")
+def delete_messages(tid: str, req: DeleteMessagesReq):
+    """Delete specific messages by id (edit/regenerate drops the superseded turns). Tombstones each
+    in the file backup so a restore never brings them back."""
+    n = 0
+    for mid in (req.ids or []):
+        if not mid:
+            continue
+        try:
+            arcade_command("DELETE FROM chat_messages WHERE id=:mid", {"mid": mid})
+            _append_backup(CHAT_MSG_LOG, {"_deleted_msg": mid})
+            n += 1
+        except Exception as e:
+            print("delete_messages failed for", mid, e)
+    return {"ok": True, "deleted": n}
 
 
 # ── Chat completion — NVIDIA open models + Gemini, model selector + live reasoning ──
@@ -2014,10 +2280,12 @@ def investigate(req: InvestigateReq):
             thread_id = str(uuid.uuid4())
             title = generate_thread_title(query)
             try:
+                _ts = now_iso()
                 arcade_command(
                     "INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c",
-                    {"id": thread_id, "t": title, "c": now_iso()},
+                    {"id": thread_id, "t": title, "c": _ts},
                 )
+                _backup_conv(thread_id, title, _ts, _ts)
             except Exception as e:
                 print("inv thread create failed:", e)
             yield sse({"type": "thread", "thread_id": thread_id, "title": title})

@@ -18,6 +18,8 @@
   --accent-on-dark: #e08a6c;  /* links on dark surfaces */
   --accent-weak: #f1ece3;     /* tinted fill (selected rows, soft chips) */
   --accent-weak-line: #e4dccc;
+  --user-bubble: #f7e8e2;     /* chat: the USER's message bubble — clearly distinct from --canvas */
+  --user-bubble-line: #ebccbe;
 
   /* ---- Semantic status (warm-balanced to sit on cream) ---- */
   --success: #1d7a48;
@@ -124,6 +126,8 @@
   --accent-on-dark: #d97757;
   --accent-weak: #2c2521;
   --accent-weak-line: #3b3029;
+  --user-bubble: #3a2d27;     /* chat: USER bubble — warm, visibly elevated above --canvas #262624 */
+  --user-bubble-line: #503c31;
 
   --success-weak: #18271c;
   --warning-weak: #2a2310;
