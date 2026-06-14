@@ -5,12 +5,12 @@ Two modes:
   • dry_run (default during build): iterates the ALREADY-stored integration_raw for each
     enabled stream, applies the user's field projection, and reports what WOULD be written
     (counts + a projected sample) WITHOUT mutating anything. Fully functional + safe.
-  • live (user-triggered): fetches from the real API via a per-integration dlt source
-    (registry), builds the envelope (external_id via primary_key path, cursor via
-    cursor_field path, content_hash for change-detect), projects to selected fields, and
-    upserts into integration_raw keyed on external_id. The fetch is the one extension
-    point — see _fetch_live. Everything around it (envelope, projection, upsert, run
-    tracking, cursor advance) is built + tested here.
+  • live (user-triggered): fetches records via _fetch_records — a REAL authenticated REST
+    pull (ingest/live_fetch) when the connection has credentials, else the immutable
+    integration_source snapshot — builds the envelope (external_id via primary_key path,
+    cursor via cursor_field path, content_hash for change-detect), projects to the selected
+    fields, and upserts into integration_raw keyed on external_id. Envelope, projection,
+    upsert, run tracking + cursor advance are all built + tested here.
 
 Reconstructed from the prior engine blueprint (the deleted ingest/*.pyc) + the live catalog.
 Writes ONLY to integration_raw + sync_runs + connection_streams — never touches brain/.
@@ -20,7 +20,8 @@ import json
 import uuid
 from datetime import datetime, timezone
 
-from brain import arcade
+from . import db
+from . import live_fetch as lf
 from . import projection as pj
 
 
@@ -89,35 +90,63 @@ def build_envelope(payload, integration, stream, connection_id, meta, sync_run_i
 
 
 def _stream_meta(slug):
-    return {r["stream"]: r for r in arcade.query(
-        "SELECT stream, primary_key, cursor_field, default_sync_mode FROM integration_streams "
-        "WHERE integration_slug = :s", {"s": slug})}
+    return {r["stream"]: r for r in db.q(
+        "SELECT stream, primary_key, cursor_field, default_sync_mode, endpoint_path "
+        "FROM integration_streams WHERE integration_slug = :s", {"s": slug})}
 
 
 def _enabled_streams(connection_id):
-    rows = arcade.query(
+    rows = db.q(
         "SELECT stream, enabled, field_map, sync_mode, last_cursor_value FROM connection_streams "
         "WHERE connection_id = :c", {"c": connection_id})
     return [r for r in rows if r.get("enabled", True)]
 
 
-def _fetch_live(slug, stream, meta, since_cursor):
-    """EXTENSION POINT for live API ingestion via the per-integration dlt source.
+def _load_integration_auth(slug):
+    """(integrations-row, credentials-dict) for `slug`. creds come from connections.auth_config."""
+    integ = db.q("SELECT auth_type, api_base_url, pagination FROM integrations WHERE slug = :s LIMIT 1",
+                 {"s": slug})
+    integ = integ[0] if integ else {}
+    conn = db.q("SELECT auth_config FROM connections WHERE integration_slug = :s LIMIT 1", {"s": slug})
+    creds = _jload(conn[0].get("auth_config"), {}) if conn else {}
+    return integ, (creds or {})
 
-    Not wired during build (no live credentials; sync is dry-run only per project policy).
-    When enabled: resolve the dlt source for `slug` from a registry, run it for `stream`
-    with incremental cursor `since_cursor`, and yield raw record dicts. Everything that
-    consumes these (envelope, projection, upsert) is already built below.
-    """
-    raise NotImplementedError(
-        f"Live fetch for {slug}/{stream} is not enabled in this build — sync is dry-run only. "
-        "Wire a dlt source in ingest/registry and call it here to go live.")
+
+def _ensure_source_snapshot(slug):
+    """One-time immutable snapshot of `slug`'s full payloads into integration_source — the
+    "source of truth" the snapshot-mode sync re-projects from (survives a data purge).
+    Idempotent: only seeds when the slug has no source rows yet (so it never re-copies from
+    an already-projected / purged integration_raw)."""
+    db.cmd("CREATE DOCUMENT TYPE integration_source IF NOT EXISTS")
+    have = db.q("SELECT count(*) as c FROM integration_source WHERE integration = :s", {"s": slug})
+    if have and have[0].get("c"):
+        return
+    # seed from the BACKUP table (the original full payloads) — the landing RAW_TABLE may be empty.
+    db.cmd("INSERT INTO integration_source FROM SELECT integration, stream, external_id, payload, "
+           f"content_hash, cursor_field, cursor_value FROM {db.RAW_BACKUP_TABLE} WHERE integration = :s",
+           {"s": slug})
+
+
+def _fetch_records(slug, stream, meta, since_cursor):
+    """Return (records, source). Tries the REAL live API when credentials exist (buffered so a
+    mid-stream failure can't leave a partial load), else / on failure falls back to the
+    immutable integration_source snapshot. `source` ∈ {'live','snapshot'}."""
+    integ, creds = _load_integration_auth(slug)
+    if lf.has_credentials(creds):
+        try:
+            recs = list(lf.fetch_stream(slug, stream, meta, integ, creds, since_cursor))
+            if recs:
+                return recs, "live"
+        except Exception as e:
+            print(f"[ingest] live fetch {slug}/{stream} failed ({e}); using snapshot source")
+    _ensure_source_snapshot(slug)
+    return list(lf.fetch_from_snapshot(slug, stream, since_cursor)), "snapshot"
 
 
 def sync_connection(slug, dry_run=True, limit_per_stream=None):
     """Sync all enabled streams of `slug`'s connection. dry_run re-projects stored data and
     reports; live fetches + upserts. Returns a run summary (also written to sync_runs)."""
-    conn = arcade.query("SELECT FROM connections WHERE integration_slug = :s LIMIT 1", {"s": slug})
+    conn = db.q("SELECT FROM connections WHERE integration_slug = :s LIMIT 1", {"s": slug})
     if not conn:
         return {"ok": False, "error": "no connection", "slug": slug}
     conn = conn[0]
@@ -127,7 +156,7 @@ def sync_connection(slug, dry_run=True, limit_per_stream=None):
     started = _now()
     streams = _enabled_streams(cid)
     per_stream, total = [], 0
-    arcade.command("INSERT INTO sync_runs CONTENT " + json.dumps({
+    db.cmd("INSERT INTO sync_runs CONTENT " + json.dumps({
         "id": run_id, "connection_id": cid, "integration_slug": slug,
         "status": "running", "dry_run": dry_run, "started_at": started}))
 
@@ -138,8 +167,8 @@ def sync_connection(slug, dry_run=True, limit_per_stream=None):
         result = {"stream": st, "mode": "dry_run" if dry_run else "live"}
         try:
             if dry_run:
-                rows = arcade.query(
-                    "SELECT payload FROM integration_raw WHERE integration = :i AND stream = :s"
+                rows = db.q(
+                    f"SELECT payload FROM {db.RAW_TABLE} WHERE integration = :i AND stream = :s"
                     + (f" LIMIT {int(limit_per_stream)}" if limit_per_stream else ""),
                     {"i": slug, "s": st})
                 projected_sample = None
@@ -153,35 +182,40 @@ def sync_connection(slug, dry_run=True, limit_per_stream=None):
                               projected_keys=projected_sample)
                 total += len(rows)
             else:
-                # live path: fetch → envelope → project → upsert by external_id
+                # live path: fetch → project (selected fields) → upsert by external_id
                 n, last_cur = 0, s.get("last_cursor_value")
-                for rec in _fetch_live(slug, st, m, s.get("last_cursor_value")):
+                records, source = _fetch_records(slug, st, m, s.get("last_cursor_value"))
+                for rec in records:
                     proj = pj.project(rec, selected, keep_always=keep)
                     env = build_envelope(proj, slug, st, cid, m, run_id)
-                    arcade.command(
-                        "UPDATE integration_raw SET payload = :p, content_hash = :h, "
-                        "cursor_value = :cv, sync_run_id = :sr, fetched_at = :f "
-                        "UPSERT WHERE integration = :i AND stream = :s AND external_id = :e",
-                        {"p": json.dumps(env["payload"]), "h": env["content_hash"],
-                         "cv": env["cursor_value"], "sr": run_id, "f": env["fetched_at"],
-                         "i": slug, "s": st, "e": env["external_id"]})
+                    # upsert-by-key into the LANDING table (RAW_TABLE): delete the prior version,
+                    # insert. payload is stored as an object (MAP), matching the seeded rows.
+                    db.cmd(f"DELETE FROM {db.RAW_TABLE} WHERE integration = :i AND stream = :s "
+                           "AND external_id = :e", {"i": slug, "s": st, "e": env["external_id"]})
+                    db.cmd(f"INSERT INTO {db.RAW_TABLE} CONTENT " + json.dumps(env, default=str))
                     last_cur = env["cursor_value"] or last_cur
                     n += 1
-                arcade.command(
+                db.cmd(
                     "UPDATE connection_streams SET last_cursor_value = :lc, last_synced_at = :t, "
                     "records_synced = :n WHERE connection_id = :c AND stream = :s",
                     {"lc": last_cur, "t": _now(), "n": n, "c": cid, "s": st})
-                result.update(records=n, last_cursor=last_cur)
+                result.update(records=n, last_cursor=last_cur, source=source,
+                              selected_fields=("all" if selected is None else len(selected)))
                 total += n
-        except NotImplementedError as e:
-            result.update(records=0, skipped=str(e))
+        except Exception as e:
+            result.update(records=0, error=str(e))
         per_stream.append(result)
 
     status = "dry_run" if dry_run else "completed"
-    arcade.command("UPDATE sync_runs SET status = :st, records_total = :n, finished_at = :f "
+    db.cmd("UPDATE sync_runs SET status = :st, records_total = :n, finished_at = :f "
                    "WHERE id = :id", {"st": status, "n": total, "f": _now(), "id": run_id})
-    arcade.command("UPDATE connections SET last_sync_at = :t, last_sync_status = :st WHERE id = :id",
-                   {"t": _now(), "st": status, "id": cid})
+    if dry_run:
+        db.cmd("UPDATE connections SET last_sync_at = :t, last_sync_status = :st WHERE id = :id",
+                       {"t": _now(), "st": status, "id": cid})
+    else:
+        db.cmd("UPDATE connections SET last_sync_at = :t, last_sync_status = :st, "
+               "total_records = :n, status = 'connected' WHERE id = :id",
+               {"t": _now(), "st": status, "n": total, "id": cid})
     return {"ok": True, "run_id": run_id, "slug": slug, "dry_run": dry_run,
             "streams_synced": len(streams), "records_total": total, "per_stream": per_stream}
 

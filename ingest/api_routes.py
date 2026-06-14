@@ -15,10 +15,20 @@ from pydantic import BaseModel
 
 from . import schema as schema_mod
 from . import schema_overlay as so
+from . import live_fetch as lf
+from . import purge as purge_mod
+from .db import RAW_TABLE
 
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _mask(creds):
+    """Never echo secret values back — show which keys are set, masked."""
+    if not isinstance(creds, dict):
+        return {}
+    return {k: ("********" if v else "") for k, v in creds.items() if not str(k).startswith("_")}
 
 
 def _jload(v, default=None):
@@ -38,6 +48,11 @@ class SelectionBody(BaseModel):
     sync_mode: str | None = None
 
 
+class ConnectBody(BaseModel):
+    credentials: dict = {}                          # {auth_field_key: value}
+    base_url: str | None = None                     # optional region override
+
+
 def register(app, q, cmd):
     """Attach all integration routes to `app`. q=arcade_query, cmd=arcade_command."""
 
@@ -51,10 +66,12 @@ def register(app, q, cmd):
         cats = q("SELECT slug, name, category, auth_type, auth_fields, dlt_source, "
                  "dlt_source_name, docs_url, description, icon, api_base_url FROM integrations "
                  "ORDER BY slug")
+        # records are counted from the LANDING table (where syncs land) — NOT the backup, so the
+        # grid reflects real synced data, not the static seed.
         raw = {r["integration"]: r["c"] for r in q(
-            "SELECT integration, count(*) as c FROM integration_raw GROUP BY integration")}
+            f"SELECT integration, count(*) as c FROM {RAW_TABLE} GROUP BY integration")}
         conns = {r["integration_slug"]: r for r in q(
-            "SELECT integration_slug, status, last_sync_at, last_sync_status, total_records "
+            "SELECT integration_slug, status, auth_config, last_sync_at, last_sync_status, total_records "
             "FROM connections")}
         strm = {}
         for r in q("SELECT integration_slug, count(*) as c FROM integration_streams GROUP BY integration_slug"):
@@ -63,6 +80,11 @@ def register(app, q, cmd):
         for c in cats:
             slug = c["slug"]
             conn = conns.get(slug) or {}
+            # "connected" is REAL: the user added credentials. A connection row without creds is
+            # only "configured"; no row at all is "not connected". (Seed `active`/backup data no
+            # longer fake a connection.)
+            has_creds = bool(_jload(conn.get("auth_config"), None))
+            status = "connected" if has_creds else ("configured" if conn else "not_connected")
             out.append({
                 "slug": slug, "name": c.get("name") or slug,
                 "category": c.get("category"), "auth_type": c.get("auth_type"),
@@ -71,7 +93,8 @@ def register(app, q, cmd):
                 "description": c.get("description") or "", "icon": c.get("icon"),
                 "stream_count": strm.get(slug, 0),
                 "raw_count": raw.get(slug, 0),
-                "status": conn.get("status") or ("connected" if raw.get(slug) else "not_connected"),
+                "status": status,
+                "has_credentials": has_creds,
                 "last_sync_at": conn.get("last_sync_at"),
                 "last_sync_status": conn.get("last_sync_status"),
             })
@@ -111,7 +134,11 @@ def register(app, q, cmd):
             "connection": ({"id": conn["id"], "status": conn.get("status"),
                             "last_sync_at": conn.get("last_sync_at"),
                             "last_sync_status": conn.get("last_sync_status"),
-                            "total_records": conn.get("total_records")} if conn else None),
+                            "total_records": conn.get("total_records"),
+                            "has_credentials": bool(_jload(conn.get("auth_config"), None)),
+                            "credentials_masked": _mask(_jload(conn.get("auth_config"), {})),
+                            "last_test_at": conn.get("last_test_at"),
+                            "last_test_status": conn.get("last_test_status")} if conn else None),
             "streams": summaries,
         }
 
@@ -268,5 +295,80 @@ def register(app, q, cmd):
                  {"c": conn["id"]})
         return {"runs": runs, "connection": {"id": conn["id"], "status": conn.get("status"),
                 "last_sync_at": conn.get("last_sync_at")}}
+
+    # ── connect: save credentials + mark connected + seed streams ───────────────────────
+    @app.post("/api/integrations/{slug}/connect")
+    def connect(slug: str, body: ConnectBody):
+        cat = q("SELECT slug, auth_fields FROM integrations WHERE slug = :s LIMIT 1", {"s": slug})
+        if not cat:
+            return {"ok": False, "error": "unknown integration", "slug": slug}
+        creds = dict(body.credentials or {})
+        if body.base_url:
+            creds["_base"] = body.base_url
+        if not any(v for k, v in creds.items() if not str(k).startswith("_")):
+            return {"ok": False, "error": "no credentials provided", "slug": slug}
+        creds_json = json.dumps(creds)
+        conn = _connection_for(slug)
+        if conn:
+            cid = conn["id"]
+            cmd("UPDATE connections SET auth_config = :a, status = 'connected', updated_at = :u "
+                "WHERE id = :id", {"a": creds_json, "u": _now(), "id": cid})
+        else:
+            cid = str(uuid.uuid4())
+            cmd("INSERT INTO connections CONTENT " + json.dumps({
+                "id": cid, "integration_slug": slug, "name": slug, "status": "connected",
+                "auth_config": creds, "created_at": _now(), "updated_at": _now()}))
+        # seed any missing streams from the catalog so there is something to sync
+        existing = {r["stream"] for r in
+                    q("SELECT stream FROM connection_streams WHERE connection_id = :c", {"c": cid})}
+        seeded = 0
+        for sm in q("SELECT stream, default_selected, default_sync_mode FROM integration_streams "
+                    "WHERE integration_slug = :s", {"s": slug}):
+            if sm["stream"] in existing:
+                continue
+            cmd("INSERT INTO connection_streams CONTENT " + json.dumps({
+                "id": str(uuid.uuid4()), "connection_id": cid, "stream": sm["stream"],
+                "enabled": bool(sm.get("default_selected", True)),
+                "field_map": {"selected": None}, "sync_mode": sm.get("default_sync_mode"),
+                "created_at": _now(), "updated_at": _now()}))
+            seeded += 1
+        return {"ok": True, "slug": slug, "connection_id": cid, "status": "connected",
+                "streams_seeded": seeded, "credentials_masked": _mask(creds)}
+
+    # ── test: real authenticated request against the integration's API ──────────────────
+    @app.post("/api/integrations/{slug}/test")
+    def test(slug: str):
+        cat = q("SELECT slug, auth_type, api_base_url FROM integrations WHERE slug = :s LIMIT 1",
+                {"s": slug})
+        if not cat:
+            return {"ok": False, "live": False, "message": "unknown integration"}
+        conn = _connection_for(slug)
+        creds = _jload(conn.get("auth_config"), {}) if conn else {}
+        res = lf.test_connection(slug, creds, cat[0])
+        if conn:
+            cmd("UPDATE connections SET last_test_at = :t, last_test_status = :st WHERE id = :id",
+                {"t": _now(), "st": ("live" if res.get("live") else "failed"), "id": conn["id"]})
+        return {"ok": True, **res}
+
+    # ── disconnect: tear the connection down (data is purged separately) ────────────────
+    @app.post("/api/integrations/{slug}/disconnect")
+    def disconnect(slug: str):
+        conn = _connection_for(slug)
+        if not conn:
+            return {"ok": True, "slug": slug, "note": "no connection"}
+        cid = conn["id"]
+        streams = q("SELECT count(*) as c FROM connection_streams WHERE connection_id = :c", {"c": cid})
+        cmd("DELETE FROM connection_streams WHERE connection_id = :c", {"c": cid})
+        cmd("DELETE FROM connections WHERE id = :id", {"id": cid})
+        return {"ok": True, "slug": slug, "disconnected": True,
+                "streams_removed": (streams[0]["c"] if streams else 0)}
+
+    # ── purge: delete this integration's DATA everywhere, keep the connection ───────────
+    @app.post("/api/integrations/{slug}/purge")
+    def purge(slug: str):
+        try:
+            return purge_mod.purge_integration(slug)
+        except Exception as e:
+            return {"ok": False, "slug": slug, "error": str(e)}
 
     return app

@@ -1,12 +1,21 @@
 // The NVIDIA-hosted open models the chat bar can switch between. ids must match the
 // server's CHAT_MODELS keys (server.py /api/chat/complete).
 
+// `primary` models show at the top of the picker; the rest live under the "More models" expander.
 export const CHAT_MODELS = [
-  { id: 'gpt-oss-120b', label: 'GPT-OSS 120B' },
-  { id: 'kimi-k2.6', label: 'Kimi K2.6' },
-  { id: 'glm-5.1', label: 'GLM 5.1' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
-  { id: 'minimax-m3', label: 'MiniMax M3' },
+  { id: 'gpt-oss-120b', label: 'GPT-OSS 120B', desc: 'Most efficient for everyday tasks', primary: true },
+  { id: 'glm-5.1', label: 'GLM 5.1', desc: 'Balanced for general use', primary: true },
+  { id: 'kimi-k2.6', label: 'Kimi K2.6', desc: 'Most capable for complex tasks' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', desc: 'Fastest for quick answers' },
+  { id: 'minimax-m3', label: 'MiniMax M3', desc: 'Largest context for long inputs' },
+];
+
+// Reasoning-effort options shown in the model picker (UI only for now — not wired).
+export const EFFORT_LEVELS = [
+  { id: 'low', label: 'Low', badge: 'Default' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'max', label: 'Max', info: true },
 ];
 
 export const DEFAULT_MODEL = CHAT_MODELS[0].id;

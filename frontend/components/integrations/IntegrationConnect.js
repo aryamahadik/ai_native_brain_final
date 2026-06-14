@@ -2,9 +2,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import './integrations.css';
 import FieldSelector from './FieldSelector';
+import ConnectModal from './ConnectModal';
 import {
   getCatalog, getIntegrationDetail, getStreamFields,
   saveStreamSelection, syncIntegration, getSyncStatus,
+  connectIntegration, testConnection, disconnectIntegration, purgeIntegrationData,
 } from '@/lib/integrationsApi';
 
 const fmt = (n) => (n == null ? '—' : n.toLocaleString());
@@ -24,6 +26,26 @@ function Toast({ msg, kind }) {
 // open something on Enter/Space (keyboard parity with onClick)
 function onKey(fn) {
   return (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } };
+}
+
+// confirm dialog for destructive actions (purge / disconnect)
+function ConfirmDialog({ title, body, confirmLabel, danger, busy, onConfirm, onCancel }) {
+  return (
+    <div className="ig-modal-overlay" onClick={onCancel} role="presentation">
+      <div className="ig-modal ig-modal--sm" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="ig-modal-head"><div className="ig-modal-title">{title}</div></div>
+        <div className="ig-modal-body"><p className="ig-confirm-body">{body}</p>
+          <div className="ig-modal-foot">
+            <div style={{ flex: 1 }} />
+            <button className="ig-btn" onClick={onCancel} disabled={busy}>Cancel</button>
+            <button className={`ig-btn ${danger ? 'ig-btn--danger' : 'ig-btn--primary'}`} onClick={onConfirm} disabled={busy}>
+              {busy ? 'Working…' : confirmLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 // ── catalog grid ────────────────────────────────────────────────────────────
@@ -76,20 +98,28 @@ function Detail({ slug, onBack, toast }) {
   const [interval, setIntervalVal] = useState('off');
   const [saved, setSaved] = useState('');
   const saveTimer = useRef(null);
+  // connection-lifecycle state
+  const [showConnect, setShowConnect] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);   // purge / disconnect in flight
+  const [confirm, setConfirm] = useState(null);          // {kind:'purge'|'disconnect'}
+
+  const applyDetail = useCallback((d) => {
+    setDetail(d);
+    const s0 = {};
+    (d.streams || []).forEach((st) => { s0[st.stream] = st.selection || { enabled: st.default_selected, selected_fields: null }; });
+    setSel(s0);
+    setActive((prev) => prev || ((d.streams || []).find((s) => s.total_records > 0) || d.streams?.[0])?.stream || null);
+  }, []);
+
+  const reload = useCallback(() => getIntegrationDetail(slug).then(applyDetail).catch(() => {}), [slug, applyDetail]);
 
   useEffect(() => {
     let live = true;
-    getIntegrationDetail(slug).then((d) => {
-      if (!live) return;
-      setDetail(d);
-      const s0 = {};
-      (d.streams || []).forEach((st) => { s0[st.stream] = st.selection || { enabled: st.default_selected, selected_fields: null }; });
-      setSel(s0);
-      const first = (d.streams || []).find((s) => s.total_records > 0) || d.streams?.[0];
-      if (first) setActive(first.stream);
-    });
+    getIntegrationDetail(slug).then((d) => { if (live) applyDetail(d); });
     return () => { live = false; };
-  }, [slug]);
+  }, [slug, applyDetail]);
 
   useEffect(() => {
     if (!active) return;
@@ -127,16 +157,66 @@ function Detail({ slug, onBack, toast }) {
   const doSync = useCallback(async () => {
     setSyncing(true);
     try {
-      const r = await syncIntegration(slug, { dry_run: true });
-      toast(`Validated ${r.streams_synced} streams · ${fmt(r.records_total)} records ready`, 'ok');
+      const r = await syncIntegration(slug, { dry_run: false });
+      const src = (r.per_stream || []).map((p) => p.source).find(Boolean);
+      toast(`Synced ${fmt(r.records_total)} records across ${r.streams_synced} streams${src ? ` · ${src}` : ''}`, 'ok');
+      await reload();
     } catch { toast('Sync failed — check the connection', 'err'); }
     setSyncing(false);
-  }, [slug, toast]);
+  }, [slug, toast, reload]);
+
+  const doConnect = useCallback(async (credentials) => {
+    setConnecting(true);
+    try {
+      await connectIntegration(slug, credentials);
+      setShowConnect(false);
+      toast('Connected ✓ — now test or sync', 'ok');
+      await reload();
+    } catch { toast('Connect failed', 'err'); }
+    setConnecting(false);
+  }, [slug, toast, reload]);
+
+  const doTest = useCallback(async () => {
+    setTesting(true);
+    try {
+      const r = await testConnection(slug);
+      toast(r.live ? `Live ✓ — ${r.message || 'connection ok'}` : (r.message || 'Connection not live'), r.live ? 'ok' : 'err');
+      await reload();
+    } catch { toast('Test failed', 'err'); }
+    setTesting(false);
+  }, [slug, toast, reload]);
+
+  const doDisconnect = useCallback(async () => {
+    setBusyAction(true);
+    try {
+      await disconnectIntegration(slug);
+      setConfirm(null);
+      toast('Disconnected', 'ok');
+      await reload();
+    } catch { toast('Disconnect failed', 'err'); }
+    setBusyAction(false);
+  }, [slug, toast, reload]);
+
+  const doPurge = useCallback(async () => {
+    setBusyAction(true);
+    try {
+      const r = await purgeIntegrationData(slug);
+      setConfirm(null);
+      toast(r.ok ? `Purged ${fmt(r.total_deleted ?? 0)} records — connection kept` : (r.error || 'Purge failed'), r.ok ? 'ok' : 'err');
+      await reload();
+    } catch { toast('Purge failed', 'err'); }
+    setBusyAction(false);
+  }, [slug, toast, reload]);
 
   if (!detail) return <div className="ig-detail"><div className="ig-skel" style={{ height: 300 }} /><div className="ig-skel" style={{ height: 480 }} /></div>;
 
   const enabledCount = Object.values(sel).filter((s) => s?.enabled).length;
   const activeStream = detail.streams.find((s) => s.stream === active);
+  const cinfo = detail.connection || {};
+  // status is REAL: connected only when credentials exist; otherwise the saved-but-not-connected
+  // "configured", else "not connected". Backup record counts no longer fake a connection.
+  const isConnected = !!cinfo.has_credentials || cinfo.status === 'connected';
+  const status = isConnected ? 'connected' : (cinfo.status || 'not_connected');
 
   return (
     <>
@@ -148,7 +228,7 @@ function Detail({ slug, onBack, toast }) {
               <div className="ig-logo">{initials(detail.name)}</div>
               <div>
                 <div style={{ fontSize: 17, fontWeight: 660 }}>{detail.name}</div>
-                <StatusPill status={detail.connection?.status || (detail.streams.some(s => s.total_records) ? 'active' : 'not_connected')} />
+                <StatusPill status={status} />
               </div>
             </div>
             <p style={{ fontSize: 12.5, color: 'var(--ig-muted)', lineHeight: 1.5, margin: '0 0 12px' }}>{detail.description}</p>
@@ -156,7 +236,19 @@ function Detail({ slug, onBack, toast }) {
               <Row k="Auth" v={detail.auth_type} />
               <Row k="Source" v={detail.dlt_source} />
               <Row k="Streams" v={`${enabledCount}/${detail.streams.length} enabled`} />
+              {cinfo.last_test_status && <Row k="Last test" v={cinfo.last_test_status === 'live' ? 'live ✓' : 'failed'} />}
               {detail.docs_url && <Row k="Docs" v={<a href={detail.docs_url} target="_blank" rel="noreferrer" style={{ color: 'var(--ig-accent)' }}>API ↗</a>} />}
+            </div>
+            <div className="ig-conn-actions">
+              {!isConnected ? (
+                <button className="ig-btn ig-btn--primary" onClick={() => setShowConnect(true)} style={{ flex: 1, justifyContent: 'center' }}>Connect</button>
+              ) : (
+                <>
+                  <button className="ig-btn" onClick={() => setShowConnect(true)} disabled={connecting}>{cinfo.has_credentials ? 'Edit creds' : 'Add creds'}</button>
+                  <button className="ig-btn" onClick={doTest} disabled={testing || !cinfo.has_credentials}>{testing ? 'Testing…' : 'Test'}</button>
+                  <button className="ig-btn ig-btn--ghost" onClick={() => setConfirm({ kind: 'disconnect' })} disabled={busyAction}>Disconnect</button>
+                </>
+              )}
             </div>
           </div>
 
@@ -195,6 +287,10 @@ function Detail({ slug, onBack, toast }) {
                 <option value="6h">Every 6 hours</option>
                 <option value="24h">Daily</option>
               </select>
+              <button className="ig-btn ig-btn--danger" onClick={() => setConfirm({ kind: 'purge' })} disabled={busyAction} style={{ justifyContent: 'center' }}>
+                {busyAction && confirm == null ? 'Purging…' : 'Purge data'}
+              </button>
+              <div className="ig-hint">Purge deletes this integration’s synced data from the brain but keeps the connection — re-sync to pull fresh data.</div>
             </div>
           </div>
         </aside>
@@ -214,6 +310,30 @@ function Detail({ slug, onBack, toast }) {
           </div>
         </section>
       </div>
+
+      {showConnect && (
+        <ConnectModal
+          name={detail.name} slug={slug} authType={detail.auth_type}
+          authFields={detail.auth_fields} docsUrl={detail.docs_url}
+          busy={connecting} onSubmit={doConnect} onClose={() => setShowConnect(false)}
+        />
+      )}
+      {confirm?.kind === 'disconnect' && (
+        <ConfirmDialog
+          title={`Disconnect ${detail.name}?`}
+          body="This removes the connection and its stream selections. Synced data is not deleted — use Purge for that."
+          confirmLabel="Disconnect" busy={busyAction}
+          onConfirm={doDisconnect} onCancel={() => setConfirm(null)}
+        />
+      )}
+      {confirm?.kind === 'purge' && (
+        <ConfirmDialog
+          title={`Purge ${detail.name} data?`}
+          body="Deletes all of this integration’s synced records and knowledge-graph data. The connection (and credentials) stays — you can re-sync to pull fresh data."
+          confirmLabel="Purge data" danger busy={busyAction}
+          onConfirm={doPurge} onCancel={() => setConfirm(null)}
+        />
+      )}
     </>
   );
 }
@@ -235,7 +355,8 @@ export default function IntegrationConnect() {
   useEffect(() => { getCatalog().then(setCatalog).catch(() => setCatalog({ integrations: [] })); }, []);
 
   const stats = catalog ? {
-    connected: catalog.integrations.filter((i) => i.raw_count > 0).length,
+    // REAL connected = the integration has credentials (status 'connected'), not just seed data
+    connected: catalog.integrations.filter((i) => i.has_credentials || i.status === 'connected').length,
     records: catalog.integrations.reduce((a, i) => a + (i.raw_count || 0), 0),
     streams: catalog.integrations.reduce((a, i) => a + (i.stream_count || 0), 0),
   } : { connected: 0, records: 0, streams: 0 };

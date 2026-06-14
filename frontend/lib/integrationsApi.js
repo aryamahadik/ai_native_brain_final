@@ -26,3 +26,10 @@ export const saveBulkSelection = (slug, body) =>
 export const syncIntegration = (slug, body) =>
   postJSON(`/api/integrations/${slug}/sync`, body);
 export const getSyncStatus = (slug) => getJSON(`/api/integrations/${slug}/sync/status`);
+
+// connection lifecycle
+export const connectIntegration = (slug, credentials, baseUrl) =>
+  postJSON(`/api/integrations/${slug}/connect`, { credentials, base_url: baseUrl || null });
+export const testConnection = (slug) => postJSON(`/api/integrations/${slug}/test`, {});
+export const disconnectIntegration = (slug) => postJSON(`/api/integrations/${slug}/disconnect`, {});
+export const purgeIntegrationData = (slug) => postJSON(`/api/integrations/${slug}/purge`, {});

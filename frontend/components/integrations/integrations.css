@@ -219,3 +219,37 @@ html.light .ig-root,
   .ig-skel { animation: none; }
   .ig-card, .ig-toggle::after, .ig-toast, .ig-twirl, .ig-saved { transition: none !important; animation: none !important; }
 }
+
+/* ── connection lifecycle: actions, danger button, hint ──────────────────────── */
+.ig-conn-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--ig-border-soft); }
+.ig-btn--danger { background: none; border-color: color-mix(in srgb, var(--ig-red) 45%, transparent); color: var(--ig-red); }
+.ig-btn--danger:hover { background: color-mix(in srgb, var(--ig-red) 12%, transparent); border-color: var(--ig-red); }
+.ig-btn:disabled { opacity: .5; cursor: not-allowed; }
+.ig-hint { font-size: 11px; color: var(--ig-faint); line-height: 1.45; margin-top: 2px; }
+
+/* ── modal (connect credentials + confirm dialogs) ───────────────────────────── */
+.ig-modal-overlay { position: fixed; inset: 0; background: color-mix(in srgb, #000 55%, transparent);
+  display: grid; place-items: center; z-index: 200; padding: 20px;
+  animation: ig-fade .16s ease; backdrop-filter: blur(2px); }
+@keyframes ig-fade { from { opacity: 0; } }
+.ig-modal { width: 100%; max-width: 460px; background: var(--ig-panel); border: 1px solid var(--ig-border);
+  border-radius: var(--ig-radius); box-shadow: 0 24px 70px -20px rgba(0,0,0,.6); overflow: hidden;
+  animation: ig-rise .2s cubic-bezier(.2,.8,.3,1); }
+.ig-modal--sm { max-width: 400px; }
+.ig-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 18px 20px 12px; }
+.ig-modal-title { font-size: 16px; font-weight: 660; letter-spacing: -0.01em; }
+.ig-modal-sub { font-size: 12px; color: var(--ig-muted); line-height: 1.5; margin-top: 4px; }
+.ig-modal-x { background: none; border: none; color: var(--ig-faint); font-size: 22px; line-height: 1;
+  cursor: pointer; padding: 0 4px; }
+.ig-modal-x:hover { color: var(--ig-text); }
+.ig-modal-body { padding: 4px 20px 18px; display: flex; flex-direction: column; gap: 12px; }
+.ig-field-lbl { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--ig-muted); font-weight: 560; }
+.ig-input { background: var(--ig-bg); border: 1px solid var(--ig-border); border-radius: 9px; padding: 9px 11px;
+  font-size: 13px; color: var(--ig-text); outline: none; font-family: var(--mono, ui-monospace, monospace); }
+.ig-input:focus { border-color: var(--ig-accent); }
+.ig-confirm-body { font-size: 13px; color: var(--ig-muted); line-height: 1.55; margin: 0; }
+.ig-modal-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.ig-modal-docs { font-size: 12px; color: var(--ig-accent); text-decoration: none; }
+.ig-modal-docs:hover { text-decoration: underline; }

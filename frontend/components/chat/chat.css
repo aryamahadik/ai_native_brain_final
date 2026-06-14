@@ -305,26 +305,37 @@
 }
 
 /* Claude-style home greeting — sparkle + "Afternoon, Arya". */
+/* Home head: the Atmosphor wordmark on top, the greeting centered below it. */
+.cw-home-head { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.cw-home-logo { opacity: 0.96; }
 .cw-greeting {
-  display: flex; align-items: center; gap: 16px;
   font-family: 'Lora', Georgia, 'Times New Roman', serif;
   font-size: clamp(30px, 4vw, 44px);
-  font-weight: 500; letter-spacing: -0.01em; color: var(--ink);
-  margin: 0;
+  font-weight: 500; letter-spacing: -0.018em; line-height: 1.1; color: var(--ink-2);
+  margin: 0; text-align: center;
 }
-.cw-greeting-mark { width: 0.92em; height: 0.92em; flex: none; color: var(--accent); }
+.cw-greeting-name { color: var(--ink); }   /* the name pops a touch over the muted greeting */
 /* starter-prompt chips below the greeting */
-.cw-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: var(--s-2); }
-.cw-starter {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 9px 15px; border-radius: var(--r-pill);
-  background: var(--pearl); border: 1px solid var(--hairline);
-  color: var(--ink-2); font-size: var(--t-sm); font-weight: 500; cursor: pointer;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+.cw-starters {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px;
+  margin-top: var(--s-3); max-height: 48px; overflow: visible;
+  transition: opacity .55s var(--ease), transform .55s var(--ease),
+              max-height .5s var(--ease), margin-top .5s var(--ease);
 }
-.cw-starter:hover { background: var(--canvas); color: var(--ink); border-color: var(--hairline-strong); }
-.cw-starter-ic { width: 15px; height: 15px; flex: none; color: var(--ink-3); }
-.cw-starter:hover .cw-starter-ic { color: var(--accent); }
+/* while typing: chips slide+fade out and collapse out of the layout (non-interactive) */
+.cw-starters--hidden { opacity: 0; transform: translateY(8px); max-height: 0; margin-top: 0; pointer-events: none; overflow: hidden; }
+.cw-starter {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+  height: 40px; padding: 0 17px; border-radius: 11px;          /* Claude uses a rounded RECT, not a pill */
+  background: var(--pearl); border: 1px solid transparent;
+  color: var(--ink); font-size: var(--t-sm); font-weight: 500; line-height: 1; cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+              opacity .55s var(--ease), transform .55s var(--ease);
+}
+.cw-starter:hover { background: color-mix(in srgb, var(--ink) 9%, var(--pearl)); }
+/* per-chip stagger on the way out/in (transition-delay set inline per index) */
+.cw-starters--hidden .cw-starter { opacity: 0; transform: translateY(6px); }
+.cw-starter-ic { width: 16px; height: 16px; flex: none; color: var(--ink-2); }
 
 /* HOME layout — greeting + composer + chips CENTERED on a fresh chat (docks to bottom after the
    first turn, when this branch is replaced by the scroll + bottom composer). */
@@ -340,9 +351,12 @@
   gap: var(--s-5);
 }
 .cw-home-stack .cw-composer { width: 100%; padding: 0; }
-.cw-greeting-logo { width: 1.5em; height: 1.5em; object-fit: contain; flex: none; }
-/* the mark is a dark "A" — flip it to white in dark mode so it doesn't vanish on the dark canvas */
-[data-theme="dark"] .cw-greeting-logo { filter: brightness(0) invert(1); }
+/* HOME page only: the composer is CENTERED with the greeting right above it, so menus opening upward
+   cover the greeting and feel off. Open them DOWNWARD here (a natural dropdown). The docked composer
+   is NOT inside .cw-home, so it keeps the upward behavior — unchanged. */
+.cw-home .cw-plus-menu,
+.cw-home .cw-model-menu { bottom: auto; top: calc(100% + 7px); animation-name: fadeInDown; }
+.cw-home .cw-meter-pop { bottom: auto; top: calc(100% + 10px); animation-name: fadeInUp; }
 
 .cw-loading {
   margin: auto;
@@ -807,7 +821,7 @@ html[data-theme="dark"] .cw-rec-badge {
   position: absolute;
   bottom: calc(100% + 6px);
   left: 0;
-  min-width: 184px;
+  min-width: 290px;       /* wide enough for the model names + their descriptions */
   padding: 5px;
   background: var(--canvas);
   border: 1px solid var(--hairline);
@@ -825,13 +839,104 @@ html[data-theme="dark"] .cw-rec-badge {
   padding: 8px 10px;
   border-radius: var(--r-sm);
   color: var(--ink-2);
-  font-size: var(--t-sm);
+  font-size: var(--t-xs);          /* match the model BUTTON text — small + consistent */
   text-align: left;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 .cw-model-item:hover { background: var(--hairline-soft); color: var(--ink); }
 .cw-model-item--active { color: var(--ink); font-weight: 500; }
 .cw-model-item svg { width: 14px; height: 14px; color: var(--accent); flex: none; }
+
+/* per-model description + section header (model item is now two-line: label over description) */
+.cw-model-item { align-items: flex-start; }
+.cw-model-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cw-model-item-main .cw-model-item-label { flex: none; }
+.cw-model-item-desc { font-size: var(--t-xs); color: var(--ink-4); font-weight: 400; line-height: 1.25; white-space: normal; }
+.cw-model-item .cw-model-item-ctx, .cw-model-item .cw-model-item-check { align-self: center; }
+.cw-model-sec { padding: 6px 10px 4px; font-size: var(--t-xs); color: var(--ink-4); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+
+/* reasoning-effort segmented control (Claude-style; UI only for now) — sits between the primary
+   models and the "More models" expander, so it has a divider on both sides */
+.cw-effort { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 6px; margin: 4px 0; border-top: 1px solid var(--hairline-soft); border-bottom: 1px solid var(--hairline-soft); }
+.cw-effort-label { font-size: var(--t-xs); color: var(--ink-3); font-weight: 500; padding-left: 4px; }
+.cw-effort-seg { display: inline-flex; background: var(--hairline-soft); border-radius: var(--r-sm); padding: 2px; gap: 2px; }
+.cw-effort-opt { padding: 4px 11px; border-radius: calc(var(--r-sm) - 2px); font-size: var(--t-xs); font-weight: 500; color: var(--ink-3); cursor: pointer; background: none; border: none; transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
+.cw-effort-opt:hover { color: var(--ink); }
+.cw-effort-opt--active { background: var(--canvas); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14); }
+
+/* "More models" drop-in expander — reveals the non-primary models below it. */
+.cw-model-more { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 10px; border-radius: var(--r-sm); background: transparent; border: 0; cursor: pointer; text-align: left; color: var(--ink-2); font-size: var(--t-xs); font-weight: 500; transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
+.cw-model-more:hover { background: var(--hairline-soft); color: var(--ink); }
+.cw-model-more-chev { width: 14px; height: 14px; color: var(--ink-4); transition: transform var(--dur-2) var(--ease); }
+.cw-model-more-chev--open { transform: rotate(180deg); }
+
+/* ── Model-menu rows (Effort · Thinking · More models) + right-flyout submenus ── */
+.cw-model-divline { height: 1px; background: var(--hairline-soft); margin: 4px 6px; }
+.cw-model-row {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 9px 10px; border-radius: var(--r-sm);
+  background: transparent; border: 0; cursor: pointer; text-align: left;
+  color: var(--ink); font-size: var(--t-xs); font-weight: 500;
+  transition: background var(--dur-1) var(--ease);
+}
+.cw-model-row:hover { background: var(--hairline-soft); }
+.cw-model-rowtoggle { cursor: default; }
+.cw-model-rowtoggle:hover { background: transparent; }
+.cw-row-spacer { flex: 1; }
+.cw-row-val { color: var(--ink-3); font-weight: 400; }
+.cw-row-chev { width: 13px; height: 13px; color: var(--ink-4); flex: none; }
+
+/* flyout submenu — opens to the RIGHT of its row (Claude-style) */
+.cw-flyrow { position: relative; }
+.cw-flymenu {
+  position: absolute; left: calc(100% + 6px); top: -6px; z-index: 60;
+  min-width: 196px; padding: 5px;
+  background: var(--canvas); border: 1px solid var(--hairline); border-radius: var(--r-md);
+  box-shadow: var(--shadow-modal);
+  animation: fadeInRight var(--dur-2) var(--ease-out) both;
+}
+.cw-flymenu--models { min-width: 290px; }
+/* flip to the LEFT of the row when the right side would clip the viewport */
+.cw-flymenu--left { left: auto; right: calc(100% + 6px); animation-name: fadeInLeft; }
+@keyframes fadeInRight { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes fadeInLeft { from { opacity: 0; transform: translateX(6px); } to { opacity: 1; transform: translateX(0); } }
+.cw-flynote {
+  padding: 8px 10px 7px; font-size: var(--t-2xs); color: var(--ink-4); line-height: 1.4;
+  border-bottom: 1px solid var(--hairline-soft); margin-bottom: 4px;
+}
+.cw-flyitem {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 8px 10px; border-radius: var(--r-sm);
+  background: transparent; border: 0; cursor: pointer; text-align: left;
+  color: var(--ink-2); font-size: var(--t-xs);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.cw-flyitem:hover { background: var(--hairline-soft); color: var(--ink); }
+.cw-flyitem--active { color: var(--ink); font-weight: 500; }
+.cw-flyitem-check { width: 14px; height: 14px; color: var(--accent); flex: none; }
+.cw-flymenu--effort { min-width: 282px; }
+.cw-flyitem-l { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.cw-flybadge { font-size: 11px; font-weight: 500; color: var(--ink-3); background: var(--hairline-soft); padding: 1px 7px; border-radius: var(--r-pill); flex: none; }
+.cw-flyitem-info { width: 13px; height: 13px; color: var(--ink-4); flex: none; }
+.cw-flydiv { height: 1px; background: var(--hairline-soft); margin: 5px 4px; }
+/* Thinking toggle row inside the effort flyout (label + note + switch) */
+.cw-flytoggle { display: flex; align-items: center; gap: 10px; padding: 8px 10px 6px; }
+.cw-flytoggle-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cw-flytoggle-label { font-size: var(--t-xs); font-weight: 500; color: var(--ink); }
+.cw-flytoggle-note { font-size: var(--t-2xs); color: var(--ink-4); line-height: 1.3; }
+
+/* Thinking toggle switch (UI only for now) */
+.cw-switch {
+  width: 34px; height: 20px; flex: none; position: relative; padding: 0;
+  border-radius: 999px; background: var(--sunken); border: 1px solid var(--hairline-strong);
+  cursor: pointer; transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+}
+.cw-switch-knob {
+  position: absolute; top: 1px; left: 1px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--ink-4); transition: transform var(--dur-2) var(--ease), background var(--dur-1) var(--ease);
+}
+.cw-switch--on { background: var(--accent); border-color: var(--accent); }
+.cw-switch--on .cw-switch-knob { transform: translateX(14px); background: #fff; }
 
 /* ── Composer ───────────────────────────────────────────────────────────── */
 .cw-composer {
@@ -862,6 +967,54 @@ html[data-theme="dark"] .cw-rec-badge {
   gap: 8px;
 }
 .cw-composer-spacer { flex: 1; }
+
+/* "+" tools menu (Attach file · Deep research · AI Web scraping) — Claude-style. */
+.cw-plus { position: relative; flex: none; }
+.cw-plus-btn {
+  width: 32px; height: 32px; display: grid; place-items: center;
+  border-radius: var(--r-md); border: 1px solid var(--hairline-strong);
+  background: transparent; color: var(--ink-2); cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+}
+.cw-plus-btn:hover:not(:disabled) { background: var(--hairline-soft); color: var(--ink); border-color: var(--ink-4); }
+.cw-plus-btn:disabled { opacity: 0.5; cursor: default; }
+.cw-plus-btn svg { width: 17px; height: 17px; }
+.cw-plus-menu {
+  position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 40;
+  min-width: 214px; padding: 6px;
+  background: var(--canvas); border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-lg); box-shadow: var(--shadow-modal);
+}
+.cw-plus-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; border-radius: var(--r-md);
+  background: transparent; border: 0; cursor: pointer; text-align: left;
+  color: var(--ink); font-size: var(--t-sm); font-weight: 500;
+  transition: background var(--dur-1) var(--ease);
+}
+.cw-plus-item:hover { background: var(--hairline-soft); }
+.cw-plus-item-ic { width: 16px; height: 16px; flex: none; color: var(--ink-3); }
+.cw-plus-item--on, .cw-plus-item--on .cw-plus-item-ic { color: var(--accent); }
+.cw-plus-item-check { width: 15px; height: 15px; margin-left: auto; color: var(--accent); }
+.cw-plus-sep { height: 1px; margin: 5px 6px; background: var(--hairline); }
+
+/* active-tool + attachment chips shown above the textarea */
+.cw-cchips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.cw-cchip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 5px 4px 11px; border-radius: var(--r-pill);
+  background: var(--pearl); border: 1px solid var(--hairline);
+  color: var(--ink-2); font-size: var(--t-xs); font-weight: 500; max-width: 240px;
+}
+.cw-cchip > svg { width: 13px; height: 13px; flex: none; color: var(--ink-3); }
+.cw-cchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-cchip--tool { background: var(--accent-weak); border-color: var(--accent-weak-line); color: var(--accent-bright, var(--accent)); }
+.cw-cchip button {
+  width: 18px; height: 18px; flex: none; display: grid; place-items: center;
+  border: 0; background: transparent; color: inherit; cursor: pointer;
+  border-radius: 50%; font-size: 14px; line-height: 1; opacity: 0.65;
+}
+.cw-cchip button:hover { opacity: 1; background: var(--hairline-soft); }
 /* Deep-research toggle (Gemini-style pill in the chat bar) */
 .cw-deep {
   display: inline-flex; align-items: center; gap: 6px;
@@ -909,6 +1062,15 @@ html[data-theme="dark"] .cw-rec-badge {
   overflow-y: hidden;   /* the auto-grow JS flips this to `auto` ONLY when the text exceeds max-height */
 }
 .cw-textarea::placeholder { color: var(--ink-4); }
+/* voice input button (UI only for now) */
+.cw-mic {
+  width: 34px; height: 34px; flex: none; display: grid; place-items: center;
+  border-radius: 50%; border: 0; background: transparent; color: var(--ink-3); cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.cw-mic:hover { background: var(--hairline-soft); color: var(--ink); }
+.cw-mic svg { width: 22px; height: 22px; }
+
 .cw-send {
   width: 34px; height: 34px; flex: none;
   display: grid; place-items: center;
@@ -919,8 +1081,10 @@ html[data-theme="dark"] .cw-rec-badge {
 }
 .cw-send:hover:not(:disabled) { filter: brightness(0.96); }
 .cw-send:active:not(:disabled) { transform: scale(0.92); }
-.cw-send:disabled { background: var(--sunken); color: var(--ink-disabled); cursor: not-allowed; }
-.cw-send svg { width: 18px; height: 18px; }
+/* EMPTY input: a ghost arrow (like the mic/meter) so it doesn't dominate — Claude/GPT only FILL the
+   send circle once there's text to send. */
+.cw-send:disabled { background: transparent; color: var(--ink-4); cursor: default; }
+.cw-send svg { width: 22px; height: 22px; }
 /* STOP button (replaces send while generating) — dark filled square, like GPT/Claude */
 .cw-send--stop { background: var(--ink); color: var(--canvas); }
 .cw-send--stop:hover { filter: brightness(1.1); }
@@ -930,15 +1094,15 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-meter { position: relative; display: flex; align-items: center; }
 .cw-meter-btn {
   position: relative;
-  width: 34px; height: 34px; flex: none;
+  width: 34px; height: 34px; flex: none;       /* same as mic/send → perfectly aligned on the right */
   display: grid; place-items: center;
   border-radius: 50%;
   border: none; background: none;
-  color: var(--ink-3);
-  transition: color var(--dur-1) var(--ease);
+  color: var(--ink-3); cursor: pointer;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }
-.cw-meter-btn:hover { color: var(--ink); }
-.cw-meter-ring { width: 26px; height: 26px; transform: rotate(-90deg); }
+.cw-meter-btn:hover { color: var(--ink); background: var(--hairline-soft); }
+.cw-meter-ring { width: 22px; height: 22px; transform: rotate(-90deg); }
 .cw-ring-track { fill: none; stroke: var(--sunken); stroke-width: 3; }
 .cw-ring-fill { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round;
   transition: stroke-dashoffset var(--dur-2) var(--ease); }
@@ -949,7 +1113,7 @@ html[data-theme="dark"] .cw-rec-badge {
 }
 
 .cw-meter-pop {
-  position: absolute; bottom: calc(100% + 10px); right: 0; top: auto; z-index: 50;
+  position: absolute; bottom: calc(100% + 10px); right: 0; left: auto; top: auto; z-index: 50;
   width: 340px; max-height: 70vh; overflow: hidden;
   display: flex; flex-direction: column;
   background: var(--parchment);
@@ -993,9 +1157,9 @@ html[data-theme="dark"] .cw-rec-badge {
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto;
 }
 /* model context badges in the picker */
-.cw-model-ctx { font-size: 10px; color: var(--ink-4); padding: 1px 5px; border-radius: var(--r-pill); background: var(--hairline-soft); font-variant-numeric: tabular-nums; }
-.cw-model-item-label { flex: 1; }
-.cw-model-item-ctx { font-size: 10px; color: var(--ink-4); font-variant-numeric: tabular-nums; margin-left: auto; }
+.cw-model-ctx { font-size: var(--t-xs); color: var(--ink-4); font-variant-numeric: tabular-nums; }  /* same size as the model name, muted — like Claude's "Low" */
+.cw-model-item-label { flex: 1; white-space: nowrap; }
+.cw-model-item-ctx { font-size: var(--t-xs); color: var(--ink-4); font-variant-numeric: tabular-nums; margin-left: auto; }
 .cw-model-item-check { width: 14px; height: 14px; margin-left: 6px; }
 .cw-composer-hint {
   max-width: 768px;

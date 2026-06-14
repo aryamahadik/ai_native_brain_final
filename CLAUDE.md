@@ -429,6 +429,52 @@ fields inheriting top-level annotations (curated_type collision); exclusive curs
 posthog/persons→created_at, slack compound PKs, zendesk ticket_metrics→full_refresh, etc).
 **Don't touch brain/ — ingest only writes integration_raw (its input).**
 
+## 0t. INTEGRATION LIFECYCLE — connect · test · sync(selected fields) · disconnect · purge (BUILT 2026-06-14)
+
+The Integrations "Connect & Sync" UI is now a working Airbyte-style lifecycle (was read-only:
+catalog→detail→field-tree→dry-run-only sync). NEW backend endpoints in `ingest/api_routes.py`
+(`POST /api/integrations/{slug}/connect|test|disconnect|purge`) + the live extract seam filled in.
+
+- **Connect** — credentials form (frontend `components/integrations/ConnectModal.js`, **data-driven
+  from `integrations.auth_fields`** — one input/field, `type=password` when `secret`). Saves creds to
+  `connections.auth_config`, status→`connected`, seeds missing `connection_streams` from
+  `integration_streams` defaults. Secrets are NEVER echoed (detail returns `has_credentials` +
+  `credentials_masked` only).
+- **Test** — `ingest/live_fetch.test_connection`: one REAL authenticated GET to `api_base_url`
+  (auth header built per `auth_type`: pat/oauth2→Bearer · api_key→Bearer · basic_token/api_secret_key→
+  basic · api_app_key→DD headers; `{subdomain}`/`{cloud_id}` placeholders substituted from creds).
+  401/403→"rejected", 5xx→server error, network→unreachable, else→live. Persists
+  `last_test_at`/`last_test_status`. GOTCHA: for an API whose bare base returns 404 (figma), 404 reads
+  as "live (reachable, not rejected)" — it's a reachability+auth-not-rejected check, not a strict
+  per-resource probe.
+- **Sync (real)** — `engine._fetch_records`: tries REAL live REST (`live_fetch.fetch_stream`,
+  capped/buffered, paginated per declared `pagination`) when creds exist, ELSE falls back to the
+  immutable **`integration_source`** snapshot (one-time `INSERT INTO integration_source FROM SELECT …
+  FROM integration_raw` per slug — survives purge so re-sync re-pulls). Each record → **project to the
+  selected fields** (`projection.project`, +pk/cursor always-kept) → load `integration_raw`. Result
+  labels `source` ∈ {live,snapshot}. Frontend calls sync with `dry_run:false`.
+- **Disconnect** — deletes the connection + its `connection_streams` (status→not_connected). Does NOT
+  delete data (purge is separate).
+- **Purge (full-forget, `ingest/purge.py`)** — deletes the slug's data in BOTH DBs: `atmos`
+  (integration_raw·signal_clean·signal_dedup_index) + `atmos_kg` (same + candidate_triples + signal
+  `kg_nodes` vertices + kg_edges/kg_node_facts/kg_quarantine/review_queue/kg_node_summaries scoped by
+  the slug's signal_ids/node_ids). PRESERVES the connection (+auth_config), connection_streams (cursors
+  reset), `integration_source`, and cross-integration data (shared entity nodes, entity_resolution_map,
+  topics). Verified: real stripe/entity counts untouched.
+
+**Two hard gotchas fixed:** (1) the ingest layer used `brain.arcade` whose default DB is **`atmos_kg`**
+(`BRAIN_DB`), but connections/raw/selections live in **`atmos`** — so `engine.py` was reading the wrong
+DB (latent; the old `_fetch_live` always raised so it never surfaced). FIX: NEW `ingest/db.py`
+(`q`/`cmd`→atmos, `kg_q`/`kg_cmd`→atmos_kg) via NEW `brain/arcade.query_on/command_on(db,…)`; engine
+now targets atmos explicitly; purge uses both. (2) ArcadeDB **UPSERT needs a unique index** ("Upsert
+must involve an index"), and the project forbids indexes on these tables → sync emulates upsert with
+**DELETE-by-key then INSERT CONTENT** (payload stored as an object/**MAP**, matching the seed). Server
+hot-reloads `ingest/*.py` (uvicorn reload=True). Knobs: `INGEST_LIVE_TIMEOUT/MAX_PAGES/MAX_RECORDS/
+PAGE_SIZE`. **Verified E2E:** connect→test(live)→selected-field sync (figma comments→only id/message/
+created_at, restore→all 7)→disconnect(data kept)→purge(synthetic, both DBs, connection kept, real data
+untouched); UI: 18 cards, data-driven Connect modal, connected actions (Edit creds/Test/Disconnect),
+Purge danger button, 0 console errors.
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

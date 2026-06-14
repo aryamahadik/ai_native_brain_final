@@ -50,11 +50,11 @@ def _close_client():
             _CLIENT = None
 
 
-def _post(kind, sql, params=None, language="sql"):
+def _post(kind, sql, params=None, language="sql", db=None):
     body = {"command": sql, "language": language}
     if params:
         body["params"] = params
-    url = f"{config.ARCADE_URL}/api/v1/{kind}/{config.ARCADE_DB}"
+    url = f"{config.ARCADE_URL}/api/v1/{kind}/{db or config.ARCADE_DB}"
 
     last_exc = None
     for attempt in range(config.HTTP_RETRIES):
@@ -105,6 +105,25 @@ def command(sql, params=None):
 def script(sql, params=None):
     """Run a multi-statement `sqlscript` (statements joined by ';') in ONE request."""
     return _post("command", sql, params, language="sqlscript")
+
+
+# ── DB-targeted variants ─────────────────────────────────────────────────────
+# Same pooled client + retry, but the caller picks the database explicitly. Used by the
+# ingest layer (which targets `atmos`, NOT the brain's BRAIN_DB default of `atmos_kg`) and
+# by the per-integration purge (which must reach BOTH `atmos` and `atmos_kg`).
+def query_on(db, sql, params=None):
+    """Run a read query against a SPECIFIC database."""
+    return _post("query", sql, params, db=db)
+
+
+def command_on(db, sql, params=None):
+    """Run a single mutation against a SPECIFIC database."""
+    return _post("command", sql, params, db=db)
+
+
+def script_on(db, sql, params=None):
+    """Run a multi-statement `sqlscript` against a SPECIFIC database."""
+    return _post("command", sql, params, language="sqlscript", db=db)
 
 
 def count(sql, params=None):

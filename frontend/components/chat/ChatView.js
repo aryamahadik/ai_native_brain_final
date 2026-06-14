@@ -1,7 +1,8 @@
 'use client';
 
 import { useRef, useEffect, useState } from 'react';
-import { CHAT_MODELS } from '@/lib/chatModels';
+import { AtmosphorLogo } from '../AtmosphorLogo';
+import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
 import ContextMeter from './ContextMeter';
 import { fmtTokens } from '@/lib/chatMeta';
@@ -367,45 +368,120 @@ function ToolDisclosure({ label, liveLabel, active, children }) {
 // need (e.g. MiniMax M3 · 1M for a huge context). `models` = server meta with per-model context.
 function ModelPicker({ model, onChange, disabled, models }) {
   const [open, setOpen] = useState(false);
+  const [effort, setEffort] = useState('low');      // UI only — not wired to the backend
+  const [thinking, setThinking] = useState(false);  // UI only — not wired (extended-thinking toggle)
+  const [fly, setFly] = useState(null);             // open right-flyout submenu: 'effort' | 'models' | null
+  const [flyLeft, setFlyLeft] = useState(false);    // flip the flyout to the LEFT if it would overflow
+  const [flyShift, setFlyShift] = useState(0);      // pull the flyout UP if it would clip the bottom
   const ref = useRef(null);
+  const flyRef = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
-    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) { setOpen(false); setFly(null); } };
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
+  // open the flyout to the RIGHT by default; flip it LEFT only if the right side would clip the viewport
+  useEffect(() => {
+    if (!fly || !flyRef.current) { setFlyLeft(false); setFlyShift(0); return; }
+    const r = flyRef.current.getBoundingClientRect();
+    setFlyLeft(r.right > window.innerWidth - 8);
+    const over = r.bottom - (window.innerHeight - 8);
+    setFlyShift(over > 0 ? -Math.ceil(over) : 0);
+  }, [fly]);
   const ctxOf = (id) => (models || []).find((x) => x.id === id)?.context;
   const cur = CHAT_MODELS.find((m) => m.id === model) || CHAT_MODELS[0];
-  const curCtx = ctxOf(cur.id);
+  const primaryModels = CHAT_MODELS.filter((m) => m.primary);
+  const moreModels = CHAT_MODELS.filter((m) => !m.primary);
+  const effortLabel = (EFFORT_LEVELS.find((e) => e.id === effort) || EFFORT_LEVELS[0]).label;
+  const renderModelItem = (m) => {
+    const c = ctxOf(m.id);
+    return (
+      <button
+        key={m.id}
+        type="button"
+        role="option"
+        aria-selected={m.id === model}
+        className={`cw-model-item${m.id === model ? ' cw-model-item--active' : ''}`}
+        onClick={() => { onChange(m.id); setOpen(false); setFly(null); }}
+      >
+        <span className="cw-model-item-main">
+          <span className="cw-model-item-label">{m.label}</span>
+          {m.desc ? <span className="cw-model-item-desc">{m.desc}</span> : null}
+        </span>
+        {c ? <span className="cw-model-item-ctx">{fmtTokens(c)} ctx</span> : null}
+        {m.id === model && (
+          <svg className="cw-model-item-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>
+        )}
+      </button>
+    );
+  };
   return (
     <div className="cw-model" ref={ref}>
-      <button type="button" className="cw-model-btn" onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} title="Switch model">
+      <button type="button" className="cw-model-btn" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
         <span className="cw-model-dot" aria-hidden="true" />
         <span>{cur.label}</span>
-        {curCtx ? <span className="cw-model-ctx">{fmtTokens(curCtx)}</span> : null}
+        {/* show the selected EFFORT here (not the context length — that lives in the dropdown). */}
+        <span className="cw-model-ctx">{effortLabel}</span>
         <svg className="cw-model-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
       </button>
       {open && (
         <div className="cw-model-menu" role="listbox">
-          {CHAT_MODELS.map((m) => {
-            const c = ctxOf(m.id);
-            return (
-              <button
-                key={m.id}
-                type="button"
-                role="option"
-                aria-selected={m.id === model}
-                className={`cw-model-item${m.id === model ? ' cw-model-item--active' : ''}`}
-                onClick={() => { onChange(m.id); setOpen(false); }}
-              >
-                <span className="cw-model-item-label">{m.label}</span>
-                {c ? <span className="cw-model-item-ctx">{fmtTokens(c)} ctx</span> : null}
-                {m.id === model && (
-                  <svg className="cw-model-item-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>
-                )}
-              </button>
-            );
-          })}
+          {/* primary models (GPT-OSS · GLM) shown up top */}
+          {primaryModels.map(renderModelItem)}
+          <div className="cw-model-divline" />
+
+          {/* Effort — opens a flyout to the RIGHT with a note on top (UI only, not wired). */}
+          <div className="cw-flyrow">
+            <button type="button" className="cw-model-row" aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
+              <span>Effort</span><span className="cw-row-spacer" />
+              <span className="cw-row-val">{effortLabel}</span>
+              <svg className="cw-row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg>
+            </button>
+            {fly === 'effort' && (
+              <div ref={flyRef} className={`cw-flymenu cw-flymenu--effort${flyLeft ? ' cw-flymenu--left' : ''}`} role="menu" style={flyShift ? { top: `${-6 + flyShift}px` } : undefined}>
+                <div className="cw-flynote">Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
+                {EFFORT_LEVELS.map((e) => (
+                  <button key={e.id} type="button" role="menuitemradio" aria-checked={effort === e.id}
+                    className={`cw-flyitem${effort === e.id ? ' cw-flyitem--active' : ''}`} onClick={() => { setEffort(e.id); setFly(null); setOpen(false); }}>
+                    <span className="cw-flyitem-l">
+                      {e.label}
+                      {e.badge ? <span className="cw-flybadge">{e.badge}</span> : null}
+                      {e.info ? <svg className="cw-flyitem-info" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.3" /><path d="M8 7.3v3.4M8 5.2h.01" strokeLinecap="round" /></svg> : null}
+                    </span>
+                    {effort === e.id && <svg className="cw-flyitem-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>}
+                  </button>
+                ))}
+                <div className="cw-flydiv" />
+                {/* Thinking toggle — inside the effort flyout (UI only for now). */}
+                <div className="cw-flytoggle">
+                  <span className="cw-flytoggle-main">
+                    <span className="cw-flytoggle-label">Thinking</span>
+                    <span className="cw-flytoggle-note">Can think for more complex tasks</span>
+                  </span>
+                  <button type="button" role="switch" aria-checked={thinking} aria-label="Extended thinking"
+                    className={`cw-switch${thinking ? ' cw-switch--on' : ''}`} onClick={() => setThinking((v) => !v)}>
+                    <span className="cw-switch-knob" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="cw-model-divline" />
+
+          {/* More models — opens a flyout to the RIGHT with the rest of the models. */}
+          <div className="cw-flyrow">
+            <button type="button" className="cw-model-row" aria-haspopup="menu" aria-expanded={fly === 'models'} onClick={() => setFly((f) => (f === 'models' ? null : 'models'))}>
+              <span>More models</span><span className="cw-row-spacer" />
+              <svg className="cw-row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg>
+            </button>
+            {fly === 'models' && (
+              <div ref={flyRef} className={`cw-flymenu cw-flymenu--models${flyLeft ? ' cw-flymenu--left' : ''}`} role="menu" style={flyShift ? { top: `${-6 + flyShift}px` } : undefined}>
+                {moreModels.map(renderModelItem)}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -515,12 +591,17 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   const stickRef = useRef(true); // auto-stick to bottom only while the user is already at the bottom
   const [draft, setDraft] = useState('');
   const [showJump, setShowJump] = useState(false);
-  // time-of-day greeting computed AFTER mount (client-only → no SSR hydration mismatch)
-  const [greeting, setGreeting] = useState('Hello');
-  useEffect(() => {
+  // `sent` keeps the starter chips hidden from the moment you hit send until the conversation
+  // actually renders — otherwise clearing the textarea un-hides them and they "pop back in" during
+  // the ~1-2s thread-create (AI-naming) gap, only to vanish when the messages appear.
+  const [sent, setSent] = useState(false);
+  useEffect(() => { if (messages.length > 0 && sent) setSent(false); }, [messages.length, sent]);
+  // time-of-day greeting — computed SYNCHRONOUSLY in a lazy initializer so it's right on the FIRST
+  // paint (no "Hello → Good evening" flash on reload). Same TZ on server+client (local app).
+  const [greeting] = useState(() => {
     const h = new Date().getHours();
-    setGreeting(h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening');
-  }, []);
+    return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  });
   const [deepResearch, setDeepResearch] = useState(false);   // chat-bar "Deep research" toggle
   const [scrape, setScrape] = useState(false);               // chat-bar "AI Web scraping" toggle
   const fileRef = useRef(null);                              // hidden <input type=file> for Attach file
@@ -571,7 +652,9 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     const v = draft.trim();
     if (!v || busy) return;
     onSend(v, deepResearch);
+    setSent(true);  // keep the chips hidden through the send→render gap (see `sent`)
     setDraft('');
+    setFiles([]);   // attachments are a UI gesture for now (not yet sent to the model)
     requestAnimationFrame(() => { if (taRef.current) taRef.current.style.height = 'auto'; });
   };
   const onKeyDown = (e) => {
@@ -592,6 +675,25 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </button>
       )}
       <div className="cw-composer-inner">
+        <input ref={fileRef} type="file" multiple style={{ display: 'none' }}
+          onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) setFiles((p) => [...p, ...fs]); e.target.value = ''; }} />
+        {(deepResearch || scrape || files.length > 0) && (
+          <div className="cw-cchips">
+            {deepResearch && (
+              <span className="cw-cchip cw-cchip--tool">Deep research<button type="button" onClick={() => setDeepResearch(false)} aria-label="Turn off Deep research">×</button></span>
+            )}
+            {scrape && (
+              <span className="cw-cchip cw-cchip--tool">AI Web scraping<button type="button" onClick={() => setScrape(false)} aria-label="Turn off AI Web scraping">×</button></span>
+            )}
+            {files.map((f, i) => (
+              <span key={i} className="cw-cchip">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9.8 3.3 4.2 8.9a2.6 2.6 0 0 0 3.7 3.7l5.4-5.4a1.6 1.6 0 0 0-2.3-2.3L6 10" /></svg>
+                <span className="cw-cchip-name">{f.name}</span>
+                <button type="button" onClick={() => setFiles((fs) => fs.filter((_, j) => j !== i))} aria-label="Remove file">×</button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
           ref={taRef}
           className="cw-textarea"
@@ -603,38 +705,19 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           aria-label="Message"
         />
         <div className="cw-composer-row">
+          <PlusMenu deepResearch={deepResearch} setDeepResearch={setDeepResearch}
+            scrape={scrape} setScrape={setScrape} onAttach={() => fileRef.current?.click()} disabled={busy} />
           <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models} />
-          <button
-            type="button"
-            className={`cw-deep${deepResearch ? ' cw-deep--on' : ''}`}
-            onClick={() => setDeepResearch((v) => !v)}
-            disabled={busy}
-            aria-pressed={deepResearch}
-            title={deepResearch ? 'Deep research is ON — runs parallel web research agents' : 'Deep research: run parallel web research agents'}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m21 21-4.3-4.3" />
-              <path d="M11 8v6M8 11h6" />
-            </svg>
-            <span>Deep research</span>
-          </button>
-          <button
-            type="button"
-            className={`cw-deep${scrape ? ' cw-deep--on' : ''}`}
-            onClick={() => setScrape((v) => !v)}
-            disabled={busy}
-            aria-pressed={scrape}
-            title={scrape ? 'AI Web scraping is ON — reads full pages and extracts the data' : 'AI Web scraping: read full pages and extract structured data'}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <path d="M3 9h18M9 21V9" />
-            </svg>
-            <span>AI Web scraping</span>
-          </button>
           <span className="cw-composer-spacer" />
           <ContextMeter meter={meter} model={model} models={models} />
+          {/* voice input — UI only for now (not wired) */}
+          <button type="button" className="cw-mic" title="Voice input" aria-label="Voice input">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5 11a7 7 0 0 0 14 0" />
+              <path d="M12 18v3" />
+            </svg>
+          </button>
           {busy ? (
             <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -651,7 +734,6 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           )}
         </div>
       </div>
-      <div className="cw-composer-hint">{busy ? 'Generating…' : 'Press Enter to send · Shift + Enter for a new line'}</div>
     </div>
   );
 
@@ -689,14 +771,17 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       {home ? (
         <div className="cw-home">
           <div className="cw-home-stack">
-            <h1 className="cw-greeting">
-              <img className="cw-greeting-logo" src="/atmosphor-mark.png" alt="Atmosphor" />
-              <span>{greeting}, {USER_NAME}</span>
-            </h1>
+            <div className="cw-home-head">
+              <AtmosphorLogo className="cw-home-logo" height={36} />
+              <h1 className="cw-greeting" suppressHydrationWarning>{greeting}, <span className="cw-greeting-name">{USER_NAME}</span></h1>
+            </div>
             {composerEl}
-            <div className="cw-starters">
-              {STARTERS.map((s) => (
-                <button key={s.label} type="button" className="cw-starter"
+            {/* starter chips slide+fade away while the user is typing, and animate back when the
+                composer is cleared (Claude-style). Hidden ones are non-interactive + out of layout. */}
+            <div className={`cw-starters${(draft.trim() || sent) ? ' cw-starters--hidden' : ''}`} aria-hidden={!!(draft.trim() || sent)}>
+              {STARTERS.map((s, i) => (
+                <button key={s.label} type="button" className="cw-starter" style={{ transitionDelay: `${i * 35}ms` }}
+                  tabIndex={draft.trim() ? -1 : 0}
                   onClick={() => { setDraft(s.prompt); taRef.current?.focus(); }}>
                   <svg className="cw-starter-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                     strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{CHIP_ICONS[s.icon]}</svg>
