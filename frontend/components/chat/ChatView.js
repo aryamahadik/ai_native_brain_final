@@ -411,7 +411,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
                     </div>
                   ) : (m.streaming && !m.reasoning && !hasSteps ? (
-                    <div className="cw-pending"><span className="spin spin--sm" aria-hidden="true" />Thinking…</div>
+                    <ThinkingBlock active ms={m.thinkMs} />
                   ) : null)}
                 </div>
               );

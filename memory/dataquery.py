@@ -829,6 +829,16 @@ def answer_dynamic(recs, query, scope_label="the scoped events", source="scoped"
     p = plan(query, recs)
     _s("plan", "Planning the query", _plan_summary(p))
     result = execute(p, recs)
+    # parity with answer_over: the plan filtered to an OUTCOME entirely ABSENT from this cached scope
+    # (an outcome-incomplete scope) → signal the caller to re-scope FRESH instead of a misleading 0.
+    _pout = [str(x) for x in ((p.get("filters") or {}).get("outcome") or [])]
+    if _pout and result.get("total", 0) == 0:
+        _scope_out = {r.get("outcome") for r in recs if r.get("outcome")}
+        if not (set(_pout) & _scope_out):
+            return {"count": 0, "miss": True, "recipe": _recipe(p), "scope_size": len(recs),
+                    "records": [], "source": source, "operation": p.get("operation", "count"),
+                    "answer_text": ("The cached scope holds no " + "/".join(_pout) + " events — "
+                                    "re-running a fresh lookup."), "block": ""}
     _s("exec", "Executing over the records", _result_summary(result))
     out = render(p, result, query, scope_label, source, len(recs))
     if out is not None:

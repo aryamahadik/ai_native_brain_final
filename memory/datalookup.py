@@ -260,6 +260,26 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
     recipe = ", ".join(filt) if filt else "all events (no filter)"
 
     total = len(sel)
+
+    # DYNAMIC RE-LOOKUP signal: the user filtered to an OUTCOME (e.g. failure) that is ENTIRELY ABSENT
+    # from this cached scope — a strong sign the scope was built outcome-incomplete (e.g. a prior
+    # "successful events" question that scoped only the success-side topics, so the failure side was
+    # never cached). Rather than answer a misleading 0 against an incomplete set, flag a MISS so the
+    # caller re-scopes FRESH from the conversation's context (integration + funnel) and filters that
+    # COMPLETE scope. A legitimate 0 — the outcome IS present in scope but nothing matches the
+    # integration/theme/version — is returned honestly below and never escalated.
+    scope_outcomes = {r.get("outcome") for r in recs if r.get("outcome")}
+    if f_out and total == 0 and f_out not in scope_outcomes:
+        return {
+            "count": 0, "recipe": recipe, "scope_size": len(recs), "by_name": [],
+            "by_integration": [], "by_outcome": {}, "records": [], "source": source, "miss": True,
+            "block": ("[GROUNDED DATA LOOKUP] The cached scope holds no " + f_out + " events at all "
+                      "(it covers outcomes: " + ", ".join(sorted(scope_outcomes)) + "), so it can't "
+                      "answer this — re-run a fresh lookup."),
+            "answer_text": ("There are **0** matching events in the cached scope, but that scope "
+                            "doesn't include " + f_out + " events — re-running a fresh lookup."),
+        }
+
     by_name = Counter(r.get("name") for r in sel if r.get("name")).most_common(8)
     by_int = Counter(r.get("integration") for r in sel if r.get("integration")).most_common()
     by_out = Counter(r.get("outcome") for r in sel if r.get("outcome"))

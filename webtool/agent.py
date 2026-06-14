@@ -381,7 +381,10 @@ def _gather(wspec, msgs, trace, dossier):
         yield {"type": "step", "step": {"kind": "web_read", "title": f"Reading {src.get('domain') or 'page'}",
                                         "detail": src.get("title", ""), "url": src["url"],
                                         "domain": src.get("domain", ""), "favicon": src.get("favicon", "")}}
-        pg = search.read_page(src["url"])
+        try:
+            pg = search.read_page(src["url"])
+        except Exception as e:                          # read_page is meant to never raise, but a single
+            pg = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:100]}"}  # page must NEVER break the search
         if pg.get("ok"):
             trace.append(("read", f"{src.get('domain', '')}({pg.get('via', '')})"))
             dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{pg.get('text', '')}")
@@ -431,12 +434,27 @@ def _run_two_tier(spec, msgs, trace):
     if not dossier:                                # nothing to search (greeting / own-data) → answer normally
         yield from _stream_answer(spec, msgs)
         return
-    # SELECTED model synthesizes from the gathered evidence
+    # SELECTED model synthesizes from the gathered evidence. A slow model (e.g. heavy-thinking
+    # minimax) can read-time-out its synthesis stream AFTER the gather already succeeded — that used
+    # to crash the whole web turn (it looked like it "stopped" at the last page read). Now: if the
+    # selected model errors BEFORE producing any answer text, retry synthesis on the FAST WORKER model
+    # over the SAME evidence, so the web answer still lands and the search is never broken.
+    synth_msgs = _synth_messages(msgs, dossier)
     answer_parts = []
-    for ev in _stream_answer(spec, _synth_messages(msgs, dossier)):
-        if ev.get("type") == "content" and ev.get("delta"):
-            answer_parts.append(ev["delta"])
-        yield ev
+    try:
+        for ev in _stream_answer(spec, synth_msgs):
+            if ev.get("type") == "content" and ev.get("delta"):
+                answer_parts.append(ev["delta"])
+            yield ev
+    except Exception as e:                                       # noqa: BLE001 — selected model died mid-synthesis
+        if answer_parts:                                        # already streamed some answer → keep it, note the cut
+            yield {"type": "content", "delta": f"\n\n_(synthesis was cut short: {str(e)[:120]})_"}
+        else:                                                   # nothing yet → fall back to the fast worker model
+            trace.append(("synth-fallback", type(e).__name__))
+            for ev in _stream_answer(wspec, synth_msgs):
+                if ev.get("type") == "content" and ev.get("delta"):
+                    answer_parts.append(ev["delta"])
+                yield ev
     # FACT-CHECK the drafted answer against the gathered sources (worker); flag anything unsupported
     query = next((m["content"] for m in reversed(msgs) if m.get("role") == "user"), "")
     issues = _factcheck(wspec, query, dossier, "".join(answer_parts))

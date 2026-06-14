@@ -752,21 +752,31 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "STEP 2 — pick the lane (intent), exactly one:\n"
         "  - chat: answer from the conversation already on screen or your own general knowledge; NO "
         "tool. Covers continuing the discussion (summaries, 'explain', 'in short', reactions, opinions, "
-        "agreeing/correcting) and general questions that don't need live data. NOT a request for a NEW "
-        "number from their data (-> lookup).\n"
+        "agreeing/correcting) and general questions answerable from what you already know. NOT a request "
+        "for a NEW number from their data (-> lookup). NOT a question about a SPECIFIC external person / "
+        "company / thing you don't already know — that is web, NOT a refusal (never say 'I can't look "
+        "that up'; route to web so the assistant searches).\n"
         "  - lookup: a specific number / count / list / breakdown / slice of THEIR OWN connected data "
         "not already shown. NOT a causal 'why' (-> investigation); NOT an external/world fact (-> web); "
         "NOT a number already on screen (-> chat).\n"
         "  - investigation: a DEEP, multi-step root-cause or strategic analysis across their whole "
         "knowledge graph (causal 'why', 'run an investigation', 'what's driving X', 'top N ways to "
         "fix/improve NPS/retention/conversion'). NOT a single count or list (-> lookup).\n"
-        "  - web: CURRENT / live EXTERNAL facts you can't know and the conversation can't answer (news, "
-        "prices, weather, scores, a product's latest release, 'is X down right now'). NEVER the user's "
-        "OWN connected data; NEVER for summarizing the conversation.\n\n"
+        "  - web: ANY EXTERNAL fact about the outside world that is NOT in their connected data and the "
+        "conversation can't answer. TWO kinds: (a) current/live info (news, prices, weather, scores, a "
+        "product's latest release, 'is X down right now'); (b) IDENTITY / BACKGROUND lookups about a "
+        "specific person, company, product, place, or thing OUTSIDE their workspace — 'who is <person>', "
+        "'who is <person> from <university/company>', 'what is <company/product>', 'tell me about "
+        "<external thing>'. Searching the PUBLIC web for who a named person or company is, is a NORMAL, "
+        "ALLOWED web lookup (exactly what Google/Claude/GPT do) — it is NOT a privacy violation and must "
+        "NOT be refused as 'personal data'; route it to web so the assistant can search. Only the user's "
+        "OWN connected data goes to lookup; NEVER use web for summarizing the conversation.\n\n"
         "CONTRAST PAIRS (near-misses — learn the boundary):\n"
         "  - 'how many open jira bugs' = lookup  |  'why did open jira bugs spike' = investigation\n"
         "  - 'our Stripe revenue last month' = lookup  |  'Stripe's stock price right now' = web\n"
         "  - 'latest 5 jira tickets' (their records) = lookup  |  'latest news on a Jira outage' = web\n"
+        "  - 'who is Jay Patil from Duke' / 'who is <external person>' / 'what is <outside company>' = web "
+        "(search the public web — do NOT refuse)  |  'who is assigned to AT-355' (their jira) = lookup\n"
         "  - after '180 mixpanel events' shown: 'of those how many failed' = lookup+prior_result  |  "
         "'what does that mean' = chat\n\n"
         "STEP 3 — scope: does the message point BACK at a result already produced in this conversation "
@@ -803,7 +813,11 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "filters the mixpanel set just shown -> lookup, prior_result, query='successful checkout-funnel "
         "events in mixpanel'.\n"
         "- 'why are checkouts dropping' / 'top 3 ways to improve NPS' -> investigation. 'what's the "
-        "weather in NYC' -> web. 'thanks, that helps' -> chat.\n\n"
+        "weather in NYC' -> web. 'thanks, that helps' -> chat.\n"
+        "- 'who is Jay Patil from Duke uni' -> a specific person OUTSIDE their workspace; you don't know "
+        "them and the conversation can't answer -> web, query='who is Jay Patil from Duke University'. "
+        "This is a normal public-web identity lookup — do NOT route it to chat and do NOT refuse it as "
+        "'personal/private data'; the assistant is allowed to search the public web for who someone is.\n\n"
         'Return ONLY JSON, with `thought` FIRST and `confidence` LAST: {"thought":"<your reasoning, '
         'starting with the decontextualized standalone meaning>","intent":"chat"|"lookup"|'
         '"investigation"|"web","query":"<standalone restatement for lookup/web, else empty>","scope":'
@@ -912,17 +926,17 @@ def chat_complete(req: CompleteReq):
     route_investigation = route.get("intent") == "investigation"
     is_dl = route.get("intent") == "lookup"
     route_web = route.get("intent") == "web"   # the ROUTER decides web (context-aware), not the model
-    # The router (max-reasoning LLM) owns BOTH intent and scope — it reads the conversation and decides
-    # whether the turn drills into a prior result. No keyword backstop: the model thinks, like Claude/GPT.
-    # A FRESH, standalone data question carries ALL its own filters (integrations, time window, theme) —
-    # the router's RESTATEMENT can silently drop one (lossy LLM compression: "top jira tickets on
-    # checkout in april-may + amplitude + zendesk" was rewritten to bare "jira/amplitude/zendesk
-    # totals" → 428 instead of 112). So for scope='fresh' use the user's ORIGINAL words verbatim; the
-    # rewrite is only needed to fold conversation context into a prior-result FOLLOW-UP.
-    if route.get("scope") == "fresh":
-        effective_q = last
-    else:
-        effective_q = (route.get("query") or last).strip() or last
+    # The router (max-reasoning LLM) owns BOTH intent and scope, and emits a DECONTEXTUALIZED standalone
+    # restatement in `query` — it inlines every referent from the conversation, so a contextual fresh
+    # follow-up like "now give me 10" becomes "latest 10 jira issues related to checkouts". We USE that
+    # restatement for BOTH scopes: without it, "now give me 10" loses the jira/checkout subject and the
+    # downstream lookup misfires to the EVENT engine instead of the jira RECORD lookup (the exact bug
+    # the user hit — correct reasoning, wrong execution). The old §0n hazard (a lossy rewrite silently
+    # DROPPING a filter on a standalone query → 428 not 112) is now handled BY THE ROUTER ITSELF: its
+    # fresh-scope GUARD returns the full restatement only when it can preserve EVERY filter, and sets
+    # query='' when it can't — so an empty `query` means "use the user's verbatim words". Hence: prefer
+    # the router's restatement, fall back to the verbatim message only when the router deliberately blanked it.
+    effective_q = (route.get("query") or "").strip() or last
     # FRESH-KG-FIRST: a NEW data question does a complete fresh KG lookup (bounded by integration/topic
     # — never feeds all events); the CACHE is used ONLY when the router judged this a prior-result
     # follow-up (scope='prior_result'). The router sets scope='fresh' itself when the user asks to

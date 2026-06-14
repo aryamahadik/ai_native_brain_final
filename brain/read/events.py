@@ -423,6 +423,20 @@ def _build_result(recs, scope_meta):
 _STOP_LITE = frozenset("the and for with are was why how many what when from into your their "
                        "there about events event records dropping drop issue issues".split())
 
+# Outcome ADJECTIVES ("successful", "unsuccessful", "failed") are a FILTER on events, not a funnel
+# SUBJECT — they must NOT bias which TOPICS get selected. If they do, the scope comes back
+# outcome-incomplete: "successful events" picks only the success-side topics and drops the
+# Checkout-Failed topic, so a later "failed/unsuccessful" follow-up over that cached scope wrongly
+# returns 0. Stripping them keeps topic selection OUTCOME-NEUTRAL (the funnel always carries BOTH
+# sides) and makes the selection cache key outcome-agnostic, so "successful X" and "failed X" map to
+# the SAME complete funnel scope. The outcome itself is filtered downstream (answer_over / classify).
+_OUTCOME_ADJ_RX = re.compile(r"\b(?:un)?su?c+es+ful\w*\b|\bsucceed\w*\b|\bfailed\b", re.I)
+
+
+def _outcome_neutral(text):
+    """Drop success/failure ADJECTIVES from a query so topic selection isn't biased to one side."""
+    return re.sub(r"\s+", " ", _OUTCOME_ADJ_RX.sub(" ", text or "")).strip()
+
 
 def _event_topics(kg, event_ids, min_events=None):
     """Every TOPIC whose members include telemetry events → {tid, label, events, samples,
@@ -467,6 +481,11 @@ def _select_event_topics(query_text, topics, survivor_topic_ids):
     chosen = {t["tid"] for t in topics if t["tid"] in (survivor_topic_ids or set())}
     if not topics:
         return chosen
+    # OUTCOME-NEUTRAL selection: an outcome adjective in the query ("successful"/"failed") must not
+    # decide the FUNNEL — it would drop the opposite side and make the scope outcome-incomplete. Pick
+    # the funnel from the subject only; the outcome is filtered later. (Cache key is neutral too, so
+    # "successful X" and "failed X" share ONE complete funnel scope — consistent + both-sided.)
+    sel_query = _outcome_neutral(query_text) or (query_text or "")
     listing = "\n".join(
         f"{i}: {t['label']}  | e.g. {', '.join(t['samples']) or 'n/a'}  "
         f"| {t['succ']}✓/{t['fail']}✗ in sample, {len(t['events'])} records"
@@ -479,7 +498,7 @@ def _select_event_topics(query_text, topics, survivor_topic_ids):
 
     # cache the LLM picks (as tids) on (normalized query + topic listing) — same query+KG ⇒ identical
     use_cache = getattr(config, "READ_EVENT_TOPIC_CACHE", True)
-    sig = _hl.sha1((re.sub(r"\s+", " ", (query_text or "").strip().lower()) + "|" + listing
+    sig = _hl.sha1((re.sub(r"\s+", " ", (sel_query or "").strip().lower()) + "|" + listing
                     ).encode("utf-8")).hexdigest()[:16]
     cdir = _Path(_os.path.expanduser("~/.cache/atmos_kg"))
     cpath = cdir / f"evtopic_{sig}.json"
@@ -505,7 +524,7 @@ def _select_event_topics(query_text, topics, survivor_topic_ids):
                 "event topics AND checkout-failed / promo-error / declined topics). EXCLUDE "
                 "topics about a different subject (e.g. shipping, defects, unrelated tools). "
                 'Return ONLY JSON {"topics":[<indices>]}.')
-            usr = (f"Question: {query_text}\n\nEvent topics:\n{listing}\n\n"
+            usr = (f"Question: {sel_query}\n\nEvent topics:\n{listing}\n\n"
                    "Indices of the topics whose events are relevant to this question:")
             timeout = getattr(config, "READ_EVENT_TOPIC_SELECT_TIMEOUT", 25)
 
@@ -529,8 +548,8 @@ def _select_event_topics(query_text, topics, survivor_topic_ids):
         print("event-topic LLM select failed:", str(e)[:80])
 
     chosen |= picks
-    if not chosen:                              # fallback: query-term label match
-        terms = {w for w in re.findall(r"[a-z]{4,}", (query_text or "").lower()) if w not in _STOP_LITE}
+    if not chosen:                              # fallback: query-term label match (outcome-neutral)
+        terms = {w for w in re.findall(r"[a-z]{4,}", (sel_query or "").lower()) if w not in _STOP_LITE}
         for t in topics:
             if any(term in t["label"].lower() for term in terms):
                 chosen.add(t["tid"])
