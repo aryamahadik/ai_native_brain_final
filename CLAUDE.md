@@ -268,6 +268,58 @@ still PURE-LLM — no hardcoded routing words):
   spot. GOTCHA: `touch server.py` reloads uvicorn mid-request → SSE disconnect (the §0d reload race);
   test in a fresh process or after the reload settles.
 
+## 0s. THINKING-UI ORDER + COMPLETE-SCOPE FOLLOW-UPS (2026-06-13)
+
+Two fixes (chat paths only — investigation analysed & left untouched):
+
+**(1) Reasoning displayed AFTER the timeline, router thought SEPARATE.** A web/lookup turn merged the
+router's `thought` and the final model's `reasoning` into ONE pre-timeline block (the model's thinking
+was "squeezed in" before the search timeline). Root: server streamed the router thought as a
+`reasoning` event, so it concatenated with the model's reasoning in `m.reasoning`, rendered ABOVE the
+`LookupTimeline`. Fix: server emits the router thought as a DISTINCT `route_thought` SSE event
+(server.py `_thought_sse`); frontend `chatComplete.js` adds `onRouteThought`, `ChatWorkspace.js`
+accumulates it into `m.routeThought` (persisted + restored alongside reasoning/lookupSteps),
+`ChatView.js` renders **ONE master ThinkingBlock per turn** (no second "Thinking…" box — the old
+pending block double-rendered during the route_thought→steps gap; fixed by folding it into the single
+block + guarding an all-null children array so the pending state shows just the live label). CLAUDE-
+STYLE NESTING: the master block is labeled generically (`Thinking…`/`Thought for Xs`) and its body
+reads **`routeThought` (router decision) → `<ToolDisclosure>` (a NESTED collapsible labeled by the
+task — "Web search"/"Data lookup"/"Deep research" — that wraps the `LookupTimeline`) → `reasoning`
+(model reasoning over the results, BELOW the tool box via `.cw-think-reason--after`)**. So the tree is
+master-thinking ▸ {router · [tool ▸ timeline] · reasoning} then the answer. `ToolDisclosure` (new
+component) + `.cw-tool*` CSS. Applies to ALL hasSteps paths. Investigation render
+(kind==='investigation', RjrTimeline/RjrDetails) is separate — captures `routeThought` but doesn't
+show it, unchanged. Verified live: 1 `.cw-think` block, master label "Thought for 35s", nested
+`.cw-tool` label "Web search" containing the 23-step timeline, body order
+routeThought→TOOLBOX→reasoning-after; no console errors. SSE: web =
+start→route_thought→step×22→reasoning×62→content. GOTCHA: the preview dev server served a STALE bundle
+after the edits — a RESTART (preview_stop→preview_start) forced the clean recompile; a plain reload
+didn't.
+
+**Timeline de-clutter + step icons (2026-06-13):** the old timeline stacked THREE vertical lines
+(master `.cw-think-body` border-left + nested `.cw-tool-body` border-left + the per-step `.cw-step-rail::after`
+connecting line) — a mess. Fixed to ONE indent line: removed `.cw-step-rail`/dot + its connecting line
+and the `.cw-tool-body` border-left; each step now leads with a minimal grey line-ICON (`StepIcon` +
+`STEP_ICONS` in ChatView.js, `.cw-step-ico` CSS) chosen by `s.kind` then title — search (web_query/
+web_sources/plan/tool/integration), doc (web_read/reading), graph (connecting/loading/knowledge
+graph), funnel (scope/filter/select), count (count/break/retrieve), list (deep_plan), sparkle
+(deep_finding), check (web_factcheck), dot (default); the running step still shows the spinner. Verified
+live: web turn = search icons under "Web search"; lookup turn = graph icons under "Data lookup";
+0 old rails, tool-body border 0px; investigation untouched.
+
+**(2) A named integration scopes COMPLETE, and a 0-outcome referent re-looks-up.** "total SUCCESSFUL
+events from mixpanel" built a success-BIASED funnel scope (118 = success+neutral, NO failures), so a
+follow-up "unsuccessful from that" filtered 118 → **0** (wrong); but "total events from mixpanel" used
+the DIRECT path (complete 180) so its follow-up → 62 (right). Fix (brain/read/chat_lookup.py): `direct
+= bool(named)` — ANY named integration scopes ALL its events (both outcomes) via the direct path, never
+the outcome-biased funnel-topic path (which only the un-named cross-tool funnel queries need);
+`answer_over` then filters by outcome/theme. Safety net (memory/datalookup.py + server.py): `answer_over`
+returns `retry_fresh=True` when an OUTCOME filter yields 0 over a cached scope (the scope may be
+outcome-biased), and the server's use_cache block treats `retry_fresh` like `miss` → re-runs a FRESH
+complete lookup so the other outcome is actually found (handles the typo case where the integration
+wasn't detected on the first query). Verified E2E: "successful events from mixpanel"→90 (now persists
+the full 180) → "successful on checkout"→63 → "unsuccessful from that on checkout"→**62** (was 0).
+
 **Verified:** 46/46 in-process matrix (`_verify_agent.py`, ground truth via the same `lookup_tools`)
 — all 18 whole-tool counts, 6 stream counts, 15 stream record-retrievals, keyword+time, and 6
 multi-integration shapes incl. the headline jira+amplitude+zendesk+total (**112** = 15+62+35, stable

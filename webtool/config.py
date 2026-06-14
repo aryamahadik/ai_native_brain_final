@@ -27,12 +27,14 @@ SAFESEARCH = int(os.environ.get("READ_WEB_SAFESEARCH", "1"))       # 0 off · 1 
 SEARCH_LANG = os.environ.get("READ_WEB_LANGUAGE", "en")
 
 # ── Result shaping ───────────────────────────────────────────────────────────────────────
-MAX_RESULTS = int(os.environ.get("READ_WEB_MAX_RESULTS", "8"))     # results returned per search (comprehensive)
-SNIPPET_MAX = int(os.environ.get("READ_WEB_SNIPPET_MAX", "360"))   # chars of each result snippet
+MAX_RESULTS = int(os.environ.get("READ_WEB_MAX_RESULTS", "10"))    # results returned per search (more candidates + snippets)
+SNIPPET_MAX = int(os.environ.get("READ_WEB_SNIPPET_MAX", "500"))   # chars of each result snippet (richer fallback when a read is blocked)
 READ_PAGE = _flag("READ_WEB_READ_PAGE", "1")                       # expose the read_page tool too
-READ_MAX_CHARS = int(os.environ.get("READ_WEB_READ_MAX_CHARS", "14000"))  # fetched-page text cap (big = real tables/schedules survive)
-REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "4"))   # pages the (regular) gatherer actually reads
-REGULAR_MAX_QUERIES = int(os.environ.get("READ_WEB_REGULAR_QUERIES", "3"))  # search queries the gatherer frames
+READ_MAX_CHARS = int(os.environ.get("READ_WEB_READ_MAX_CHARS", "16000"))  # fetched-page text cap (big = real tables/schedules survive)
+REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "8"))   # TARGET # of SUCCESSFUL reads per round (we read past blocked pages to hit this)
+REGULAR_MAX_QUERIES = int(os.environ.get("READ_WEB_REGULAR_QUERIES", "8"))  # MAX queries per round (LLM decides how many it needs)
+WEB_MAX_ROUNDS = int(os.environ.get("READ_WEB_MAX_ROUNDS", "3"))       # agentic rounds: search→select→read, loop if the LLM wants more
+READ_CONCURRENCY = int(os.environ.get("READ_WEB_READ_CONCURRENCY", "10"))  # pages read in parallel (optimize wall-clock)
 FACTCHECK = _flag("READ_WEB_FACTCHECK", "1")                           # verify the drafted answer vs the gathered sources
 
 # ── Deep research (the parallel-agent mode, toggled in the chat bar) ──────────────────────
@@ -80,13 +82,19 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 # what was actually fetched). Deep research fans the worker across MULTIPLE Mistral keys in parallel. ─
 USE_WORKER = _flag("READ_WEB_USE_WORKER", "1")
 WORKER_MODEL = os.environ.get("READ_WEB_WORKER_MODEL", "mistral-small-2506")
+# Agentic DECISIONS (plan HOW MANY queries · SELECT which pages to read · is it enough?) use a
+# stronger reasoning model than the small worker — mistral-small plans only one query and selects
+# "all + enough", which is exactly the shallow behaviour. These are just 1-2 quick calls per round;
+# the BULK search/read/extract still run on the worker (keeps cost/throughput on mistral as intended).
+DECISION_MODEL = os.environ.get("READ_WEB_DECISION_MODEL", "openai/gpt-oss-120b")
+DECISION_EFFORT = os.environ.get("READ_WEB_DECISION_EFFORT", "low")
 WORKER_TEMPERATURE = float(os.environ.get("READ_WEB_WORKER_TEMP", "0.2"))  # low → grounded, no drift
 MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL", "https://api.mistral.ai/v1/chat/completions")
 MISTRAL_KEYS = [k for k in (os.environ.get("MISTRAL_API_KEY_1", ""), os.environ.get("MISTRAL_API_KEY_2", ""),
                             os.environ.get("MISTRAL_API_KEY_3", ""), os.environ.get("MISTRAL_API_KEY_4", ""),
                             os.environ.get("MISTRAL_API_KEY", "")) if k]
 MISTRAL_RPS = float(os.environ.get("READ_WEB_MISTRAL_RPS", "5"))      # rate cap PER KEY (Mistral free tier ≈ 5 rps)
-DOSSIER_MAX_CHARS = int(os.environ.get("READ_WEB_DOSSIER_MAX", "40000"))  # gathered-data cap fed to the synthesizer
+DOSSIER_MAX_CHARS = int(os.environ.get("READ_WEB_DOSSIER_MAX", "160000"))  # gathered-data cap fed to synth (big — the selected models hold 128k-256k tokens; 40k threw away most of the reads)
 
 
 def use_worker():

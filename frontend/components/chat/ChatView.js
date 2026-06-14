@@ -100,6 +100,44 @@ function DeepPlan({ s }) {
 // The OPERATION TIMELINE — a compact, live "how it's executing" list (data lookup: scope → plan →
 // execute; web search: query → sources → read; deep research: plan → N parallel agents → findings),
 // like the investigation timeline but lightweight. The last step pulses while live.
+// minimal grey line-icons for a timeline step — picked by the step's kind, else its title. Replaces
+// the dot+rail so the timeline reads as clean Claude-style icon rows (no stacked vertical lines).
+const STEP_ICONS = {
+  search: <><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.8-2.8" /></>,
+  doc: <><path d="M4 2.5h4.8L12 5.7V13a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 4 13z" /><path d="M8.6 2.6V6H12" /></>,
+  graph: <><circle cx="4" cy="5" r="1.5" /><circle cx="12" cy="4" r="1.5" /><circle cx="9" cy="12" r="1.5" /><path d="m5.4 5.6 5 4.9M5.6 4.7l4.9-.9" /></>,
+  funnel: <path d="M2.5 3.5h11l-4.2 5v3.6l-2.6 1.3V8.5z" />,
+  count: <path d="M3 13V8.5M7 13V4M11 13v-3" />,
+  list: <><path d="M5.5 4.5h7.5M5.5 8h7.5M5.5 11.5h7.5" /><path d="M2.8 4.5h.01M2.8 8h.01M2.8 11.5h.01" /></>,
+  sparkle: <path d="M8 2.4 9.2 6 12.6 7 9.2 8 8 11.6 6.8 8 3.4 7 6.8 6z" />,
+  check: <path d="m3.5 8.4 3 3 6-6.3" />,
+  dot: <circle cx="8" cy="8" r="2.3" />,
+};
+function stepIconKey(s) {
+  const k = s.kind || '';
+  if (k === 'web_query' || k === 'web_sources') return 'search';
+  if (k === 'web_read') return 'doc';
+  if (k === 'deep_plan') return 'list';
+  if (k === 'deep_finding') return 'sparkle';
+  if (k === 'web_factcheck') return 'check';
+  const t = (s.title || '').toLowerCase();
+  if (/read|reading|page|source/.test(t)) return 'doc';
+  if (/graph|connect|loading|knowledge/.test(t)) return 'graph';
+  if (/scop|scan|select|filter|funnel/.test(t)) return 'funnel';
+  if (/count|break|retriev|tally|total/.test(t)) return 'count';
+  if (/search|plan|tool|look|integration|composed/.test(t)) return 'search';
+  return 'dot';
+}
+function StepIcon({ s, running }) {
+  if (running) return <span className="cw-step-spin" />;
+  return (
+    <svg className="cw-step-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+      strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {STEP_ICONS[stepIconKey(s)] || STEP_ICONS.dot}
+    </svg>
+  );
+}
+
 function LookupTimeline({ steps, live }) {
   return (
     <ol className="cw-steps">
@@ -111,9 +149,7 @@ function LookupTimeline({ steps, live }) {
         const isWebish = isWebSearch || isWebRead || isDeepPlan || s.kind === 'deep_finding' || s.kind === 'web_factcheck';
         return (
           <li key={s.title || `${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}`}>
-            <span className="cw-step-rail" aria-hidden="true">
-              <span className="cw-step-dot">{running ? <span className="cw-step-spin" /> : null}</span>
-            </span>
+            <span className="cw-step-ico-wrap" aria-hidden="true"><StepIcon s={s} running={running} /></span>
             <div className="cw-step-body">
               {isWebRead ? (
                 <WebRead s={s} />
@@ -150,7 +186,11 @@ function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 
   useEffect(() => {
     if (open && active && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
   });
-  const body = children ?? text;
+  // children may be an array of conditional nodes that are all null (the initial "Thinking…" state,
+  // before any route-thought / timeline / reasoning) — treat that as no body so it renders just the
+  // live label, not an empty bordered box.
+  const rawBody = children ?? text;
+  const body = Array.isArray(rawBody) ? (rawBody.some(Boolean) ? rawBody : null) : rawBody;
   return (
     <div className="cw-think">
       <button type="button" className="cw-think-head" onClick={() => setOpen((o) => !o)}>
@@ -162,6 +202,33 @@ function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 
         </span>
       </button>
       {open && body ? <div ref={bodyRef} className={`cw-think-body${bodyClass ? ' ' + bodyClass : ''}`}>{body}</div> : null}
+    </div>
+  );
+}
+
+// A nested, collapsible TOOL disclosure shown INSIDE the master ThinkingBlock (Claude-style) — e.g.
+// "Web search" / "Data lookup" / "Deep research" with its operation timeline tucked inside it. So the
+// thinking reads: router decision → [tool ▸ timeline] → the model's reasoning over the results.
+function ToolDisclosure({ label, liveLabel, active, children }) {
+  const [open, setOpen] = useState(active);
+  const wasActive = useRef(active);
+  const bodyRef = useRef(null);
+  useEffect(() => {
+    if (wasActive.current && !active) setOpen(false);   // collapse the tool box once it finishes
+    wasActive.current = active;
+  }, [active]);
+  useEffect(() => {
+    if (open && active && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+  });
+  return (
+    <div className="cw-tool">
+      <button type="button" className="cw-tool-head" onClick={() => setOpen((o) => !o)}>
+        <svg className={`cw-think-chev${open ? ' cw-think-chev--open' : ''}`} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m6 4 4 4-4 4" />
+        </svg>
+        <span className={`cw-tool-label${active ? ' cw-tool-label--live' : ''}`}>{active ? (liveLabel || label) : label}</span>
+      </button>
+      {open && children ? <div ref={bodyRef} className="cw-tool-body">{children}</div> : null}
     </div>
   );
 }
@@ -395,24 +462,33 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               const isWebTurn = isDeepTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web')));
               return (
                 <div key={m.id} className="cw-msg cw-msg--assistant">
-                  {hasSteps ? (
-                    <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs} bodyClass="cw-think-body--steps"
-                      liveText={isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}
-                      doneText={isDeepTurn ? 'Researched the web in' : isWebTurn ? 'Searched the web in' : 'Looked it up in'}>
-                      {m.reasoning ? <div className="cw-think-reason">{m.reasoning}</div> : null}
-                      <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
+                  {/* ONE thinking block per turn, labeled with the TASK (web search / lookup / deep
+                      research). Its body reads top→bottom: the router's decision → the tool TIMELINE →
+                      the model's live reasoning over the results. The answer renders below it. There is
+                      never a second "Thinking…" block. */}
+                  {(m.routeThought || m.reasoning || hasSteps || (m.streaming && !m.text)) ? (
+                    <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
+                      liveText="Thinking…" doneText="Thought for">
+                      {/* Claude-style nested thinking: the router's decision, then the TOOL (web search /
+                          lookup / deep research) as its OWN collapsible box with the timeline inside,
+                          then the model's reasoning over the results. The answer renders below. */}
+                      {m.routeThought ? <div className="cw-think-reason">{m.routeThought}</div> : null}
+                      {hasSteps ? (
+                        <ToolDisclosure active={m.streaming && !m.text}
+                          label={isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup'}
+                          liveLabel={isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}>
+                          <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
+                        </ToolDisclosure>
+                      ) : null}
+                      {m.reasoning ? <div className={`cw-think-reason${hasSteps ? ' cw-think-reason--after' : ''}`}>{m.reasoning}</div> : null}
                     </ThinkingBlock>
-                  ) : m.reasoning ? (
-                    <ThinkingBlock text={m.reasoning} active={m.streaming && !m.text} ms={m.thinkMs} />
                   ) : null}
                   {m.text ? (
                     <div className="cw-answer">
                       <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} />
                       {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
                     </div>
-                  ) : (m.streaming && !m.reasoning && !hasSteps ? (
-                    <ThinkingBlock active ms={m.thinkMs} />
-                  ) : null)}
+                  ) : null}
                 </div>
               );
             })}

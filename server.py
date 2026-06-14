@@ -948,8 +948,12 @@ def chat_complete(req: CompleteReq):
     if use_cache:
         try:
             dl = memory.data_lookup(req.thread_id, effective_q)
-            if dl and dl.get("miss"):
-                dl = None   # named integration absent from the cached scope → re-scope freshly
+            if dl and (dl.get("miss") or dl.get("retry_fresh")):
+                # miss = a named integration isn't in the cached scope; retry_fresh = an outcome
+                # filter hit 0 because the cached scope is outcome-biased (a prior "successful events"
+                # lookup scoped only the success side) → re-run a FRESH complete lookup so the OTHER
+                # outcome is actually found, instead of returning a misleading 0.
+                dl = None
             if dl:
                 data_answer = dl.get("answer_text")
                 data_steps = dl.get("steps")
@@ -975,8 +979,11 @@ def chat_complete(req: CompleteReq):
         # Surface it as a `reasoning` event so the frontend ThinkingBlock shows that reasoning for EVERY
         # route (lookup / investigation / web / chat), not just plain chat. Emitted once, right after the
         # path's start event (so it reads as "thought → then the operation timeline / answer").
+        # Stream it as a DISTINCT `route_thought` event (NOT `reasoning`) so the frontend renders the
+        # routing decision as its own line BEFORE the operation timeline — and keeps the final model's
+        # `reasoning` separate, AFTER the timeline (instead of the two merging into one pre-timeline block).
         _thought = (route.get("thought") or "").strip()
-        _thought_sse = sse({"type": "reasoning", "delta": _thought}) if _thought else None
+        _thought_sse = sse({"type": "route_thought", "delta": _thought}) if _thought else None
         # ESCALATE to the deep investigation: tell the frontend to run /api/investigate for this turn
         # (it streams the live RJR timeline + cited root-cause answer). Dynamic — the LLM router decided.
         if route_investigation:

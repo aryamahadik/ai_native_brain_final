@@ -17,8 +17,8 @@ import re
 import time
 
 from . import config, providers, search
-from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, SYNTH_DATA_INSTRUCTION, FACTCHECK_SYSTEM,
-                     today_line, route_hint)
+from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, READ_SELECT_SYSTEM, SYNTH_DATA_INSTRUCTION,
+                     FACTCHECK_SYSTEM, today_line, route_hint)
 
 
 # ── conversation helpers ────────────────────────────────────────────────────────────────────
@@ -328,15 +328,16 @@ _NO_SEARCH_RX = re.compile(
 
 
 def _frame_search_queries(wspec, query):
-    """ONE mistral call: decide whether a web search is needed + frame 1-3 focused queries.
+    """ONE worker call: decide whether a web search is needed + frame the queries — the LLM decides
+    HOW MANY (1 for a simple fact, up to REGULAR_MAX_QUERIES distinct angles for a broad question).
     Returns [] for greetings / own-data / capability-meta / 'don't search' (no search), else the
-    query list. Deterministic JSON — NO multi-turn tool-calling (mistral-small narrates tool calls as
-    text, which breaks a tool loop)."""
+    query list. JSON planning (not native tool-calling — mistral-small narrates tool calls as text)."""
     if _NO_SEARCH_RX.search(query or ""):
         return []                                           # meta/capability/self or explicit "don't search"
     try:
         out = providers.complete_text(wspec, [{"role": "system", "content": FRAME_SYSTEM},
-                                              {"role": "user", "content": today_line() + "\n\n" + query}])
+                                              {"role": "user", "content": today_line() + "\n\n" + query}],
+                                      effort=config.DECISION_EFFORT)
         m = re.search(r"\{.*\}", out or "", re.S)
         data = json.loads(m.group(0)) if m else {}
         qs = [str(q).strip() for q in (data.get("queries") or []) if str(q).strip()]
@@ -346,7 +347,7 @@ def _frame_search_queries(wspec, query):
 
 
 def _pick_read(sources, k):
-    """Top-k unique-domain sources to read in full (data-richest authoritative pages first)."""
+    """FALLBACK only: top-k unique-domain sources in rank order (used when the LLM selector errs)."""
     seen_dom, seen_url, out = set(), set(), []
     for s in sources:
         u, d = s.get("url"), s.get("domain") or s.get("url")
@@ -358,41 +359,117 @@ def _pick_read(sources, k):
     return out
 
 
+def _select_reads(wspec, query, results):
+    """AGENTIC read-selection: the worker LLM picks WHICH gathered results are worth reading in full —
+    by RELEVANCE to the question, not by rank — and decides whether the evidence is enough or a
+    follow-up search round is needed. Returns (picks, enough, more_queries). This is the fix for the
+    'shallow' search: it reads the page that actually answers the question (e.g. the profile that names
+    the right person/role), not the first few domains that happened to rank. Falls back to top-domain
+    picks if the worker errs, so the search always reads SOMETHING."""
+    if not results:
+        return [], True, []
+    listing = "\n".join(
+        f"[{i}] {r.get('title', '')} — {r.get('domain', '')}\n    {(r.get('snippet') or '')[:240]}"
+        for i, r in enumerate(results))
+    try:
+        out = providers.complete_text(wspec, [
+            {"role": "system", "content": READ_SELECT_SYSTEM},
+            {"role": "user", "content": f"{today_line()}\n\nQUESTION: {query}\n\n"
+                                        f"SEARCH RESULTS:\n{listing}\n\nReturn the JSON."}],
+            effort=config.DECISION_EFFORT)
+        m = re.search(r"\{.*\}", out or "", re.S)
+        d = json.loads(m.group(0)) if m else {}
+        idxs = [int(i) for i in (d.get("read") or [])
+                if str(i).strip().lstrip("-").isdigit()]
+        picks = [results[i] for i in idxs if 0 <= i < len(results)]
+        enough = bool(d.get("enough", True))
+        more = [str(q).strip() for q in (d.get("more_queries") or []) if str(q).strip()][:config.REGULAR_MAX_QUERIES]
+        # Return the LLM's GENEROUS, RELEVANCE-RANKED candidate list (it's prompted to return many
+        # on-target candidates best-first). The gatherer reads DOWN this list until it hits
+        # REGULAR_READ_N *successful* reads, skipping blocked pages (LinkedIn 999, login walls). We do
+        # NOT pad it with arbitrary domain-order picks — that pulled in WRONG-person/off-target pages
+        # and made the dossier noisy. Only fall back to domain-order if the LLM returned nothing.
+        pool = config.REGULAR_READ_N * 2
+        if not picks:                                          # LLM returned nothing usable → safe fallback
+            picks = _pick_read(results, config.REGULAR_READ_N)
+        return picks[:pool], enough, more
+    except Exception:                                          # noqa: BLE001 — never break the gather on a worker error
+        return _pick_read(results, config.REGULAR_READ_N), True, []
+
+
+def _safe_read(url):
+    """read_page is meant to never raise, but wrap it so one page can NEVER break the (now concurrent)
+    gather."""
+    try:
+        return search.read_page(url)
+    except Exception as e:                                     # noqa: BLE001
+        return {"ok": False, "url": url, "error": f"{type(e).__name__}: {str(e)[:100]}"}
+
+
 def _gather(wspec, msgs, trace, dossier):
-    """DETERMINISTIC gather: mistral frames the queries (one call), then we search + read the
-    authoritative pages, appending search results + full page texts to `dossier`. Yields the live
-    timeline (query → sources → reads). Empty dossier = no web search was needed."""
+    """AGENTIC gather (Claude/GPT-style), the fix for shallow search. The worker LLM decides HOW MANY
+    queries the question needs, then — given the results — SELECTS the most relevant pages to read (by
+    relevance, not rank), reads them CONCURRENTLY, and decides whether to dig ANOTHER round. Yields the
+    live timeline (query → sources → reads). Empty dossier = no web search was needed."""
+    from concurrent.futures import ThreadPoolExecutor
     query = next((m["content"] for m in reversed(msgs) if m.get("role") == "user"), "")
-    queries = _frame_search_queries(wspec, query)
+    dspec = providers.decision_spec()                        # stronger model for plan/select; bulk stays on worker
+    queries = _frame_search_queries(dspec, query)            # LLM decides the count (1..N), not a fixed 3
     if not queries:
-        return                                              # greeting / own-data → no search
-    all_sources = []
-    for q in queries:
-        key = f"Web search · {q[:64]}"
-        yield {"type": "step", "step": {"kind": "web_query", "title": key, "detail": q, "query": q}}
-        res = search.web_search(q, config.MAX_RESULTS)
-        trace.append(("search", f"{q[:40]!r}->{res.get('count', 0)}"))
-        yield {"type": "step", "step": {"kind": "web_sources", "title": key, "query": q,
-                                        "count": res.get("count", 0), "sources": res.get("results", []),
-                                        "error": res.get("error")}}
-        all_sources += res.get("results", [])
-        dossier.append(_fmt_search(res))
-    for src in _pick_read(all_sources, config.REGULAR_READ_N):    # read the real pages for grounded data
-        yield {"type": "step", "step": {"kind": "web_read", "title": f"Reading {src.get('domain') or 'page'}",
-                                        "detail": src.get("title", ""), "url": src["url"],
-                                        "domain": src.get("domain", ""), "favicon": src.get("favicon", "")}}
-        try:
-            pg = search.read_page(src["url"])
-        except Exception as e:                          # read_page is meant to never raise, but a single
-            pg = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:100]}"}  # page must NEVER break the search
-        if pg.get("ok"):
-            trace.append(("read", f"{src.get('domain', '')}({pg.get('via', '')})"))
-            dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{pg.get('text', '')}")
-        else:
-            trace.append(("read-fail", src.get("domain", "")))
-            dossier.append(f"PAGE {src['url']} ({src.get('title', '')}): COULD NOT BE READ — "
-                           f"{pg.get('error')}. Only this source's search snippet is available: "
-                           f"{src.get('snippet', '')}")
+        return                                              # greeting / own-data / capability → no search
+    all_results, by_url, read_urls = [], {}, set()
+    rounds = max(1, config.WEB_MAX_ROUNDS)
+    for rnd in range(rounds):
+        # SEARCH this round's queries
+        for q in queries:
+            key = f"Web search · {q[:64]}"
+            yield {"type": "step", "step": {"kind": "web_query", "title": key, "detail": q, "query": q}}
+            res = search.web_search(q, config.MAX_RESULTS)
+            trace.append(("search", f"{q[:40]!r}->{res.get('count', 0)}"))
+            yield {"type": "step", "step": {"kind": "web_sources", "title": key, "query": q,
+                                            "count": res.get("count", 0), "sources": res.get("results", []),
+                                            "error": res.get("error")}}
+            for s in res.get("results", []):
+                u = s.get("url")
+                if u and u not in by_url:
+                    by_url[u] = s; all_results.append(s)
+            dossier.append(_fmt_search(res))
+        # SELECT a ranked CANDIDATE POOL worth reading (LLM, by relevance) + whether another round is needed
+        unread = [r for r in all_results if r.get("url") and r["url"] not in read_urls]
+        candidates, enough, more = _select_reads(dspec, query, unread)
+        candidates = [c for c in candidates if c.get("url") and c["url"] not in read_urls]
+        # READ DOWN the candidate list until we hit REGULAR_READ_N *successful* reads — a blocked page
+        # (LinkedIn 999, login wall) does NOT count and does NOT stop us; we just read the next
+        # candidate. Read in CONCURRENT batches (optimize wall-clock). This is the root fix for shallow
+        # results: the best pages often block scrapers, so we must read PAST them, not give up.
+        target = max(1, config.REGULAR_READ_N)
+        batch = max(1, config.READ_CONCURRENCY)
+        got, ci = 0, 0
+        while ci < len(candidates) and got < target:
+            chunk = candidates[ci:ci + batch]
+            ci += len(chunk)
+            for src in chunk:
+                read_urls.add(src["url"])
+                yield {"type": "step", "step": {"kind": "web_read", "title": f"Reading {src.get('domain') or 'page'}",
+                                                "detail": src.get("title", ""), "url": src["url"],
+                                                "domain": src.get("domain", ""), "favicon": src.get("favicon", "")}}
+            with ThreadPoolExecutor(max_workers=min(len(chunk), batch)) as ex:
+                pages = list(ex.map(lambda s: (s, _safe_read(s["url"])), chunk))
+            for src, pg in pages:
+                if pg.get("ok"):
+                    got += 1
+                    trace.append(("read", f"{src.get('domain', '')}({pg.get('via', '')})"))
+                    dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{pg.get('text', '')}")
+                else:
+                    trace.append(("read-fail", src.get("domain", "")))
+                    dossier.append(f"PAGE {src['url']} ({src.get('title', '')}): COULD NOT BE READ — "
+                                   f"{pg.get('error')}. Only this source's search snippet is available: "
+                                   f"{src.get('snippet', '')}")
+        # ITERATE only if the LLM wants more AND has a genuinely new angle AND rounds remain
+        if enough or not more or rnd >= rounds - 1:
+            break
+        trace.append(("round", f"{rnd + 2}:{len(more)}q"))
+        queries = more
 
 
 def _synth_messages(msgs, dossier):

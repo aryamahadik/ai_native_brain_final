@@ -110,22 +110,62 @@ WEB_SYSTEM = (
 # The gather is DETERMINISTIC (mistral only FRAMES the queries in one JSON call — no flaky
 # multi-turn tool-calling; mistral-small narrates tool calls as text, which breaks a tool loop).
 FRAME_SYSTEM = (
-    "You plan web searches. Given the user's latest message, decide whether it needs a LIVE WEB "
-    "SEARCH (current events, external facts, public info, docs, schedules, scores, prices, people, "
-    "anything that is NOT the user's own private/connected data). If YES, return 1-3 focused, "
-    "specific search queries that will find the answer — and for a schedule / scores / standings / "
-    "prices, include a query that targets an AUTHORITATIVE data source (e.g. add 'wikipedia' or "
-    "'baseball-reference' so the real table is found). Return an EMPTY list (NO search) for: a "
-    "greeting, small-talk, thanks; a question about the user's OWN CONNECTED WORKSPACE DATA — their "
-    "integrations Jira/Linear (issues, tickets), GitHub/GitLab (PRs, commits), Zendesk/Intercom "
-    "(tickets), Slack/Teams (messages), Notion/Confluence (pages), Figma/Drive (files), Stripe/"
-    "Amplitude/Mixpanel/PostHog/Datadog/Sentry (events, charges, issues) — e.g. 'latest top 5 jira "
-    "tickets', 'recent sentry issues', 'newest github PRs', 'show my zendesk tickets' are about THEIR "
-    "data (latest/top here = their newest records, NOT news) → NO web search; a question ABOUT YOU / "
-    "the assistant itself — your capabilities, tools, or what you can do (e.g. 'can you search the "
-    "web?', 'do you have web access?', 'what can you do?'); or when the user explicitly says NOT to "
-    "search ('just tell me', 'don't run', 'don't search'). "
+    "You plan web searches like a sharp researcher (Claude/GPT style). Given the user's latest "
+    "message, decide whether it needs a LIVE WEB SEARCH (current events, external facts, public info, "
+    "docs, schedules, scores, prices, people, anything that is NOT the user's own private/connected "
+    "data). If YES, return the search queries that will actually find the answer — YOU decide HOW MANY "
+    "based on the question's breadth: ONE precise query for a single simple fact; SEVERAL DISTINCT "
+    "angles for a broad, multi-part, or hard-to-pin-down question. Make each query specific and "
+    "non-redundant (a different angle, not a reword).\n"
+    "BE AGGRESSIVE AND GO WIDE for a PERSON or COMPANY/BRAND lookup — web search is powerful, USE it: "
+    "find them across the WHOLE public web, not one source. Plan a query for their name + each "
+    "disambiguator (employer, role, school, location, project) AND a site-scoped query for EACH major "
+    "profile so you surface their SOCIAL / PROFESSIONAL presence: 'site:linkedin.com', 'site:x.com OR "
+    "site:twitter.com', 'site:github.com', 'site:instagram.com', a personal-site / portfolio query, "
+    "and for a founder/exec 'site:crunchbase.com'. Keep the disambiguator (school / employer / role) "
+    "in EACH query so you find the RIGHT person, not a same-name account. Aim for 5-8 such queries for "
+    "a person — the goal is COMPLETE coverage (bio + every social handle + links), on point.\n"
+    "For a schedule / scores / standings / prices, "
+    "include a query that targets an AUTHORITATIVE source (e.g. add 'wikipedia' or 'baseball-"
+    "reference' so the real table is found). Return an EMPTY list (NO search) for: a greeting, small-"
+    "talk, thanks; a question about the user's OWN CONNECTED WORKSPACE DATA — their integrations "
+    "Jira/Linear (issues, tickets), GitHub/GitLab (PRs, commits), Zendesk/Intercom (tickets), Slack/"
+    "Teams (messages), Notion/Confluence (pages), Figma/Drive (files), Stripe/Amplitude/Mixpanel/"
+    "PostHog/Datadog/Sentry (events, charges, issues) — e.g. 'latest top 5 jira tickets', 'recent "
+    "sentry issues', 'newest github PRs', 'show my zendesk tickets' are about THEIR data (latest/top "
+    "here = their newest records, NOT news) → NO web search; a question ABOUT YOU / the assistant "
+    "itself — your capabilities, tools, or what you can do (e.g. 'can you search the web?', 'do you "
+    "have web access?', 'what can you do?'); or when the user explicitly says NOT to search ('just "
+    "tell me', 'don't run', 'don't search'). "
     "Output ONLY JSON: {\"queries\": [\"...\"]}. No prose.")
+
+# Agentic READ-SELECTOR — the model picks WHICH search results are worth reading in full (by
+# relevance to THE question, not position), and decides whether the evidence so far is enough or a
+# follow-up search round is needed. This is what makes the search deep instead of shallow: it reads
+# the page that actually answers the question, not the first few domains that happened to rank.
+READ_SELECT_SYSTEM = (
+    "You are the read-selector for a web research agent. You get the user's QUESTION and a numbered "
+    "list of SEARCH RESULTS (title · domain · snippet) gathered so far. Decide, like a careful "
+    "researcher:\n"
+    "1) WHICH results are worth opening and reading in full to answer the question — choose by TRUE "
+    "RELEVANCE to the question, not by order. Prefer primary/authoritative sources and the result "
+    "whose title/snippet most directly matches the SPECIFIC subject (e.g. for 'who is <person> from "
+    "<place>', the profile that names that place/role — NOT a same-name person or an unrelated page). "
+    "For a PERSON or COMPANY, be COMPREHENSIVE but DIVERSE: pick the matching profile on EACH distinct "
+    "platform — LinkedIn, X/Twitter, GitHub, Instagram, personal site, Crunchbase — so you capture all "
+    "their socials/links; do NOT pick several pages of the SAME domain (one per platform is enough).\n"
+    "CAST A WIDE NET and RANK best-first: return a GENEROUS ordered list of EVERY on-target candidate "
+    "(not just 2-3) — the reader will read DOWN your list until it has enough pages that actually open, "
+    "because the best pages (LinkedIn, etc.) often BLOCK automated reading and return nothing. So put "
+    "READABLE sources HIGH — personal sites, portfolios, news/articles, bios, about-pages, wikis, "
+    "Crunchbase — alongside the social profiles; include readable ALTERNATIVES that carry the same "
+    "info. Only skip genuinely same-name or unrelated pages and exact duplicates.\n"
+    "2) Whether the results so far are ENOUGH to answer well, or you need ANOTHER search round with "
+    "BETTER / more specific follow-up queries (e.g. you found the right person but need their current "
+    "role; or the first queries were too generic). Propose 0-4 follow-up queries — only genuinely new "
+    "angles, empty if enough.\n"
+    "Output ONLY JSON: {\"read\": [<result numbers to open>], \"enough\": true|false, "
+    "\"more_queries\": [\"...\"]}. No prose.")
 
 SYNTH_DATA_INSTRUCTION = (
     "[GATHERED WEB DATA — answer my question above using ONLY the data below. Cite every external "
@@ -141,7 +181,12 @@ SYNTH_DATA_INSTRUCTION = (
     "in a '…+4 more' list among MANY people who share the name), or a name merely appearing near a "
     "company are NOT confirmation — many people share a name. If nothing explicitly confirms it, say "
     "you CANNOT confirm and briefly explain the ambiguity (e.g. 'there are many people named X'). "
-    "NEVER turn an ambiguous mention into a confident yes. Be comprehensive and accurate.]")
+    "NEVER turn an ambiguous mention into a confident yes. Be comprehensive and accurate.\n"
+    "PROFILES & LINKS — when the question is about a PERSON or COMPANY, after the summary include a "
+    "'**Profiles & links**' section listing every SOCIAL / PROFESSIONAL profile and official link found "
+    "for THAT subject in the data — LinkedIn, X/Twitter, GitHub, Instagram, personal site, Crunchbase, "
+    "company page — each as a markdown link [platform — handle/name](url). Only include profiles that "
+    "match the SAME person/entity (not a same-name account); omit the section if none were found.]")
 
 
 # ── Deep research (parallel-agent mode) prompts ───────────────────────────────────────────

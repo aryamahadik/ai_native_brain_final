@@ -4,9 +4,10 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
-export async function streamChat({ messages, model, threadId, deep = false, onStart, onReasoning, onContent, onStep, onRoute, onError, onDone }) {
+export async function streamChat({ messages, model, threadId, deep = false, signal, onStart, onReasoning, onRouteThought, onContent, onStep, onRoute, onError, onDone }) {
   let finished = false;
   const finish = () => { if (!finished) { finished = true; onDone?.(); } };
+  const aborted = () => signal?.aborted;
 
   let res;
   try {
@@ -14,8 +15,10 @@ export async function streamChat({ messages, model, threadId, deep = false, onSt
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages, model, thread_id: threadId || null, deep: !!deep }),
+      signal,                                  // user STOP button aborts the in-flight request
     });
   } catch (e) {
+    if (aborted()) { finish(); return; }       // intentional stop — not an error
     onError?.(`Could not reach the backend — is server.py running? (${e.message})`);
     finish();
     return;
@@ -45,6 +48,7 @@ export async function streamChat({ messages, model, threadId, deep = false, onSt
         try { evt = JSON.parse(payload); } catch { continue; }
         if (evt.type === 'start') onStart?.(evt.model);
         else if (evt.type === 'reasoning') onReasoning?.(evt.delta);
+        else if (evt.type === 'route_thought') onRouteThought?.(evt.delta);   // router's decision — shown before the timeline
         else if (evt.type === 'content') onContent?.(evt.delta);
         else if (evt.type === 'step') onStep?.(evt.step);
         else if (evt.type === 'route') onRoute?.(evt);   // router escalated (e.g. → investigation)

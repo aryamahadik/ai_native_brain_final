@@ -182,7 +182,12 @@ def main():
         # the INTEGRATION (then checks the event type) — NOT the type's funnel topics, so the answer
         # is "mixpanel has 0 shipping events" not "shipping isn't in mixpanel's scope".
         exists_q = bool(dataquery._EXISTS_RX.search(query))
-        direct = bool(named and (not funnel or exists_q))
+        # A NAMED integration ALWAYS scopes DIRECT (all of that tool's events, both outcomes) — never
+        # the funnel TOPIC path, which is outcome-BIASED (a "successful events" query picks only the
+        # success-side topics → 118, missing the 62 failures → a follow-up for failures sees 0). Direct
+        # is COMPLETE; answer_over then filters by outcome/theme, so "mixpanel checkout failures" finds
+        # the 62. The funnel topic path is for un-named cross-tool funnel questions only.
+        direct = bool(named)
         if direct:
             # INTEGRATION-DIRECT: a named integration with NO funnel qualifier ("all events from
             # stripe", "successful posthog events") means ALL of that integration's events. Scope them

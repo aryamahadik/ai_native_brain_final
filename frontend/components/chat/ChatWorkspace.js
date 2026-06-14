@@ -82,9 +82,10 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       let inv = m.investigation;
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
       if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
-      // restore a chat turn's thinking (reasoning + lookup operation timeline) so the dropdown is preserved
-      if (inv && (inv.reasoning || inv.lookupSteps)) {
-        return { ...base, reasoning: inv.reasoning || '', lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs };
+      // restore a chat turn's thinking (route decision + reasoning + lookup operation timeline) so the dropdown is preserved
+      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps)) {
+        return { ...base, reasoning: inv.reasoning || '', routeThought: inv.routeThought || '',
+                 lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs };
       }
       return base;
     });
@@ -177,6 +178,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     // investigation (emits a `route` event); we then run /api/investigate for it (live RJR timeline).
     let acc = '';
     let accReasoning = '';     // mirror the streamed thinking so we can persist it on done
+    let accRouteThought = '';  // the router's decision (shown before the timeline, separate from reasoning)
     let accSteps = [];         // mirror the lookup timeline (upsert by title)
     let thinkStart = 0;
     let thinkMs = 0;
@@ -187,6 +189,11 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       threadId: tid,
       deep,
       onRoute: (r) => { routedTo = r; },
+      onRouteThought: (d) => {   // router's routing decision — its own block, BEFORE the timeline
+        if (!thinkStart) thinkStart = Date.now();
+        accRouteThought += d;
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, routeThought: (m.routeThought || '') + d }));
+      },
       onReasoning: (d) => {
         if (!thinkStart) thinkStart = Date.now();
         accReasoning += d;
@@ -242,8 +249,9 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
     addMessage(tid, 'user', bodyText);
     if (acc.trim() || accSteps.length) {
-      const render = (accReasoning || accSteps.length)
-        ? { reasoning: accReasoning || undefined, lookupSteps: accSteps.length ? accSteps : undefined, thinkMs }
+      const render = (accReasoning || accRouteThought || accSteps.length)
+        ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
+            lookupSteps: accSteps.length ? accSteps : undefined, thinkMs }
         : null;
       addMessage(tid, 'assistant', acc, render);
     }

@@ -243,6 +243,16 @@ def worker_spec():
     return {"provider": "mistral", "id": config.WORKER_MODEL, "max_tokens": config.MAX_TOKENS_OUT, "extra": {}}
 
 
+def decision_spec():
+    """Stronger NVIDIA reasoning model for the agentic SEARCH DECISIONS (query planning + read
+    selection + 'enough?') — the small worker is too permissive for these. Bulk search/read still use
+    the worker. Falls back to the worker spec if no NVIDIA key is configured."""
+    import os
+    if not os.environ.get("NVIDIA_API_KEY"):
+        return worker_spec()
+    return {"provider": "nvidia", "id": config.DECISION_MODEL, "max_tokens": config.MAX_TOKENS_OUT, "extra": {}}
+
+
 # ── Gemini (native) ────────────────────────────────────────────────────────────────────────
 def _gemini_objects(r):
     """Decode balanced JSON objects from a streamGenerateContent?alt=sse response (Gemini embeds

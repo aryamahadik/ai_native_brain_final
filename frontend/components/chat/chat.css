@@ -506,6 +506,27 @@ html[data-theme="dark"] .cw-rec-badge {
 }
 @keyframes cwShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
+/* nested TOOL disclosure inside the master thinking block (Claude-style "Web search ▸ timeline") */
+.cw-tool { margin: 6px 0 10px; }
+.cw-tool-head {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 0;
+  color: var(--ink-3); font-size: var(--t-xs); font-weight: 600; letter-spacing: 0.01em;
+  text-align: left; cursor: pointer; transition: color var(--dur-1) var(--ease);
+}
+.cw-tool-head:hover { color: var(--ink); }
+.cw-tool-label--live {
+  background: linear-gradient(90deg, var(--ink-3) 0%, var(--ink) 50%, var(--ink-3) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent;
+  animation: cwShimmer 1.8s linear infinite;
+}
+/* no border-left here — the icons carry the structure, so the timeline doesn't stack a 2nd rail line */
+.cw-tool-body {
+  margin: 7px 0 2px; padding-left: 2px;
+  max-height: 360px; overflow-y: auto;
+}
+
 /* ── Data-lookup operation timeline (scope → plan → execute) — a compact live "how it's running" ── */
 /* Compact, capped, scrollable box (like Claude/GPT) — the ThinkingBlock auto-scrolls it to the latest
    step while live, so the timeline follows itself without becoming a giant wall. */
@@ -522,6 +543,16 @@ html[data-theme="dark"] .cw-rec-badge {
   padding: 0 0 10px;
   border-bottom: 1px solid var(--hairline);
 }
+/* the FINAL-model reasoning shown BELOW the operation timeline — separator goes on TOP (it follows
+   the timeline) instead of the bottom, so it never reads as part of the routing block above it */
+.cw-think-reason--after {
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 0;
+}
+/* a trailing reasoning block (e.g. a plain chat turn's thinking) shouldn't draw a dangling divider */
+.cw-think-body > .cw-think-reason:last-child:not(.cw-think-reason--after) { border-bottom: 0; padding-bottom: 0; }
 .cw-steps { list-style: none; margin: 2px 0; padding: 0; }
 .cw-step {
   position: relative;
@@ -531,29 +562,11 @@ html[data-theme="dark"] .cw-rec-badge {
   animation: cwStepIn var(--dur-2) var(--ease);
 }
 .cw-step:last-child { padding-bottom: 2px; }
-.cw-step-rail { position: relative; flex: none; width: 12px; display: flex; justify-content: center; }
-/* the connecting line down the rail (not under the last step) */
-.cw-step:not(:last-child) .cw-step-rail::after {
-  content: '';
-  position: absolute;
-  top: 12px;
-  bottom: -4px;
-  width: 1.5px;
-  background: var(--hairline-strong);
-}
-.cw-step-dot {
-  position: relative;
-  z-index: 1;
-  margin-top: 4px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ink-5, var(--ink-4));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.cw-step--running .cw-step-dot { background: transparent; overflow: visible; }
+/* minimal grey icon per step (no dot, no connecting rail line — keeps the timeline clean, one indent) */
+.cw-step-ico-wrap { flex: none; width: 16px; display: flex; justify-content: center; margin-top: 1px; }
+.cw-step-ico { width: 14px; height: 14px; color: var(--ink-4); }
+.cw-step--running .cw-step-ico { color: var(--accent); }
+.cw-step--web .cw-step-ico { color: var(--ink-3); }
 .cw-step-spin {
   width: 14px;
   height: 14px;

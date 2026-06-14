@@ -374,4 +374,8 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
         "block": "\n".join(lines),
         "answer_text": answer_text,
         "steps": steps,
+        # a 0 for a specific OUTCOME means the cached scope may be outcome-BIASED (e.g. a prior
+        # "successful events" lookup scoped only the success side) — signal the caller to re-run a
+        # FRESH complete lookup so the OTHER outcome is actually found, instead of a misleading 0.
+        "retry_fresh": bool(f_out and total == 0),
     }
