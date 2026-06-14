@@ -34,12 +34,13 @@ export default function ContextMeter({ meter, model, models }) {
   return (
     <div className="cw-meter" ref={ref}>
       <button type="button" className="cw-meter-btn" onClick={() => setOpen((o) => !o)}
-        title="Context window usage">
-        <span className="cw-meter-bar" aria-hidden="true">
-          <span className="cw-meter-fill" style={{ width: `${Math.min(100, pct)}%` }} />
-        </span>
-        <span className="cw-meter-txt">{fmtTokens(used)} / {fmtTokens(context)}</span>
-        <span className="cw-meter-pct">{pct}%</span>
+        title={`Context window: ${fmtTokens(used)} / ${fmtTokens(context)} (${pct}%)`} aria-label="Context window usage">
+        <svg className="cw-meter-ring" viewBox="0 0 24 24" aria-hidden="true">
+          <circle className="cw-ring-track" cx="12" cy="12" r="9" />
+          <circle className="cw-ring-fill" cx="12" cy="12" r="9"
+            style={{ strokeDasharray: 56.55, strokeDashoffset: 56.55 * (1 - Math.min(100, pct) / 100) }} />
+        </svg>
+        <span className="cw-meter-ringpct">{pct >= 1 ? `${Math.round(pct)}%` : ''}</span>
       </button>
 
       {open && (

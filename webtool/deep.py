@@ -24,17 +24,23 @@ import time
 from queue import Queue, Empty
 from threading import Thread, BoundedSemaphore, Lock
 
-from . import config, providers, search, research_core, cancel as cancel_mod
+from . import config, providers, search, research_core, agent, cancel as cancel_mod
 from .prompt import (DEEP_PLAN_SYSTEM, DEEP_LEAD_SYSTEM, DEEP_EXTRACT_SYSTEM, DEEP_SYNTH_SYSTEM,
                      FACTCHECK_SYSTEM, today_line, route_hint)
 
 
 # ── planning (decision model): sub-questions + dynamic effort ─────────────────────────────────
-def _plan(spec, query):
-    """Decompose into focused sub-questions and judge EFFORT. Returns (subquestions, agent_count,
-    complexity). complexity=='simple' / agent_count<=1 signals the caller to fall back to single-pass."""
-    user = (f"Research question:\n{query}\n\nBreak it into up to {config.DEEP_TRACKS} focused, "
-            f"non-overlapping sub-questions, and judge the effort. JSON only.")
+def _plan(spec, query, context=""):
+    """Decompose into focused sub-questions and judge EFFORT. DECONTEXTUALIZES the question against the
+    conversation so a follow-up ('more of this person's posts') becomes sub-questions that NAME the
+    real subject — not generic research on the topic word. Returns (subquestions, agent_count, complexity)."""
+    ctx = ""
+    if context:
+        ctx = ("CONVERSATION SO FAR (use it to RESOLVE every pronoun/referent in the research question "
+               "to the explicit subject; every sub-question must NAME that subject, never a bare "
+               "pronoun or just the topic word):\n" + context + "\n\n")
+    user = (ctx + f"Research question:\n{query}\n\nBreak it into up to {config.DEEP_TRACKS} focused, "
+            f"non-overlapping sub-questions (each NAMING the resolved subject), and judge the effort. JSON only.")
     subs, agent_count, complexity = [], 0, "complex"
     try:
         text = providers.complete_text(spec, [{"role": "system", "content": DEEP_PLAN_SYSTEM},
@@ -265,8 +271,9 @@ def stream_deep_research(spec, msgs, last_user, thread_id=None, cancel=None):
     wspec = providers.worker_spec() if config.use_worker() else spec     # mistral pool: per-agent extract
     dspec = providers.decision_spec()                                    # gpt-oss: plan + every lead review
 
+    context = agent._convo_context(msgs)                                 # resolve 'this/his/those' → real subject
     yield {"type": "reasoning", "delta": "Planning the research — breaking this into focused angles…\n"}
-    subs, agent_count, complexity = _plan(dspec, query)
+    subs, agent_count, complexity = _plan(dspec, query, context)
     yield {"type": "step", "step": {"kind": "deep_plan", "title": f"Research plan · {len(subs)} angles",
                                     "query": query, "subquestions": subs, "complexity": complexity}}
     # MODE GATE — a trivial question doesn't need a research team; hand back to single-pass search.

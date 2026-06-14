@@ -42,6 +42,7 @@ def gather(objective, seed_queries, wspec, dspec, emit, cancel, seen_urls, seen_
     for rnd in range(rounds):
         if cancel.is_set():
             break
+        round_lists = []
         for q in queries:
             if cancel.is_set():
                 break
@@ -55,12 +56,15 @@ def gather(objective, seed_queries, wspec, dspec, emit, cancel, seen_urls, seen_
             res = search.web_search(q, config.MAX_RESULTS)
             _step({"kind": "web_sources", "title": title, "query": q, "count": res.get("count", 0),
                    "sources": res.get("results", []), "error": res.get("error")})
-            for s in res.get("results", []):
-                u = s.get("url")
-                if u and u not in by_url:
-                    by_url[u] = s
-                    all_results.append(s)
+            round_lists.append(res.get("results", []))
             dossier.append(agent._fmt_search(res))
+        # RRF-fuse this round's lanes → agreement-ranked candidate pool (corroborated URLs first)
+        fused = search.rrf_fuse(round_lists, config.RRF_K) if config.RRF_FUSE else [s for lst in round_lists for s in lst]
+        for s in fused:
+            u = s.get("url")
+            if u and u not in by_url:
+                by_url[u] = s
+                all_results.append(s)
         if cancel.is_set():
             break
         # SELECT which pages to read (LLM, by relevance) — excluding anything ANY agent already read.
@@ -89,10 +93,19 @@ def gather(objective, seed_queries, wspec, dspec, emit, cancel, seen_urls, seen_
                        "domain": src.get("domain", ""), "favicon": src.get("favicon", "")})
             with ThreadPoolExecutor(max_workers=min(len(chunk), batch)) as ex:
                 pages = list(ex.map(lambda s: (s, agent._safe_read(s["url"])), chunk))
+            ok_pages = [(s, pg) for s, pg in pages if pg.get("ok")]
+            distilled = {}                              # Reason-in-Documents: keep only objective-relevant spans
+            if ok_pages:
+                with ThreadPoolExecutor(max_workers=min(len(ok_pages), batch)) as ex:
+                    distilled = dict(ex.map(
+                        lambda sp: (sp[1]["url"], agent._distill(wspec, objective, sp[1].get("title", ""), sp[1].get("text", ""))),
+                        ok_pages))
             for src, pg in pages:
                 if pg.get("ok"):
                     got += 1
-                    dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{pg.get('text', '')}")
+                    snip = distilled.get(pg["url"], "")
+                    if snip:                            # drop irrelevant (NONE) pages from the dossier
+                        dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{snip}")
                 else:
                     dossier.append(f"PAGE {src['url']} ({src.get('title', '')}): COULD NOT BE READ — "
                                    f"{pg.get('error')}. Only the snippet is available: {src.get('snippet', '')}")

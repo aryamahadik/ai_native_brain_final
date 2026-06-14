@@ -771,32 +771,37 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-send--stop:hover { filter: brightness(1.1); }
 .cw-send--stop svg { width: 16px; height: 16px; }
 
-/* ── Context-window meter (Claude-style) — topbar bar + breakdown/prompts popover ── */
-.cw-meter { position: relative; }
+/* ── Context-window meter (Claude-style) — a RING in the composer + breakdown/prompts popover ── */
+.cw-meter { position: relative; display: flex; align-items: center; }
 .cw-meter-btn {
-  display: flex; align-items: center; gap: 7px;
-  height: 28px; padding: 0 10px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--hairline);
-  background: var(--canvas);
+  position: relative;
+  width: 34px; height: 34px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: none; background: none;
   color: var(--ink-3);
-  font-size: var(--t-2xs);
-  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+  transition: color var(--dur-1) var(--ease);
 }
-.cw-meter-btn:hover { border-color: var(--accent-bright); color: var(--ink); }
-.cw-meter-bar { width: 40px; height: 5px; border-radius: 3px; background: var(--sunken); overflow: hidden; flex: none; }
-.cw-meter-fill { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width var(--dur-2) var(--ease); }
-.cw-meter-txt { font-variant-numeric: tabular-nums; }
-.cw-meter-pct { color: var(--ink-4); font-variant-numeric: tabular-nums; }
+.cw-meter-btn:hover { color: var(--ink); }
+.cw-meter-ring { width: 26px; height: 26px; transform: rotate(-90deg); }
+.cw-ring-track { fill: none; stroke: var(--sunken); stroke-width: 3; }
+.cw-ring-fill { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round;
+  transition: stroke-dashoffset var(--dur-2) var(--ease); }
+.cw-meter-ringpct {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 8px; font-weight: 700; color: var(--ink-3); font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 
 .cw-meter-pop {
-  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40;
+  position: absolute; bottom: calc(100% + 10px); right: 0; top: auto; z-index: 50;
   width: 340px; max-height: 70vh; overflow: hidden;
   display: flex; flex-direction: column;
   background: var(--parchment);
+  background-color: var(--parchment);   /* opaque — never see-through */
   border: 1px solid var(--hairline);
   border-radius: var(--r-md);
-  box-shadow: 0 8px 30px rgba(0,0,0,0.22);
+  box-shadow: 0 8px 30px rgba(0,0,0,0.28);
   animation: fadeInDown var(--dur-2) var(--ease-out) both;
 }
 .cw-meter-tabs { display: flex; gap: 2px; padding: 8px 8px 0; flex: none; }

@@ -403,7 +403,6 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           <span className="cw-title">{thread?.title || 'New chat'}</span>
         </div>
         <div className="cw-topbar-right">
-          <ContextMeter meter={meter} model={model} models={models} />
           {!panelCollapsed && (
             <button className="cw-iconbtn" onClick={onTogglePanel} title="Hide chats" aria-label="Hide chats">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -548,6 +547,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               <span>Deep research</span>
             </button>
             <span className="cw-composer-spacer" />
+            <ContextMeter meter={meter} model={model} models={models} />
             {busy ? (
               <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
                 <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

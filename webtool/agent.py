@@ -18,7 +18,27 @@ import time
 
 from . import config, providers, search
 from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, READ_SELECT_SYSTEM, SYNTH_DATA_INSTRUCTION,
-                     CITATION_INSTRUCTION, FACTCHECK_SYSTEM, today_line, route_hint)
+                     CITATION_INSTRUCTION, PAGE_DISTILL_SYSTEM, FACTCHECK_SYSTEM, today_line, route_hint)
+
+
+def _distill(wspec, objective, title, text):
+    """Reason-in-Documents: a worker call keeps ONLY the spans of a page relevant to `objective`
+    (verbatim facts/rows), or returns '' if the page is irrelevant. Denoises the dossier so more real
+    sources fit + the answer isn't buried in boilerplate. Falls back to truncated raw text on error."""
+    text = (text or "").strip()
+    if not text or not config.DISTILL:
+        return text[:config.DISTILL_MAX_CHARS]
+    try:
+        out = providers.complete_text(wspec, [
+            {"role": "system", "content": PAGE_DISTILL_SYSTEM},
+            {"role": "user", "content": f"OBJECTIVE: {objective}\n\nPAGE ({title}):\n{text[:config.DISTILL_MAX_CHARS]}\n\n"
+                                        "Return the relevant findings (verbatim data), or exactly NONE."}])
+        out = (out or "").strip()
+        if not out or out.upper().startswith("NONE") or len(out) < 8:
+            return ""                                  # irrelevant page → dropped from the dossier
+        return out
+    except Exception:                                  # noqa: BLE001 — never let distillation break the gather
+        return text[:4000]
 
 
 # ── conversation helpers ────────────────────────────────────────────────────────────────────
@@ -327,16 +347,34 @@ _NO_SEARCH_RX = re.compile(
     re.I)
 
 
-def _frame_search_queries(wspec, query):
-    """ONE worker call: decide whether a web search is needed + frame the queries — the LLM decides
-    HOW MANY (1 for a simple fact, up to REGULAR_MAX_QUERIES distinct angles for a broad question).
-    Returns [] for greetings / own-data / capability-meta / 'don't search' (no search), else the
-    query list. JSON planning (not native tool-calling — mistral-small narrates tool calls as text)."""
+def _convo_context(msgs, max_turns=6, max_chars=2000):
+    """Recent conversation as plain text so the planner can DECONTEXTUALIZE a follow-up — resolve
+    'his/her/their/it/that/those/more of …' in the latest message to the ACTUAL subject discussed."""
+    turns = [m for m in (msgs or []) if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
+    turns = turns[-(max_turns + 1):-1]      # exclude the latest message itself
+    lines = []
+    for m in turns:
+        who = "User" if m["role"] == "user" else "Assistant"
+        txt = re.sub(r"\s+", " ", m["content"]).strip()
+        lines.append(f"{who}: {txt[:600]}")
+    return ("\n".join(lines))[-max_chars:]
+
+
+def _frame_search_queries(wspec, query, context=""):
+    """ONE worker call: decide whether a web search is needed + frame the queries. DECONTEXTUALIZES a
+    follow-up against `context` (resolves pronouns to the real subject) so 'his more posts' searches
+    'Jay Patil the VC's posts', NEVER 'his posts'. LLM decides HOW MANY (1 simple … N broad)."""
     if _NO_SEARCH_RX.search(query or ""):
         return []                                           # meta/capability/self or explicit "don't search"
+    user = today_line() + "\n\n"
+    if context:
+        user += ("CONVERSATION SO FAR (use it to RESOLVE every pronoun/referent in the latest message "
+                 "to the explicit subject — name that subject in EVERY query, never a pronoun):\n"
+                 + context + "\n\n")
+    user += "LATEST MESSAGE: " + (query or "")
     try:
         out = providers.complete_text(wspec, [{"role": "system", "content": FRAME_SYSTEM},
-                                              {"role": "user", "content": today_line() + "\n\n" + query}],
+                                              {"role": "user", "content": user}],
                                       effort=config.DECISION_EFFORT)
         m = re.search(r"\{.*\}", out or "", re.S)
         data = json.loads(m.group(0)) if m else {}
@@ -413,14 +451,16 @@ def _gather(wspec, msgs, trace, dossier):
     live timeline (query → sources → reads). Empty dossier = no web search was needed."""
     from concurrent.futures import ThreadPoolExecutor
     query = next((m["content"] for m in reversed(msgs) if m.get("role") == "user"), "")
+    context = _convo_context(msgs)                           # so the planner resolves 'his/that/those' → real subject
     dspec = providers.decision_spec()                        # stronger model for plan/select; bulk stays on worker
-    queries = _frame_search_queries(dspec, query)            # LLM decides the count (1..N), not a fixed 3
+    queries = _frame_search_queries(dspec, query, context)   # LLM decides the count (1..N), decontextualized
     if not queries:
         return                                              # greeting / own-data / capability → no search
     all_results, by_url, read_urls = [], {}, set()
     rounds = max(1, config.WEB_MAX_ROUNDS)
     for rnd in range(rounds):
-        # SEARCH this round's queries
+        # SEARCH this round's MULTI-LANE queries, keeping each lane's RANKED list for fusion
+        round_lists = []
         for q in queries:
             key = f"Web search · {q[:64]}"
             yield {"type": "step", "step": {"kind": "web_query", "title": key, "detail": q, "query": q}}
@@ -429,11 +469,15 @@ def _gather(wspec, msgs, trace, dossier):
             yield {"type": "step", "step": {"kind": "web_sources", "title": key, "query": q,
                                             "count": res.get("count", 0), "sources": res.get("results", []),
                                             "error": res.get("error")}}
-            for s in res.get("results", []):
-                u = s.get("url")
-                if u and u not in by_url:
-                    by_url[u] = s; all_results.append(s)
+            round_lists.append(res.get("results", []))
             dossier.append(_fmt_search(res))
+        # RRF-FUSE the lanes → an AGREEMENT-RANKED pool (a URL found across many angles floats up), then
+        # merge into the candidate pool in fused order so _select_reads sees corroborated pages first.
+        fused = search.rrf_fuse(round_lists, config.RRF_K) if config.RRF_FUSE else [s for lst in round_lists for s in lst]
+        for s in fused:
+            u = s.get("url")
+            if u and u not in by_url:
+                by_url[u] = s; all_results.append(s)
         # SELECT a ranked CANDIDATE POOL worth reading (LLM, by relevance) + whether another round is needed
         unread = [r for r in all_results if r.get("url") and r["url"] not in read_urls]
         candidates, enough, more = _select_reads(dspec, query, unread)
@@ -455,11 +499,22 @@ def _gather(wspec, msgs, trace, dossier):
                                                 "domain": src.get("domain", ""), "favicon": src.get("favicon", "")}}
             with ThreadPoolExecutor(max_workers=min(len(chunk), batch)) as ex:
                 pages = list(ex.map(lambda s: (s, _safe_read(s["url"])), chunk))
+            ok_pages = [(s, pg) for s, pg in pages if pg.get("ok")]
+            # REASON-IN-DOCUMENTS: distill each read page to ONLY its query-relevant spans, CONCURRENTLY,
+            # so the dossier holds clean cited findings (not 16k of boilerplate). NONE-pages are dropped.
+            distilled = {}
+            if ok_pages:
+                with ThreadPoolExecutor(max_workers=min(len(ok_pages), batch)) as ex:
+                    distilled = dict(ex.map(
+                        lambda sp: (sp[1]["url"], _distill(wspec, query, sp[1].get("title", ""), sp[1].get("text", ""))),
+                        ok_pages))
             for src, pg in pages:
                 if pg.get("ok"):
                     got += 1
                     trace.append(("read", f"{src.get('domain', '')}({pg.get('via', '')})"))
-                    dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{pg.get('text', '')}")
+                    snip = distilled.get(pg["url"], "")
+                    if snip:                            # irrelevant (NONE) pages are dropped from the dossier
+                        dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{snip}")
                 else:
                     trace.append(("read-fail", src.get("domain", "")))
                     dossier.append(f"PAGE {src['url']} ({src.get('title', '')}): COULD NOT BE READ — "
@@ -529,10 +584,22 @@ def _synth_messages(msgs, dossier, reads=None):
         cite = ("\n\n" + CITATION_INSTRUCTION
                 + "\n\nNUMBERED SOURCES (the ONLY pages you may cite, as [n]):\n" + srcblock)
     out = [dict(m) for m in (msgs or [])]
+    # The SYNTHESIS model has NO tools — it answers ONLY from the gathered data. Strip WEB_SYSTEM (the
+    # tool instructions) from the system message so the model can't think it has web_search/read_page
+    # and emit a fake 'read_page(...)' tool-call as text (the leak), or refuse with 'I can't browse'.
+    for m in out:
+        if m.get("role") == "system" and WEB_SYSTEM.strip() in (m.get("content") or ""):
+            m["content"] = (m["content"].replace(WEB_SYSTEM, "").replace(WEB_SYSTEM.strip(), "")).strip()
+    no_tools = ("\n\nYou have NO tools here — the search is already DONE and the results are below. "
+                "Answer the user's request DIRECTLY from this data. NEVER write a tool call (no "
+                "'read_page(...)', no '<tool_call>', no 'let me fetch/open/read…') and NEVER say you "
+                "'cannot browse / cannot access the web' — the browsing already happened; just use the "
+                "data. If the data genuinely lacks something, say what's missing in one line, then give "
+                "what you DO have.")
     for m in reversed(out):
         if m.get("role") == "user":
             m["content"] = (m["content"] + "\n\n" + today_line() + "\n\n"
-                            + SYNTH_DATA_INSTRUCTION + cite + "\n\n" + data)
+                            + SYNTH_DATA_INSTRUCTION + no_tools + cite + "\n\n" + data)
             break
     return out
 

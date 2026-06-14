@@ -145,6 +145,28 @@ def web_search(query, max_results=None, time_range=None):
             "source": "searxng", "error": None, "recipe": recipe}
 
 
+def rrf_fuse(result_lists, k=60):
+    """Reciprocal Rank Fusion over multiple ranked result lists (model-free, ~0 cost). A URL that
+    surfaces across MORE query angles — and from more engines — floats to the top. Returns the
+    de-duplicated results ordered by fused score. Used to fuse the multi-lane query fan-out into one
+    agreement-ranked read-candidate pool so the read budget is spent on corroborated pages."""
+    scores, engines, by_url = {}, {}, {}
+    for lst in (result_lists or []):
+        for rank, s in enumerate(lst or [], 1):
+            u = (s or {}).get("url")
+            if not u:
+                continue
+            scores[u] = scores.get(u, 0.0) + 1.0 / (k + rank)
+            eng = (s.get("engine") or "")
+            if eng:
+                engines.setdefault(u, set()).add(eng)
+            if u not in by_url:
+                by_url[u] = s
+    for u in scores:                                       # small cross-engine agreement bonus
+        scores[u] += 0.5 / k * max(0, len(engines.get(u, ())) - 1)
+    return sorted(by_url.values(), key=lambda s: -scores.get(s.get("url"), 0.0))
+
+
 # ── read one page (so the timeline can show "actually read this site") ──────────────────────
 # Drop whole chrome/noise blocks (tag + their inner content), not just the tags.
 _TAG_DROP = re.compile(

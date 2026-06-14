@@ -37,6 +37,8 @@ WEB_MAX_ROUNDS = int(os.environ.get("READ_WEB_MAX_ROUNDS", "3"))       # agentic
 READ_CONCURRENCY = int(os.environ.get("READ_WEB_READ_CONCURRENCY", "10"))  # pages read in parallel (optimize wall-clock)
 RRF_K = int(os.environ.get("READ_WEB_RRF_K", "60"))               # Reciprocal Rank Fusion constant: fuse the multi-lane query result lists so a URL ranked across MANY angles floats to the top of the read pool (model-free, ~0 cost)
 RRF_FUSE = _flag("READ_WEB_RRF_FUSE", "1")                        # master switch for RRF candidate fusion
+DISTILL = _flag("READ_WEB_DISTILL", "1")                          # Reason-in-Documents: worker distills each read page to ONLY the query-relevant cited spans before the dossier (denoise 5-10x, kills buried-answer)
+DISTILL_MAX_CHARS = int(os.environ.get("READ_WEB_DISTILL_MAX_CHARS", "11000"))  # raw page text fed to the distiller
 FACTCHECK = _flag("READ_WEB_FACTCHECK", "1")                           # verify the drafted answer vs the gathered sources
 
 # ── Deep research (the parallel-agent mode, toggled in the chat bar) ──────────────────────
