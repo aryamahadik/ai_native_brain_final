@@ -710,6 +710,10 @@ LOOKUP_DEFAULT_LIMIT   = int(os.environ.get("READ_LOOKUP_DEFAULT_LIMIT", "20"))
 LOOKUP_PER_INTEGRATION = int(os.environ.get("READ_LOOKUP_PER_INTEGRATION", "5"))
 LOOKUP_FANOUT_TOTAL    = int(os.environ.get("READ_LOOKUP_FANOUT_TOTAL", "40"))
 LOOKUP_SEMANTIC_RECALL = int(os.environ.get("READ_LOOKUP_SEMANTIC_RECALL", "120"))
+# Cosine floor for a TOPIC + time-sort search ('latest jira issues about DTF printing'): keep only
+# records genuinely RELEVANT to the subject, THEN sort by date — so a topic query never returns the
+# whole tool just because it was sorted by 'latest'. Falls back to the top-few if nothing clears it.
+LOOKUP_SEMANTIC_FLOOR  = float(os.environ.get("READ_LOOKUP_SEMANTIC_FLOOR", "0.40"))
 LOOKUP_AGENT_MAX_STEPS = int(os.environ.get("READ_LOOKUP_AGENT_MAX_STEPS", "4"))
 LOOKUP_SUMMARIZE       = os.environ.get("READ_LOOKUP_SUMMARIZE", "1") not in ("0", "false", "")
 LOOKUP_PLAN_MODEL      = os.environ.get("READ_LOOKUP_PLAN_MODEL", READ_ROUTER_MODEL)

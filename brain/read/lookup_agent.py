@@ -178,11 +178,16 @@ _AGENT_SYSTEM = (
     "• Compose ALL constraints into ONE call (integration + keyword/semantic + field_filters + "
     "since/until + sort). The REAL field/stream names for a named tool are listed under the request "
     "— use those exact names. Examples:\n"
-    "  - 'latest jira tickets on DTF printing' → search_records {\"integrations\":[\"jira\"],\"keywords\":[\"dtf\"],\"sort\":\"latest\"}\n"
+    "  - 'top jira issues regarding DTF printing' → search_records {\"integrations\":[\"jira\"],\"semantic_query\":\"DTF printing\",\"sort\":\"relevance\"} — a TOPIC, so SEMANTIC (the issues describe DTF problems without the literal letters 'dtf', so a keyword would miss them).\n"
     "  - 'failed stripe charges last week' → search_records {\"integrations\":[\"stripe\"],\"stream\":\"charges\",\"field_filters\":{\"status\":\"failed\"},\"sort\":\"latest\"}\n"
     "  - 'how many tickets are in jira' → search_records {\"integrations\":[\"jira\"]} — the result's TOTAL is the count; NEVER put 'how many' into semantic_query.\n"
     "• ALWAYS set integrations to the tool the user named OR the tool the referent resolves to. "
     "NEVER put the whole question into semantic_query — extract only the topical subject, or omit it.\n"
+    "• KEYWORD vs SEMANTIC: for a DESCRIPTIVE SUBJECT / TOPIC the records express in their own words "
+    "('DTF printing', 'checkout failures', 'shipping delays'), use semantic_query + sort='relevance' — "
+    "literal keywords MISS records that describe the topic without those exact words. Use keywords ONLY "
+    "for an EXACT token (an ID, a version string like 'v2.2.1', an exact tag). When the user asks for a "
+    "topic, NEVER return the whole tool unfiltered — semantic_query is REQUIRED.\n"
     "• Synonyms: tickets→zendesk/intercom/jira, PRs→github/gitlab, errors→sentry/datadog, "
     "docs→notion/confluence/gdrive, messages→slack/teams, payments/charges→stripe, "
     "analytics→amplitude/mixpanel/posthog, designs→figma.\n"
@@ -337,6 +342,17 @@ def _detect_stream(kg, query, named):
     return best[0] if best else None
 
 
+# record-type nouns + conversational fillers — NOT a topic. Dropped from the semantic subject so a
+# plain 'latest 5 jira tickets' (no real subject) keeps its recency sort, while 'jira issues about DTF
+# printing' still searches the real subject ('DTF printing').
+_SUBJECT_NOISE = frozenset({
+    "ticket", "tickets", "issue", "issues", "pr", "prs", "commit", "commits", "message", "messages",
+    "page", "pages", "file", "files", "card", "cards", "pull", "request", "requests", "bug", "bugs",
+    "story", "stories", "epic", "epics", "task", "tasks", "doc", "docs", "design", "designs",
+    "tell", "give", "only", "just", "please", "want", "need", "top", "latest", "recent", "recently",
+    "newest", "oldest", "regarding", "about", "can", "you", "your", "from", "with", "the", "for"})
+
+
 def _guard_args(tool, args, query, u):
     """Apply the deterministic understanding to the model's tool args: a named integration is
     ALWAYS set, and any sort / top-N / time-window / field-filter the model MISSED is filled in
@@ -373,6 +389,21 @@ def _guard_args(tool, args, query, u):
             if not f.get("streams"):
                 f["streams"] = [u["stream"]]
                 args["filters"] = f
+    # SUBJECT → SEMANTIC backstop: if the query is ABOUT a topic ('DTF printing') but the model left
+    # out any keyword/semantic filter, search the subject SEMANTICALLY by relevance — NEVER return the
+    # whole tool unfiltered for a topic question (literal keywords miss records that describe the topic
+    # in their own words). Gap-fill only: a keyword/semantic the model DID set always wins.
+    if tool in ("search_records", "multi_integration_search") and not u["is_count"]:
+        # the SUBJECT is the topic words — drop record-type nouns (tickets/issues/PRs…) and conversational
+        # fillers so 'latest 5 jira TICKETS' (no real subject) is NOT semantic-filtered, while
+        # 'top jira issues about DTF PRINTING' is.
+        subj = [t for t in _subject_terms(query, u) if t not in _SUBJECT_NOISE]
+        if subj:                                      # the query is ABOUT a topic ('DTF printing')
+            if not args.get("keywords") and not str(args.get("semantic_query") or "").strip():
+                args["semantic_query"] = " ".join(subj)   # model dropped the subject → search it semantically
+            if str(args.get("semantic_query") or "").strip():
+                args["sort"] = "relevance"            # 'top issues regarding X' → MOST RELEVANT first
+                                                      # (the engine only semantic-FILTERS under relevance sort)
     if u["is_count"]:
         sq = str(args.get("semantic_query") or "")
         if _COUNT_RE.search(sq) or len(sq.split()) >= 6:
@@ -406,7 +437,7 @@ def _sample(records, n=5):
     for r in records[:n]:
         ff = r.get("fields") or {}
         out.append({"integration": r.get("integration"), "stream": r.get("stream"),
-                    "external_id": r.get("external_id"), "label": (r.get("label") or "")[:60],
+                    "external_id": r.get("external_id"), "label": (r.get("label") or "")[:220],
                     "timestamp": (r.get("timestamp") or "")[:10],
                     "fields": {k: ff[k] for k in ("status", "priority", "assignee", "severity", "type")
                                if k in ff}})
@@ -1501,9 +1532,14 @@ def _template_answer(records, total, counts):
         return "No matching records found. Try a different tool, keyword, or filter."
     by = ", ".join(f"{v} {k}" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
     head = f"Found {total} matching record(s)" + (f" across {by}." if by else ".")
-    rows = "\n".join(f"- [{r['integration']}] {r['label']}"
-                     + (f" ({r['external_id']})" if r.get("external_id") else "")
-                     for r in records[:15])
+
+    def _row(r):
+        meta = (f"- [{r['integration']}]"
+                + (f" ({r['external_id']})" if r.get("external_id") else "")
+                + (f" · {r['timestamp'][:10]}" if r.get("timestamp") else ""))
+        body = ((r.get("text") or "").strip() or (r.get("label") or "")).strip()
+        return f"{meta}\n    {body[:config.LOOKUP_TEXT_PREVIEW]}" if body else meta
+    rows = "\n".join(_row(r) for r in records[:15])
     return head + ("\n\n" + rows if rows else "")
 
 
@@ -1512,11 +1548,18 @@ def _summarize(query, records, total, counts, context):
         return "No records matched your request. Try a different tool, keyword, or filter."
     if not config.LOOKUP_SUMMARIZE:
         return _template_answer(records, total, counts)
-    lines = "\n".join(
-        f"- [{r['integration']}/{r.get('stream', '')}] {r['label']}"
-        + (f" ({r['external_id']})" if r.get("external_id") else "")
-        + (f" · {r['timestamp'][:10]}" if r.get("timestamp") else "")
-        for r in records[:30])
+    def _rec_line(r):
+        head = (f"- [{r['integration']}/{r.get('stream', '')}]"
+                + (f" ({r['external_id']})" if r.get("external_id") else "")
+                + (f" · {r['timestamp'][:10]}" if r.get("timestamp") else ""))
+        # feed the FULL record content (normalized_text, up to LOOKUP_TEXT_PREVIEW) — NOT just the
+        # short title — so the model can reproduce real detail instead of an ~80-char stub.
+        body = ((r.get("text") or "").strip() or (r.get("label") or "")).strip()
+        title = (r.get("label") or "").strip()
+        if title and body and not body.lower().startswith(title.lower()[:30]):
+            body = f"{title} — {body}"
+        return f"{head}\n    {body[:config.LOOKUP_TEXT_PREVIEW]}" if body else head
+    lines = "\n".join(_rec_line(r) for r in records[:30])
     by = ", ".join(f"{k}:{v}" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
     shown = len(records[:30])
     multi = len(counts) > 1
@@ -1532,11 +1575,13 @@ def _summarize(query, records, total, counts, context):
         f"RULES:\n"
         f"- For ANY count, subtotal, or grand total, cite the AUTHORITATIVE COUNTS above VERBATIM. "
         f"NEVER count or sum the sample rows below (that undercounts to {shown}).\n"
-        f"- Group highlights by tool; cite integration / id / date from the sample; be concise.\n"
-        f"- Use only real values from the data; never invent records or numbers.\n\n"
-        f"Request: {query}\n\nSAMPLE records:\n{lines}\n\n"
-        + (f"Answer (lead with the per-tool counts ({by}) and the {total} grand total, then a few "
-           f"example records per tool):" if multi
-           else f"Answer (state the {total} total, then the example records):"),
-        model=config.SYNTH_MODEL, max_tokens=550,
+        f"- List EACH sample record as its own bullet. Reproduce its content FAITHFULLY and IN FULL "
+        f"from the record text below — do NOT shorten it to a stub, do NOT cut it off with '…', do "
+        f"NOT paraphrase away the detail. Keep the integration, id, and date on each bullet.\n"
+        f"- Use only real values from the data; never invent records, details, or numbers.\n\n"
+        f"Request: {query}\n\nSAMPLE records (each record's FULL text is given — reproduce it):\n{lines}\n\n"
+        + (f"Answer (lead with the per-tool counts ({by}) and the {total} grand total, then list each "
+           f"example record per tool with its full text):" if multi
+           else f"Answer (state the {total} total, then list each example record with its full text):"),
+        model=config.SYNTH_MODEL, max_tokens=1100,
         default=_template_answer(records, total, counts))

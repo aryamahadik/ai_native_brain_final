@@ -261,17 +261,23 @@ def search_records(kg, *, integrations=None, keywords=None, semantic_query=None,
         restrict = (restrict & sset) if restrict is not None else sset
 
     # 2) candidate generation (semantic → recall set, else everything in restrict)
-    # Semantic recall CAPS the pool (top-k by cosine), so it must drive candidate generation
-    # ONLY for a relevance sort. For latest/oldest (a recency query) capping by cosine first
-    # would drop genuinely-recent records that aren't similar to the query phrase — e.g.
-    # "latest jira tickets" missed the newest ticket because it wasn't in the top-120 by
-    # cosine. For time sorts, use the FULL filtered set; semantic_query doesn't affect order.
+    # When a semantic_query (or _qvec) is given, semantic recall drives candidates for ANY sort:
+    #   • relevance sort → cosine top-k both FILTERS and RANKS (the original behavior).
+    #   • time sort ('latest jira issues about DTF printing') → FILTER to the genuinely-relevant pool
+    #     (cosine floor), which is THEN date-sorted, so a TOPIC query never returns the whole tool just
+    #     because it said 'latest'. Falls back to the top-few relevant if the floor clears everything.
+    # With NO semantic_query, a time sort uses the FULL filtered set — capping by cosine there would
+    # wrongly drop genuinely-recent records (the original 'latest jira tickets' case, with no subject).
     scores = {}
-    use_semantic = (sort == "relevance") and (_qvec is not None or (semantic_query and str(semantic_query).strip()))
+    use_semantic = _qvec is not None or (semantic_query and str(semantic_query).strip())
     if use_semantic:
         qv = _qvec if _qvec is not None else embedder.embed([semantic_query])[0]
         k = max(limit * 5, config.LOOKUP_SEMANTIC_RECALL)
-        for sid, c in kg.topk_signals(qv, k=k, restrict=restrict):
+        pairs = list(kg.topk_signals(qv, k=k, restrict=restrict))
+        if sort in ("latest", "oldest"):
+            kept = [(sid, c) for sid, c in pairs if c >= config.LOOKUP_SEMANTIC_FLOOR]
+            pairs = kept if kept else pairs[:max(limit * 3, 15)]
+        for sid, c in pairs:
             scores[sid] = c
         cand = set(scores)
     else:

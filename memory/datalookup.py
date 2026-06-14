@@ -127,6 +127,34 @@ def _named_event_names(q, names):
     return hits
 
 
+# FUNNEL THEMES — map a theme word the user says ('checkouts', 'carts', 'sign-ups') to the event
+# NAMES that belong to that funnel, so "successful events ON CHECKOUTS" narrows to the checkout funnel
+# (Purchase / Add to Cart / Checkout Failed), not every success. (trigger regex, label, name-keywords)
+_FUNNEL_THEMES = [
+    (r"\bcheck ?outs?\b|\bcarts?\b", "checkout/cart",
+     ("checkout", "check out", "cart", "purchase", "charge", "order", "payment", "promo", "buy", "transaction")),
+    (r"\bsign[- ]?ups?\b|\bregistrations?\b|\bonboard\w*\b", "sign-up",
+     ("sign up", "signup", "sign-up", "register", "registration", "onboard", "account creat")),
+    (r"\b(log[- ]?ins?|sign[- ]?ins?)\b", "login",
+     ("log in", "login", "sign in", "signin", "authenticat")),
+    (r"\brefunds?\b|\bchargebacks?\b", "refund", ("refund", "chargeback", "return")),
+    (r"\bshipping\b|\bdeliver\w*\b|\bfulfil\w*\b", "shipping/delivery", ("ship", "deliver", "fulfil")),
+]
+
+
+def _theme_event_names(q, names):
+    """Map a FUNNEL THEME in the query to the event NAMES in the scope that belong to it. Returns
+    (names, label), or ([], None) if no theme word is present. Used ONLY when no exact event name was
+    matched — so 'on checkouts' → the checkout funnel (Purchase / Add to Cart / Checkout Failed)."""
+    ql = (q or "").lower()
+    for trig, label, kws in _FUNNEL_THEMES:
+        if re.search(trig, ql):
+            sel = [n for n in names if n and any(k in str(n).lower() for k in kws)]
+            if sel:
+                return sel, label
+    return [], None
+
+
 def is_datalookup(query):
     """A turn worth answering from the scoped events: an explicit count/list/breakdown, or a
     dimension (integration / outcome / event-type) paired with 'events/records'."""
@@ -179,6 +207,11 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
     f_ints, mentioned_ints = _named_integrations(query, present_ints)
     f_out = _outcome_intent(query)
     f_names = _named_event_names(query, names)
+    # no exact event name, but a FUNNEL THEME word ('on checkouts', 'cart', 'sign-ups') → narrow to
+    # that funnel's event names in scope (so 'successful on checkouts' = the checkout funnel, not all).
+    theme_label = None
+    if not f_names:
+        f_names, theme_label = _theme_event_names(query, names)
     f_vers = _named_versions(query, versions)
 
     # An integration named in the query but absent from THIS investigation's scope → honest 0,
@@ -220,7 +253,8 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
     if f_out:
         filt.append("outcome=" + f_out)
     if f_names:
-        filt.append("event=" + "/".join(str(n) for n in f_names))
+        filt.append((theme_label + "-related events") if theme_label
+                    else ("event=" + "/".join(str(n) for n in f_names)))
     if f_vers:
         filt.append("version=" + "/".join(str(v) for v in f_vers))
     recipe = ", ".join(filt) if filt else "all events (no filter)"
@@ -247,7 +281,7 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
         f"Result: {answer_phrase}.",
     ]
     if total:
-        if not f_names and by_name:
+        if (not f_names or theme_label) and by_name:
             lines.append("By event type: " + ", ".join(f"{n} {c}" for n, c in by_name))
         if not f_ints and by_int:
             lines.append("By integration: " + ", ".join(f"{i} {c}" for i, c in by_int))
@@ -265,7 +299,11 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
     # ── clean, deterministic conversational answer (streamed VERBATIM — never via the LLM, so a
     # count question is 100% accurate and never embellished with hallucinated sub-counts) ──
     out_word = {"success": "successful", "failure": "failed", "neutral": "neutral"}.get(f_out, "")
-    subject = ("/".join(str(n) for n in f_names) + " events") if f_names else "events"
+    # a THEME match groups several event types ('checkout/cart-related'), so name the FUNNEL, not the
+    # raw member list (which would wrongly read 'successful Checkout Failed events'); the actual
+    # matched types are surfaced in the by-type breakdown below.
+    subject = ((theme_label + "-related events") if theme_label
+               else (("/".join(str(n) for n in f_names) + " events") if f_names else "events"))
     src = f" from {'/'.join(f_ints)}" if f_ints else ""
     ver = f" on {'/'.join(str(v) for v in f_vers)}" if f_vers else ""
     qual = (out_word + " ") if out_word else ""
@@ -274,8 +312,9 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
     else:
         answer_text = f"There {'is' if total == 1 else 'are'} **{total}** {qual}{subject}{src}{ver}."
         seg = []
-        # by event type — when types vary, or the user explicitly asked to break it down
-        if not f_names and by_name and (len(by_name) > 1 or wants_breakdown):
+        # by event type — when types vary, or the user explicitly asked to break it down. A THEME
+        # match (checkout/cart) groups multiple types, so ALWAYS show the per-type split for it.
+        if (not f_names or theme_label) and by_name and (len(by_name) > 1 or wants_breakdown):
             seg.append("By type: " + ", ".join(f"{n} ({c})" for n, c in by_name))
         # by outcome — whenever outcomes are MIXED (so success/failure/neutral is always surfaced),
         # or the user asked to break it down (then state it even when uniform → "all successful").

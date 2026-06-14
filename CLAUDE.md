@@ -150,6 +150,87 @@ search_records per tool, every tool shown, grand total), persists the full set f
 a named subset ("5 from each of jira and zendesk"). Verified: all 18 listed with their top-2, 36
 records; doesn't trip the 112/stripe/single-stream paths.
 
+## 0o. THE ROUTER — rebuilt, context-first, 4 explicit lanes (2026-06-13)
+
+After a DTF-printing investigation, the follow-up "what is happening in short" fired a **web search**
+("current events June 13 2026") — it lost all conversation context. ROOT CAUSE: the router only
+emitted `chat|lookup|investigation`; "chat" was OVERLOADED (answer-from-context AND external/web),
+and the actual web decision was DELEGATED to the chat model — `chat_complete` offered the
+`webtool.stream_web_chat` tool on EVERY chat turn (`if web_enabled() and grounded is None and not
+route_investigation`) and let the model self-decide → it free-associated "what is happening" → news →
+web. Sloppy mid-chat tool use with no context discipline.
+
+**Rebuild (`server.py` `_route_chat_turn` + the web branch):** ONE context-aware LLM decision per
+turn (like Claude/GPT deciding which tool a message needs) into EXACTLY ONE of FOUR lanes — **chat**
+(answer from the conversation or model knowledge, NO tool — the DEFAULT for anything that builds on
+the chat: summaries, "explain", "in short", reactions, general questions), **lookup** (a NEW
+number/slice from THEIR connected data), **investigation** (deep root-cause over the KG), **web**
+(CURRENT/live EXTERNAL facts only — news/prices/weather/scores/"is X down now"). The prompt is
+rewritten clean + structured with a decisive **CONTEXT-FIRST** rule (summarize/explain/continue/react
+follow-ups are ALWAYS chat, never web, even if they contain "what is happening"/"latest"/"now") and
+sharp examples incl. the exact failure case. **Web now runs ONLY when the ROUTER routes to `web`**
+(`route_web` gate replaces the every-chat-turn delegation) — a chat turn answers from context via the
+plain streamer and never touches the web tool. **Safety net** `_REFERS_CONVO_RX` deterministically
+pulls web→chat when the turn references the conversation (summary/tl;dr/explain/the
+investigation/report) and prior assistant content exists — so the catastrophic misfire is locked even
+if the LLM slips. Fallback (model down) never routes web (safer to answer from context). Knob
+`CHAT_ROUTER_MAX_TOKENS`. **Verified:** 14/14 route matrix (DTF "what is happening in short"→chat,
+"summarize that"/"tldr"→chat, weather/news/world→web, "latest 5 jira tickets"→lookup, "why are
+checkouts dropping"→investigation, "what is DTF printing?"→chat, "is that a lot?"→chat); the
+summarize case is byte-stable 5/5 (safety-net locked); E2E confirmed — the DTF follow-up answers from
+the investigation context with NO web search, while a true external question still web-searches
+(ESPN/BBC).
+
+## 0p. REFERENT SCOPE + FUNNEL-THEME over a cached scope (2026-06-13)
+
+After "all events from mixpanel" (180), the follow-ups "successful events on checkouts FROM THOSE" and
+"OUT OF 193 … successful events on checkouts" returned a fresh CORPUS scan (534, then 480 across 4
+tools) — ignoring the mixpanel scope AND the referent. TWO root causes: (1) **scope** — the router's
+`scope` flag (gpt-oss) marked clear referents ("from those", "out of 193", "which of those") as
+`fresh`, and `_PRIOR_RESULT_RX` didn't even cover those phrases, so `use_cache` never fired → fresh
+re-scan. (2) **theme** — even scoped, `datalookup.answer_over` had no checkout-funnel concept, so
+"successful ON CHECKOUTS" over mixpanel couldn't narrow to Purchase+Add to Cart. FIXES (server.py +
+memory/datalookup.py): (1a) `_PRIOR_RESULT_RX` expanded — "from/of/out of/among/in those|these|them",
+"out of <N>", "which/how many of those", "those <N>", "from the report/results/list/lookup". (1b) a
+DETERMINISTIC backstop in `chat_complete`: `is_dl AND _PRIOR_RESULT_RX AND not force_fresh AND
+_thread_has_data_cache → force scope='prior_result'` (the LLM scope flag is unreliable; this forces
+the cached-scope filter for clear referents, and a miss still falls back to fresh). (2) `_FUNNEL_THEMES`
++ `_theme_event_names` in datalookup — a theme word ('checkouts'/'carts'/'sign-ups'/'refund'/'shipping')
+with no exact event-name match maps to that funnel's event NAMES in scope (checkout → Checkout
+Failed/Purchase/Add to Cart/charges); `answer_over` applies it, names the FUNNEL in the phrase (not the
+raw member list — avoids "successful Checkout Failed events") and always shows the per-type split.
+**Verified E2E:** all events from mixpanel→180; "successful events on checkouts from those"→**63**
+(Purchase 33 + Add to Cart 30, mixpanel-scoped — NOT the corpus 193); "out of 193…"→63 (consistent);
+"which of those are failed"→62. Multi-integration referent flow (§0n) unregressed (112→amplitude
+62→zendesk 35), now more reliable ("which of those" forced to cache). Typo-robust ("scucesful").
+
+## 0q. PURE-LLM ROUTER — no hardcoded words, max reasoning (2026-06-13, SUPERSEDES §0o/§0p regexes)
+
+User: "why is the router hard coded words — i need ALL llm thinking, set thinking to max, like Claude/
+GPT … or make it purely dynamic." The §0o web-safety-net (`_REFERS_CONVO_RX`) and §0p scope-backstop
+(`_PRIOR_RESULT_RX`) were REGEX overrides on the LLM — brittle (can't enumerate every phrasing/typo)
+and exactly what the user objected to. Reason they existed: the router ran on `_nvidia_complete`'s
+HARDCODED `reasoning_effort="low"` + a 260-token budget → it couldn't actually think, so it
+mis-scoped referents. **Rebuild (server.py):** the router is now a SINGLE PURE-LLM decision with
+MAXIMUM reasoning. `_nvidia_complete` gained a `reasoning_effort` param; the router calls it with
+`reasoning_effort=high` (knob `CHAT_ROUTER_EFFORT`) + `max_tokens=4000` (knob `CHAT_ROUTER_MAX_TOKENS`,
+was 260 — too small for hidden reasoning). The prompt was rewritten to TEACH the model to REASON (by
+meaning/context, through any pronoun/number/typo) about BOTH intent (chat|lookup|investigation|web)
+AND scope (prior_result vs fresh), emits a `thought` field (logged `[router] intent/scope: …`), with
+worked-reasoning examples (teaching, not keyword rules). **ALL regex routing overrides + the trivial-
+greeting skip + the regex fallback were DELETED** — the LLM owns the decision; the only non-LLM step
+is a safe `chat` default if the model is unreachable. `use_cache` is now purely `scope=='prior_result'`
+(no `_FORCE_FRESH_RX`); dead regexes `_PRIOR_RESULT_RX`/`_FORCE_FRESH_RX`/`_TRIVIAL_CHAT_RX`/
+`_INV_HINT_RX` removed. **Measured (3× each):** DTF "what is happening in short"→chat 3/3 (no web),
+"successful on checkouts from those"→lookup/prior_result 3/3, "which of those failed"→prior_result
+3/3, "out of those 63 / of the 90 successful / which of those are purchase"→prior_result 3/3,
+weather→web 3/3, latest jira→lookup/fresh 3/3, why-checkouts→investigation 3/3; E2E mixpanel
+180→63→62. **TRADE-OFF (told user):** pure-LLM = no word lists BUT hosted gpt-oss is NOT byte-
+reproducible even at temp=0 (§0l), so a rare case can flip (saw "break those down by type" 2/3
+prior_result); and high reasoning adds latency (~3-5s/turn, occasional ~10s on an ambiguous turn) —
+dial `CHAT_ROUTER_EFFORT=medium/low` to trade accuracy for speed. The user explicitly chose pure-LLM
++ max thinking over the deterministic regex nets.
+
 **Verified:** 46/46 in-process matrix (`_verify_agent.py`, ground truth via the same `lookup_tools`)
 — all 18 whole-tool counts, 6 stream counts, 15 stream record-retrievals, keyword+time, and 6
 multi-integration shapes incl. the headline jira+amplitude+zendesk+total (**112** = 15+62+35, stable
