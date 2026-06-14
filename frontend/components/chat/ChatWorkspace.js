@@ -106,10 +106,12 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     })));
   }, []);
 
-  const handleSend = useCallback(async (text) => {
+  const handleSend = useCallback(async (text, deep = false) => {
     const bodyText = (text || '').trim();
     if (!bodyText || busy) return;
-    const investigate = looksLikeInvestigation(bodyText);
+    // deep web research is an explicit opt-in (the chat-bar toggle) → always the chat/web path,
+    // never the graph investigation, even for a "why" phrasing.
+    const investigate = !deep && looksLikeInvestigation(bodyText);
 
     const userMsg = { id: uid('m'), role: 'user', text: bodyText };
     const aMsg = investigate
@@ -183,6 +185,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       model,
       messages: history,
       threadId: tid,
+      deep,
       onRoute: (r) => { routedTo = r; },
       onReasoning: (d) => {
         if (!thinkStart) thinkStart = Date.now();

@@ -3,13 +3,104 @@
 import { memo, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkBreaks from 'remark-breaks';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 
 // Premium markdown renderer for chat answers: full GFM (tables, lists, task lists,
-// strikethrough, autolinks), themed inline code, and code blocks with a language
-// label + copy button + syntax highlighting. Highlighting is deferred while the
-// message is still streaming (plain mono until done) so long code stays smooth.
+// strikethrough, autolinks) + soft line breaks preserved (so a data lookup's single-newline
+// lines don't collapse into a wall of text), themed inline code, code blocks with a language
+// label + copy + syntax highlighting, and a DATA-AWARE record row: a line that names an
+// integration record ("[jira/issues] … (10423) · 2026-04-25", "mixpanel/events – Checkout
+// Failed – id – date") renders as a clean row with a colored integration badge, the title, and
+// a muted id · date. Highlighting is deferred while streaming so long code stays smooth.
+
+// ── record-row parsing ───────────────────────────────────────────────────────
+const REC_HEAD = /^\[?\s*([a-z][a-z0-9_]*)\s*\/\s*([a-z][a-z0-9_]+)\s*\]?\s*[–—\-:|]*\s*(.*)$/i;
+const DATE_RX = /(\d{4}[‑–\-]\d{2}[‑–\-]\d{2})\s*$/;
+const TRAIL_SEP = /[–—\-·•|,(]+\s*$/;
+
+function flattenText(node) {
+  if (node == null) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(flattenText).join('');
+  if (node.props && node.props.children != null) return flattenText(node.props.children);
+  return '';
+}
+
+function parseRecord(raw) {
+  const m = (raw || '').trim().match(REC_HEAD);
+  if (!m) return null;
+  const integration = m[1].toLowerCase();
+  const stream = m[2].toLowerCase();
+  let rest = (m[3] || '').trim();
+  let date = null;
+  const dm = rest.match(DATE_RX);
+  if (dm) { date = dm[1].replace(/[‑–]/g, '-'); rest = rest.slice(0, dm.index).trim(); }
+  rest = rest.replace(TRAIL_SEP, '').trim();
+  // trailing id — explicit "(10423)" / "– ID 10423" / a trailing id-like token (must hold a digit
+  // so we never amputate a real title word like "promo")
+  let id = null;
+  let im = rest.match(/\(([^)]{2,})\)\s*$/);
+  if (im) { id = im[1]; rest = rest.slice(0, im.index).trim(); }
+  else {
+    im = rest.match(/[–—\-]\s*(?:ID\s+)?([A-Za-z0-9]{4,})\s*$/i);
+    if (im && /\d/.test(im[1])) { id = im[1]; rest = rest.slice(0, im.index).trim(); }
+    else {                                   // a trailing hash / uuid / long numeric id token
+      im = rest.match(/\s([A-Za-z0-9][A-Za-z0-9-]{7,})\s*$/);
+      const tok = im && im[1];
+      if (tok && ((tok.match(/\d/g) || []).length >= 3 || tok.includes('-'))) {
+        id = tok; rest = rest.slice(0, im.index).trim().replace(TRAIL_SEP, '').trim();
+      }
+    }
+  }
+  rest = rest.replace(TRAIL_SEP, '').trim().replace(/^["“]\s*|\s*["”]$/g, '').trim();
+  if (id && id.length > 14) id = id.slice(0, 10) + '…';      // truncate long uuids/hashes
+  return { integration, stream, title: rest, id, date };
+}
+
+function intHue(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+  return h;
+}
+
+// Make bare record lines into list items so list AND plain-line listings render uniformly as
+// rows (without disturbing code fences, tables, headings, or existing lists).
+function normalize(md) {
+  if (!md || (!md.includes('/') )) return md || '';
+  const out = [];
+  let inFence = false;
+  for (const ln of md.split('\n')) {
+    if (/^\s*```/.test(ln)) inFence = !inFence;
+    const t = ln.trim();
+    if (!inFence && t && !/^[-*+>#|]/.test(t) && !t.includes('|') && REC_HEAD.test(t) && parseRecord(t)) {
+      out.push(ln.replace(/^(\s*)/, '$1- '));
+    } else {
+      out.push(ln);
+    }
+  }
+  return out.join('\n');
+}
+
+function RecordRow({ rec }) {
+  return (
+    <span className="cw-rec">
+      <span className="cw-rec-badge" style={{ '--ih': intHue(rec.integration) }}>
+        {rec.integration}<span className="cw-rec-stream">/{rec.stream}</span>
+      </span>
+      <span className="cw-rec-main">
+        <span className="cw-rec-title">{rec.title || '—'}</span>
+        {(rec.id || rec.date) && (
+          <span className="cw-rec-meta">
+            {rec.id ? <code className="cw-rec-id">{rec.id}</code> : null}
+            {rec.date ? <span className="cw-rec-date">{rec.date}</span> : null}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
 
 function CopyButton({ value }) {
   const [copied, setCopied] = useState(false);
@@ -64,8 +155,6 @@ function CodeBlock({ language, value, theme, highlight }) {
 
 function buildComponents(theme, highlight) {
   return {
-    // Block code is wrapped in <pre><code>; handle the whole block here and read the
-    // language + text off the child <code> element (react-markdown v9 has no `inline`).
     pre({ children }) {
       const codeEl = Array.isArray(children) ? children[0] : children;
       const cls = codeEl?.props?.className || '';
@@ -73,26 +162,31 @@ function buildComponents(theme, highlight) {
       const value = String(codeEl?.props?.children ?? '').replace(/\n$/, '');
       return <CodeBlock language={match ? match[1] : ''} value={value} theme={theme} highlight={highlight} />;
     },
-    // Only inline code reaches here (block code is consumed by pre() above).
     code({ children, ...rest }) {
       return <code className="cw-icode" {...rest}>{children}</code>;
     },
     a({ children, ...rest }) {
       return <a {...rest} target="_blank" rel="noopener noreferrer" className="cw-md-link">{children}</a>;
     },
-    // tables get a horizontal-scroll wrapper so wide tables never break the layout
     table({ children, ...rest }) {
       return <div className="cw-md-tablewrap"><table {...rest}>{children}</table></div>;
+    },
+    // a list item that is a "<integration>/<stream> … (id) · date" record → render as a premium row
+    li({ children, node, ...rest }) {
+      const rec = parseRecord(flattenText(children));
+      if (rec) return <li className="cw-li-rec" {...rest}><RecordRow rec={rec} /></li>;
+      return <li {...rest}>{children}</li>;
     },
   };
 }
 
 function ChatMarkdown({ text, theme, streaming }) {
   const components = useMemo(() => buildComponents(theme, !streaming), [theme, streaming]);
+  const md = useMemo(() => normalize(text || ''), [text]);
   return (
     <div className="cw-md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {text || ''}
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={components}>
+        {md}
       </ReactMarkdown>
     </div>
   );

@@ -85,9 +85,21 @@ function WebRead({ s }) {
   );
 }
 
+// The deep-research PLAN — the sub-question angles the parallel agents will each chase.
+function DeepPlan({ s }) {
+  const subs = s.subquestions || [];
+  return (
+    <ol className="cw-deep-plan">
+      {subs.map((q, i) => (
+        <li key={i} className="cw-deep-plan-item"><span className="cw-deep-plan-n">{i + 1}</span><span>{q}</span></li>
+      ))}
+    </ol>
+  );
+}
+
 // The OPERATION TIMELINE — a compact, live "how it's executing" list (data lookup: scope → plan →
-// execute; web search: query → sources → read), like the investigation timeline but lightweight.
-// The last step pulses while live.
+// execute; web search: query → sources → read; deep research: plan → N parallel agents → findings),
+// like the investigation timeline but lightweight. The last step pulses while live.
 function LookupTimeline({ steps, live }) {
   return (
     <ol className="cw-steps">
@@ -95,8 +107,10 @@ function LookupTimeline({ steps, live }) {
         const running = live && i === steps.length - 1;
         const isWebSearch = s.kind === 'web_sources' || s.kind === 'web_query';
         const isWebRead = s.kind === 'web_read';
+        const isDeepPlan = s.kind === 'deep_plan';
+        const isWebish = isWebSearch || isWebRead || isDeepPlan || s.kind === 'deep_finding' || s.kind === 'web_factcheck';
         return (
-          <li key={`${s.title}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${(isWebSearch || isWebRead) ? ' cw-step--web' : ''}`}>
+          <li key={s.title || `${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}`}>
             <span className="cw-step-rail" aria-hidden="true">
               <span className="cw-step-dot">{running ? <span className="cw-step-spin" /> : null}</span>
             </span>
@@ -107,6 +121,7 @@ function LookupTimeline({ steps, live }) {
                 <>
                   <span className="cw-step-title">{s.title}</span>
                   {isWebSearch ? <WebSources s={s} />
+                    : isDeepPlan ? <DeepPlan s={s} />
                     : s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
                 </>
               )}
@@ -125,10 +140,16 @@ function LookupTimeline({ steps, live }) {
 function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 'Thinking…', doneText = 'Thought for' }) {
   const [open, setOpen] = useState(active);
   const wasActive = useRef(active);
+  const bodyRef = useRef(null);
   useEffect(() => {
     if (wasActive.current && !active) setOpen(false); // collapse once thinking finishes
     wasActive.current = active;
   }, [active]);
+  // while live, keep the (capped, scrollable) timeline box pinned to its latest step — runs on every
+  // render so the box auto-follows as steps/sources stream in (Claude/GPT-style).
+  useEffect(() => {
+    if (open && active && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+  });
   const body = children ?? text;
   return (
     <div className="cw-think">
@@ -140,7 +161,7 @@ function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 
           {active ? liveText : `${doneText} ${fmtThought(ms)}`}
         </span>
       </button>
-      {open && body ? <div className={`cw-think-body${bodyClass ? ' ' + bodyClass : ''}`}>{body}</div> : null}
+      {open && body ? <div ref={bodyRef} className={`cw-think-body${bodyClass ? ' ' + bodyClass : ''}`}>{body}</div> : null}
     </div>
   );
 }
@@ -234,16 +255,23 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   const stickRef = useRef(true); // auto-stick to bottom only while the user is already at the bottom
   const [draft, setDraft] = useState('');
   const [showJump, setShowJump] = useState(false);
+  const [deepResearch, setDeepResearch] = useState(false);   // chat-bar "Deep research" toggle
   const last = messages[messages.length - 1];
   const lastStages = last?.stages ? last.stages.length : 0;
   const lastSteps = last?.lookupSteps ? last.lookupSteps.length : 0;
+  // a step's CONTENT grows on an UPSERT (web sources fill in, details/findings stream) without the
+  // step COUNT changing — so track a size signature too, else the web-search timeline won't auto-scroll.
+  const lastStepsSig = last?.lookupSteps
+    ? last.lookupSteps.reduce((n, s) => n + (s.sources ? s.sources.length : 0) + (s.detail ? s.detail.length : 0), lastSteps)
+    : 0;
+  const lastStagesSig = last?.stages ? last.stages.reduce((n, s) => n + (s.cot ? s.cot.length : 0), lastStages) : 0;
 
   // stick to bottom as messages arrive AND as the last message streams (text / reasoning /
   // investigation steps / lookup steps grow) — but only if the user hasn't scrolled up to read.
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, thread?.id, last?.text, last?.reasoning, lastStages, lastSteps]);
+  }, [messages.length, thread?.id, last?.text, last?.reasoning, lastStages, lastSteps, lastStepsSig, lastStagesSig]);
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -272,7 +300,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   const submit = () => {
     const v = draft.trim();
     if (!v || busy) return;
-    onSend(v);
+    onSend(v, deepResearch);
     setDraft('');
     requestAnimationFrame(() => { if (taRef.current) taRef.current.style.height = 'auto'; });
   };
@@ -362,13 +390,14 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               // plain chat turn — a data lookup shows its OPERATION TIMELINE (scope → plan →
               // execute), a normal model turn shows its reasoning; both use the same collapsible block.
               const hasSteps = m.lookupSteps && m.lookupSteps.length > 0;
-              const isWebTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web'));
+              const isDeepTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('deep'));
+              const isWebTurn = isDeepTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web')));
               return (
                 <div key={m.id} className="cw-msg cw-msg--assistant">
                   {hasSteps ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs} bodyClass="cw-think-body--steps"
-                      liveText={isWebTurn ? 'Searching the web…' : 'Looking it up…'}
-                      doneText={isWebTurn ? 'Searched the web in' : 'Looked it up in'}>
+                      liveText={isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}
+                      doneText={isDeepTurn ? 'Researched the web in' : isWebTurn ? 'Searched the web in' : 'Looked it up in'}>
                       <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
                     </ThinkingBlock>
                   ) : m.reasoning ? (
@@ -411,6 +440,22 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           />
           <div className="cw-composer-row">
             <ModelPicker model={model} onChange={onModelChange} disabled={busy} />
+            <button
+              type="button"
+              className={`cw-deep${deepResearch ? ' cw-deep--on' : ''}`}
+              onClick={() => setDeepResearch((v) => !v)}
+              disabled={busy}
+              aria-pressed={deepResearch}
+              title={deepResearch ? 'Deep research is ON — runs parallel web research agents' : 'Deep research: run parallel web research agents'}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m21 21-4.3-4.3" />
+                <path d="M11 8v6M8 11h6" />
+              </svg>
+              <span>Deep research</span>
+            </button>
+            <span className="cw-composer-spacer" />
             <button className="cw-send" onClick={submit} disabled={busy || !draft.trim()} title="Send" aria-label="Send message">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 19V5" />

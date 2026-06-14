@@ -27,10 +27,24 @@ SAFESEARCH = int(os.environ.get("READ_WEB_SAFESEARCH", "1"))       # 0 off · 1 
 SEARCH_LANG = os.environ.get("READ_WEB_LANGUAGE", "en")
 
 # ── Result shaping ───────────────────────────────────────────────────────────────────────
-MAX_RESULTS = int(os.environ.get("READ_WEB_MAX_RESULTS", "6"))     # results returned per search
-SNIPPET_MAX = int(os.environ.get("READ_WEB_SNIPPET_MAX", "320"))   # chars of each result snippet
+MAX_RESULTS = int(os.environ.get("READ_WEB_MAX_RESULTS", "8"))     # results returned per search (comprehensive)
+SNIPPET_MAX = int(os.environ.get("READ_WEB_SNIPPET_MAX", "360"))   # chars of each result snippet
 READ_PAGE = _flag("READ_WEB_READ_PAGE", "1")                       # expose the read_page tool too
-READ_MAX_CHARS = int(os.environ.get("READ_WEB_READ_MAX_CHARS", "6000"))  # cap of a fetched page's text
+READ_MAX_CHARS = int(os.environ.get("READ_WEB_READ_MAX_CHARS", "14000"))  # fetched-page text cap (big = real tables/schedules survive)
+REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "4"))   # pages the (regular) gatherer actually reads
+REGULAR_MAX_QUERIES = int(os.environ.get("READ_WEB_REGULAR_QUERIES", "3"))  # search queries the gatherer frames
+FACTCHECK = _flag("READ_WEB_FACTCHECK", "1")                           # verify the drafted answer vs the gathered sources
+
+# ── Deep research (the parallel-agent mode, toggled in the chat bar) ──────────────────────
+DEEP_ENABLED = _flag("READ_WEB_DEEP_ENABLED", "1")
+DEEP_TRACKS = int(os.environ.get("READ_WEB_DEEP_TRACKS", "10"))         # # of parallel research agents
+DEEP_RESULTS_PER_Q = int(os.environ.get("READ_WEB_DEEP_RESULTS", "6"))  # search results per agent query
+DEEP_READ_PER_TRACK = int(os.environ.get("READ_WEB_DEEP_READ", "2"))    # pages each agent actually reads
+DEEP_QUERIES_PER_TRACK = int(os.environ.get("READ_WEB_DEEP_QUERIES", "2"))  # search queries each agent runs
+DEEP_LLM_CONCURRENCY = int(os.environ.get("READ_WEB_DEEP_LLM_CONCURRENCY", "4"))  # max concurrent model calls (free-tier safe)
+DEEP_SYNTH_MAX_TOKENS = int(os.environ.get("READ_WEB_DEEP_SYNTH_MAX_TOKENS", "8000"))
+DEEP_EXTRACT_MAX_TOKENS = int(os.environ.get("READ_WEB_DEEP_EXTRACT_MAX_TOKENS", "1200"))
+DEEP_TRACK_TIMEOUT = float(os.environ.get("READ_WEB_DEEP_TRACK_TIMEOUT", "120"))  # per-agent wall clock
 
 # Favicon/logo for the timeline — Google's free favicon service (what Claude effectively uses).
 # {domain} is substituted with the result's hostname. Configurable so you can self-host later.
@@ -38,9 +52,13 @@ FAVICON_TMPL = os.environ.get(
     "READ_WEB_FAVICON_TMPL", "https://www.google.com/s2/favicons?domain={domain}&sz=64")
 
 # ── Agent loop ───────────────────────────────────────────────────────────────────────────
-MAX_TURNS = int(os.environ.get("READ_WEB_MAX_TURNS", "6"))         # tool-call turns before a forced answer
-MAX_TOKENS_OUT = int(os.environ.get("READ_WEB_MAX_TOKENS_OUT", "8000"))  # per model turn (thinking + answer)
+MAX_TURNS = int(os.environ.get("READ_WEB_MAX_TURNS", "8"))         # tool-call turns before a forced answer
+MAX_TOKENS_OUT = int(os.environ.get("READ_WEB_MAX_TOKENS_OUT", "14000"))  # per model turn (headroom so the ANSWER survives)
 TEMPERATURE = float(os.environ.get("READ_WEB_TEMPERATURE", "0.3"))  # low → stable query framing + grounded prose
+# Reasoning models (gpt-oss) burn the token budget on hidden reasoning; for web answers we want the
+# tokens spent on the ANSWER. "low" keeps it fast + RELIABLY produces visible content (fixes the
+# intermittent empty-synthesis → apology-fallback). Override applied to any model exposing reasoning_effort.
+REASONING_EFFORT = os.environ.get("READ_WEB_REASONING_EFFORT", "low")
 BURST_SLEEP = float(os.environ.get("READ_WEB_BURST_SLEEP", "0.4"))  # gap between tool calls in a turn (eases SearXNG bursts); model-API 429s are handled by exp-backoff in providers._open_with_backoff
 
 # ── HTTP timeouts + 429 backoff (Gemini free tier ≈ 10-15 RPM / 1,500 RPD) ──────────────
@@ -57,11 +75,38 @@ NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 GEMINI_BASE = os.environ.get("GEMINI_BASE", "https://generativelanguage.googleapis.com/v1beta")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
+# ── Worker model (mistral-small) — does the SEARCH / GATHER / EXTRACT; the user-SELECTED model only
+# writes the FINAL answer from the gathered evidence (less hallucination: the answer is constrained by
+# what was actually fetched). Deep research fans the worker across MULTIPLE Mistral keys in parallel. ─
+USE_WORKER = _flag("READ_WEB_USE_WORKER", "1")
+WORKER_MODEL = os.environ.get("READ_WEB_WORKER_MODEL", "mistral-small-2506")
+WORKER_TEMPERATURE = float(os.environ.get("READ_WEB_WORKER_TEMP", "0.2"))  # low → grounded, no drift
+MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL", "https://api.mistral.ai/v1/chat/completions")
+MISTRAL_KEYS = [k for k in (os.environ.get("MISTRAL_API_KEY_1", ""), os.environ.get("MISTRAL_API_KEY_2", ""),
+                            os.environ.get("MISTRAL_API_KEY_3", ""), os.environ.get("MISTRAL_API_KEY_4", ""),
+                            os.environ.get("MISTRAL_API_KEY", "")) if k]
+MISTRAL_RPS = float(os.environ.get("READ_WEB_MISTRAL_RPS", "5"))      # rate cap PER KEY (Mistral free tier ≈ 5 rps)
+DOSSIER_MAX_CHARS = int(os.environ.get("READ_WEB_DOSSIER_MAX", "40000"))  # gathered-data cap fed to the synthesizer
+
+
+def use_worker():
+    """True when the mistral gather-tier should run (enabled + at least one Mistral key present)."""
+    return USE_WORKER and bool(MISTRAL_KEYS)
+
 # User agent for read_page (some sites 403 a bare client).
 USER_AGENT = os.environ.get(
     "READ_WEB_USER_AGENT",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36 Atmosphor/1.0")
+
+# ── Page reader: r.jina.ai (free) renders JS + returns clean markdown + bypasses many bot-blocks —
+# this is how to "actually read the page" like Claude/Gemini, not just the search snippet. Primary;
+# raw httpx is the fallback. Auth-walled sites (LinkedIn → HTTP 999) stay unreadable by ANY scraper —
+# we then report it honestly instead of guessing. Set READ_WEB_JINA_KEY for higher rate limits. ─
+USE_JINA = _flag("READ_WEB_USE_JINA", "1")
+JINA_READER_URL = os.environ.get("READ_WEB_JINA_URL", "https://r.jina.ai/").rstrip("/") + "/"
+JINA_API_KEY = os.environ.get("READ_WEB_JINA_KEY", os.environ.get("JINA_API_KEY", ""))
+JINA_TIMEOUT = float(os.environ.get("READ_WEB_JINA_TIMEOUT", "25"))   # Jina renders JS → can be slow
 
 
 def enabled():

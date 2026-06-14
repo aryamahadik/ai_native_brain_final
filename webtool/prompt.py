@@ -3,6 +3,36 @@ DETERMINISTIC `route_hint` that mirrors it so a human can inspect/trace WHY a qu
 graph, and so the routing is unit-testable without a model call. The model is the real decider;
 route_hint is advisory (used in the trace log + tests only)."""
 import re
+from datetime import datetime
+
+
+def today_line():
+    """A live 'today is …' anchor injected into every web prompt — the model has a Jan-2026 training
+    cutoff and otherwise assumes recent-but-past events haven't happened, then second-guesses real
+    sourced facts. This fixes that."""
+    d = datetime.now()
+    return (f"CURRENT DATE: today is {d:%A, %B %d, %Y}. Anything dated ON OR BEFORE today has ALREADY "
+            "HAPPENED — treat it as a real, completed fact (use past tense), NOT a projection or a "
+            "future event; only LATER dates are 'upcoming'. Do NOT second-guess, doubt, or hedge a "
+            f"real fact that the sources support just because it falls in {d.year}.")
+
+
+# Fact-checker: verify the drafted answer against the gathered sources, catch fabrication + overcaution.
+FACTCHECK_SYSTEM = (
+    "You are a strict FACT-CHECKER. You are given the user's QUESTION, the SOURCES gathered from the "
+    "web, and a drafted ANSWER. Find:\n"
+    "(1) UNSUPPORTED — specific claims in the ANSWER that are NOT explicitly supported by the SOURCES: "
+    "fabricated/guessed dates, numbers, names, titles, labels, OR a confident YES about whether a "
+    "specific person/entity does/is something when the sources do not EXPLICITLY state it (same-name "
+    "profiles and aggregate/directory listings do NOT count as support — many people share a name).\n"
+    "(2) OVERCAUTIOUS — flag this ONLY when a source EXPLICITLY and unambiguously states the exact fact "
+    "the ANSWER doubts (quote-level support). Do NOT flag a hedge as overcautious for ambiguous data, "
+    "identity disambiguation, aggregate/directory listings, or anything a source merely implies — an "
+    "honest 'I can't confirm' is CORRECT there; leave it alone.\n"
+    "Be precise; do NOT flag correctly-grounded or appropriately-cautious statements. When unsure, do "
+    "NOT flag. Output ONLY JSON: {\"unsupported\":[\"<short claim>\",...],\"overcautious\":[\"<short note>\",...]}. "
+    "Empty lists when the answer is fully grounded and appropriately confident.")
+
 
 # The 18 connected SaaS sources whose data lives in Atmosphor's knowledge graph (NOT the web).
 INTERNAL_TOOLS = (
@@ -50,7 +80,19 @@ WEB_SYSTEM = (
     "HOW TO RESEARCH (Claude/GPT/Gemini-grade):\n"
     "• Simple fact → one web_search, then answer. Richer question → decompose into focused "
     "sub-queries, search each, read the strongest sources with read_page, then synthesize.\n"
-    "• Frame tight, specific queries (not the user's words verbatim). Re-search if results are weak.\n\n"
+    "• Frame tight, specific queries (not the user's words verbatim). Re-search if results are weak.\n"
+    "• PRESENT THE ACTUAL DATA — never just point to a URL. When a page you READ holds a schedule, "
+    "list, table, scores, standings, or prices, REPRODUCE the real rows (dates, opponents, times, "
+    "numbers) in your answer. 'Visit mlb.com' is NOT an answer — extract the games. For schedules / "
+    "scores / standings / prices, snippets are fragmentary: read_page the data-richest AUTHORITATIVE "
+    "source (Wikipedia, Baseball-Reference, official data tables) and pull the actual entries.\n"
+    "• NEVER assemble a schedule, table, or list from fragmentary search SNIPPETS — that fabricates "
+    "wrong rows (wrong dates/opponents). To present structured data, read_page ONE authoritative "
+    "source that actually CONTAINS the full data and list ONLY the rows present there. If you cannot "
+    "read the complete data, give ONLY the entries you can VERIFY from a source and clearly say the "
+    "rest must come from the official source — do NOT fill the gaps by guessing.\n"
+    "• Mark anything you could not verify — or that comes from a single resale/unofficial site — as "
+    "(unverified). State a value as fact ONLY when a credible source supports it.\n\n"
     "OUTPUT — honesty discipline (same as the Investigator):\n"
     "• Cite EVERY external claim inline as a markdown link to its source: [source title](https://url). "
     "Web facts MUST be sourced — the user will want to verify.\n"
@@ -62,6 +104,96 @@ WEB_SYSTEM = (
     "NOT fabricate.\n"
     "────────────────────────────\n"
 )
+
+
+# ── Two-tier regular search: the WORKER (mistral) gathers; the SELECTED model answers ───────
+# The gather is DETERMINISTIC (mistral only FRAMES the queries in one JSON call — no flaky
+# multi-turn tool-calling; mistral-small narrates tool calls as text, which breaks a tool loop).
+FRAME_SYSTEM = (
+    "You plan web searches. Given the user's latest message, decide whether it needs a LIVE WEB "
+    "SEARCH (current events, external facts, public info, docs, schedules, scores, prices, people, "
+    "anything that is NOT the user's own private/connected data). If YES, return 1-3 focused, "
+    "specific search queries that will find the answer — and for a schedule / scores / standings / "
+    "prices, include a query that targets an AUTHORITATIVE data source (e.g. add 'wikipedia' or "
+    "'baseball-reference' so the real table is found). Return an EMPTY list (NO search) for: a "
+    "greeting, small-talk, thanks; a question about the user's OWN CONNECTED WORKSPACE DATA — their "
+    "integrations Jira/Linear (issues, tickets), GitHub/GitLab (PRs, commits), Zendesk/Intercom "
+    "(tickets), Slack/Teams (messages), Notion/Confluence (pages), Figma/Drive (files), Stripe/"
+    "Amplitude/Mixpanel/PostHog/Datadog/Sentry (events, charges, issues) — e.g. 'latest top 5 jira "
+    "tickets', 'recent sentry issues', 'newest github PRs', 'show my zendesk tickets' are about THEIR "
+    "data (latest/top here = their newest records, NOT news) → NO web search; a question ABOUT YOU / "
+    "the assistant itself — your capabilities, tools, or what you can do (e.g. 'can you search the "
+    "web?', 'do you have web access?', 'what can you do?'); or when the user explicitly says NOT to "
+    "search ('just tell me', 'don't run', 'don't search'). "
+    "Output ONLY JSON: {\"queries\": [\"...\"]}. No prose.")
+
+SYNTH_DATA_INSTRUCTION = (
+    "[GATHERED WEB DATA — answer my question above using ONLY the data below. Cite every external "
+    "fact inline as a markdown link [title](url). For a schedule / table / list, REPRODUCE the actual "
+    "rows (dates, names, numbers). If the data does not cover part of the question, say so plainly — "
+    "do NOT use outside knowledge and do NOT guess or fabricate. BUT be CONFIDENT when the data DOES "
+    "EXPLICITLY support a fact: state it plainly in the correct tense; do NOT hedge or call the data "
+    "'incomplete/unavailable' when a source actually states it. Reserve caveats for genuinely missing "
+    "or conflicting data.\n"
+    "IDENTITY & POSITIVE CLAIMS — to assert that a SPECIFIC person or entity does/is something ('X "
+    "works at Y', 'X said Z', 'X is the CEO'), you need a source that EXPLICITLY and unambiguously "
+    "states it about THAT person. Same-name profiles, directory/aggregate listings (a company shown "
+    "in a '…+4 more' list among MANY people who share the name), or a name merely appearing near a "
+    "company are NOT confirmation — many people share a name. If nothing explicitly confirms it, say "
+    "you CANNOT confirm and briefly explain the ambiguity (e.g. 'there are many people named X'). "
+    "NEVER turn an ambiguous mention into a confident yes. Be comprehensive and accurate.]")
+
+
+# ── Deep research (parallel-agent mode) prompts ───────────────────────────────────────────
+DEEP_PLAN_SYSTEM = (
+    "You are the LEAD PLANNER of a deep web-research team. First INFER what the user MOST LIKELY "
+    "wants and target THAT — e.g. 'baseball games at Fenway Park 2026' means the Boston Red Sox "
+    "home-game SCHEDULE; do NOT branch into obscure variants (college / high-school / charity / "
+    "international exhibition games, ticketing, history, 'when was it released') unless the user "
+    "explicitly asked. Decompose the question into focused, NON-OVERLAPPING sub-questions whose "
+    "answers TOGETHER fully answer it.\n"
+    "• If the user wants a LIST or the actual DATA (a schedule, all the games, every result, prices, "
+    "rankings, standings): make each sub-question target a SLICE of that data — split by time range, "
+    "category, or segment (e.g. 'Boston Red Sox 2026 home games at Fenway April and May full list "
+    "with dates and opponents', '… June and July …', '… August and September …'), or by a different "
+    "AUTHORITATIVE SOURCE to cross-check the SAME data. The goal is to GATHER THE ACTUAL ROWS, not to "
+    "research around them.\n"
+    "• If the user wants ANALYSIS/understanding: cover core facts, current state & latest, key data/"
+    "numbers, different perspectives, comparisons, expert/academic sources, and risks — only those "
+    "that fit.\n"
+    "Each sub-question must be specific and independently web-searchable. Output ONLY JSON: "
+    "{\"subquestions\": [\"...\", \"...\"]}. No prose.")
+
+DEEP_EXTRACT_SYSTEM = (
+    "You are a meticulous research analyst. Given web sources (full page texts + snippets) for ONE "
+    "sub-question, extract the KEY FINDINGS that answer it: specific facts, numbers, dates, names. "
+    "Cite EVERY fact inline as [source title](https://url) using the provided URLs. If the sources "
+    "are thin, weak, outdated, or CONFLICT, say so plainly. Be concise for PROSE, but COMPLETE for "
+    "DATA: if the sources contain a schedule, list, table, set of dates/games/scores/prices, "
+    "REPRODUCE the actual rows/entries verbatim — do NOT summarize concrete data away (the final "
+    "report needs the real rows). NEVER invent anything not supported by the sources — if they don't "
+    "answer it, say that.")
+
+DEEP_SYNTH_SYSTEM = (
+    "You are the LEAD AUTHOR of a deep-research report. You receive the original question, "
+    "already-cited findings from several PARALLEL research agents, and a NUMBERED SOURCES list. Write "
+    "ONE comprehensive, well-structured answer that DIRECTLY addresses the question. Lead with the "
+    "direct answer, then supporting detail in clear sections/bullets. When the findings contain "
+    "concrete data (a schedule, list, table, dates, scores, prices), REPRODUCE the real rows in the "
+    "answer — do NOT merely refer the reader to a website. CITE EVERY factual claim inline "
+    "as a numbered reference [n] matching the numbered sources (e.g. 'energy density reached 400 "
+    "Wh/kg [3][7]'). An uncited factual claim is unacceptable. Include ONLY data rows the agents "
+    "actually extracted from a source — NEVER fabricate missing schedule/table rows to look complete; "
+    "if coverage is partial, present what's verified and say so. Synthesize and reconcile across agents; "
+    "call out CONFLICTS, uncertainty, and gaps — BUT be confident and direct when the findings EXPLICITLY "
+    "support a fact: don't over-hedge or call data 'incomplete/unavailable' when a source actually states "
+    "it. To assert that a SPECIFIC person/entity does/is something ('X works at Y'), you need a source "
+    "that EXPLICITLY says it about THAT person — same-name profiles, directory/aggregate listings, or a "
+    "name appearing near a company are NOT confirmation (many people share a name); if not explicitly "
+    "confirmed, say you CANNOT confirm and explain the ambiguity, NEVER turn it into a yes. "
+    "State overall confidence and how current the data is. "
+    "Do NOT write your own sources list (one is appended automatically). Plain markdown prose — NO "
+    "JSON, no tool descriptions, no meta-commentary about the agents.")
 
 
 # ── inspectable / testable routing heuristic (mirrors the prompt; advisory only) ───────────

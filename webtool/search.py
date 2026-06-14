@@ -146,36 +146,100 @@ def web_search(query, max_results=None, time_range=None):
 
 
 # ── read one page (so the timeline can show "actually read this site") ──────────────────────
-_TAG_DROP = re.compile(r"(?is)<(script|style|noscript|template|svg|head)[^>]*>.*?</\1>")
+# Drop whole chrome/noise blocks (tag + their inner content), not just the tags.
+_TAG_DROP = re.compile(
+    r"(?is)<(script|style|noscript|template|svg|head|nav|header|footer|aside|form|button|"
+    r"select|iframe|picture|figure|dialog|label)[^>]*>.*?</\1>")
+_COMMENT = re.compile(r"(?s)<!--.*?-->")
+_CELL = re.compile(r"(?is)</(td|th)\s*>")
+_ROW = re.compile(r"(?is)</(p|div|li|h[1-6]|tr|section|article|thead|tbody|table|ul|ol|dl)\s*>")
+_BR = re.compile(r"(?is)<br\s*/?>")
 _TAGS = re.compile(r"(?s)<[^>]+>")
 _WS = re.compile(r"[ \t\r\f\v]+")
 _NL = re.compile(r"\n\s*\n\s*")
 
 
 def _strip_html(raw):
+    """HTML → clean PLAIN TEXT for the LLM: scripts/styles/nav/header/footer/forms removed entirely,
+    table rows kept readable (cells separated, rows on their own line), no raw tags survive."""
+    raw = _COMMENT.sub(" ", raw)
     raw = _TAG_DROP.sub(" ", raw)
-    raw = re.sub(r"(?is)</(p|div|li|h[1-6]|tr|section|article|br)\s*>", "\n", raw)
-    raw = _TAGS.sub(" ", raw)
+    raw = _CELL.sub("  |  ", raw)              # table cells stay separated → "date | opponent | time"
+    raw = _ROW.sub("\n", raw)                  # rows/blocks break onto their own line
+    raw = _BR.sub("\n", raw)
+    raw = _TAGS.sub(" ", raw)                  # any remaining tags → gone
     raw = _html.unescape(raw)
     raw = _WS.sub(" ", raw)
+    raw = re.sub(r" *\| *(\| *)+", " | ", raw)  # collapse empty table cells
     raw = _NL.sub("\n\n", raw)
     return raw.strip()
 
 
+def _result(url, ok, title="", text="", error=None, via=None):
+    return {"ok": ok, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
+            "title": title or (domain_of(url) if ok else ""), "text": text,
+            "chars": len(text), "error": error, "via": via}
+
+
+_BLOCK_HINTS = ("sign in to continue", "join now", "authwall", "log in to linkedin",
+                "please enable javascript", "are you a robot", "captcha", "access denied",
+                "enable cookies to continue", "you need to sign in")
+
+
+def _jina_read(url):
+    """Read via r.jina.ai — renders JS, returns clean markdown, bypasses many bot-blocks. This is the
+    'actually read the page' path. Returns {title,text} or None (failed / blocked / too thin)."""
+    headers = {"User-Agent": config.USER_AGENT, "Accept": "text/plain", "X-Return-Format": "markdown"}
+    if config.JINA_API_KEY:
+        headers["Authorization"] = f"Bearer {config.JINA_API_KEY}"
+    for attempt in range(2):
+        try:
+            with httpx.Client(timeout=config.JINA_TIMEOUT, follow_redirects=True) as c:
+                r = c.get(config.JINA_READER_URL + url, headers=headers)
+            if r.status_code == 429:
+                _sleep_backoff(attempt); continue
+            if r.status_code != 200:
+                return None
+            raw = r.text or ""
+            if "Warning: Target URL returned error" in raw or "error 999" in raw:
+                return None                                  # the site blocked even Jina (e.g. LinkedIn)
+            m = re.search(r"Markdown Content:\s*(.*)", raw, re.S)
+            content = (m.group(1) if m else raw).strip()
+            tm = re.search(r"^Title:\s*(.*)$", raw, re.M)
+            title = _clip(tm.group(1) if tm else "", 200)
+            if len(content) < 100:                           # too thin to be the real page
+                return None
+            return {"title": title, "text": content}
+        except Exception:                                    # noqa: BLE001
+            if attempt < 1:
+                _sleep_backoff(attempt); continue
+            return None
+    return None
+
+
 def read_page(url):
-    """Fetch a single URL and return its readable text (capped). Returns:
-        {"ok": bool, "url": str, "domain": str, "favicon": str, "title": str,
-         "text": str, "chars": int, "error": str|None}
+    """Read a URL's full readable text (capped). Jina reader first (clean, JS-rendered), raw httpx
+    fallback. Returns {ok,url,domain,favicon,title,text,chars,error,via}. On a hard bot-block / login
+    wall (e.g. LinkedIn HTTP 999) returns ok=False with a CLEAR error so the model won't guess.
     Never raises."""
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
-        return {"ok": False, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
-                "title": "", "text": "", "chars": 0, "error": "url must be http(s)"}
+        return _result(url, False, error="url must be http(s)")
     if not is_public_url(url):
-        return {"ok": False, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
-                "title": "", "text": "", "chars": 0,
-                "error": "url must be a public address (blocked private/localhost/metadata host)"}
+        return _result(url, False, error="url must be a public address (blocked private/localhost/metadata host)")
+
+    # 1) Jina reader (primary) — the real "read the page" path
+    if config.USE_JINA:
+        j = _jina_read(url)
+        if j:
+            text = j["text"]
+            if len(text) > config.READ_MAX_CHARS:
+                text = text[: config.READ_MAX_CHARS].rstrip() + "…"
+            return _result(url, True, title=j["title"], text=text, via="jina")
+
+    # 2) raw httpx fallback
     last_err = None
+    raw = None
     for attempt in range(config.MAX_RETRIES):
         try:
             with httpx.Client(timeout=config.HTTP_TIMEOUT, follow_redirects=True) as c:
@@ -183,29 +247,30 @@ def read_page(url):
                                         "Accept": "text/html,application/xhtml+xml"})
             if r.status_code == 429:
                 last_err = "429 rate-limited"; _sleep_backoff(attempt); continue
+            if r.status_code == 999 or r.status_code == 403:
+                return _result(url, False, error=f"blocked by site bot-protection (HTTP {r.status_code}) — "
+                               f"this site can't be read automatically (often needs login)")
             if r.status_code != 200:
-                return {"ok": False, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
-                        "title": "", "text": "", "chars": 0, "error": f"HTTP {r.status_code}"}
+                return _result(url, False, error=f"HTTP {r.status_code}")
             ctype = (r.headers.get("content-type") or "").lower()
             if "html" not in ctype and "text" not in ctype:
-                return {"ok": False, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
-                        "title": "", "text": "", "chars": 0, "error": f"non-text content ({ctype[:40]})"}
+                return _result(url, False, error=f"non-text content ({ctype[:40]})")
             raw = r.text
             break
         except Exception as e:                                  # noqa: BLE001
             last_err = f"{type(e).__name__}: {str(e)[:120]}"
             if attempt < config.MAX_RETRIES - 1:
                 _sleep_backoff(attempt); continue
-            return {"ok": False, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
-                    "title": "", "text": "", "chars": 0, "error": last_err or "fetch failed"}
-    else:
-        return {"ok": False, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
-                "title": "", "text": "", "chars": 0, "error": last_err or "fetch failed"}
+            return _result(url, False, error=last_err or "fetch failed")
+    if raw is None:
+        return _result(url, False, error=last_err or "fetch failed")
 
     m = re.search(r"(?is)<title[^>]*>(.*?)</title>", raw)
     title = _clip(_html.unescape(m.group(1)) if m else "", 200)
     text = _strip_html(raw)
+    low = text[:1500].lower()
+    if len(text) < 200 and any(h in low for h in _BLOCK_HINTS):
+        return _result(url, False, error="page requires login / blocks automated reading (only a snippet is public)")
     if len(text) > config.READ_MAX_CHARS:
         text = text[: config.READ_MAX_CHARS].rstrip() + "…"
-    return {"ok": True, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
-            "title": title or domain_of(url), "text": text, "chars": len(text), "error": None}
+    return _result(url, True, title=title, text=text, via="httpx")

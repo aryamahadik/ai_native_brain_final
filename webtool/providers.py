@@ -9,10 +9,12 @@ and finally ONE terminal item:
     ('stop', None)                                              when it just answered
 
 NVIDIA = OpenAI-compatible (gpt-oss / kimi / glm).  Gemini = Google native functionDeclarations.
+Mistral = OpenAI-compatible too (the WORKER tier, mistral-small) with a MULTI-KEY rate-limited pool.
 """
 import json
 import time
 import random
+import threading
 
 import httpx
 
@@ -100,58 +102,145 @@ def _open_with_backoff(client, method, url, **kw):
     raise RuntimeError(last or "connect failed")
 
 
-# ── NVIDIA (OpenAI-compatible) ─────────────────────────────────────────────────────────────
-def stream_turn_nvidia(spec, messages, tools=None, tool_choice="auto"):
-    body = {
-        "model": spec["id"], "messages": messages,
-        "temperature": config.TEMPERATURE, "top_p": 1.0,
-        "max_tokens": min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT),
-        "stream": True, **(spec.get("extra") or {}),
-    }
-    if tools and tool_choice != "none":
-        body["tools"] = tools
-        body["tool_choice"] = tool_choice
-    headers = {"Authorization": f"Bearer {config.NVIDIA_API_KEY}",
-               "Content-Type": "application/json", "Accept": "text/event-stream"}
-    timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
-    acc = {}   # index -> {id,name,arguments}
-    with httpx.Client(timeout=timeout) as c:
-        stream, r = _open_with_backoff(c, "POST", config.NVIDIA_CHAT_URL, headers=headers, json=body)
+# ── shared OpenAI-compatible stream parser (NVIDIA + Mistral, identical SSE shape) ───────────
+def _parse_openai_stream(r):
+    """Yield ('reasoning'|'content', text) deltas, then a terminal ('tool_calls', [..]) | ('stop', None)."""
+    acc = {}
+    for line in r.iter_lines():
+        if not line or not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
         try:
-            for line in r.iter_lines():
-                if not line or not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    d = json.loads(data)
-                except Exception:
-                    continue
-                choice = (d.get("choices") or [{}])[0]
-                delta = choice.get("delta") or {}
-                if delta.get("reasoning_content"):
-                    yield ("reasoning", delta["reasoning_content"])
-                if delta.get("content"):
-                    yield ("content", delta["content"])
-                for tc in (delta.get("tool_calls") or []):
-                    i = tc.get("index", 0)
-                    e = acc.setdefault(i, {"id": "", "name": "", "arguments": ""})
-                    if tc.get("id"):
-                        e["id"] = tc["id"]
-                    fn = tc.get("function") or {}
-                    if fn.get("name"):
-                        e["name"] = fn["name"]
-                    if fn.get("arguments"):
-                        e["arguments"] += fn["arguments"]
-        finally:
-            stream.__exit__(None, None, None)
+            d = json.loads(data)
+        except Exception:
+            continue
+        delta = ((d.get("choices") or [{}])[0]).get("delta") or {}
+        if delta.get("reasoning_content"):
+            yield ("reasoning", delta["reasoning_content"])
+        if delta.get("content"):
+            yield ("content", delta["content"])
+        for tc in (delta.get("tool_calls") or []):
+            i = tc.get("index", 0)
+            e = acc.setdefault(i, {"id": "", "name": "", "arguments": ""})
+            if tc.get("id"):
+                e["id"] = tc["id"]
+            fn = tc.get("function") or {}
+            if fn.get("name"):
+                e["name"] = fn["name"]
+            if fn.get("arguments"):
+                e["arguments"] += fn["arguments"]
     if acc:
         calls = [acc[i] for i in sorted(acc) if acc[i].get("name")]
         if calls:
             yield ("tool_calls", calls)
             return
     yield ("stop", None)
+
+
+# ── NVIDIA (OpenAI-compatible) ─────────────────────────────────────────────────────────────
+def stream_turn_nvidia(spec, messages, tools=None, tool_choice="auto", effort=None):
+    body = {
+        "model": spec["id"], "messages": messages,
+        "temperature": config.TEMPERATURE, "top_p": 1.0,
+        "max_tokens": min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT),
+        "stream": True, **(spec.get("extra") or {}),
+    }
+    if "reasoning_effort" in body:                # spend the token budget on the ANSWER, not hidden thinking
+        body["reasoning_effort"] = effort or config.REASONING_EFFORT
+    if tools and tool_choice != "none":
+        body["tools"] = tools
+        body["tool_choice"] = tool_choice
+    headers = {"Authorization": f"Bearer {config.NVIDIA_API_KEY}",
+               "Content-Type": "application/json", "Accept": "text/event-stream"}
+    timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
+    with httpx.Client(timeout=timeout) as c:
+        stream, r = _open_with_backoff(c, "POST", config.NVIDIA_CHAT_URL, headers=headers, json=body)
+        try:
+            yield from _parse_openai_stream(r)
+        finally:
+            stream.__exit__(None, None, None)
+
+
+# ── Mistral (OpenAI-compatible) — the WORKER tier, multi-key rate-limited pool ───────────────
+class _MistralPool:
+    """Round-robin over the Mistral keys with a per-key min-interval (≤ MISTRAL_RPS req/s/key); the
+    per-key lock also serializes that key so a streamed call can't burst. Prefers a FREE key."""
+    def __init__(self, keys, rps):
+        self.keys = list(keys) or [""]
+        self.min_interval = 1.0 / max(rps, 0.1)
+        self._locks = {k: threading.Lock() for k in self.keys}
+        self._last = {k: 0.0 for k in self.keys}
+        self._rr = 0
+        self._rrlock = threading.Lock()
+
+    def _wait(self, key):
+        gap = self.min_interval - (time.time() - self._last[key])
+        if gap > 0:
+            time.sleep(gap)
+
+    def acquire(self):
+        n = len(self.keys)
+        with self._rrlock:
+            start = self._rr % n
+            self._rr += 1
+        for off in range(n):                       # grab a FREE key if one exists
+            key = self.keys[(start + off) % n]
+            if self._locks[key].acquire(blocking=False):
+                self._wait(key)
+                return key, self._locks[key]
+        key = self.keys[start]                      # all busy → block on the round-robin pick
+        self._locks[key].acquire()
+        self._wait(key)
+        return key, self._locks[key]
+
+    def release(self, key, lock):
+        self._last[key] = time.time()
+        lock.release()
+
+
+_MPOOL = None
+_MPOOL_LOCK = threading.Lock()
+
+
+def _mpool():
+    global _MPOOL
+    if _MPOOL is None:
+        with _MPOOL_LOCK:
+            if _MPOOL is None:
+                _MPOOL = _MistralPool(config.MISTRAL_KEYS, config.MISTRAL_RPS)
+    return _MPOOL
+
+
+def stream_turn_mistral(spec, messages, tools=None, tool_choice="auto", effort=None):
+    body = {
+        "model": spec["id"], "messages": messages,
+        "temperature": config.WORKER_TEMPERATURE, "top_p": 1.0,
+        "max_tokens": min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT),
+        "stream": True,
+    }
+    if tools and tool_choice != "none":
+        body["tools"] = tools
+        body["tool_choice"] = tool_choice
+    key, lock = _mpool().acquire()
+    try:
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                   "Accept": "text/event-stream"}
+        timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
+        with httpx.Client(timeout=timeout) as c:
+            stream, r = _open_with_backoff(c, "POST", config.MISTRAL_API_URL, headers=headers, json=body)
+            try:
+                yield from _parse_openai_stream(r)
+            finally:
+                stream.__exit__(None, None, None)
+    finally:
+        _mpool().release(key, lock)
+
+
+def worker_spec():
+    """The mistral-small worker spec used for search / gather / extract."""
+    return {"provider": "mistral", "id": config.WORKER_MODEL, "max_tokens": config.MAX_TOKENS_OUT, "extra": {}}
 
 
 # ── Gemini (native) ────────────────────────────────────────────────────────────────────────
@@ -223,3 +312,37 @@ def stream_turn_gemini(spec, contents, system, tools=None, mode="AUTO"):
             yield ("tool_calls", norm)
             return
     yield ("stop", None)
+
+
+# ── shared helpers used by the deep-research engine (no tool-calling, just text) ─────────────
+def to_gemini(msgs):
+    """Split OpenAI-style msgs into (Gemini contents, system text)."""
+    system, contents = [], []
+    for m in (msgs or []):
+        role, text = m.get("role"), m.get("content") or ""
+        if role == "system":
+            if text:
+                system.append(text)
+        else:
+            contents.append({"role": "model" if role == "assistant" else "user",
+                             "parts": [{"text": text}]})
+    return contents, "\n".join(system)
+
+
+def complete_text(spec, messages, effort=None):
+    """Blocking, tool-free completion → the final assistant text. Provider-agnostic; reuses the
+    streaming turns + their 429 backoff and just concatenates the content. `effort` overrides the
+    reasoning effort for this call (the PLAN wants more reasoning than the default 'low')."""
+    parts = []
+    prov = (spec or {}).get("provider")
+    if prov == "gemini":
+        contents, system = to_gemini(messages)
+        gen = stream_turn_gemini(spec, contents, system, tools=None, mode="NONE")
+    elif prov == "mistral":
+        gen = stream_turn_mistral(spec, messages, tools=None, tool_choice="none")
+    else:
+        gen = stream_turn_nvidia(spec, messages, tools=None, tool_choice="none", effort=effort)
+    for kind, data in gen:
+        if kind == "content":
+            parts.append(data)
+    return "".join(parts).strip()

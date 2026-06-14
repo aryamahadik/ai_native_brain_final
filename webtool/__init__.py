@@ -10,11 +10,17 @@ Public API:
 """
 from . import config
 from .agent import stream_web_chat
+from .deep import stream_deep_research
 from .search import web_search, read_page
 from .prompt import route_hint
 
-__all__ = ["web_enabled", "stream_web_chat", "web_search", "read_page", "route_hint"]
+__all__ = ["web_enabled", "deep_enabled", "stream_web_chat", "stream_deep_research",
+           "web_search", "read_page", "route_hint"]
 
 
 def web_enabled():
     return config.enabled()
+
+
+def deep_enabled():
+    return config.DEEP_ENABLED

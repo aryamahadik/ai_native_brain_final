@@ -307,6 +307,7 @@ class CompleteReq(BaseModel):
     messages: list = []
     model: str = DEFAULT_CHAT_MODEL
     thread_id: str | None = None  # lets the memory layer scope the case-file header + learn the turn
+    deep: bool = False            # web DEEP-RESEARCH toggle (chat-bar button) → parallel-agent web research
 
 
 class _ChatError(Exception):
@@ -708,9 +709,12 @@ def _route_chat_turn(msgs, last_user, thread_id):
             lines.append(f"{who}: {txt}")
     transcript = "\n".join(lines)
     sys = (
-        "You are the INTENT ROUTER for a chat about the user's event telemetry (integrations: stripe, "
-        "mixpanel, amplitude, posthog, datadog, sentry, github; event types like Purchase, Add to Cart, "
-        "Checkout Failed, Sign Up, charges; outcomes success/failure/neutral). Decide if the LAST user "
+        "You are the INTENT ROUTER for a chat about the user's CONNECTED WORKSPACE DATA — 18 integrations "
+        "(Jira, Linear, GitHub, GitLab, Zendesk, Intercom, Slack, Teams, Notion, Confluence, Figma, Google "
+        "Drive, Stripe, Amplitude, Mixpanel, PostHog, Datadog, Sentry) holding BOTH events (Purchase, Add "
+        "to Cart, Checkout Failed, Sign Up, charges; outcomes success/failure/neutral) AND records (Jira/"
+        "Linear issues & tickets, GitHub/GitLab PRs & commits, Zendesk/Intercom tickets, Slack/Teams "
+        "messages, Notion/Confluence pages, Figma/Drive files, Sentry issues). Decide if the LAST user "
         "message needs a DEEP INVESTIGATION, a DATA LOOKUP, or is a normal CONVERSATIONAL turn.\n"
         "intent='investigation' when the user wants a DEEP root-cause or STRATEGIC analysis that needs "
         "reasoning across the WHOLE knowledge graph (the slow multi-step investigator, with a live "
@@ -720,25 +724,34 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "'analyze / check the entire knowledge graph', 'what should we do to improve X'. These are NOT "
         "a single number — they need the investigator.\n"
         "intent='lookup' when the user wants a NEW number, count, list, breakdown, rate, existence, "
-        "comparison, trend, or specific slice of the event data that is NOT already shown. e.g. 'how "
-        "many sign up events in mixpanel', 'does mixpanel have add to cart', 'show me the latest "
-        "failures', 'of those how many failed', 'failure rate by version', AND comparative/analytical "
-        "data questions like 'did add-to-carts go up or down after the v2.2.1V release', 'did stripe or "
-        "mixpanel have more failures', 'compare signups to purchases', 'is checkout failing more on "
-        "v2.2.1V', 'how many people converted vs abandoned' — these need a data lookup (a comparison/"
-        "trend over the events), so intent='lookup'.\n"
+        "comparison, trend, or a specific slice/retrieval of THEIR connected data — EVENTS or RECORDS — "
+        "that is NOT already shown. EVENT examples: 'how many sign up events in mixpanel', 'does mixpanel "
+        "have add to cart', 'show me the latest failures', 'of those how many failed', 'failure rate by "
+        "version', 'did add-to-carts go up after v2.2.1V', 'did stripe or mixpanel have more failures', "
+        "'how many people converted vs abandoned'. RECORD-RETRIEVAL examples (also lookup): 'latest top 5 "
+        "jira tickets', 'show me open sentry issues', 'recent github PRs', 'newest zendesk tickets', 'list "
+        "slack messages about X', 'how many notion pages', 'latest 10 records from each tool'. CRUCIAL: "
+        "'latest / top / recent / newest N <records> from one of THEIR connected tools' (jira tickets, "
+        "sentry issues, github PRs/commits, zendesk/intercom tickets, slack messages, etc.) means the "
+        "user's OWN newest records — this is intent='lookup', NOT web search; the word 'latest' here is "
+        "about their data, not news. So intent='lookup'.\n"
         "intent='chat' for everything else — a comment, observation, correction, agreement, push-back, "
         "acknowledgment, greeting, opinion, or a question answerable from what was ALREADY said. e.g. "
         "'but we have these events', 'i just said we have these events', 'that's wrong', 'why is it doing "
         "that', 'what do you mean', 'so the issue is the promo bug?', 'ok thanks'. A statement that merely "
         "REFERS to data already on screen is CHAT, not a new lookup.\n"
-        "ALSO intent='chat' for EXTERNAL / PUBLIC / CURRENT-WORLD questions that are NOT the user's own "
-        "event data — 'what is X', 'how does <external tool> work', 'latest <product> API changes / news', "
-        "external docs / best-practices / how-tos, competitor or industry info, anything time-sensitive "
-        "(latest/current/today/2026/newest). The chat assistant has a WEB SEARCH tool and fetches these "
-        "live, so they do NOT need a data lookup. Only use 'lookup' for the user's OWN connected event "
-        "data (counts/slices/breakdowns); a tool name alone does NOT make it internal — 'how many failed "
-        "Stripe charges' is THEIR data (lookup), but 'latest Stripe API changes' is public web info (chat).\n"
+        "ALSO intent='chat' for EXTERNAL / PUBLIC / CURRENT-WORLD questions about subjects OUTSIDE the "
+        "user's own data — 'what is X', 'how does <external tool> work', 'latest <product> API changes / "
+        "news', external docs / best-practices / how-tos, competitor or industry info, sports scores & "
+        "schedules, prices, weather, public events, public people/places, or time-sensitive NEWS about an "
+        "EXTERNAL subject. The chat assistant has a WEB SEARCH tool for those. NEVER answer an external/"
+        "public question from the user's telemetry — 'upcoming games at Fenway Park' is PUBLIC web info "
+        "(chat). BUT the reverse holds too: a question about the user's OWN connected tools or records is "
+        "ALWAYS internal → 'lookup', EVEN when it says latest/top/recent/newest — 'latest top 5 jira "
+        "tickets', 'newest sentry issues', 'recent github PRs', 'show my zendesk tickets' are the user's "
+        "OWN newest records (LOOKUP), NOT web. A tool name's direction depends on what's asked: 'how many "
+        "failed Stripe charges' / 'latest jira tickets' = THEIR data (lookup); 'latest Stripe API changes' "
+        "/ 'is Atlassian down right now' = public web (chat).\n"
         "If intent='lookup', write `query` as a clear STANDALONE data question carrying the integration / "
         "event-type / funnel / outcome from the conversation (resolve 'those','it','that' from context). "
         "If the user says to look it up fresh / not from the investigation / search the data, set "
@@ -787,6 +800,29 @@ def chat_complete(req: CompleteReq):
     # ── Memory: recall durable facts + the active case-file header for this thread and
     # fold them into the system prompt. Best-effort — never blocks or breaks the turn.
     last_user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
+
+    # ── DEEP RESEARCH toggle (chat-bar button): a parallel-agent web research pass over the live
+    # web. Opt-in & web-only — bypasses graph routing/lookup entirely (the user asked for the web).
+    if req.deep and webtool.deep_enabled():
+        def gen_deep():
+            yield sse({"type": "start", "model": req.model})
+            dacc = []
+            try:
+                for ev in webtool.stream_deep_research(spec, msgs, last_user, thread_id=req.thread_id):
+                    if ev.get("type") == "done":
+                        continue
+                    if ev.get("type") == "content" and ev.get("delta"):
+                        dacc.append(ev["delta"])
+                    yield sse(ev)
+            except Exception as e:
+                print("deep research failed:", e)
+                yield sse({"type": "content", "delta": "Deep research hit an error — please try again."})
+            yield sse({"type": "done"})
+            if req.thread_id and "".join(dacc).strip():
+                threading.Thread(target=memory.remember_turn,
+                                 args=(req.thread_id, last_user, "".join(dacc)), daemon=True).start()
+        return StreamingResponse(gen_deep(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     # DATA LOOKUP fast path: a count/list/breakdown follow-up ("how many successful mixpanel
     # events", "stripe events", "Purchase events on v2.2.1V") is answered EXACTLY by filtering the
     # investigation's own cached scoped funnel events — consistent (never regresses), funnel-scoped
