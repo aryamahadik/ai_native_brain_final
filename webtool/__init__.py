@@ -9,6 +9,7 @@ Public API:
     route_hint(query)                     -> {lean, signal}  (inspectable internal-vs-external trace)
 """
 from . import config
+from . import cancel
 from .agent import stream_web_chat
 from .deep import stream_deep_research
 from .search import web_search, read_page

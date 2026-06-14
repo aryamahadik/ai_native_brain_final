@@ -4,6 +4,8 @@ import { useRef, useEffect, useState } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import { CHAT_MODELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
+import ContextMeter from './ContextMeter';
+import { fmtTokens } from '@/lib/chatMeta';
 import { RjrTimeline, RjrDetails } from '@/components/Investigation';
 import { VizPanel } from '@/components/InvestigationViz';
 
@@ -119,6 +121,8 @@ function stepIconKey(s) {
   if (k === 'web_read') return 'doc';
   if (k === 'deep_plan') return 'list';
   if (k === 'deep_finding') return 'sparkle';
+  if (k === 'deep_round') return 'search';   // a new gap-filling research wave
+  if (k === 'deep_reflect') return 'check';  // lead review (sufficiency / gap detection)
   if (k === 'web_factcheck') return 'check';
   const t = (s.title || '').toLowerCase();
   if (/read|reading|page|source/.test(t)) return 'doc';
@@ -146,7 +150,8 @@ function LookupTimeline({ steps, live }) {
         const isWebSearch = s.kind === 'web_sources' || s.kind === 'web_query';
         const isWebRead = s.kind === 'web_read';
         const isDeepPlan = s.kind === 'deep_plan';
-        const isWebish = isWebSearch || isWebRead || isDeepPlan || s.kind === 'deep_finding' || s.kind === 'web_factcheck';
+        const isWebish = isWebSearch || isWebRead || isDeepPlan || s.kind === 'deep_finding'
+          || s.kind === 'deep_round' || s.kind === 'deep_reflect' || s.kind === 'web_factcheck';
         return (
           <li key={s.title || `${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}`}>
             <span className="cw-step-ico-wrap" aria-hidden="true"><StepIcon s={s} running={running} /></span>
@@ -233,8 +238,9 @@ function ToolDisclosure({ label, liveLabel, active, children }) {
   );
 }
 
-// Model selector for the chat bar.
-function ModelPicker({ model, onChange, disabled }) {
+// Model selector for the chat bar — each model shows its CONTEXT WINDOW so the user can switch by
+// need (e.g. MiniMax M3 · 1M for a huge context). `models` = server meta with per-model context.
+function ModelPicker({ model, onChange, disabled, models }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -243,31 +249,38 @@ function ModelPicker({ model, onChange, disabled }) {
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
+  const ctxOf = (id) => (models || []).find((x) => x.id === id)?.context;
   const cur = CHAT_MODELS.find((m) => m.id === model) || CHAT_MODELS[0];
+  const curCtx = ctxOf(cur.id);
   return (
     <div className="cw-model" ref={ref}>
       <button type="button" className="cw-model-btn" onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} title="Switch model">
         <span className="cw-model-dot" aria-hidden="true" />
         <span>{cur.label}</span>
+        {curCtx ? <span className="cw-model-ctx">{fmtTokens(curCtx)}</span> : null}
         <svg className="cw-model-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
       </button>
       {open && (
         <div className="cw-model-menu" role="listbox">
-          {CHAT_MODELS.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              role="option"
-              aria-selected={m.id === model}
-              className={`cw-model-item${m.id === model ? ' cw-model-item--active' : ''}`}
-              onClick={() => { onChange(m.id); setOpen(false); }}
-            >
-              <span>{m.label}</span>
-              {m.id === model && (
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>
-              )}
-            </button>
-          ))}
+          {CHAT_MODELS.map((m) => {
+            const c = ctxOf(m.id);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="option"
+                aria-selected={m.id === model}
+                className={`cw-model-item${m.id === model ? ' cw-model-item--active' : ''}`}
+                onClick={() => { onChange(m.id); setOpen(false); }}
+              >
+                <span className="cw-model-item-label">{m.label}</span>
+                {c ? <span className="cw-model-item-ctx">{fmtTokens(c)} ctx</span> : null}
+                {m.id === model && (
+                  <svg className="cw-model-item-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -315,7 +328,7 @@ function AnswerWithCharts({ text, result, theme }) {
   return <div className="cw-answer">{body}{extras}</div>;
 }
 
-export default function ChatView({ thread, loading, busy, model, onModelChange, panelCollapsed, onTogglePanel, onSend, theme, onToggleTheme }) {
+export default function ChatView({ thread, loading, busy, model, onModelChange, panelCollapsed, onTogglePanel, onSend, onStop, meter, models, theme, onToggleTheme }) {
   const messages = thread?.messages || [];
   const scrollRef = useRef(null);
   const taRef = useRef(null);
@@ -390,6 +403,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           <span className="cw-title">{thread?.title || 'New chat'}</span>
         </div>
         <div className="cw-topbar-right">
+          <ContextMeter meter={meter} model={model} models={models} />
           {!panelCollapsed && (
             <button className="cw-iconbtn" onClick={onTogglePanel} title="Hide chats" aria-label="Hide chats">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -517,7 +531,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
             aria-label="Message"
           />
           <div className="cw-composer-row">
-            <ModelPicker model={model} onChange={onModelChange} disabled={busy} />
+            <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models} />
             <button
               type="button"
               className={`cw-deep${deepResearch ? ' cw-deep--on' : ''}`}
@@ -534,12 +548,20 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               <span>Deep research</span>
             </button>
             <span className="cw-composer-spacer" />
-            <button className="cw-send" onClick={submit} disabled={busy || !draft.trim()} title="Send" aria-label="Send message">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 19V5" />
-                <path d="m6 11 6-6 6 6" />
-              </svg>
-            </button>
+            {busy ? (
+              <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="7" y="7" width="10" height="10" rx="2" />
+                </svg>
+              </button>
+            ) : (
+              <button className="cw-send" onClick={submit} disabled={!draft.trim()} title="Send" aria-label="Send message">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 19V5" />
+                  <path d="m6 11 6-6 6 6" />
+                </svg>
+              </button>
+            )}
           </div>
         </div>
         <div className="cw-composer-hint">{busy ? 'Generating…' : 'Press Enter to send · Shift + Enter for a new line'}</div>

@@ -35,6 +35,8 @@ REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "8"))   # TARGET 
 REGULAR_MAX_QUERIES = int(os.environ.get("READ_WEB_REGULAR_QUERIES", "8"))  # MAX queries per round (LLM decides how many it needs)
 WEB_MAX_ROUNDS = int(os.environ.get("READ_WEB_MAX_ROUNDS", "3"))       # agentic rounds: search→select→read, loop if the LLM wants more
 READ_CONCURRENCY = int(os.environ.get("READ_WEB_READ_CONCURRENCY", "10"))  # pages read in parallel (optimize wall-clock)
+RRF_K = int(os.environ.get("READ_WEB_RRF_K", "60"))               # Reciprocal Rank Fusion constant: fuse the multi-lane query result lists so a URL ranked across MANY angles floats to the top of the read pool (model-free, ~0 cost)
+RRF_FUSE = _flag("READ_WEB_RRF_FUSE", "1")                        # master switch for RRF candidate fusion
 FACTCHECK = _flag("READ_WEB_FACTCHECK", "1")                           # verify the drafted answer vs the gathered sources
 
 # ── Deep research (the parallel-agent mode, toggled in the chat bar) ──────────────────────
@@ -47,6 +49,13 @@ DEEP_LLM_CONCURRENCY = int(os.environ.get("READ_WEB_DEEP_LLM_CONCURRENCY", "4"))
 DEEP_SYNTH_MAX_TOKENS = int(os.environ.get("READ_WEB_DEEP_SYNTH_MAX_TOKENS", "8000"))
 DEEP_EXTRACT_MAX_TOKENS = int(os.environ.get("READ_WEB_DEEP_EXTRACT_MAX_TOKENS", "1200"))
 DEEP_TRACK_TIMEOUT = float(os.environ.get("READ_WEB_DEEP_TRACK_TIMEOUT", "120"))  # per-agent wall clock
+# ── Iterative LEAD wave loop (the fix that makes deep > normal): plan → wave of agentic subagents →
+# LEAD reviews the findings ledger → if gaps remain, a GAP-TARGETED next wave → … → synthesize ─────
+DEEP_MAX_WAVES = int(os.environ.get("READ_WEB_DEEP_MAX_WAVES", "3"))      # max LEAD review/refine waves
+DEEP_SUBAGENT_ROUNDS = int(os.environ.get("READ_WEB_DEEP_SUBAGENT_ROUNDS", "2"))  # agentic search rounds PER subagent
+DEEP_STOP_CONF = float(os.environ.get("READ_WEB_DEEP_STOP_CONF", "0.7"))  # LEAD confidence ≥ this → stop & synthesize
+DEEP_BUDGET_SEC = float(os.environ.get("READ_WEB_DEEP_BUDGET_SEC", "240"))  # hard wall-clock budget for the whole deep run
+DEEP_MIN_NEW = int(os.environ.get("READ_WEB_DEEP_MIN_NEW", "3"))          # no-progress guard: a wave must add ≥ this many new pages, else stop
 
 # Favicon/logo for the timeline — Google's free favicon service (what Claude effectively uses).
 # {domain} is substituted with the result's hostname. Configurable so you can self-host later.

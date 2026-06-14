@@ -18,7 +18,7 @@ import time
 
 from . import config, providers, search
 from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, READ_SELECT_SYSTEM, SYNTH_DATA_INSTRUCTION,
-                     FACTCHECK_SYSTEM, today_line, route_hint)
+                     CITATION_INSTRUCTION, FACTCHECK_SYSTEM, today_line, route_hint)
 
 
 # ── conversation helpers ────────────────────────────────────────────────────────────────────
@@ -472,14 +472,67 @@ def _gather(wspec, msgs, trace, dossier):
         queries = more
 
 
-def _synth_messages(msgs, dossier):
-    """Base conversation with the gathered evidence + answer rules appended to the user's question."""
+# CLOSED-SET, URL-KEYED CITATIONS — the citation set is ONLY the pages we actually READ (the dossier's
+# "PAGE {url} ({title}):" entries; failed reads carry "COULD NOT BE READ" and are excluded). The model
+# is given those pages NUMBERED and told to cite [n]; the footer is built from the same numbered set,
+# so a number always maps to a real read URL and the model can't invent a link or cite an unread page.
+_PAGE_RX = re.compile(r"^PAGE (\S+) \(([^\n]*?)\):", re.S)
+
+
+def _read_pages(dossier):
+    """Ordered, de-duplicated list of pages SUCCESSFULLY read → the closed citation set: [{url,title}]."""
+    out, seen = [], set()
+    for d in dossier or []:
+        if not isinstance(d, str) or not d.startswith("PAGE ") or "COULD NOT BE READ" in d[:160]:
+            continue
+        m = _PAGE_RX.match(d)
+        if not m:
+            continue
+        url, title = m.group(1).strip(), m.group(2).strip()
+        if url and url not in seen:
+            seen.add(url)
+            out.append({"url": url, "title": title})
+    return out
+
+
+def _cited_footer(reads, answer):
+    """Sources footer keyed to the CLOSED read-page set. Numbers stay aligned with the [n] the model
+    already streamed (we can't rewrite streamed text), so we list the closed set 1..N (gap-free). Any
+    [n] outside 1..N is a grounding error (counted by _grounding_errors, flagged in fact-check).
+    Returns the footer string, or None if nothing was read (→ caller keeps the seen-sources footer)."""
+    if not reads:
+        return None
+    foot = ["\n\n**Sources**"]
+    for i, r in enumerate(reads, 1):
+        foot.append(f"{i}. [{r['title'] or r['url']}]({r['url']})")
+    return "\n".join(foot)
+
+
+def _grounding_errors(reads, answer):
+    """Out-of-range citation numbers the model emitted (cited [n] with n > #read-pages) — these are
+    fabricated/ungrounded citations the closed set should never have allowed."""
+    n = len(reads or [])
+    bad = sorted({int(x) for x in re.findall(r"\[(\d{1,3})\]", answer or "") if int(x) > n or int(x) < 1})
+    return bad
+
+
+def _synth_messages(msgs, dossier, reads=None):
+    """Base conversation + gathered evidence + answer rules. When pages were READ, append a NUMBERED
+    SOURCES list (the closed citation set) and the [n]-only citation rule so the model can't cite an
+    invented URL or an unread page."""
+    if reads is None:
+        reads = _read_pages(dossier)
     data = ("\n\n---\n\n".join(dossier))[:config.DOSSIER_MAX_CHARS]
+    cite = ""
+    if reads:
+        srcblock = "\n".join(f"[{i + 1}] {(r['title'] or r['url'])} — {r['url']}" for i, r in enumerate(reads))
+        cite = ("\n\n" + CITATION_INSTRUCTION
+                + "\n\nNUMBERED SOURCES (the ONLY pages you may cite, as [n]):\n" + srcblock)
     out = [dict(m) for m in (msgs or [])]
     for m in reversed(out):
         if m.get("role") == "user":
             m["content"] = (m["content"] + "\n\n" + today_line() + "\n\n"
-                            + SYNTH_DATA_INSTRUCTION + "\n\n" + data)
+                            + SYNTH_DATA_INSTRUCTION + cite + "\n\n" + data)
             break
     return out
 
@@ -516,7 +569,8 @@ def _run_two_tier(spec, msgs, trace):
     # to crash the whole web turn (it looked like it "stopped" at the last page read). Now: if the
     # selected model errors BEFORE producing any answer text, retry synthesis on the FAST WORKER model
     # over the SAME evidence, so the web answer still lands and the search is never broken.
-    synth_msgs = _synth_messages(msgs, dossier)
+    reads = _read_pages(dossier)                                # the CLOSED citation set (pages actually read)
+    synth_msgs = _synth_messages(msgs, dossier, reads)
     answer_parts = []
     try:
         for ev in _stream_answer(spec, synth_msgs):
@@ -532,15 +586,29 @@ def _run_two_tier(spec, msgs, trace):
                 if ev.get("type") == "content" and ev.get("delta"):
                     answer_parts.append(ev["delta"])
                 yield ev
-    # FACT-CHECK the drafted answer against the gathered sources (worker); flag anything unsupported
+    answer = "".join(answer_parts)
+    # FACT-CHECK the drafted answer against the gathered sources (worker); flag anything unsupported.
+    # GROUNDING: a cited [n] outside the closed read-set is a fabricated citation — flag it too.
     query = next((m["content"] for m in reversed(msgs) if m.get("role") == "user"), "")
-    issues = _factcheck(wspec, query, dossier, "".join(answer_parts))
+    issues = _factcheck(wspec, query, dossier, answer)
+    bad = _grounding_errors(reads, answer)
+    if bad:
+        trace.append(("grounding", f"{len(bad)} bad cites"))
+        issues = (["ungrounded citation " + ", ".join(f"[{n}]" for n in bad) + " — no such source in the read set"]
+                  + issues)[:5]
     if issues:
         trace.append(("factcheck", f"{len(issues)} flagged"))
         yield {"type": "step", "step": {"kind": "web_factcheck", "title": "Fact-check",
                                         "detail": "; ".join(issues), "issues": issues}}
         yield from _emit_answer("\n\n> ⚠️ **Fact-check:** double-check these (not fully supported by "
                                 "the gathered sources): " + "; ".join(issues))
+    # CLOSED-SET, URL-KEYED Sources footer (built from the pages actually READ). Replaces the
+    # seen-in-search footer so every [n] in the answer maps to a real read URL; signal the caller to
+    # skip its own footer. When nothing was read, leave footer=None → the caller's seen-footer stands.
+    footer = _cited_footer(reads, answer)
+    if footer:
+        yield from _emit_answer(footer)
+        yield {"type": "__no_seen_footer__"}
 
 
 def _run(spec, msgs, trace):
@@ -559,9 +627,13 @@ def stream_web_chat(spec, msgs, last_user, thread_id=None):
     msgs2 = _augment_system(msgs)
     trace = []
     produced = False
+    skip_seen_footer = False     # set when the two-tier path emitted its own closed-set (read-keyed) footer
     sources, seen = [], set()
     try:
         for ev in _run(spec, msgs2, trace):
+            if ev.get("type") == "__no_seen_footer__":          # internal signal — do NOT forward as SSE
+                skip_seen_footer = True
+                continue
             if ev.get("type") == "step":
                 for s in (ev.get("step", {}).get("sources") or []):
                     u = s.get("url")
@@ -577,8 +649,9 @@ def stream_web_chat(spec, msgs, last_user, thread_id=None):
         else:
             _trace(last_user, spec, trace, err=str(e)[:160])
             raise
-    # verifiable sources footer — only when we actually searched the web AND produced an answer
-    if produced and sources:
+    # FALLBACK seen-in-search footer — only when the closed-set (read-keyed) footer was NOT emitted
+    # (e.g. no page was successfully read, only snippets). Otherwise the read-keyed footer stands.
+    if produced and sources and not skip_seen_footer:
         foot = ["\n\n**Sources**"]
         for i, s in enumerate(sources[:8], 1):
             foot.append(f"{i}. [{s.get('title') or s.get('domain') or s['url']}]({s['url']})")

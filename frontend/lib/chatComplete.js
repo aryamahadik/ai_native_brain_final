@@ -57,7 +57,7 @@ export async function streamChat({ messages, model, threadId, deep = false, sign
       }
     }
   } catch (e) {
-    onError?.(`Stream interrupted (${e.message})`);
+    if (!aborted()) onError?.(`Stream interrupted (${e.message})`);  // quiet on user STOP
   }
   finish();
 }

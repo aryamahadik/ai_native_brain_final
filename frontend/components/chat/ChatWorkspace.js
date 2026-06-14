@@ -8,6 +8,7 @@ import { listThreads, createThread, getThreadMessages, addMessage, deleteThread 
 import { streamChat } from '@/lib/chatComplete';
 import { runInvestigation } from '@/lib/investigateStream';
 import { DEFAULT_MODEL } from '@/lib/chatModels';
+import { fetchModelMeta, fetchTokenMeter } from '@/lib/chatMeta';
 
 // Chat shell: threads + messages persist to ArcadeDB; answers stream from an
 // NVIDIA-hosted open model picked in the UI (GPT-OSS 120B · Kimi K2.6 · GLM 5.1),
@@ -55,6 +56,26 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
   const [busy, setBusy] = useState(false); // a response is currently streaming
   const loadedRef = useRef(new Set());
   const creatingRef = useRef(false);
+  const inflightRef = useRef(null);   // { ctrl, tid, mid } for the in-flight turn → the STOP button aborts it
+  const [modelMeta, setModelMeta] = useState(null);   // { models:[{id,context,reserve}], tokenizer }
+  const [meter, setMeter] = useState(null);           // live context-window token meter
+  const [turnSeq, setTurnSeq] = useState(0);          // bumps when a turn finishes → recompute the meter
+
+  // model context lengths (for the picker + meter denominator), once
+  useEffect(() => { fetchModelMeta().then((d) => d && setModelMeta(d)); }, []);
+
+  // LIVE token meter — recompute on model change, thread switch, or a finished turn (NOT per stream
+  // delta). Uses the server's Mistral tokenizer over the active thread's messages.
+  useEffect(() => {
+    const active = threads.find((t) => t.id === activeId);
+    const msgs = (active?.messages || [])
+      .filter((m) => (m.text && m.text.trim()) || m.role === 'user')
+      .map((m) => ({ role: m.role, content: m.text || '' }));
+    let alive = true;
+    fetchTokenMeter(msgs, model, activeId).then((d) => { if (alive && d) setMeter(d); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, activeId, turnSeq]);
 
   useEffect(() => {
     let alive = true;
@@ -107,6 +128,19 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     })));
   }, []);
 
+  // STOP button — abort the in-flight request (like GPT/Claude). The stream client returns quietly on
+  // abort; we finalize the streaming message (keeps whatever was generated so far) and clear busy.
+  const handleStop = useCallback(() => {
+    const inf = inflightRef.current;
+    if (inf?.ctrl) { try { inf.ctrl.abort(); } catch { /* noop */ } }
+    if (inf?.tid && inf?.mid) {
+      patchMsg(inf.tid, inf.mid, (m) => ({ ...m, streaming: false }));
+    }
+    inflightRef.current = null;
+    setBusy(false);
+    setTurnSeq((s) => s + 1);
+  }, [patchMsg]);
+
   const handleSend = useCallback(async (text, deep = false) => {
     const bodyText = (text || '').trim();
     if (!bodyText || busy) return;
@@ -150,6 +184,11 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       }
     }
 
+    // STOP-button plumbing: one AbortController for this turn; the signal is passed to every stream
+    // call so the STOP button can abort the in-flight request.
+    const ctrl = new AbortController();
+    inflightRef.current = { ctrl, tid, mid: aMsg.id };
+    const signal = ctrl.signal;
     setBusy(true);
 
     // INVESTIGATION path — the backend (/api/investigate) persists BOTH the user and assistant
@@ -158,6 +197,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       await runInvestigation({
         query: bodyText,
         threadId: tid,
+        signal,
         onEvent: (evt) => {
           if (evt.type === 'stage' || evt.type === 'progress') {
             patchMsg(tid, aMsg.id, (m) => ({ ...m, stages: applyEvent(m.stages, evt) }));
@@ -188,6 +228,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       messages: history,
       threadId: tid,
       deep,
+      signal,
       onRoute: (r) => { routedTo = r; },
       onRouteThought: (d) => {   // router's routing decision — its own block, BEFORE the timeline
         if (!thinkStart) thinkStart = Date.now();
@@ -222,13 +263,14 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
 
     // ESCALATION → run the deep investigation in place of the chat reply (the investigator persists
     // both turns itself, so we don't addMessage here — avoiding a double user save).
-    if (routedTo && routedTo.to === 'investigation') {
+    if (routedTo && routedTo.to === 'investigation' && !signal.aborted) {
       patchMsg(tid, aMsg.id, (m) => ({ ...m, kind: 'investigation', stages: [], result: null,
         lookupSteps: undefined, text: '', startedAt: Date.now(), streaming: true }));
       await runInvestigation({
         query: routedTo.query || bodyText,
         threadId: tid,
         forceRoute: 'investigation',   // the chat router already decided — run the DEEP RJR, not a lookup
+        signal,
         onEvent: (evt) => {
           if (evt.type === 'stage' || evt.type === 'progress') {
             patchMsg(tid, aMsg.id, (m) => ({ ...m, stages: applyEvent(m.stages, evt) }));
@@ -246,16 +288,22 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     }
 
     // normal CHAT finalize — persist user + assistant (with its thinking) so the thread reloads intact.
+    // On a user STOP, keep the partial visible (handleStop already cleared streaming/busy) but do NOT
+    // persist it as a completed turn.
     patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
-    addMessage(tid, 'user', bodyText);
-    if (acc.trim() || accSteps.length) {
-      const render = (accReasoning || accRouteThought || accSteps.length)
-        ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
-            lookupSteps: accSteps.length ? accSteps : undefined, thinkMs }
-        : null;
-      addMessage(tid, 'assistant', acc, render);
+    if (!signal.aborted) {
+      addMessage(tid, 'user', bodyText);
+      if (acc.trim() || accSteps.length) {
+        const render = (accReasoning || accRouteThought || accSteps.length)
+          ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
+              lookupSteps: accSteps.length ? accSteps : undefined, thinkMs }
+          : null;
+        addMessage(tid, 'assistant', acc, render);
+      }
     }
+    inflightRef.current = null;
     setBusy(false);
+    setTurnSeq((s) => s + 1);   // turn done → recompute the context meter
   }, [activeId, threads, active, model, busy, patchMsg]);
 
   return (
@@ -277,6 +325,9 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         panelCollapsed={panelCollapsed}
         onTogglePanel={() => setPanelCollapsed((c) => !c)}
         onSend={handleSend}
+        onStop={handleStop}
+        meter={meter}
+        models={modelMeta?.models}
         theme={theme}
         onToggleTheme={onToggleTheme}
       />

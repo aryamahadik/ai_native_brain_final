@@ -1,0 +1,135 @@
+"""Chat context-meter + prompt-registry helpers (Claude-style token meter for the AI chat).
+
+- count_tokens(text): live token count via the Mistral tokenizer (the user's choice), cached, with a
+  safe char-ratio fallback so it NEVER raises.
+- MODEL_CONTEXT: each chat model's real context window + an output reserve (so the meter shows how
+  much room is left for the reply). Env-overridable.
+- collect_prompts(): AUTO-DISCOVERS every system prompt in the chat stack (webtool.prompt constants +
+  any passed-in extras like the chat system prompt / router prompt) with per-prompt token counts —
+  nothing hardcoded, new prompts show up automatically.
+- breakdown(): the meter payload — total used + per-category split (system / conversation / memory)
+  vs the selected model's context, with the reserve and free space.
+"""
+import os
+import threading
+
+_TOK_LOCK = threading.Lock()
+_TOK = None          # cached MistralTokenizer
+_TOK_TRIED = False
+
+
+def _tokenizer():
+    global _TOK, _TOK_TRIED
+    if _TOK is not None or _TOK_TRIED:
+        return _TOK
+    with _TOK_LOCK:
+        if _TOK is None and not _TOK_TRIED:
+            _TOK_TRIED = True
+            try:
+                from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+                _TOK = MistralTokenizer.v3().instruct_tokenizer.tokenizer
+            except Exception as e:                       # noqa: BLE001 — fall back to a heuristic
+                print("[chat_meta] mistral tokenizer unavailable, using char heuristic:", str(e)[:120])
+                _TOK = None
+    return _TOK
+
+
+def count_tokens(text):
+    """Token count for `text` — Mistral tokenizer when available, else a ~4-chars/token heuristic.
+    Never raises (a meter must not break the chat)."""
+    text = text or ""
+    if not text:
+        return 0
+    tok = _tokenizer()
+    if tok is not None:
+        try:
+            return len(tok.encode(text, bos=False, eos=False))
+        except Exception:                                # noqa: BLE001
+            pass
+    # heuristic fallback: blends word and char estimates (≈ tokenizer behaviour for mixed text)
+    return max(1, int(len(text) / 4))
+
+
+def tokenizer_name():
+    return "mistral" if _tokenizer() is not None else "estimate"
+
+
+# ── per-model context window + output reserve (the meter's denominator) ───────────────────────
+# context = the model's full input+output window; reserve = tokens we keep free for the reply, so
+# usable input ≈ context - reserve. Env-overridable (READ_CHAT_CTX_<id>) — nothing baked in.
+_DEFAULT_RESERVE = int(os.environ.get("CHAT_CTX_RESERVE", "16384"))
+MODEL_CONTEXT = {
+    "gpt-oss-120b":          {"context": 131072,  "reserve": _DEFAULT_RESERVE},
+    "kimi-k2.6":             {"context": 262144,  "reserve": _DEFAULT_RESERVE},
+    "glm-5.1":               {"context": 200000,  "reserve": _DEFAULT_RESERVE},
+    "gemini-3.1-flash-lite": {"context": 1048576, "reserve": _DEFAULT_RESERVE},
+    "minimax-m3":            {"context": 1000000, "reserve": _DEFAULT_RESERVE},
+}
+
+
+def model_context(model):
+    base = MODEL_CONTEXT.get(model) or {"context": 131072, "reserve": _DEFAULT_RESERVE}
+    # allow per-model env override, e.g. CHAT_CTX_minimax_m3=1000000
+    env = os.environ.get("CHAT_CTX_" + str(model).replace("-", "_").replace(".", "_"))
+    ctx = int(env) if (env and env.isdigit()) else base["context"]
+    return {"context": ctx, "reserve": base["reserve"]}
+
+
+# ── prompt registry — auto-discover every chat prompt + its token cost ────────────────────────
+def collect_prompts(extras=None):
+    """Every system prompt in the chat stack with its token count. Auto-discovers webtool.prompt's
+    UPPERCASE string constants (so a NEW prompt appears automatically) + any passed-in extras
+    {name: (scope, text)}. Returns [{name, scope, tokens, chars, preview, text}] sorted by tokens."""
+    out = []
+    seen = set()
+
+    def add(name, scope, text):
+        text = text or ""
+        if not isinstance(text, str) or len(text.strip()) < 40 or name in seen:
+            return
+        seen.add(name)
+        out.append({"name": name, "scope": scope, "tokens": count_tokens(text), "chars": len(text),
+                    "preview": text.strip()[:160], "text": text})
+
+    for name, (scope, text) in (extras or {}).items():
+        add(name, scope, text)
+    try:
+        import webtool.prompt as wp
+        for name in dir(wp):
+            v = getattr(wp, name)
+            if name.isupper() and isinstance(v, str):
+                add(name, "webtool", v)
+    except Exception as e:                                # noqa: BLE001
+        print("[chat_meta] webtool.prompt scan failed:", str(e)[:100])
+    out.sort(key=lambda p: -p["tokens"])
+    return out
+
+
+# ── the live meter payload ────────────────────────────────────────────────────────────────────
+def breakdown(system_text, messages, model, memory_text=""):
+    """Token usage for the NEXT turn's context, Claude-meter style. Categories:
+       system (the system prompt) · conversation (all user+assistant msgs) · memory (recalled facts /
+       injected context). vs the model's context window, minus an output reserve = free space."""
+    cat = {
+        "system": count_tokens(system_text or ""),
+        "conversation": sum(count_tokens(m.get("content", "")) for m in (messages or [])
+                            if m.get("role") in ("user", "assistant")),
+        "memory": count_tokens(memory_text or ""),
+    }
+    used = sum(cat.values())
+    mc = model_context(model)
+    context, reserve = mc["context"], mc["reserve"]
+    usable = max(1, context - reserve)
+    return {
+        "model": model, "tokenizer": tokenizer_name(),
+        "used": used, "context": context, "reserve": reserve,
+        "usable": usable, "free": max(0, usable - used),
+        "pct": round(100.0 * used / usable, 1),
+        "categories": [
+            {"key": "conversation", "label": "Conversation", "tokens": cat["conversation"], "color": "#6c8cff"},
+            {"key": "system", "label": "System prompt", "tokens": cat["system"], "color": "#3fb6a8"},
+            {"key": "memory", "label": "Memory & context", "tokens": cat["memory"], "color": "#c79a3f"},
+            {"key": "reserve", "label": "Output reserve", "tokens": reserve, "color": "#8a8f98"},
+            {"key": "free", "label": "Free space", "tokens": max(0, usable - used), "color": "#3a3d44"},
+        ],
+    }

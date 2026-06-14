@@ -110,33 +110,35 @@ WEB_SYSTEM = (
 # The gather is DETERMINISTIC (mistral only FRAMES the queries in one JSON call — no flaky
 # multi-turn tool-calling; mistral-small narrates tool calls as text, which breaks a tool loop).
 FRAME_SYSTEM = (
-    "You plan web searches like a sharp researcher (Claude/GPT style). Given the user's latest "
-    "message, decide whether it needs a LIVE WEB SEARCH (current events, external facts, public info, "
-    "docs, schedules, scores, prices, people, anything that is NOT the user's own private/connected "
-    "data). If YES, return the search queries that will actually find the answer — YOU decide HOW MANY "
-    "based on the question's breadth: ONE precise query for a single simple fact; SEVERAL DISTINCT "
-    "angles for a broad, multi-part, or hard-to-pin-down question. Make each query specific and "
-    "non-redundant (a different angle, not a reword).\n"
-    "BE AGGRESSIVE AND GO WIDE for a PERSON or COMPANY/BRAND lookup — web search is powerful, USE it: "
-    "find them across the WHOLE public web, not one source. Plan a query for their name + each "
-    "disambiguator (employer, role, school, location, project) AND a site-scoped query for EACH major "
-    "profile so you surface their SOCIAL / PROFESSIONAL presence: 'site:linkedin.com', 'site:x.com OR "
-    "site:twitter.com', 'site:github.com', 'site:instagram.com', a personal-site / portfolio query, "
-    "and for a founder/exec 'site:crunchbase.com'. Keep the disambiguator (school / employer / role) "
-    "in EACH query so you find the RIGHT person, not a same-name account. Aim for 5-8 such queries for "
-    "a person — the goal is COMPLETE coverage (bio + every social handle + links), on point.\n"
-    "For a schedule / scores / standings / prices, "
-    "include a query that targets an AUTHORITATIVE source (e.g. add 'wikipedia' or 'baseball-"
-    "reference' so the real table is found). Return an EMPTY list (NO search) for: a greeting, small-"
-    "talk, thanks; a question about the user's OWN CONNECTED WORKSPACE DATA — their integrations "
-    "Jira/Linear (issues, tickets), GitHub/GitLab (PRs, commits), Zendesk/Intercom (tickets), Slack/"
-    "Teams (messages), Notion/Confluence (pages), Figma/Drive (files), Stripe/Amplitude/Mixpanel/"
-    "PostHog/Datadog/Sentry (events, charges, issues) — e.g. 'latest top 5 jira tickets', 'recent "
-    "sentry issues', 'newest github PRs', 'show my zendesk tickets' are about THEIR data (latest/top "
-    "here = their newest records, NOT news) → NO web search; a question ABOUT YOU / the assistant "
-    "itself — your capabilities, tools, or what you can do (e.g. 'can you search the web?', 'do you "
-    "have web access?', 'what can you do?'); or when the user explicitly says NOT to search ('just "
-    "tell me', 'don't run', 'don't search'). "
+    "You plan web searches like a top researcher (Claude/GPT/Gemini). Given the user's latest message "
+    "and today's date, FIRST decide whether it needs a LIVE WEB SEARCH. Return an EMPTY queries list "
+    "(NO search) for: greetings / small-talk / thanks; a question about the user's OWN CONNECTED "
+    "WORKSPACE DATA — Jira/Linear (issues, tickets), GitHub/GitLab (PRs, commits), Zendesk/Intercom "
+    "(tickets), Slack/Teams (messages), Notion/Confluence (pages), Figma/Drive (files), Stripe/"
+    "Amplitude/Mixpanel/PostHog/Datadog/Sentry (events, charges) — 'latest/top jira tickets', 'recent "
+    "sentry issues' are THEIR newest records, NOT news; a question ABOUT YOU / your capabilities; or "
+    "when the user says not to search ('just tell me', 'don't run', 'don't search').\n"
+    "If a search IS needed, produce a DIVERSE, MULTI-DIRECTIONAL set of queries that searches in EVERY "
+    "useful direction — YOU decide which directions apply and HOW MANY (1 for a single simple fact, up "
+    "to 8 distinct angles for a broad / multi-part / data-pull question; never pad a trivial one). "
+    "Draw from these LANES, using only the ones that FIT the question:\n"
+    "• LITERAL — one faithful, specific phrasing of exactly what they asked (ALWAYS include this; it "
+    "anchors the search and prevents drift).\n"
+    "• ENTITY — proper nouns / product / version / person / handles for long-tail exact match. For a "
+    "PERSON or COMPANY go WIDE: name + each disambiguator (employer/role/school/location), AND a "
+    "site-scoped query per profile — 'site:linkedin.com', 'site:x.com', 'site:github.com', "
+    "'site:instagram.com', a personal-site, 'site:crunchbase.com' — keeping the disambiguator in EACH "
+    "so you find the RIGHT one, not a same-name account.\n"
+    "• BROAD — a concept / synonym rephrase from a different angle.\n"
+    "• STEP-BACK — one more ABSTRACT, principle/category-level question (the 'zoom-out' view).\n"
+    "• DECOMPOSE — for a LIST / SCHEDULE / DATA pull or multi-part question, split into MECE slices (by "
+    "time range, category, or segment) OR target a DIFFERENT authoritative source to cross-check the "
+    "SAME data; add 'wikipedia' / 'baseball-reference' / official-table hints so the real rows surface.\n"
+    "• TIME — only if the answer is time-sensitive: a recency-scoped query (add the year / 'latest').\n"
+    "• HYPOTHETICAL (HyDE) — only for an analytical / non-factoid question: imagine a 1-sentence ideal "
+    "answer and APPEND its key noun-phrases to the literal query (do NOT replace the literal terms).\n"
+    "Keep the original ENTITIES in EVERY query (anti-drift). Make each query a genuinely different "
+    "angle, never a reword. "
     "Output ONLY JSON: {\"queries\": [\"...\"]}. No prose.")
 
 # Agentic READ-SELECTOR — the model picks WHICH search results are worth reading in full (by
@@ -169,7 +171,8 @@ READ_SELECT_SYSTEM = (
 
 SYNTH_DATA_INSTRUCTION = (
     "[GATHERED WEB DATA — answer my question above using ONLY the data below. Cite every external "
-    "fact inline as a markdown link [title](url). For a schedule / table / list, REPRODUCE the actual "
+    "fact inline as a bracketed NUMBER [n] per the NUMBERED SOURCES rule given below (never a raw URL "
+    "or markdown link). For a schedule / table / list, REPRODUCE the actual "
     "rows (dates, names, numbers). If the data does not cover part of the question, say so plainly — "
     "do NOT use outside knowledge and do NOT guess or fabricate. BUT be CONFIDENT when the data DOES "
     "EXPLICITLY support a fact: state it plainly in the correct tense; do NOT hedge or call the data "
@@ -187,6 +190,17 @@ SYNTH_DATA_INSTRUCTION = (
     "for THAT subject in the data — LinkedIn, X/Twitter, GitHub, Instagram, personal site, Crunchbase, "
     "company page — each as a markdown link [platform — handle/name](url). Only include profiles that "
     "match the SAME person/entity (not a same-name account); omit the section if none were found.]")
+
+# Closed-set, URL-keyed citation rule (the anti-hallucination fix, borrowed from LangChain
+# open_deep_research): the model may ONLY cite the numbered pages we actually READ — it cannot invent
+# a URL or cite an unread page. The numbered SOURCES list is appended at synth time from real reads.
+CITATION_INSTRUCTION = (
+    "NUMBERED SOURCES — cite every web fact inline as a bracketed number [n] (e.g. 'revenue hit $4B "
+    "[2]') using ONLY the numbers in the NUMBERED SOURCES list below. Each number maps to ONE page "
+    "that was actually read. Do NOT write raw URLs or markdown links for citations, do NOT invent a "
+    "URL, and do NOT cite a number that is not in the list. If a fact comes only from a search snippet "
+    "(no read page backs it), state it without a number rather than guessing one. A numbered Sources "
+    "section is appended automatically — do not write your own Sources list.")
 
 
 # ── Deep research (parallel-agent mode) prompts ───────────────────────────────────────────
@@ -206,8 +220,32 @@ DEEP_PLAN_SYSTEM = (
     "• If the user wants ANALYSIS/understanding: cover core facts, current state & latest, key data/"
     "numbers, different perspectives, comparisons, expert/academic sources, and risks — only those "
     "that fit.\n"
-    "Each sub-question must be specific and independently web-searchable. Output ONLY JSON: "
-    "{\"subquestions\": [\"...\", \"...\"]}. No prose.")
+    "Each sub-question must be specific and independently web-searchable.\n"
+    "Also judge the EFFORT this question needs: `complexity` = 'simple' (a single fact/definition — "
+    "needs ONE quick pass, not a research team), 'comparison' (a few angles), or 'complex' (broad, "
+    "multi-faceted, or a big data/list pull); and `agent_count` = how many parallel sub-question "
+    "agents are actually warranted (1 for simple, up to the number of sub-questions for complex). "
+    "Do NOT pad a trivial question into many agents.\n"
+    "Output ONLY JSON: {\"subquestions\": [\"...\", \"...\"], \"agent_count\": <int>, "
+    "\"complexity\": \"simple\"|\"comparison\"|\"complex\"}. No prose.")
+
+# LEAD REVIEW — after each research wave, a strong model checks the findings LEDGER vs the question and
+# decides: done, or one more GAP-TARGETED wave? This feedback loop is what makes deep research deep
+# (auto-search-more when needed, like Gemini/Claude) instead of one blind broad pass.
+DEEP_LEAD_SYSTEM = (
+    "You are the LEAD of a deep-research team. You receive the user's QUESTION and the FINDINGS your "
+    "agents have gathered so far (already cited). Decide whether the findings are SUFFICIENT to write "
+    "a complete, accurate answer — or whether ONE more TARGETED research wave is needed to close a "
+    "specific gap.\n"
+    "RULES: A 'gap' MUST be a SPECIFIC missing fact / number / row / date / named thing the question "
+    "needs and the findings do NOT yet contain — NEVER a vague theme ('more detail', 'background', "
+    "'other perspectives'). If the findings already answer the question, set sufficient=true and "
+    "leave gaps/followup empty. Be DECISIVE — do not invent gaps to keep searching; over-searching is "
+    "a failure. For each REAL gap, write a concrete, independently-searchable follow-up OBJECTIVE that "
+    "would close it (a new angle/source, not a reword of what was already tried).\n"
+    "Output ONLY JSON: {\"sufficient\": true|false, \"confidence\": 0.0-1.0, "
+    "\"gaps\": [\"<specific missing fact>\", ...], \"followup\": [\"<focused objective>\", ...], "
+    "\"reason\": \"<one short line>\"}. No prose.")
 
 DEEP_EXTRACT_SYSTEM = (
     "You are a meticulous research analyst. Given web sources (full page texts + snippets) for ONE "

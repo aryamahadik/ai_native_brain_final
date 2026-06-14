@@ -326,14 +326,59 @@ class _ChatError(Exception):
 
 @app.get("/api/chat/models")
 def chat_models():
-    """Models the UI can pick from (display order)."""
-    return {"models": [
+    """Models the UI can pick from (display order) — each with its CONTEXT WINDOW + output reserve so
+    the picker can show 'switch to MiniMax M3 (1M)' and the meter can re-scale on model change."""
+    import chat_meta
+    base = [
         {"id": "gpt-oss-120b", "label": "GPT-OSS 120B", "thinks": True},
         {"id": "kimi-k2.6", "label": "Kimi K2.6", "thinks": False},
         {"id": "glm-5.1", "label": "GLM 5.1", "thinks": True},
         {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash Lite", "thinks": True},
         {"id": "minimax-m3", "label": "MiniMax M3", "thinks": True},
-    ], "default": DEFAULT_CHAT_MODEL}
+    ]
+    for m in base:
+        mc = chat_meta.model_context(m["id"])
+        m["context"] = mc["context"]
+        m["reserve"] = mc["reserve"]
+    return {"models": base, "default": DEFAULT_CHAT_MODEL, "tokenizer": chat_meta.tokenizer_name()}
+
+
+class TokensReq(BaseModel):
+    messages: list = []
+    model: str = DEFAULT_CHAT_MODEL
+    thread_id: str | None = None
+
+
+@app.post("/api/chat/tokens")
+def chat_tokens(req: TokensReq):
+    """LIVE token meter for a conversation under the SELECTED model — the system prompt, the
+    conversation, and any recalled memory/context, vs the model's context window (Claude-style).
+    Recomputed after each turn + on model change. Uses the Mistral tokenizer."""
+    import chat_meta
+    msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")} for m in (req.messages or [])]
+    mem = ""
+    if req.thread_id:
+        try:
+            mem = (_thread_investigation_context(req.thread_id) or "")
+        except Exception:
+            mem = ""
+    return chat_meta.breakdown(CHAT_SYSTEM_PROMPT, msgs, req.model, memory_text=mem)
+
+
+@app.get("/api/chat/prompts")
+def chat_prompts():
+    """Every system prompt the AI chat uses, with token counts — so the user can SEE each prompt's
+    detail (web search, deep research, router, synthesis, fact-check…). Auto-discovered: a new prompt
+    in webtool.prompt shows up automatically; nothing hardcoded."""
+    import chat_meta
+    extras = {"CHAT_SYSTEM_PROMPT": ("chat", CHAT_SYSTEM_PROMPT)}
+    try:
+        extras["ROUTER_SYSTEM"] = ("router", _ROUTER_SYSTEM_PROMPT)
+    except Exception:
+        pass
+    prompts = chat_meta.collect_prompts(extras)
+    return {"prompts": prompts, "total_tokens": sum(p["tokens"] for p in prompts),
+            "tokenizer": chat_meta.tokenizer_name()}
 
 
 def _stream_nvidia(spec, msgs):
@@ -887,16 +932,36 @@ def chat_complete(req: CompleteReq):
         def gen_deep():
             yield sse({"type": "start", "model": req.model})
             dacc = []
+            # Cooperative cancel: the STOP button aborts the HTTP request → the client disconnects →
+            # uvicorn closes this generator → GeneratorExit → we SET the cancel Event so the deep
+            # research wave loop + its worker threads stop fast (not just the stream).
+            cancel_ev = webtool.cancel.register(req.thread_id)
             try:
-                for ev in webtool.stream_deep_research(spec, msgs, last_user, thread_id=req.thread_id):
+                for ev in webtool.stream_deep_research(spec, msgs, last_user,
+                                                       thread_id=req.thread_id, cancel=cancel_ev):
+                    if ev.get("type") == "route_single":
+                        # the planner judged this trivial → don't waste a research team; single-pass it
+                        for sev in webtool.stream_web_chat(spec, msgs, last_user, thread_id=req.thread_id):
+                            if sev.get("type") == "done":
+                                continue
+                            if sev.get("type") == "content" and sev.get("delta"):
+                                dacc.append(sev["delta"])
+                            yield sse(sev)
+                        break
                     if ev.get("type") == "done":
                         continue
                     if ev.get("type") == "content" and ev.get("delta"):
                         dacc.append(ev["delta"])
                     yield sse(ev)
+            except GeneratorExit:
+                webtool.cancel.cancel(req.thread_id)     # client disconnected (STOP) → stop the threads
+                raise
             except Exception as e:
                 print("deep research failed:", e)
                 yield sse({"type": "content", "delta": "Deep research hit an error — please try again."})
+            finally:
+                webtool.cancel.cancel(req.thread_id)     # belt-and-suspenders: stop threads on any exit
+                webtool.cancel.clear(req.thread_id)
             yield sse({"type": "done"})
             if req.thread_id and "".join(dacc).strip():
                 threading.Thread(target=memory.remember_turn,
