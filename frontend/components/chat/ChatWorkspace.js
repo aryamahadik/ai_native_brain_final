@@ -217,7 +217,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     // both turns itself, so we don't addMessage here — avoiding a double user save).
     if (routedTo && routedTo.to === 'investigation') {
       patchMsg(tid, aMsg.id, (m) => ({ ...m, kind: 'investigation', stages: [], result: null,
-        reasoning: '', lookupSteps: undefined, text: '', startedAt: Date.now(), streaming: true }));
+        lookupSteps: undefined, text: '', startedAt: Date.now(), streaming: true }));
       await runInvestigation({
         query: routedTo.query || bodyText,
         threadId: tid,

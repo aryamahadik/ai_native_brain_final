@@ -510,6 +510,18 @@ html[data-theme="dark"] .cw-rec-badge {
 /* Compact, capped, scrollable box (like Claude/GPT) — the ThinkingBlock auto-scrolls it to the latest
    step while live, so the timeline follows itself without becoming a giant wall. */
 .cw-think-body--steps { white-space: normal; padding-left: 2px; border-left-color: transparent; max-height: 440px; overflow-y: auto; }
+/* The router's initial reasoning shown ABOVE the operation timeline / RJR stages (the "thought"
+   that decided this lane) — same muted thinking voice, separated from the steps below. */
+.cw-think-reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--t-xs);
+  line-height: 1.6;
+  color: var(--ink-4);
+  margin: 0 0 10px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--hairline);
+}
 .cw-steps { list-style: none; margin: 2px 0; padding: 0; }
 .cw-step {
   position: relative;

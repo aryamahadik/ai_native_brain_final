@@ -231,6 +231,43 @@ prior_result); and high reasoning adds latency (~3-5s/turn, occasional ~10s on a
 dial `CHAT_ROUTER_EFFORT=medium/low` to trade accuracy for speed. The user explicitly chose pure-LLM
 + max thinking over the deterministic regex nets.
 
+## 0r. ROUTER — research-hardened to Claude/GPT level (2026-06-13, 20-agent web research)
+
+The user asked to research how Claude/GPT route + how routers should work, then implement best-in-class.
+A 20-agent deep-web-research Workflow (10 on Claude/GPT system prompts + tool-routing, 10 on LLM
+router design) + synthesis returned: our PROMPT design was already good; what was missing was the
+ENGINEERING SCAFFOLD production routers pair with it. Implemented (all in server.py `_route_chat_turn`,
+still PURE-LLM — no hardcoded routing words):
+- **Decision CACHE** (replays §0k/§0l): key=sha1(normalized last_user + transcript signature) →
+  `~/.cache/atmos_kg/route_*.json`; same turn+context routes identically run-to-run (hosted gpt-oss
+  isn't reproducible even @temp0) AND skips the call on a repeat. Knob `READ_ROUTE_CACHE`.
+- **K-sample majority VOTE** (§0k union pattern) — ONLY when the model's `confidence`!=high (clear
+  turns stay one fast call): `_route_vote` fires K-1 CONCURRENT samples (distinct seeds), majority-
+  votes the (intent,scope) enum, keeps the winning thought/query. Knobs `READ_ROUTE_VOTE`/`_VOTE_K`.
+- **Seed + robust parse**: `_nvidia_complete` gained `seed`; `_route_parse` validates intent∈enum
+  (off-vocab→None), one retry at a new seed, then safe-default chat (never ships a malformed/wrong
+  lane).
+- **Confidence field** (last in the JSON, per the reasoning-before-decision finding) drives the vote
+  trigger.
+- **Prompt hardening** (research-backed, pure teaching not keywords): STEP-1 DECONTEXTUALIZE-then-route
+  (inline every referent first); per-lane NEGATIVE boundaries ('lookup is NOT a causal why→
+  investigation, NOT external→web, NOT a number already shown→chat'); a CONTRAST-PAIR block of near-
+  misses (how-many-jira-bugs=lookup vs why-did-they-spike=investigation; our-revenue=lookup vs stock-
+  price=web); a PRECEDENCE order for overlapping signals; an ANTI-DOWNGRADE clause ('keep it quick' is
+  style not a lane control); a BEST-GUESS clause (don't over-clarify; a 'those' with no matching prior
+  result → chat, never a fresh scan); and the **DECISIVE referent rule** — *if understanding the
+  message required inlining a referent ('those'/'of the N'/'it') it is prior_result BY DEFINITION*.
+  This fixed the one stubborn flip: "which of those are failed" was scoping fresh→295 corpus instead
+  of prior_result→62; now 6/6 prior_result, E2E mixpanel 180→63→62→63.
+- **Measured:** intent ~100% across the matrix (every case got the right lane 3-4/4); prior scope
+  flips gone after the referent rule (which-of-those-failed 6/6; fresh standalone questions still 3/3
+  fresh — no over-fire). Residual: a genuine 50/50 on a truly ambiguous turn ('break those down by
+  type' scope) — the cache makes it deterministic WITHIN a conversation; a hosted non-deterministic
+  model can't be byte-perfect on a real coin-flip without hardcoding (which the user rejected).
+  reasoning_effort stays `high` (user's choice); synth flagged `medium` as the accuracy/latency sweet
+  spot. GOTCHA: `touch server.py` reloads uvicorn mid-request → SSE disconnect (the §0d reload race);
+  test in a fresh process or after the reload settles.
+
 **Verified:** 46/46 in-process matrix (`_verify_agent.py`, ground truth via the same `lookup_tools`)
 — all 18 whole-tool counts, 6 stream counts, 15 stream record-retrievals, keyword+time, and 6
 multi-integration shapes incl. the headline jira+amplitude+zendesk+total (**112** = 15+62+35, stable

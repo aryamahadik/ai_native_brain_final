@@ -377,6 +377,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                 return (
                   <div key={m.id} className="cw-msg cw-msg--assistant">
                     <ThinkingBlock active={!!m.streaming} ms={m.thinkMs || secs * 1000} bodyClass="cw-think-body--inv">
+                      {m.reasoning ? <div className="cw-think-reason">{m.reasoning}</div> : null}
                       <RjrTimeline stages={m.stages || []} live={!!m.streaming} />
                       {!m.streaming && m.result ? <RjrDetails result={m.result} /> : null}
                     </ThinkingBlock>
@@ -398,6 +399,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs} bodyClass="cw-think-body--steps"
                       liveText={isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}
                       doneText={isDeepTurn ? 'Researched the web in' : isWebTurn ? 'Searched the web in' : 'Looked it up in'}>
+                      {m.reasoning ? <div className="cw-think-reason">{m.reasoning}</div> : null}
                       <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
                     </ThinkingBlock>
                   ) : m.reasoning ? (
