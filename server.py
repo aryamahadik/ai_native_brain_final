@@ -409,6 +409,7 @@ except Exception as _e:
 
 class ThreadCreate(BaseModel):
     title: str | None = None
+    id: str | None = None   # optional client-minted id (optimistic create) — server uses it as-is
 
 
 class MessageCreate(BaseModel):
@@ -468,12 +469,21 @@ def list_threads():
 
 @app.post("/api/chat/threads")
 def create_thread(req: ThreadCreate = ThreadCreate()):
-    tid = str(uuid.uuid4())
+    tid = (req.id or "").strip() or str(uuid.uuid4())
     ts = now_iso()
     raw = (req.title or "").strip()
     # AI-name the thread from the first user message (Mistral-Small) — falls back to a clean truncation
     # if the model/key is unavailable. So the sidebar shows a real title, not the raw message.
     title = generate_thread_title(raw) if raw and raw.lower() != "new chat" else "New chat"
+    if req.id:
+        # client-minted id (optimistic create): a thread-list heal may already have reconstructed this
+        # row from its messages → delete first so the INSERT can't duplicate it (emulated upsert; the
+        # project forbids the unique index a real UPSERT needs). list_threads rebuilds from messages,
+        # so the brief no-row window is harmless.
+        try:
+            arcade_command("DELETE FROM chat_conversations WHERE id=:id", {"id": tid})
+        except Exception:
+            pass
     arcade_command("INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c", {"id": tid, "t": title, "c": ts})
     _backup_conv(tid, title, ts, ts)
     return {"id": tid, "title": title, "created_at": ts, "updated_at": ts}
@@ -1284,7 +1294,15 @@ def chat_complete(req: CompleteReq):
     # "i just said…", "why is it wrong") is answered IN CHAT from context, NOT with a random lookup.
     # For a lookup it returns the self-contained query + whether it refers to a PRIOR RESULT (→ cache).
     last = last_user or ""
-    route = _route_chat_turn(msgs, last, req.thread_id)
+    # A turn carrying an ATTACHED FILE must be answered in CHAT — the model reads the file text that's
+    # embedded in the message. Routing it to web/lookup/investigation IGNORES the file and the model
+    # confabulates ("I'll fetch it from the link you provided"). So force chat when the attachment
+    # marker (the frontend's delimiter) is present; skip the router entirely (also saves a call).
+    if "===== ATTACHED FILE:" in last:
+        route = {"intent": "chat", "query": "", "scope": "fresh",
+                 "thought": "An attached file is present — answering in chat so the model reads it."}
+    else:
+        route = _route_chat_turn(msgs, last, req.thread_id)
     # the router can escalate to the DEEP INVESTIGATION — the chat endpoint can't run it (it's the
     # /api/investigate route), so signal the frontend to switch this turn to the investigator.
     route_investigation = route.get("intent") == "investigation"

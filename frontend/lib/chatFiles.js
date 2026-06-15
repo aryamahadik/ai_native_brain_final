@@ -34,6 +34,18 @@ const FILE_KINDS = {
   rar: ['RAR', 'archive'], '7z': ['7Z', 'archive'],
 };
 
+// Shorten a long filename for display while keeping the extension visible (head + ellipsis + ext),
+// e.g. "package-lock-very-long-name.json" → "package-lock-ver….json". Full name stays in the tooltip.
+export function shortFileName(name, max = 24) {
+  name = name || '';
+  if (name.length <= max) return name;
+  const dot = name.lastIndexOf('.');
+  const ext = (dot > 0 && name.length - dot <= 8) ? name.slice(dot) : '';
+  const base = ext ? name.slice(0, name.length - ext.length) : name;
+  const keep = Math.max(6, max - ext.length - 1);
+  return `${base.slice(0, keep).trimEnd()}…${ext}`;
+}
+
 // Identify a file's type from its name (then mime as a fallback). Returns {label, category} —
 // label is the short badge text (e.g. "JSON", "PDF"); category picks the badge colour.
 export function fileKind(name, mime) {

@@ -53,10 +53,13 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [loadingId, setLoadingId] = useState(null);
   const [model, setModel] = useState(DEFAULT_MODEL);
-  const [busy, setBusy] = useState(false); // a response is currently streaming
+  // PER-THREAD busy: a turn streaming in thread A must NOT freeze thread B (its stop button, model
+  // picker, send). Each running thread is tracked by id, so only the thread you're VIEWING reflects
+  // its own running state — other threads stay fully usable, and turns can run concurrently.
+  const [busyMap, setBusyMap] = useState({}); // { [threadId]: true } while that thread is streaming
   const loadedRef = useRef(new Set());
   const creatingRef = useRef(false);
-  const inflightRef = useRef(null);   // { ctrl, tid, mid } for the in-flight turn → the STOP button aborts it
+  const inflightRef = useRef(new Map());   // threadId → { ctrl, mid }; the STOP button aborts the viewed thread's
   const [modelMeta, setModelMeta] = useState(null);   // { models:[{id,context,reserve}], tokenizer }
   const [meter, setMeter] = useState(null);           // live context-window token meter
   const [turnSeq, setTurnSeq] = useState(0);          // bumps when a turn finishes → recompute the meter
@@ -100,6 +103,8 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
   }, []);
 
   const active = threads.find((t) => t.id === activeId) || null;
+  // the VIEWED thread's busy state (the only one the composer should reflect)
+  const activeBusy = !!(activeId && busyMap[activeId]);
 
   const handleNew = useCallback(() => setActiveId(null), []);
 
@@ -144,23 +149,32 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     })));
   }, []);
 
-  // STOP button — abort the in-flight request (like GPT/Claude). The stream client returns quietly on
-  // abort; we finalize the streaming message (keeps whatever was generated so far) and clear busy.
+  // a thread's turn ended (finished or stopped): drop it from the inflight map + the busy set so its
+  // composer returns to normal — WITHOUT touching any other thread that may still be streaming.
+  const endTurn = useCallback((tid) => {
+    inflightRef.current.delete(tid);
+    setBusyMap((m) => { if (!(tid in m)) return m; const n = { ...m }; delete n[tid]; return n; });
+  }, []);
+
+  // STOP button — abort the VIEWED thread's in-flight request (like GPT/Claude). The stream client
+  // returns quietly on abort; we finalize that thread's streaming message (keeps whatever was
+  // generated so far) and clear only that thread's busy — other running threads are untouched.
   const handleStop = useCallback(() => {
-    const inf = inflightRef.current;
+    const tid = activeId;
+    if (!tid) return;
+    const inf = inflightRef.current.get(tid);
     if (inf?.ctrl) { try { inf.ctrl.abort(); } catch { /* noop */ } }
-    if (inf?.tid && inf?.mid) {
-      patchMsg(inf.tid, inf.mid, (m) => ({ ...m, streaming: false }));
-    }
-    inflightRef.current = null;
-    setBusy(false);
+    if (inf?.mid) patchMsg(tid, inf.mid, (m) => ({ ...m, streaming: false }));
+    endTurn(tid);
     setTurnSeq((s) => s + 1);
-  }, [patchMsg]);
+  }, [activeId, patchMsg, endTurn]);
 
   const handleSend = useCallback(async (text, deep = false, attachments = [], priorOverride = null) => {
     const bodyText = (text || '').trim();
     const atts = Array.isArray(attachments) ? attachments.filter((a) => a && a.text) : [];
-    if ((!bodyText && atts.length === 0) || busy) return;
+    if (!bodyText && atts.length === 0) return;
+    // a thread can't run two turns at once — but OTHER threads stay free (per-thread, not global)
+    if (activeId && inflightRef.current.has(activeId)) return;
     // deep web research is an explicit opt-in (the chat-bar toggle) → always the chat/web path,
     // never the graph investigation, even for a "why" phrasing. An attached file ALSO forces the
     // chat path (the model must read the file — a KG investigation would ignore it).
@@ -176,7 +190,12 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       ? (fileBlock ? `${bodyText}\n\n${fileBlock}` : bodyText)
       : `Please review the attached file(s).\n\n${fileBlock}`;
 
-    const userMsg = { id: uid('m'), role: 'user', text: bodyText, attachments: attMeta.length ? attMeta : undefined };
+    // attMeta (name/chars/tokens) is what shows as the chip + persists; `_attachments` keeps the FULL
+    // payload (incl. the extracted text) in memory so an EDIT can re-send the same files intact —
+    // without re-uploading. Not persisted (the text isn't stored on the DB message).
+    const userMsg = { id: uid('m'), role: 'user', text: bodyText,
+                      attachments: attMeta.length ? attMeta : undefined,
+                      _attachments: atts.length ? atts : undefined };
     const aMsg = investigate
       ? { id: uid('a'), role: 'assistant', kind: 'investigation', stages: [], result: null, streaming: true, startedAt: Date.now() }
       : { id: uid('a'), role: 'assistant', text: '', reasoning: '', streaming: true };
@@ -203,23 +222,27 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     } else {
       if (creatingRef.current) return;
       creatingRef.current = true;
-      try {
-        const server = await createThread(titleFrom(bodyText));
-        tid = server?.id || uid('t');
-        loadedRef.current.add(tid);
-        setThreads((prev) => [{ id: tid, title: server?.title || titleFrom(bodyText), messages: [userMsg, aMsg] }, ...prev]);
-        setActiveId(tid);
-      } finally {
-        creatingRef.current = false;
-      }
+      // OPTIMISTIC NEW THREAD: mint the id locally and show the thread + messages + DOCK the composer
+      // + FIRE the query IMMEDIATELY. Do NOT await the server round-trip — createThread runs an LLM
+      // (AI thread-naming) that can take several seconds, which used to leave the composer stuck in
+      // the centre and the query unfired. The server thread is created with this SAME id in the
+      // background; its AI title is patched in when it returns. Persistence (addMessage) uses this id.
+      tid = uid('t');
+      loadedRef.current.add(tid);
+      setThreads((prev) => [{ id: tid, title: titleFrom(bodyText), messages: [userMsg, aMsg] }, ...prev]);
+      setActiveId(tid);
+      createThread(titleFrom(bodyText), tid)
+        .then((server) => { if (server?.title) setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, title: server.title } : t))); })
+        .catch(() => { /* durability: the thread is reconstructed from its messages server-side anyway */ })
+        .finally(() => { creatingRef.current = false; });
     }
 
     // STOP-button plumbing: one AbortController for this turn; the signal is passed to every stream
     // call so the STOP button can abort the in-flight request.
     const ctrl = new AbortController();
-    inflightRef.current = { ctrl, tid, mid: aMsg.id };
+    inflightRef.current.set(tid, { ctrl, mid: aMsg.id });
     const signal = ctrl.signal;
-    setBusy(true);
+    setBusyMap((m) => ({ ...m, [tid]: true }));
 
     // INVESTIGATION path — the backend (/api/investigate) persists BOTH the user and assistant
     // turns itself, so we must NOT addMessage here (double-persist). Stream the live RJR timeline.
@@ -240,7 +263,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         onError: (msg) => patchMsg(tid, aMsg.id, (m) => ({ ...m, error: msg })),
       });
       patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false }));
-      setBusy(false);
+      endTurn(tid);
       return;
     }
 
@@ -313,7 +336,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         onError: (msg) => patchMsg(tid, aMsg.id, (m) => ({ ...m, error: msg })),
       });
       patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false }));
-      setBusy(false);
+      endTurn(tid);
       return;
     }
 
@@ -336,26 +359,26 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));
       }
     }
-    inflightRef.current = null;
-    setBusy(false);
+    endTurn(tid);
     setTurnSeq((s) => s + 1);   // turn done → recompute the context meter
-  }, [activeId, threads, active, model, busy, patchMsg]);
+  }, [activeId, threads, active, model, patchMsg, endTurn]);
 
   // Edit / regenerate share one primitive: truncate the thread FROM a user message, delete the
   // superseded rows from the DB, then re-run the (possibly edited) query as a fresh turn. The
   // truncated history is passed explicitly because setThreads hasn't flushed when handleSend runs.
   const rerunFrom = useCallback(async (userMsgId, newText) => {
-    if (busy) return;
+    if (activeId && inflightRef.current.has(activeId)) return;   // this thread is already streaming
     const t = threads.find((x) => x.id === activeId);
     if (!t) return;
     const idx = t.messages.findIndex((m) => m.id === userMsgId);
     if (idx < 0) return;
+    const keepAtts = t.messages[idx]?._attachments || [];       // re-send the SAME files on edit (intact)
     const truncated = t.messages.slice(0, idx);                 // everything BEFORE the rerun point
     const dbIds = t.messages.slice(idx).map((m) => m.dbId).filter(Boolean); // superseded rows
     setThreads((prev) => prev.map((x) => (x.id === activeId ? { ...x, messages: truncated } : x)));
     if (dbIds.length) deleteMessages(activeId, dbIds);          // so they don't reload
-    await handleSend(newText, false, [], truncated);
-  }, [busy, threads, activeId, handleSend]);
+    await handleSend(newText, false, keepAtts, truncated);
+  }, [threads, activeId, handleSend]);
 
   const handleRegenerate = useCallback((assistantMsgId) => {
     const t = threads.find((x) => x.id === activeId);
@@ -384,7 +407,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       <ChatView
         thread={active}
         loading={loadingId !== null && loadingId === activeId}
-        busy={busy}
+        busy={activeBusy}
         model={model}
         onModelChange={setModel}
         panelCollapsed={panelCollapsed}

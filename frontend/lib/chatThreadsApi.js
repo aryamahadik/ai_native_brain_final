@@ -23,12 +23,14 @@ export async function listThreads({ retries = 4, backoff = 400 } = {}) {
   return null; // exhausted retries → signal FAILURE, distinct from an empty list
 }
 
-export async function createThread(title) {
+// `id` (optional): when the caller already minted a local thread id (optimistic create), pass it so
+// the SERVER row uses the SAME id — no duplicate, and the AI-named title can be patched in later.
+export async function createThread(title, id) {
   try {
     const r = await fetch(`${API_BASE}/api/chat/threads`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: title || 'New chat' }),
+      body: JSON.stringify({ title: title || 'New chat', id: id || null }),
     });
     if (!r.ok) return null;
     return await r.json(); // { id, title, created_at, updated_at }

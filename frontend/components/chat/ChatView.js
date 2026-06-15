@@ -6,7 +6,7 @@ import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
 import ContextMeter from './ContextMeter';
 import { fmtTokens } from '@/lib/chatMeta';
-import { extractFile, fileKind } from '@/lib/chatFiles';
+import { extractFile, fileKind, shortFileName } from '@/lib/chatFiles';
 import { RjrTimeline, RjrDetails } from '@/components/Investigation';
 import { VizPanel } from '@/components/InvestigationViz';
 
@@ -139,7 +139,9 @@ function UserBubble({ m, onEdit, canEdit }) {
   const taRef = useRef(null);
   const grow = (el) => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } };
   useEffect(() => { if (editing && taRef.current) { taRef.current.focus(); grow(taRef.current); } }, [editing]);
-  const save = () => { const t = val.trim(); setEditing(false); if (t && t !== (m.text || '')) onEdit(t); };
+  // Send ALWAYS re-runs from this turn (truncate everything after + regenerate) — like Claude/GPT —
+  // whether or not the text changed. (The old `t !== m.text` guard made an unchanged-text Send a no-op.)
+  const save = () => { const t = val.trim(); if (!t) return; setEditing(false); onEdit(t); };
   const cancel = () => { setEditing(false); setVal(m.text || ''); };
   if (editing) {
     return (
@@ -565,15 +567,15 @@ function FileCard({ f, onRemove }) {
   const kind = fileKind(f.name, f.mime);
   return (
     <div className={`cw-fcard cw-fcard--${status}`}
-      title={status === 'error' ? (f.error || 'could not read file')
-        : (status === 'extracting' ? 'Reading file…'
-          : `${f.name}${f.tokens ? ` · ${fmtTokens(f.tokens)} tokens` : ''}${f.truncated ? ' · truncated to fit' : ''}`)}>
+      title={`${f.name}${status === 'error' ? ` — ${f.error || 'could not read'}`
+        : status === 'extracting' ? ' — reading…'
+        : f.tokens ? ` · ${fmtTokens(f.tokens)} tokens` : ''}${f.truncated ? ' · truncated to fit' : ''}`}>
       {onRemove ? (
         <button type="button" className="cw-fcard-x" onClick={onRemove} aria-label="Remove file">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
       ) : null}
-      <div className="cw-fcard-name">{f.name}</div>
+      <div className="cw-fcard-name">{shortFileName(f.name)}</div>
       <div className="cw-fcard-foot">
         {status === 'extracting' ? (
           <span className="cw-fcard-badge cw-fcard-badge--load"><span className="cw-fcard-spin" aria-hidden="true" />Reading…</span>

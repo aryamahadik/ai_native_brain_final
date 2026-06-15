@@ -562,13 +562,21 @@
   overflow-x: auto;
 }
 
-/* tables (GFM) */
-.cw-md-tablewrap { margin: 0 0 14px; overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--r-md); }
-.cw-md table { border-collapse: collapse; width: 100%; font-size: var(--t-sm); }
+/* tables (GFM) — adapt to ANY table. The wrapper scrolls horizontally when the table is wider than
+   the chat column; cells size to their content and wrap at WORD boundaries. (The base .cw-md sets
+   overflow-wrap:anywhere, which made each column's min-width collapse to ONE CHARACTER, so width:100%
+   crushed many-column tables and shattered text mid-word — "AccuW eather". Cells override it here.) */
+.cw-md-tablewrap {
+  margin: 0 0 14px; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--hairline); border-radius: var(--r-md); max-width: 100%;
+}
+.cw-md table { border-collapse: collapse; width: auto; min-width: 100%; font-size: var(--t-sm); }
 .cw-md th, .cw-md td {
   padding: 8px 12px; text-align: left; vertical-align: top;
   border-bottom: 1px solid var(--hairline); border-right: 1px solid var(--hairline);
+  overflow-wrap: break-word; word-break: normal; hyphens: none;  /* wrap at words, never mid-word */
 }
+.cw-md td { max-width: 360px; }                                   /* a long cell wraps, not one giant column */
 .cw-md th:last-child, .cw-md td:last-child { border-right: 0; }
 .cw-md tr:last-child td { border-bottom: 0; }
 .cw-md thead th { background: var(--pearl); font-weight: 600; color: var(--ink-2); white-space: nowrap; }
@@ -1033,8 +1041,8 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-fcard--error { border-color: color-mix(in srgb, var(--danger, #d9534f) 40%, var(--hairline)); }
 .cw-fcard-name {
   font-size: var(--t-xs); font-weight: 500; color: var(--ink-1); line-height: 1.3;
-  word-break: break-word; padding-right: 6px;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  max-width: 100%; padding-right: 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .cw-fcard-foot { display: flex; align-items: center; gap: 8px; min-height: 22px; }
 .cw-fcard-badge {
