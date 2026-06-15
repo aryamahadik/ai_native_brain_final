@@ -643,6 +643,12 @@ html[data-theme="dark"] .cw-rec-badge {
 /* ── Thinking block — minimal (Claude-style): no card, shimmering "Thinking…"
       while live → collapses to "Thought for Ns" with a thin left-rule body ── */
 .cw-think { max-width: 100%; }
+/* When the thinking holds a web/deep search BOX, fill the column so the box is a consistent, premium
+   FULL width — not shrunk to its collapsed header (which read as "cut short" + misaligned). Scoped via
+   :has(.cw-tool) so plain-chat reasoning and the investigation timeline are untouched. */
+.cw-think:has(.cw-tool) { width: 100%; }
+.cw-think:has(.cw-tool) .cw-think-body { width: 100%; box-sizing: border-box; }
+.cw-tool { width: 100%; box-sizing: border-box; }
 .cw-think-head {
   display: inline-flex;
   align-items: center;
@@ -1019,7 +1025,14 @@ html[data-theme="dark"] .cw-rec-badge {
 }
 .cw-cchip > svg { width: 13px; height: 13px; flex: none; color: var(--ink-3); }
 .cw-cchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cw-cchip--tool { background: var(--accent-weak); border-color: var(--accent-weak-line); color: var(--accent-bright, var(--accent)); }
+/* Deep research / AI Web scraping tags — Claude-style: squarer corners + a richer/darker accent
+   fill than the washed-out tint (which read as a generic "AI" chip). */
+.cw-cchip--tool {
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent-bright, var(--accent));
+}
 .cw-cchip button {
   width: 18px; height: 18px; flex: none; display: grid; place-items: center;
   border: 0; background: transparent; color: inherit; cursor: pointer;

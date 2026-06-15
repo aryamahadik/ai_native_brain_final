@@ -274,7 +274,9 @@ def stream_deep_research(spec, msgs, last_user, thread_id=None, cancel=None):
     dspec = providers.decision_spec()                                    # gpt-oss: plan + every lead review
 
     context = agent._convo_context(msgs)                                 # resolve 'this/his/those' → real subject
-    yield {"type": "reasoning", "delta": "Planning the research — breaking this into focused angles…\n"}
+    # PLANNING happens BEFORE the research — emit it as route_thought so the UI renders it ABOVE the
+    # Deep-research box (the timeline reads: plan → research box → synthesis reasoning), not below it.
+    yield {"type": "route_thought", "delta": "Planning the research — breaking this into focused angles…\n"}
     subs, agent_count, complexity = _plan(dspec, query, context)
     yield {"type": "step", "step": {"kind": "deep_plan", "title": f"Research plan · {len(subs)} angles",
                                     "query": query, "subquestions": subs, "complexity": complexity}}
