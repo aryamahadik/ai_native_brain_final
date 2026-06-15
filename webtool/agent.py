@@ -580,6 +580,8 @@ def _synth_messages(msgs, dossier, reads=None):
     data = ("\n\n---\n\n".join(dossier))[:config.DOSSIER_MAX_CHARS]
     cite = ""
     if reads:
+        # the model keeps its normal INLINE [n] citations in the body; only the appended end-of-answer
+        # Sources LIST is dropped (gated on ANSWER_SOURCES below) — the UI widget shows the sources.
         srcblock = "\n".join(f"[{i + 1}] {(r['title'] or r['url'])} — {r['url']}" for i, r in enumerate(reads))
         cite = ("\n\n" + CITATION_INSTRUCTION
                 + "\n\nNUMBERED SOURCES (the ONLY pages you may cite, as [n]):\n" + srcblock)
@@ -672,10 +674,12 @@ def _run_two_tier(spec, msgs, trace):
     # CLOSED-SET, URL-KEYED Sources footer (built from the pages actually READ). Replaces the
     # seen-in-search footer so every [n] in the answer maps to a real read URL; signal the caller to
     # skip its own footer. When nothing was read, leave footer=None → the caller's seen-footer stands.
-    footer = _cited_footer(reads, answer)
-    if footer:
-        yield from _emit_answer(footer)
-        yield {"type": "__no_seen_footer__"}
+    # Gated on ANSWER_SOURCES (default OFF): the UI sources widget already lists every source.
+    if config.ANSWER_SOURCES:
+        footer = _cited_footer(reads, answer)
+        if footer:
+            yield from _emit_answer(footer)
+            yield {"type": "__no_seen_footer__"}
 
 
 def _run(spec, msgs, trace):
@@ -718,7 +722,8 @@ def stream_web_chat(spec, msgs, last_user, thread_id=None):
             raise
     # FALLBACK seen-in-search footer — only when the closed-set (read-keyed) footer was NOT emitted
     # (e.g. no page was successfully read, only snippets). Otherwise the read-keyed footer stands.
-    if produced and sources and not skip_seen_footer:
+    # Also gated on ANSWER_SOURCES (default OFF): no in-answer Sources list — the UI widget has them.
+    if produced and sources and not skip_seen_footer and config.ANSWER_SOURCES:
         foot = ["\n\n**Sources**"]
         for i, s in enumerate(sources[:8], 1):
             foot.append(f"{i}. [{s.get('title') or s.get('domain') or s['url']}]({s['url']})")

@@ -40,6 +40,10 @@ RRF_FUSE = _flag("READ_WEB_RRF_FUSE", "1")                        # master switc
 DISTILL = _flag("READ_WEB_DISTILL", "1")                          # Reason-in-Documents: worker distills each read page to ONLY the query-relevant cited spans before the dossier (denoise 5-10x, kills buried-answer)
 DISTILL_MAX_CHARS = int(os.environ.get("READ_WEB_DISTILL_MAX_CHARS", "11000"))  # raw page text fed to the distiller
 FACTCHECK = _flag("READ_WEB_FACTCHECK", "1")                           # verify the drafted answer vs the gathered sources
+# Controls ONLY the appended Sources LIST at the END of the answer (the "**Sources** / ## Sources"
+# footer). OFF (default): no end-of-answer list — the UI sources widget already lists every source.
+# The model still writes its normal INLINE citations in the body; only the trailing list is dropped.
+ANSWER_SOURCES = _flag("READ_WEB_ANSWER_SOURCES", "0")
 
 # ── Deep research (the parallel-agent mode, toggled in the chat bar) ──────────────────────
 DEEP_ENABLED = _flag("READ_WEB_DEEP_ENABLED", "1")

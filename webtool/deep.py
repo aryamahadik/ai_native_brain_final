@@ -196,13 +196,15 @@ def _collect_sources(results, limit=30):
 def _synthesize_stream(spec, query, results, sources, cancel):
     brief = [f"## {r['sub']}\n{r['findings']}" for r in results if r and r.get("findings")]
     block = "\n\n".join(brief)[:48000]
+    # Inline [n] citations stay in the body; only the appended end-of-answer Sources LIST is dropped
+    # (gated on ANSWER_SOURCES below) — the UI sources widget already lists every source.
     srcblock = "\n".join(f"[{i + 1}] {s.get('title', '') or s.get('domain', '')} — {s['url']}"
                          for i, s in enumerate(sources))
+    cite = (f"\n\nNUMBERED SOURCES (cite claims inline using these numbers as [n]):\n{srcblock}\n\n"
+            f"Write the final comprehensive report now. Cite EVERY factual claim inline as [n]. Do NOT "
+            f"write your own Sources list at the end — the sources are shown to the user separately in the UI.")
     user = (f"{today_line()}\n\nOriginal question:\n{query}\n\nFindings from {len(brief)} parallel "
-            f"research agents:\n\n{block}\n\nNUMBERED SOURCES (cite claims inline using these numbers as "
-            f"[n]):\n{srcblock}\n\nWrite the final comprehensive report now. Cite EVERY factual claim "
-            f"inline as [n]. Do not append your own sources list — a numbered Sources section is added "
-            f"automatically.")
+            f"research agents:\n\n{block}{cite}")
     messages = [{"role": "system", "content": DEEP_SYNTH_SYSTEM}, {"role": "user", "content": user}]
     prov = (spec or {}).get("provider")
     if prov == "gemini":
@@ -346,7 +348,7 @@ def stream_deep_research(spec, msgs, last_user, thread_id=None, cancel=None):
         findings_block = "\n\n".join(f"{r['sub']}: {r['findings']}" for r in ledger if r and r.get("findings"))
         for ev in _factcheck_yield(wspec, query, findings_block, "".join(report_parts)):
             yield ev
-        if sources:
+        if sources and config.ANSWER_SOURCES:   # default OFF — the UI sources widget already lists them
             foot = ["\n\n## Sources"]
             for i, s in enumerate(sources, 1):
                 label = s.get("title") or s.get("domain") or s["url"]

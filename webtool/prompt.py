@@ -217,8 +217,10 @@ CITATION_INSTRUCTION = (
     "[2]') using ONLY the numbers in the NUMBERED SOURCES list below. Each number maps to ONE page "
     "that was actually read. Do NOT write raw URLs or markdown links for citations, do NOT invent a "
     "URL, and do NOT cite a number that is not in the list. If a fact comes only from a search snippet "
-    "(no read page backs it), state it without a number rather than guessing one. A numbered Sources "
-    "section is appended automatically — do not write your own Sources list.")
+    "(no read page backs it), state it without a number rather than guessing one. Keep the inline [n] "
+    "markers in your answer, but do NOT write a Sources/References LIST at the end — the sources are "
+    "shown to the user separately in the UI.")
+
 
 
 # ── Deep research (parallel-agent mode) prompts ───────────────────────────────────────────
@@ -303,9 +305,9 @@ DEEP_SYNTH_SYSTEM = (
     "that EXPLICITLY says it about THAT person — same-name profiles, directory/aggregate listings, or a "
     "name appearing near a company are NOT confirmation (many people share a name); if not explicitly "
     "confirmed, say you CANNOT confirm and explain the ambiguity, NEVER turn it into a yes. "
-    "State overall confidence and how current the data is. "
-    "Do NOT write your own sources list (one is appended automatically). Plain markdown prose — NO "
-    "JSON, no tool descriptions, no meta-commentary about the agents.")
+    "State overall confidence and how current the data is. Keep the inline [n] citations, but do NOT "
+    "write your own Sources/References LIST at the end — the sources are shown to the user separately "
+    "in the UI. Plain markdown prose — NO JSON, no tool descriptions, no meta-commentary about the agents.")
 
 
 # ── inspectable / testable routing heuristic (mirrors the prompt; advisory only) ───────────

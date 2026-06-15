@@ -570,7 +570,7 @@
   margin: 0 0 14px; overflow-x: auto; -webkit-overflow-scrolling: touch;
   border: 1px solid var(--hairline); border-radius: var(--r-md); max-width: 100%;
 }
-.cw-md table { border-collapse: collapse; width: auto; min-width: 100%; font-size: var(--t-sm); }
+.cw-md table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: var(--t-sm); }
 .cw-md th, .cw-md td {
   padding: 8px 12px; text-align: left; vertical-align: top;
   border-bottom: 1px solid var(--hairline); border-right: 1px solid var(--hairline);
