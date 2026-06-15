@@ -190,7 +190,12 @@ PAGE_DISTILL_SYSTEM = (
 SYNTH_DATA_INSTRUCTION = (
     "[GATHERED WEB DATA — answer my question above using ONLY the data below. Cite every external "
     "fact inline as a bracketed NUMBER [n] per the NUMBERED SOURCES rule given below (never a raw URL "
-    "or markdown link). For a schedule / table / list, REPRODUCE the actual "
+    "or markdown link). The data below was JUST gathered from a live web search and IS current/real — "
+    "SYNTHESIZE a substantive answer from whatever it contains. NEVER reply with a blanket 'I couldn't "
+    "find any reliable information' / 'unable to locate' when sources ARE present below: at minimum "
+    "report what the sources DO say (and for an ambiguous person/entity, explain the ambiguity per the "
+    "IDENTITY rule). A total 'not found' answer is valid ONLY if the data section is genuinely empty. "
+    "For a schedule / table / list, REPRODUCE the actual "
     "rows (dates, names, numbers). If the data does not cover part of the question, say so plainly — "
     "do NOT use outside knowledge and do NOT guess or fabricate. BUT be CONFIDENT when the data DOES "
     "EXPLICITLY support a fact: state it plainly in the correct tense; do NOT hedge or call the data "

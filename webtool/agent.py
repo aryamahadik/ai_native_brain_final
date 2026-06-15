@@ -378,8 +378,13 @@ def _frame_search_queries(wspec, query, context=""):
                                       effort=config.DECISION_EFFORT)
         m = re.search(r"\{.*\}", out or "", re.S)
         data = json.loads(m.group(0)) if m else {}
-        qs = [str(q).strip() for q in (data.get("queries") or []) if str(q).strip()]
-        return qs[:config.REGULAR_MAX_QUERIES]
+        qs = [str(q).strip() for q in (data.get("queries") or []) if str(q).strip()][:config.REGULAR_MAX_QUERIES]
+        # The worker (free-tier mistral) can return an EMPTY/garbled response when rate-limited → no
+        # queries → the search silently never runs. But the ROUTER already decided a web search IS
+        # needed here, so NEVER skip it: fall back to searching the user's raw query (SearXNG works).
+        if not qs and len((query or "").split()) >= 3:
+            return [query]
+        return qs
     except Exception:                                       # noqa: BLE001 — on a worker error, search the raw query
         return [query] if len((query or "").split()) >= 3 else []
 
@@ -655,6 +660,15 @@ def _run_two_tier(spec, msgs, trace):
                 if ev.get("type") == "content" and ev.get("delta"):
                     answer_parts.append(ev["delta"])
                 yield ev
+    # EMPTY-but-NO-ERROR: hosted gpt-oss can finish a stream having emitted ONLY hidden reasoning and
+    # zero answer text (non-deterministic). The gather SUCCEEDED (sources were read), so we must NEVER
+    # ship a blank web answer — re-synthesize over the SAME evidence on the fast, reliable worker model.
+    if not "".join(answer_parts).strip():
+        trace.append(("synth-empty-fallback", "worker"))
+        for ev in _stream_answer(wspec, synth_msgs):
+            if ev.get("type") == "content" and ev.get("delta"):
+                answer_parts.append(ev["delta"])
+            yield ev
     answer = "".join(answer_parts)
     # FACT-CHECK the drafted answer against the gathered sources (worker); flag anything unsupported.
     # GROUNDING: a cited [n] outside the closed read-set is a fabricated citation — flag it too.

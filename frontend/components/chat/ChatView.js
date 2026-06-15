@@ -180,18 +180,20 @@ function UserBubble({ m, onEdit, canEdit }) {
 
 // One web_search step: the query + the source cards it surfaced (favicon · title · domain · snippet),
 // each clickable to verify — the "what query ran / what was seen" half of the Claude-style timeline.
-function WebSources({ s }) {
+// One web search = its own BOX/card (Claude-style): the query header on top, then its source rows
+// listed compactly (favicon · title · domain on ONE line, no snippet) so many fit at a glance.
+function WebSources({ s, running }) {
   const sources = s.sources || [];
   return (
-    <div className="cw-web">
-      {s.query ? (
-        <div className="cw-web-q">
-          <svg className="cw-web-q-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <circle cx="7" cy="7" r="4.5" /><path d="m11 11 3 3" strokeLinecap="round" />
-          </svg>
-          <span>{s.query}</span>
-        </div>
-      ) : null}
+    <div className="cw-qcard">
+      <div className="cw-qcard-head">
+        {running ? <span className="cw-step-spin cw-qcard-spin" aria-hidden="true" />
+          : <svg className="cw-qcard-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5" /><path d="m11 11 3 3" strokeLinecap="round" />
+            </svg>}
+        <span className="cw-qcard-q">{s.query || s.title}</span>
+        {sources.length ? <span className="cw-qcard-n">{sources.length}</span> : null}
+      </div>
       {s.error ? <div className="cw-web-err">Couldn’t search: {s.error}</div> : null}
       {sources.length > 0 ? (
         <ul className="cw-web-srcs">
@@ -199,12 +201,9 @@ function WebSources({ s }) {
             <li key={`${src.url || 'src'}-${i}`} className="cw-web-src">
               <a href={src.url} target="_blank" rel="noopener noreferrer" className="cw-web-link">
                 <Favicon src={src.favicon} domain={src.domain} />
-                <span className="cw-web-src-main">
-                  <span className="cw-web-src-title">{src.title}</span>
-                  <span className="cw-web-src-dom">{src.domain}</span>
-                </span>
+                <span className="cw-web-src-title">{src.title || src.domain}</span>
+                <span className="cw-web-src-dom">{src.domain}</span>
               </a>
-              {src.snippet ? <div className="cw-web-src-snip">{src.snippet}</div> : null}
             </li>
           ))}
         </ul>
@@ -287,9 +286,13 @@ function LookupTimeline({ steps, live }) {
       {steps.map((s, i) => {
         const running = live && i === steps.length - 1;
         const isWebSearch = s.kind === 'web_sources' || s.kind === 'web_query';
+        // a web SEARCH (query + its sources) renders as its OWN BOX/card — no step icon/title row
+        if (isWebSearch) {
+          return <li key={s.title || `${s.kind}-${i}`} className="cw-qstep"><WebSources s={s} running={running} /></li>;
+        }
         const isWebRead = s.kind === 'web_read';
         const isDeepPlan = s.kind === 'deep_plan';
-        const isWebish = isWebSearch || isWebRead || isDeepPlan || s.kind === 'deep_finding'
+        const isWebish = isWebRead || isDeepPlan || s.kind === 'deep_finding'
           || s.kind === 'deep_round' || s.kind === 'deep_reflect' || s.kind === 'web_factcheck';
         return (
           <li key={s.title || `${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}`}>
@@ -300,8 +303,7 @@ function LookupTimeline({ steps, live }) {
               ) : (
                 <>
                   <span className="cw-step-title">{s.title}</span>
-                  {isWebSearch ? <WebSources s={s} />
-                    : isDeepPlan ? <DeepPlan s={s} />
+                  {isDeepPlan ? <DeepPlan s={s} />
                     : s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
                 </>
               )}
@@ -353,7 +355,7 @@ function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 
 // A nested, collapsible TOOL disclosure shown INSIDE the master ThinkingBlock (Claude-style) — e.g.
 // "Web search" / "Data lookup" / "Deep research" with its operation timeline tucked inside it. So the
 // thinking reads: router decision → [tool ▸ timeline] → the model's reasoning over the results.
-function ToolDisclosure({ label, liveLabel, active, children }) {
+function ToolDisclosure({ label, liveLabel, active, count, children }) {
   const [open, setOpen] = useState(active);
   const wasActive = useRef(active);
   const bodyRef = useRef(null);
@@ -371,6 +373,7 @@ function ToolDisclosure({ label, liveLabel, active, children }) {
           <path d="m6 4 4 4-4 4" />
         </svg>
         <span className={`cw-tool-label${active ? ' cw-tool-label--live' : ''}`}>{active ? (liveLabel || label) : label}</span>
+        {!active && count ? <span className="cw-tool-count">{count} source{count === 1 ? '' : 's'}</span> : null}
       </button>
       {open && children ? <div ref={bodyRef} className="cw-tool-body">{children}</div> : null}
     </div>
@@ -916,9 +919,13 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                           timeline inside, then the model's reasoning. The answer renders below. */}
                       {m.routeThought && (hasSteps || !m.reasoning) ? <div className="cw-think-reason">{m.routeThought}</div> : null}
                       {hasSteps ? (
+                        /* Claude-style web/deep search: a collapsible DROPDOWN BOX with the search
+                           timeline inside — each query is its own card, sources listed compactly.
+                           (Investigation keeps its own RjrTimeline above, untouched.) */
                         <ToolDisclosure active={m.streaming && !m.text}
                           label={isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup'}
-                          liveLabel={isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}>
+                          liveLabel={isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}
+                          count={m.lookupSteps.reduce((n, s) => n + ((s.sources && s.sources.length) || 0), 0)}>
                           <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
                         </ToolDisclosure>
                       ) : null}
