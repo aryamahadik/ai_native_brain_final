@@ -46,7 +46,7 @@ export async function getThreadMessages(tid) {
 // Persists one message. RETRIES on failure — the server returns {ok:false} with HTTP 200 when a
 // transient ArcadeDB 503 (concurrent write) drops the INSERT, so we must inspect the JSON `ok`, not
 // just r.ok, and retry. This (plus the server-side retry) is why a user turn is no longer lost.
-export async function addMessage(tid, role, text, render, { retries = 3, backoff = 300 } = {}) {
+export async function addMessage(tid, role, text, render, attachments, { retries = 3, backoff = 300 } = {}) {
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const r = await fetch(`${API_BASE}/api/chat/threads/${encodeURIComponent(tid)}/messages`, {
@@ -54,7 +54,8 @@ export async function addMessage(tid, role, text, render, { retries = 3, backoff
         headers: { 'Content-Type': 'application/json' },
         // `render` (assistant): the chat reasoning + lookup operation timeline, so the thinking
         // dropdown survives a thread reload. null for user turns / a plain reply.
-        body: JSON.stringify({ role, text, render: render || null }),
+        // `attachments` (user): file chips [{name, chars}] so they re-render on reload.
+        body: JSON.stringify({ role, text, render: render || null, attachments: attachments || null }),
       });
       if (r.ok) {
         const j = await r.json().catch(() => null); // { ok, id }

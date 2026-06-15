@@ -6,6 +6,7 @@ import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
 import ContextMeter from './ContextMeter';
 import { fmtTokens } from '@/lib/chatMeta';
+import { extractFile, fileKind } from '@/lib/chatFiles';
 import { RjrTimeline, RjrDetails } from '@/components/Investigation';
 import { VizPanel } from '@/components/InvestigationViz';
 
@@ -155,11 +156,21 @@ function UserBubble({ m, onEdit, canEdit }) {
       </div>
     );
   }
+  const atts = Array.isArray(m.attachments) ? m.attachments : [];
   return (
     <div className="cw-msg cw-msg--user">
-      <div className="cw-bubble">{m.text}</div>
-      {canEdit ? (
-        <button type="button" className="cw-edit-btn" title="Edit message" onClick={() => { setVal(m.text || ''); setEditing(true); }}><ActIcon k="edit" /></button>
+      {atts.length ? (
+        <div className="cw-fcards cw-fcards--user">
+          {atts.map((a, i) => (
+            <FileCard key={i} f={{ name: a.name, status: 'ready', tokens: a.tokens, mime: a.mime }} />
+          ))}
+        </div>
+      ) : null}
+      {m.text ? <div className="cw-bubble">{m.text}</div> : null}
+      {canEdit && m.text ? (
+        <div className="cw-user-actions">
+          <button type="button" className="cw-edit-btn" title="Edit message" onClick={() => { setVal(m.text || ''); setEditing(true); }}><ActIcon k="edit" /></button>
+        </div>
       ) : null}
     </div>
   );
@@ -546,6 +557,36 @@ const STARTERS = [
   { label: 'Web search', icon: 'web', prompt: 'Search the web for ' },
 ];
 
+// Claude-style file attachment CARD — filename + a coloured file-type badge (JSON · PDF · DOCX · …).
+// Used both in the composer (with a remove ×, live extracting/ready/error state) and on a sent user
+// message (read-only). `fileKind` identifies the type from the name/mime for ANY file.
+function FileCard({ f, onRemove }) {
+  const status = f.status || 'ready';
+  const kind = fileKind(f.name, f.mime);
+  return (
+    <div className={`cw-fcard cw-fcard--${status}`}
+      title={status === 'error' ? (f.error || 'could not read file')
+        : (status === 'extracting' ? 'Reading file…'
+          : `${f.name}${f.tokens ? ` · ${fmtTokens(f.tokens)} tokens` : ''}${f.truncated ? ' · truncated to fit' : ''}`)}>
+      {onRemove ? (
+        <button type="button" className="cw-fcard-x" onClick={onRemove} aria-label="Remove file">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
+      ) : null}
+      <div className="cw-fcard-name">{f.name}</div>
+      <div className="cw-fcard-foot">
+        {status === 'extracting' ? (
+          <span className="cw-fcard-badge cw-fcard-badge--load"><span className="cw-fcard-spin" aria-hidden="true" />Reading…</span>
+        ) : status === 'error' ? (
+          <span className="cw-fcard-badge cw-fcard-badge--err">Failed</span>
+        ) : (
+          <span className={`cw-fcard-badge cw-fcard-badge--${kind.category}`}>{kind.label}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // Claude-style "+" menu in the composer — groups Attach file + Deep research + AI Web scraping into
 // one tidy popover instead of loose inline pills.
 function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, onAttach, disabled }) {
@@ -605,7 +646,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   const [deepResearch, setDeepResearch] = useState(false);   // chat-bar "Deep research" toggle
   const [scrape, setScrape] = useState(false);               // chat-bar "AI Web scraping" toggle
   const fileRef = useRef(null);                              // hidden <input type=file> for Attach file
-  const [files, setFiles] = useState([]);                    // selected attachments (shown as chips)
+  const fileIdRef = useRef(0);                               // stable per-chip id
+  const [files, setFiles] = useState([]);                    // attachments: {id,name,size,status,text,tokens,chars,truncated,error}
   const last = messages[messages.length - 1];
   const lastStages = last?.stages ? last.stages.length : 0;
   const lastSteps = last?.lookupSteps ? last.lookupSteps.length : 0;
@@ -648,13 +690,35 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     ta.style.overflowY = ta.scrollHeight > 200 ? 'auto' : 'hidden';
   }, [draft]);
 
+  // Attach → extract: each picked file shows as a chip in 'extracting' state, then the server
+  // (Kreuzberg) returns its text and the chip flips to 'ready' (token count) or 'error'. The
+  // extracted text is sent to the model on submit so it can actually read the file.
+  const addFiles = (picked) => {
+    const items = picked.map((f) => ({ id: `f${fileIdRef.current++}`, name: f.name, size: f.size, status: 'extracting' }));
+    setFiles((p) => [...p, ...items]);
+    items.forEach((it, i) => {
+      extractFile(picked[i]).then((res) => {
+        setFiles((p) => p.map((x) => (x.id !== it.id ? x : (
+          res && res.ok && res.text
+            ? { ...x, status: 'ready', text: res.text, tokens: res.tokens, chars: res.chars, truncated: res.truncated }
+            : { ...x, status: 'error', error: (res && res.error) || 'could not read file' }
+        ))));
+      });
+    });
+  };
+
+  const extracting = files.some((f) => f.status === 'extracting');
+  const readyFiles = files.filter((f) => f.status === 'ready' && f.text);
+  const canSend = !busy && !extracting && (!!draft.trim() || readyFiles.length > 0);
+
   const submit = () => {
+    if (!canSend) return;
     const v = draft.trim();
-    if (!v || busy) return;
-    onSend(v, deepResearch);
+    const attachments = readyFiles.map((f) => ({ name: f.name, text: f.text, chars: f.chars, tokens: f.tokens }));
+    onSend(v, deepResearch, attachments);
     setSent(true);  // keep the chips hidden through the send→render gap (see `sent`)
     setDraft('');
-    setFiles([]);   // attachments are a UI gesture for now (not yet sent to the model)
+    setFiles([]);
     requestAnimationFrame(() => { if (taRef.current) taRef.current.style.height = 'auto'; });
   };
   const onKeyDown = (e) => {
@@ -666,7 +730,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   const home = messages.length === 0 && !loading;
   const composerEl = (
     <div className="cw-composer">
-      {showJump && (
+      {!home && showJump && (
         <button className="cw-jump" onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 5v14" />
@@ -676,8 +740,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       )}
       <div className="cw-composer-inner">
         <input ref={fileRef} type="file" multiple style={{ display: 'none' }}
-          onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) setFiles((p) => [...p, ...fs]); e.target.value = ''; }} />
-        {(deepResearch || scrape || files.length > 0) && (
+          onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) addFiles(fs); e.target.value = ''; }} />
+        {(deepResearch || scrape) && (
           <div className="cw-cchips">
             {deepResearch && (
               <span className="cw-cchip cw-cchip--tool">Deep research<button type="button" onClick={() => setDeepResearch(false)} aria-label="Turn off Deep research">×</button></span>
@@ -685,12 +749,12 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
             {scrape && (
               <span className="cw-cchip cw-cchip--tool">AI Web scraping<button type="button" onClick={() => setScrape(false)} aria-label="Turn off AI Web scraping">×</button></span>
             )}
-            {files.map((f, i) => (
-              <span key={i} className="cw-cchip">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9.8 3.3 4.2 8.9a2.6 2.6 0 0 0 3.7 3.7l5.4-5.4a1.6 1.6 0 0 0-2.3-2.3L6 10" /></svg>
-                <span className="cw-cchip-name">{f.name}</span>
-                <button type="button" onClick={() => setFiles((fs) => fs.filter((_, j) => j !== i))} aria-label="Remove file">×</button>
-              </span>
+          </div>
+        )}
+        {files.length > 0 && (
+          <div className="cw-fcards">
+            {files.map((f) => (
+              <FileCard key={f.id} f={f} onRemove={() => setFiles((fs) => fs.filter((x) => x.id !== f.id))} />
             ))}
           </div>
         )}
@@ -725,7 +789,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               </svg>
             </button>
           ) : (
-            <button className="cw-send" onClick={submit} disabled={!draft.trim()} title="Send" aria-label="Send message">
+            <button className="cw-send" onClick={submit} disabled={!canSend} title="Send" aria-label="Send message">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 19V5" />
                 <path d="m6 11 6-6 6 6" />

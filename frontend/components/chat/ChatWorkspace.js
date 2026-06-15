@@ -111,7 +111,10 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     const rows = await getThreadMessages(id);
     const msgs = rows.map((m, i) => {
       // dbId = the ArcadeDB row id (so edit/regenerate can delete the superseded rows precisely)
-      const base = { id: m.id || `m-${id}-${i}`, dbId: m.id, role: m.role === 'assistant' ? 'assistant' : 'user', text: m.text || '' };
+      let atts = m.attachments;
+      if (typeof atts === 'string' && atts) { try { atts = JSON.parse(atts); } catch { atts = null; } }
+      const base = { id: m.id || `m-${id}-${i}`, dbId: m.id, role: m.role === 'assistant' ? 'assistant' : 'user', text: m.text || '',
+                     ...(Array.isArray(atts) && atts.length ? { attachments: atts } : {}) };
       // re-render a persisted investigation (timeline + cited answer) from its stored payload
       let inv = m.investigation;
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
@@ -154,14 +157,26 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     setTurnSeq((s) => s + 1);
   }, [patchMsg]);
 
-  const handleSend = useCallback(async (text, deep = false, priorOverride = null) => {
+  const handleSend = useCallback(async (text, deep = false, attachments = [], priorOverride = null) => {
     const bodyText = (text || '').trim();
-    if (!bodyText || busy) return;
+    const atts = Array.isArray(attachments) ? attachments.filter((a) => a && a.text) : [];
+    if ((!bodyText && atts.length === 0) || busy) return;
     // deep web research is an explicit opt-in (the chat-bar toggle) → always the chat/web path,
-    // never the graph investigation, even for a "why" phrasing.
-    const investigate = !deep && looksLikeInvestigation(bodyText);
+    // never the graph investigation, even for a "why" phrasing. An attached file ALSO forces the
+    // chat path (the model must read the file — a KG investigation would ignore it).
+    const investigate = !deep && atts.length === 0 && looksLikeInvestigation(bodyText);
 
-    const userMsg = { id: uid('m'), role: 'user', text: bodyText };
+    // The model-facing content carries the extracted file text; the DISPLAYED user text stays clean
+    // (just what they typed) and the file shows as a chip (userMsg.attachments).
+    const attMeta = atts.map((a) => ({ name: a.name, chars: a.chars || (a.text || '').length, tokens: a.tokens }));
+    const fileBlock = atts
+      .map((a) => `===== ATTACHED FILE: ${a.name} =====\n${a.text}\n===== END FILE: ${a.name} =====`)
+      .join('\n\n');
+    const modelContent = bodyText
+      ? (fileBlock ? `${bodyText}\n\n${fileBlock}` : bodyText)
+      : `Please review the attached file(s).\n\n${fileBlock}`;
+
+    const userMsg = { id: uid('m'), role: 'user', text: bodyText, attachments: attMeta.length ? attMeta : undefined };
     const aMsg = investigate
       ? { id: uid('a'), role: 'assistant', kind: 'investigation', stages: [], result: null, streaming: true, startedAt: Date.now() }
       : { id: uid('a'), role: 'assistant', text: '', reasoning: '', streaming: true };
@@ -179,7 +194,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
           ? '[An investigation was run here — its full findings, steps, and numbers are provided in the PRIOR INVESTIGATION context.]'
           : m.text,
       }));
-    const history = [...prior, { role: 'user', content: bodyText }];
+    const history = [...prior, { role: 'user', content: modelContent }];
 
     // resolve the thread, drop in the user message + a streaming assistant placeholder
     let tid = activeId;
@@ -310,7 +325,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       // SERIALIZE the two saves (user THEN assistant). Firing them concurrently made ArcadeDB 503
       // one of them → a dropped user turn. Sequential + the retrying addMessage = both always persist.
       // Capture the DB row id onto each message so edit/regenerate can delete the exact rows later.
-      const ures = await addMessage(tid, 'user', bodyText);
+      const ures = await addMessage(tid, 'user', bodyText, null, attMeta.length ? attMeta : null);
       if (ures?.id) patchMsg(tid, userMsg.id, (m) => ({ ...m, dbId: ures.id }));
       if (acc.trim() || accSteps.length) {
         const render = (accReasoning || accRouteThought || accSteps.length)
@@ -339,7 +354,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     const dbIds = t.messages.slice(idx).map((m) => m.dbId).filter(Boolean); // superseded rows
     setThreads((prev) => prev.map((x) => (x.id === activeId ? { ...x, messages: truncated } : x)));
     if (dbIds.length) deleteMessages(activeId, dbIds);          // so they don't reload
-    await handleSend(newText, false, truncated);
+    await handleSend(newText, false, [], truncated);
   }, [busy, threads, activeId, handleSend]);
 
   const handleRegenerate = useCallback((assistantMsgId) => {

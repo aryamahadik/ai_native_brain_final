@@ -32,7 +32,8 @@ import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, UploadFile, File
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -417,6 +418,9 @@ class MessageCreate(BaseModel):
     # so the thinking dropdown + timeline survive a thread reload — stored in the `investigation` JSON
     # column (a chat payload has no `result`, which is how the frontend tells it from an investigation)
     render: dict | None = None
+    # attachment chips for a user turn ([{name, chars}]) — stored in the `attachments` column so the
+    # file chip re-renders on reload (the extracted text itself is sent to the model in-turn, not stored)
+    attachments: list | None = None
 
 
 class DeleteMessagesReq(BaseModel):
@@ -496,7 +500,8 @@ def add_message(tid: str, req: MessageCreate):
     in practice only role='user' messages arrive for now (assistant is schema-ready)."""
     role = req.role if req.role in ("user", "assistant") else "user"
     try:
-        mid = save_message(tid, role, req.text or "", investigation=req.render or None)
+        mid = save_message(tid, role, req.text or "", investigation=req.render or None,
+                           attachments=req.attachments or None)
         touch_thread(tid)
     except Exception as e:
         print("add_message failed:", e)
@@ -615,6 +620,17 @@ class TokensReq(BaseModel):
     thread_id: str | None = None
 
 
+def _chat_prompt_extras():
+    """The non-webtool prompts the chat stack carries, keyed for the prompt registry + token meter
+    (CHAT_SYSTEM_PROMPT + the router prompt). webtool.prompt constants are auto-discovered on top."""
+    extras = {"CHAT_SYSTEM_PROMPT": ("chat", CHAT_SYSTEM_PROMPT)}
+    try:
+        extras["ROUTER_SYSTEM"] = ("router", _ROUTER_SYSTEM_PROMPT)
+    except Exception:
+        pass
+    return extras
+
+
 @app.post("/api/chat/tokens")
 def chat_tokens(req: TokensReq):
     """LIVE token meter for a conversation under the SELECTED model — the system prompt, the
@@ -628,7 +644,12 @@ def chat_tokens(req: TokensReq):
             mem = (_thread_investigation_context(req.thread_id) or "")
         except Exception:
             mem = ""
-    return chat_meta.breakdown(CHAT_SYSTEM_PROMPT, msgs, req.model, memory_text=mem)
+    # "System prompt" in the meter = the WHOLE chat system-prompt stack (every prompt the chat uses:
+    # CHAT_SYSTEM_PROMPT + router + the auto-discovered webtool prompts) — the SAME set + total the
+    # "Prompts" tab lists, so the meter and that tab agree (it was only counting CHAT_SYSTEM_PROMPT).
+    sys_total = sum(p["tokens"] for p in chat_meta.collect_prompts(_chat_prompt_extras()))
+    return chat_meta.breakdown(CHAT_SYSTEM_PROMPT, msgs, req.model, memory_text=mem,
+                               system_tokens=sys_total)
 
 
 @app.get("/api/chat/prompts")
@@ -637,14 +658,26 @@ def chat_prompts():
     detail (web search, deep research, router, synthesis, fact-check…). Auto-discovered: a new prompt
     in webtool.prompt shows up automatically; nothing hardcoded."""
     import chat_meta
-    extras = {"CHAT_SYSTEM_PROMPT": ("chat", CHAT_SYSTEM_PROMPT)}
-    try:
-        extras["ROUTER_SYSTEM"] = ("router", _ROUTER_SYSTEM_PROMPT)
-    except Exception:
-        pass
-    prompts = chat_meta.collect_prompts(extras)
+    prompts = chat_meta.collect_prompts(_chat_prompt_extras())
     return {"prompts": prompts, "total_tokens": sum(p["tokens"] for p in prompts),
             "tokenizer": chat_meta.tokenizer_name()}
+
+
+@app.post("/api/chat/extract")
+async def chat_extract(file: UploadFile = File(...)):
+    """Extract plain text from an uploaded attachment (Kreuzberg v4) so the chat model can read it.
+    Returns {ok, name, text, chars, tokens, truncated, mime} or {ok:False, name, error}. The blocking
+    extraction runs in a threadpool so it doesn't stall the event loop. Never raises."""
+    import chat_files
+    import chat_meta
+    try:
+        data = await file.read()
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "name": getattr(file, "filename", "attachment"), "error": f"upload read failed: {e}"}
+    res = await run_in_threadpool(chat_files.extract_text, file.filename, data)
+    if res.get("ok") and res.get("text"):
+        res["tokens"] = chat_meta.count_tokens(res["text"])
+    return res
 
 
 def _stream_nvidia(spec, msgs):

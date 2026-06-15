@@ -28,8 +28,14 @@ export default function ContextMeter({ meter, model, models }) {
   const context = meter?.context || m?.context || 0;
   const used = meter?.used || 0;
   const usable = meter?.usable || Math.max(1, context - (meter?.reserve || m?.reserve || 0));
-  const pct = meter?.pct != null ? meter.pct : Math.round((100 * used) / Math.max(1, usable));
+  const pct = meter?.pct != null ? meter.pct : Math.round((100 * used) / Math.max(1, context));
   const cats = meter?.categories || [];
+  // Every category is a slice of the FULL context window, so system + conversation + memory + reserve
+  // + free sum to 100% (the old code divided by `usable`, which excludes the reserve → segments added
+  // up to ~114% and "Free space" read 100%). Sub-1% slices keep one decimal so the system prompt isn't
+  // flattened to a misleading 0%.
+  const denom = Math.max(1, context);
+  const catPct = (t) => { const v = (100 * (t || 0)) / denom; return v > 0 && v < 1 ? v.toFixed(1) : Math.round(v); };
 
   return (
     <div className="cw-meter" ref={ref}>
@@ -58,7 +64,7 @@ export default function ContextMeter({ meter, model, models }) {
               <div className="cw-meter-track">
                 {cats.filter((c) => c.key !== 'free').map((c) => (
                   <span key={c.key} className="cw-meter-seg"
-                    style={{ width: `${(100 * (c.tokens || 0)) / Math.max(1, usable)}%`, background: c.color }} />
+                    style={{ width: `${(100 * (c.tokens || 0)) / denom}%`, background: c.color }} />
                 ))}
               </div>
               <ul className="cw-meter-cats">
@@ -67,7 +73,7 @@ export default function ContextMeter({ meter, model, models }) {
                     <span className="cw-meter-dot" style={{ background: c.color }} />
                     <span className="cw-meter-cat-label">{c.label}</span>
                     <span className="cw-meter-cat-val">{fmtTokens(c.tokens)}</span>
-                    <span className="cw-meter-cat-pct">{Math.round((100 * (c.tokens || 0)) / Math.max(1, usable))}%</span>
+                    <span className="cw-meter-cat-pct">{catPct(c.tokens)}%</span>
                   </li>
                 ))}
               </ul>

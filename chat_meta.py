@@ -106,12 +106,15 @@ def collect_prompts(extras=None):
 
 
 # ── the live meter payload ────────────────────────────────────────────────────────────────────
-def breakdown(system_text, messages, model, memory_text=""):
+def breakdown(system_text, messages, model, memory_text="", system_tokens=None):
     """Token usage for the NEXT turn's context, Claude-meter style. Categories:
        system (the system prompt) · conversation (all user+assistant msgs) · memory (recalled facts /
-       injected context). vs the model's context window, minus an output reserve = free space."""
+       injected context). vs the model's context window, minus an output reserve = free space.
+       `system_tokens` (optional) overrides the system count with the WHOLE chat prompt-stack total
+       (every prompt the chat uses), so the meter matches the 'Prompts' tab instead of counting only
+       the single system_text."""
     cat = {
-        "system": count_tokens(system_text or ""),
+        "system": system_tokens if system_tokens is not None else count_tokens(system_text or ""),
         "conversation": sum(count_tokens(m.get("content", "")) for m in (messages or [])
                             if m.get("role") in ("user", "assistant")),
         "memory": count_tokens(memory_text or ""),
@@ -120,16 +123,20 @@ def breakdown(system_text, messages, model, memory_text=""):
     mc = model_context(model)
     context, reserve = mc["context"], mc["reserve"]
     usable = max(1, context - reserve)
+    # Every slice (system · conversation · memory · reserve · free) is a fraction of the FULL context
+    # window, so they sum to exactly 100% (system+conv+mem+reserve+free == context). The main meter %
+    # is input-used vs the whole window — matching the "<used> / <context>" head text exactly.
+    free = max(0, context - reserve - used)
     return {
         "model": model, "tokenizer": tokenizer_name(),
         "used": used, "context": context, "reserve": reserve,
-        "usable": usable, "free": max(0, usable - used),
-        "pct": round(100.0 * used / usable, 1),
+        "usable": usable, "free": free,
+        "pct": round(100.0 * used / context, 1),
         "categories": [
             {"key": "conversation", "label": "Conversation", "tokens": cat["conversation"], "color": "#6c8cff"},
             {"key": "system", "label": "System prompt", "tokens": cat["system"], "color": "#3fb6a8"},
             {"key": "memory", "label": "Memory & context", "tokens": cat["memory"], "color": "#c79a3f"},
             {"key": "reserve", "label": "Output reserve", "tokens": reserve, "color": "#8a8f98"},
-            {"key": "free", "label": "Free space", "tokens": max(0, usable - used), "color": "#3a3d44"},
+            {"key": "free", "label": "Free space", "tokens": free, "color": "#3a3d44"},
         ],
     }
