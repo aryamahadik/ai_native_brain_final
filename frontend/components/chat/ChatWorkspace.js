@@ -125,9 +125,10 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
       if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
       // restore a chat turn's thinking (route decision + reasoning + lookup operation timeline) so the dropdown is preserved
-      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps)) {
+      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.widgets || inv.elicit)) {
         return { ...base, reasoning: inv.reasoning || '', routeThought: inv.routeThought || '',
-                 lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs };
+                 lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs,
+                 widgets: inv.widgets || undefined, elicit: inv.elicit || undefined };
       }
       return base;
     });
@@ -205,7 +206,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
                       _attachments: atts.length ? atts : undefined };
     const aMsg = investigate
       ? { id: uid('a'), role: 'assistant', kind: 'investigation', stages: [], result: null, streaming: true, startedAt: Date.now() }
-      : { id: uid('a'), role: 'assistant', text: '', reasoning: '', streaming: true };
+      : { id: uid('a'), role: 'assistant', text: '', reasoning: '', widgets: [], elicit: null, streaming: true };
 
     // conversation history (prior turns + this user turn) — only the chat path sends it.
     // Investigation turns become a short marker (the backend injects the full prior investigation
@@ -283,6 +284,8 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     let thinkStart = 0;
     let thinkMs = 0;
     let routedTo = null;       // set if the router escalated (e.g. → investigation)
+    let accWidgets = [];       // model-authored dashboards (upsert by id) — persisted on done
+    let accElicit = null;      // the elicitation payload (full replace; single-use)
     await streamChat({
       model,
       messages: history,
@@ -311,6 +314,19 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         else accSteps.push({ ...step });
         const snapshot = accSteps.map((s) => ({ ...s }));
         patchMsg(tid, aMsg.id, (m) => ({ ...m, lookupSteps: snapshot }));
+      },
+      // model-authored dashboard — full payload, upsert by id (NOT a thinking event → don't touch thinkMs)
+      onWidget: (w) => {
+        if (!w || !w.id) return;
+        const i = accWidgets.findIndex((x) => x.id === w.id);
+        if (i >= 0) accWidgets[i] = { ...accWidgets[i], ...w }; else accWidgets.push({ ...w });
+        const snap = accWidgets.map((x) => ({ ...x }));
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, widgets: snap }));
+      },
+      // tappable elicitation options — full replace, single-use (also not a thinking event)
+      onElicit: (e) => {
+        accElicit = e || null;
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, elicit: accElicit }));
       },
       onContent: (d) => {
         if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; // thinking ends when the answer begins
@@ -357,10 +373,11 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       // Capture the DB row id onto each message so edit/regenerate can delete the exact rows later.
       const ures = await addMessage(tid, 'user', bodyText, null, attMeta.length ? attMeta : null);
       if (ures?.id) patchMsg(tid, userMsg.id, (m) => ({ ...m, dbId: ures.id }));
-      if (acc.trim() || accSteps.length) {
-        const render = (accReasoning || accRouteThought || accSteps.length)
+      if (acc.trim() || accSteps.length || accWidgets.length || accElicit) {
+        const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit)
           ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
-              lookupSteps: accSteps.length ? accSteps : undefined, thinkMs }
+              lookupSteps: accSteps.length ? accSteps : undefined, thinkMs,
+              widgets: accWidgets.length ? accWidgets : undefined, elicit: accElicit || undefined }
           : null;
         const ares = await addMessage(tid, 'assistant', acc, render);
         if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));
@@ -430,6 +447,8 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         models={modelMeta?.models}
         theme={theme}
         onToggleTheme={onToggleTheme}
+        onElicitAnswered={(mid, value) => patchMsg(activeId, mid, (m) => (
+          m.elicit ? { ...m, elicit: { ...m.elicit, answered: value } } : m))}
       />
     </div>
   );

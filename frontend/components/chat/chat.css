@@ -8,7 +8,7 @@
   flex: 1;
   display: flex;
   min-width: 0;
-  height: 100vh;
+  min-height: 0;
   overflow: hidden;
   background: var(--canvas);
   /* Chat-scoped type scale — Claude/GPT-comfortable sizing (bigger than the app default) so the whole
@@ -102,7 +102,7 @@
   height: 34px; padding: 0 12px;
   background: var(--canvas);
   border: 1px solid var(--hairline);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-md);
   color: var(--ink-4);
   transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
@@ -220,7 +220,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: 100vh;
+  height: 100%;
   background: var(--canvas);
   position: relative;
 }
@@ -800,7 +800,17 @@ html[data-theme="dark"] .cw-rec-badge {
 }
 .cw-step:last-child { padding-bottom: 2px; }
 /* minimal grey icon per step (no dot, no connecting rail line — keeps the timeline clean, one indent) */
-.cw-step-ico-wrap { flex: none; width: 16px; display: flex; justify-content: center; margin-top: 1px; }
+/* Icon/spinner box is exactly one title line tall and centers its glyph, so it lines up with
+   the FIRST line of the title (not the middle of the whole 2-line block). */
+.cw-step-ico-wrap {
+  flex: none;
+  width: 16px;
+  height: calc(var(--t-sm) * 1.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+}
 .cw-step-ico { width: 14px; height: 14px; color: var(--ink-4); }
 .cw-step--running .cw-step-ico { color: var(--accent); }
 .cw-step--web .cw-step-ico { color: var(--ink-3); }
@@ -1340,3 +1350,44 @@ html[data-theme="dark"] .cw-rec-badge {
   line-height: 1.72;
 }
 .cw-welcome-title { font-family: 'Lora', Georgia, 'Times New Roman', serif; }
+
+/* ── Phase 2: show_widget dashboards (sandboxed iframe) ───────────────────────── */
+/* width:100% + align-self:stretch are REQUIRED — the assistant message is a flex column with
+   align-items:flex-start, so without these the widget shrink-wraps to the iframe's intrinsic ~300px
+   (clipping wide tables). 100% makes it span the full message column like the prose answer. */
+.cw-widgets { display: flex; flex-direction: column; gap: var(--s-3); margin: var(--s-3) 0 var(--s-2);
+  width: 100%; align-self: stretch; }
+.cw-widget {
+  width: 100%; align-self: stretch;
+  border: 1px solid var(--hairline); border-radius: var(--r-md);
+  background: var(--canvas); overflow: hidden; box-shadow: var(--shadow-pop);
+}
+.cw-widget-head {
+  padding: var(--s-2) var(--s-4); font-size: var(--t-xs); font-weight: 600;
+  color: var(--ink-2); border-bottom: 1px solid var(--hairline); background: var(--pearl);
+}
+.cw-widget-frame {
+  display: block; width: 100%; border: 0; background: transparent;
+  transition: height var(--dur-2) var(--ease);
+}
+
+/* ── Phase 2: ask_user_input / elicit option cards ───────────────────────────── */
+.cw-elicit {
+  display: flex; flex-direction: column; gap: var(--s-4);
+  margin: var(--s-3) 0; padding: var(--s-4); width: 100%; align-self: stretch;
+  border: 1px solid var(--hairline); border-radius: var(--r-md); background: var(--pearl);
+}
+.cw-elicit[aria-disabled="true"] { opacity: .72; }
+.cw-elicit-prompt { font-size: var(--t-sm); font-weight: 600; color: var(--ink); margin-bottom: var(--s-2); }
+.cw-elicit-opts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.cw-elicit-opt {
+  padding: var(--s-2) var(--s-4); border-radius: var(--r-pill);
+  border: 1px solid var(--hairline-strong); background: var(--canvas);
+  color: var(--ink-2); font-size: var(--t-xs); font-weight: 500; cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+}
+.cw-elicit-opt:hover:not(:disabled) { background: var(--accent-weak); color: var(--ink); border-color: var(--accent-weak-line); }
+.cw-elicit-opt:focus-visible { outline: none; box-shadow: var(--ring); }
+.cw-elicit-opt--picked { background: var(--accent); color: #fff; border-color: var(--accent); }
+.cw-elicit-opt:disabled { cursor: default; }
+.cw-w-svg svg { width: 100%; height: auto; }

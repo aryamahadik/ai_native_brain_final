@@ -92,6 +92,7 @@ _TYPES = [
     "memory_profile",          # synthesized per-user profile doc
     "memory_compaction",       # rolling per-thread summary of older turns
     "episodic_investigations", # P2-safe cross-session investigation digests (refs only)
+    "agent_artifacts",         # generic agent artifacts (dashboards, drafts, reports) — versioned by handle
 ]
 _schema_ready = threading.Event()
 

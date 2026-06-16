@@ -61,6 +61,8 @@ def _make_handler(name):
         for st in (d.get("steps") or []):
             if isinstance(st, dict):
                 yield {"type": "step", "step": st}
+        if isinstance(d.get("data"), dict) and d["data"].get("rows"):
+            yield {"type": "agent_data", "data": d["data"]}      # structured rows → server dashboard fallback
         if d.get("receipt") is not None:
             trace.append((name, str(d["receipt"])[:200]))       # audit only — NOT shown to the model
         res = d.get("result")

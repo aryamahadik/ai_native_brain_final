@@ -5,6 +5,8 @@
   width: 200px;
   min-width: 200px;
   height: 100vh;
+  position: relative;
+  z-index: 30;               /* lifts the workspace dropdown above the chat panel beside it */
   flex-shrink: 0;
   background: var(--parchment);
   border-right: 1px solid var(--hairline);
@@ -76,21 +78,70 @@
 }
 .master-ws-trigger[aria-expanded="true"] .master-ws-chev { transform: rotate(180deg); }
 
-/* Workspace dropdown — join / delete workspace */
+/* Workspace switcher dropdown — list of workspaces + actions (UI only for now). Wider than
+   the 200px panel; the panel's z-index lets it overlay the chat panel beside it. */
 .master-ws-menu {
   position: absolute;
   top: calc(100% - 4px);
-  left: 4px; right: 4px;
+  left: 6px;
   z-index: 50;
-  min-width: 184px;
+  width: 250px;
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
   background: var(--canvas);
   border: 1px solid var(--hairline);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
-  padding: 5px;
+  padding: 6px;
   display: flex; flex-direction: column; gap: 2px;
   animation: fadeIn var(--dur-2) var(--ease-out) both;
 }
+
+/* Section header inside the menu */
+.master-ws-menu-label {
+  padding: 6px 8px 5px;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ink-4);
+}
+.master-ws-list { display: flex; flex-direction: column; gap: 1px; }
+
+/* A workspace row — avatar · name + badge / slug · check */
+.master-ws-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 7px 8px; border: none; background: transparent;
+  border-radius: var(--r-sm); cursor: pointer; text-align: left;
+  transition: background var(--dur-1) var(--ease);
+}
+.master-ws-item:hover { background: var(--hairline-soft); }
+.master-ws-item--active { background: var(--hairline-soft); }
+.master-ws-item-avatar {
+  width: 32px; height: 32px; flex-shrink: 0;
+  display: grid; place-items: center;
+  border-radius: 8px;
+  background: var(--ink); color: var(--canvas);
+  font-size: 14px; font-weight: 700; line-height: 1;
+}
+.master-ws-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.master-ws-item-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.master-ws-item-name {
+  font-size: var(--t-sm); font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.master-ws-item-slug {
+  font-size: 11px; color: var(--ink-4);
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.master-ws-item-check { width: 16px; height: 16px; flex-shrink: 0; color: var(--accent); }
+
+/* Status badges */
+.master-ws-badge {
+  flex-shrink: 0;
+  font-size: 8.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+  padding: 2px 5px; border-radius: 5px; line-height: 1.1;
+}
+.master-ws-badge--joined  { color: #7c83ff; background: rgba(124, 131, 255, 0.16); }
+.master-ws-badge--created { color: #2faa6a; background: rgba(47, 170, 106, 0.16); }
 .master-ws-menuitem {
   display: flex; align-items: center; gap: 9px; width: 100%;
   padding: 7px 8px; border: none; background: transparent;

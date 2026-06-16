@@ -50,14 +50,39 @@ WEB = (
     "data (news, prices, weather, public companies). Read a page when a snippet isn't enough. Cite "
     "sources inline.")
 
-# Named bundles for the lanes (used later; not wired in Phase 0).
+VISUALIZE = (
+    "VISUALS. You are a PM's analyst — show, don't just tell. A dashboard ONLY renders when you CALL "
+    "the show_widget TOOL with the HTML as its `html` argument — NEVER write HTML tags in your chat "
+    "reply (the user would just see raw code). When numbers you retrieved are better "
+    "seen than read (a funnel breakdown, an outcome split, a comparison across integrations, a trend "
+    "or KPI set), call show_widget with a self-contained, themed HTML dashboard (KPI tiles, bar/funnel "
+    "SVG, tables). EVERY value in a visual must come from a tool result — never a placeholder or "
+    "invented number; if the data tools FAILED or returned no data (a [TOOL ERROR] or empty result) do "
+    "NOT build a dashboard — tell the user the lookup failed instead of showing a guessed visual. After "
+    "showing it, give the one-line takeaway in prose. Don't visualize a single number or a yes/no. Save "
+    "a dashboard/report/draft the user may reuse with write_artifact.")
+
+ELICIT = (
+    "CLARIFY. Prefer your best reasonable assumption over interrogating the user. Only when a request "
+    "is genuinely ambiguous AND the answer can't be inferred from the conversation or the data (which "
+    "funnel? which window? which integrations?) call ask_user_input with 1-3 tappable questions, then "
+    "stop and wait. Never ask what you can look up.")
+
+SKILLS = (
+    "PLAYBOOKS. Before a non-trivial task, check the SKILLS directory below: if a listed skill's "
+    "trigger matches, call read_skill(name) FIRST and follow it. Several may apply. The name is not the "
+    "trigger — the description is.")
+
+# Named bundles for the lanes.
 _BLOCKS = {
     "identity": IDENTITY, "tool_use": TOOL_USE, "grounding": GROUNDING,
     "data_discipline": DATA_DISCIPLINE, "style": STYLE, "web": WEB,
+    "visualize": VISUALIZE, "elicit": ELICIT, "skills": SKILLS,
 }
 
 LANES = {
-    "agentic": ["identity", "tool_use", "grounding", "data_discipline", "style"],
+    "agentic": ["identity", "tool_use", "grounding", "data_discipline", "visualize", "elicit",
+                "skills", "web", "style"],
     "web": ["identity", "tool_use", "grounding", "web", "style"],
     "data": ["identity", "tool_use", "grounding", "data_discipline", "style"],
 }

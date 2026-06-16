@@ -8,6 +8,7 @@ export const CHAT_MODELS = [
   { id: 'kimi-k2.6', label: 'Kimi K2.6', desc: 'Most capable for complex tasks' },
   { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', desc: 'Fastest for quick answers' },
   { id: 'minimax-m3', label: 'MiniMax M3', desc: 'Largest context for long inputs' },
+  { id: 'step-3.7-flash', label: 'Step 3.7 Flash', desc: '256K context · fast reasoning' },
 ];
 
 // Reasoning-effort options shown in the model picker (UI only for now — not wired).

@@ -17,10 +17,14 @@ from .. import arcade, config
 
 # ── generic flatteners (shape-driven, not vocabulary-driven) ─────────────────────────
 
+_FLATTEN_MAX_DEPTH = int(getattr(config, "EVIDENCE_FLATTEN_DEPTH", 3))  # tunable; default = the
+# scale-verified value (3) so behavior is unchanged — raise it to discover more deeply-nested fields.
+
+
 def _flatten(obj, out=None, prefix="", depth=0):
     if out is None:
         out = {}
-    if depth > 3 or obj is None:
+    if depth > _FLATTEN_MAX_DEPTH or obj is None:
         return out
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -132,7 +136,11 @@ def field_index(force=False):
 #            time_from:iso, time_to:iso, ids:[signal_ids]}
 
 def _esc(s):
-    return str(s).replace("\\", "").replace("'", "")
+    # Neutralize the characters that could alter a LIKE/IN string literal or inject a line: quotes,
+    # backslash, and control chars. Values are SELECT-only over signal_clean (the agent already has read
+    # access — no escalation), but this keeps a crafted filter value from breaking the query structure.
+    out = str(s).replace("\\", "").replace("'", "").replace('"', "")
+    return "".join(ch for ch in out if ch >= " " or ch == "\t").replace("\t", " ")
 
 
 def _pair_like(key, val):

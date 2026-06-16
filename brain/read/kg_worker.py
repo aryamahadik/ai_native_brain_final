@@ -103,9 +103,14 @@ def _h_breakdown(args):
         lines.append(f"  (+{r['other_count']} more across {r['other_values']} other values)")
     if r.get("missing_field"):
         lines.append(f"  ({r['missing_field']} records had no '{by}' field)")
+    if r.get("capped"):
+        lines.append(f"  ⚠ scan capped at {r.get('rows_scanned')} rows — these counts may be INCOMPLETE; "
+                     f"narrow the filters for an exact breakdown.")
     steps = [{"kind": "funnel", "title": f"Breaking down by {by}",
               "detail": f"{len(r.get('rows', []))} values"}]
-    return "\n".join(lines), steps, r.get("recipe")
+    data = ({"columns": [str(by).title(), "Count"], "rows": [[str(v), str(c)] for v, c in r.get("rows", [])]}
+            if r.get("rows") else None)
+    return "\n".join(lines), steps, r.get("recipe"), data
 
 
 def _h_sample(args):
@@ -118,8 +123,14 @@ def _h_sample(args):
         lines.append(f"  • [{rec.get('integration')}/{rec.get('stream')}] {txt}")
         if fkeys:
             lines.append(f"      fields: {fkeys}")
+    if r.get("capped"):
+        lines.append(f"  ⚠ scan capped at {r.get('rows_scanned')} rows — this is a SAMPLE, not the full "
+                     f"matching set; use kg_count for an exact total.")
     steps = [{"kind": "list", "title": "Sampling records", "detail": f"{len(rows)} shown"}]
-    return "\n".join(lines), steps, r.get("recipe")
+    srows = [[rec.get("integration") or "", (rec.get("text") or "").replace("\n", " ").strip()[:90],
+              (rec.get("ts") or "")[:10]] for rec in rows]
+    data = {"columns": ["Source", "Summary", "Date"], "rows": srows} if srows else None
+    return "\n".join(lines), steps, r.get("recipe"), data
 
 
 def _h_classify(args):
@@ -138,7 +149,13 @@ def _h_classify(args):
     if r.get("truncated"):
         lines.append(f"  (note: {r.get('unclassified_tail')} events beyond the top values went unclassified)")
     steps = [{"kind": "funnel", "title": "Classifying outcomes", "detail": intent or "success+failure"}]
-    return "\n".join(lines), steps, r.get("recipe")
+    crows = []
+    for bucket, label in (("success", "Success"), ("failure", "Failure"), ("neutral", "Neutral")):
+        tot = sum(x["count"] for x in b.get(bucket, []))
+        if tot:
+            crows.append([label, str(tot)])
+    data = {"columns": ["Outcome", "Count"], "rows": crows} if crows else None
+    return "\n".join(lines), steps, r.get("recipe"), data
 
 
 def _h_field_index(args):
@@ -185,6 +202,18 @@ def _rec_line(rec):
     return f"  • [{rec.get('integration')}/{rec.get('stream')}] {txt} {('(' + ts + ')') if ts else ''}"
 
 
+def _records_table(recs, limit=20):
+    """A structured {columns, rows} table from record dicts — so the server can render a dashboard
+    deterministically even if the model gives up. Columns: Source · ID · Summary · Date."""
+    rows = []
+    for x in (recs or [])[:limit]:
+        ext = str(x.get("external_id") or x.get("id") or "")[:18]
+        summ = (x.get("text") or x.get("label") or "").replace("\n", " ").strip()[:90]
+        date = (x.get("timestamp") or "")[:10]
+        rows.append([str(x.get("integration") or ""), ext, summ, date])
+    return {"columns": ["Source", "ID", "Summary", "Date"], "rows": rows} if rows else None
+
+
 def _h_search_records(args):
     a = {k: args.get(k) for k in ("integrations", "keywords", "semantic_query", "field_filters",
                                   "stream", "since", "until", "sort", "limit") if args.get(k) is not None}
@@ -194,7 +223,7 @@ def _h_search_records(args):
     lines += [_rec_line(x) for x in recs]
     steps = [{"kind": "list", "title": "Searching records",
               "detail": ", ".join(a.get("integrations") or []) or "all integrations"}]
-    return "\n".join(lines), steps, r.get("applied")
+    return "\n".join(lines), steps, r.get("applied"), _records_table(recs)
 
 
 def _h_multi_search(args):
@@ -207,13 +236,13 @@ def _h_multi_search(args):
     lines = [f"across {len(counts)} integration(s) — grand total {grand}:"]
     for ix, n in sorted(counts.items(), key=lambda kv: -kv[1]):
         lines.append(f"  {ix}: {n}")
-    merged = r.get("merged", [])[:8]
+    merged = r.get("merged", [])[:12]
     if merged:
         lines.append("sample records:")
         lines += [_rec_line(x) for x in merged]
     steps = [{"kind": "graph", "title": "Searching across integrations",
               "detail": ", ".join(sorted(counts)) or "all"}]
-    return "\n".join(lines), steps, counts
+    return "\n".join(lines), steps, counts, _records_table(merged)
 
 
 _HANDLERS = {
@@ -250,11 +279,14 @@ def _make_app():
                                  "error": f"unknown tool {name!r}"}, status_code=404)
         try:
             with _LOCK:                       # serialize KG/arcade/field_index access
-                result, steps, receipt = fn(args)
-            return {"ok": True, "result": result, "steps": steps, "receipt": receipt, "error": None}
+                out = fn(args)
+            result, steps, receipt = out[0], out[1], out[2]
+            data = out[3] if len(out) > 3 else None    # optional structured table (record tools)
+            return {"ok": True, "result": result, "steps": steps, "receipt": receipt,
+                    "data": data, "error": None}
         except Exception as e:                # a tool error must return cleanly, never 500 the loop
             return {"ok": False, "result": f"{name} failed: {type(e).__name__}: {str(e)[:200]}",
-                    "steps": [], "receipt": None, "error": str(e)[:300]}
+                    "steps": [], "receipt": None, "data": None, "error": str(e)[:300]}
 
     return app
 

@@ -8,6 +8,18 @@
   animation: appFadeIn var(--dur-3) var(--ease-out) both;
 }
 
+/* Content column (right of the master panel): fixed TopBar on top, active section below.
+   The section fills the remaining height — page roots use flex, not their own 100vh. */
+.app-content {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
 /* ─── Main Area ─── */
 .main {
   flex: 1;
@@ -188,7 +200,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--s-1);
-  height: 100vh;
+  min-height: 0;
   padding: var(--s-6);
   text-align: center;
   background: var(--canvas);

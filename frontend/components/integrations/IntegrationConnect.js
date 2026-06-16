@@ -66,8 +66,83 @@ function ConfirmDialog({ title, body, confirmLabel, danger, busy, onConfirm, onC
   );
 }
 
-// ── catalog grid ────────────────────────────────────────────────────────────
+// curated category order (premium connector pages group, not just list); unknowns fall to the end alpha.
+const CAT_ORDER = ['Analytics', 'Dev', 'Issue Tracking', 'Observability', 'Payments',
+  'Support', 'Communication', 'Docs & Knowledge', 'Design'];
+const catRank = (c) => { const i = CAT_ORDER.indexOf(c || ''); return i === -1 ? 99 : i; };
+const isConnected = (it) => it.has_credentials || it.status === 'connected';
+
+function SearchIcon() {
+  return (<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
+    <path d="M21 21l-4.3-4.3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+  </svg>);
+}
+
+// one premium connector card — whole card is the click target; the CTA is a visual affordance.
+function Card({ it, onOpen }) {
+  const conn = isConnected(it);
+  return (
+    <div className={`ig-card ${conn ? 'ig-card--on' : ''}`} onClick={() => onOpen(it.slug)}
+         role="button" tabIndex={0} onKeyDown={onKey(() => onOpen(it.slug))}
+         aria-label={`${conn ? 'Manage' : 'Connect'} ${it.name}`}>
+      <div className="ig-card-top">
+        <Logo slug={it.slug} name={it.name} />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="ig-card-name">{it.name}</div>
+          <div className="ig-card-cat">{it.category || it.dlt_source}</div>
+        </div>
+        <span className={`ig-dot ig-dot--${conn ? 'on' : 'off'}`} title={conn ? 'Connected' : 'Not connected'} />
+      </div>
+      <div className="ig-card-desc">{it.description || `${it.stream_count} streams available.`}</div>
+      <div className="ig-card-foot">
+        <div className="ig-card-meta">
+          <span>{it.stream_count} streams</span>
+          <span className="ig-card-dotsep">·</span>
+          <span>{fmt(it.raw_count)} records</span>
+        </div>
+        <span className={`ig-card-cta ${conn ? 'ig-card-cta--manage' : ''}`}>
+          {conn ? 'Manage' : 'Connect'}
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 6l6 6-6 6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// ── catalog: premium connector page (search · status filter · category sections) ──
 function Catalog({ items, onOpen, stats }) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');   // all | connected | available
+
+  const q = query.trim().toLowerCase();
+  const matches = (it) => !q
+    || (it.name || '').toLowerCase().includes(q)
+    || (it.slug || '').toLowerCase().includes(q)
+    || (it.category || '').toLowerCase().includes(q)
+    || (it.description || '').toLowerCase().includes(q);
+  const passFilter = (it) => filter === 'all' || (filter === 'connected' ? isConnected(it) : !isConnected(it));
+
+  const shown = items.filter((it) => matches(it) && passFilter(it));
+
+  // group by category, ordered; within a group connected-first then by record count
+  const groups = [];
+  const byCat = {};
+  shown.forEach((it) => { const c = it.category || 'Other'; (byCat[c] ||= []).push(it); });
+  Object.keys(byCat)
+    .sort((a, b) => catRank(a) - catRank(b) || a.localeCompare(b))
+    .forEach((c) => {
+      const rows = byCat[c].sort((a, b) =>
+        (isConnected(b) - isConnected(a)) || (b.raw_count || 0) - (a.raw_count || 0) || a.name.localeCompare(b.name));
+      groups.push([c, rows]);
+    });
+
+  const chips = [
+    { id: 'all', label: 'All', n: items.length },
+    { id: 'connected', label: 'Connected', n: stats.connected },
+    { id: 'available', label: 'Available', n: items.length - stats.connected },
+  ];
+
   return (
     <>
       <div className="ig-hero">
@@ -76,31 +151,44 @@ function Catalog({ items, onOpen, stats }) {
           <p>Connect your tools, choose exactly which streams and fields to ingest, and sync into the company brain. Every field shown is discovered from real data or your API schema — nothing invented.</p>
         </div>
         <div className="ig-hero-stats">
-          <div className="ig-stat"><div className="ig-stat-v">{stats.connected}</div><div className="ig-stat-l">Connected</div></div>
+          <div className="ig-stat"><div className="ig-stat-v">{stats.connected}<span className="ig-stat-of"> / {stats.total}</span></div><div className="ig-stat-l">Connected</div></div>
           <div className="ig-stat"><div className="ig-stat-v">{fmt(stats.records)}</div><div className="ig-stat-l">Records</div></div>
           <div className="ig-stat"><div className="ig-stat-v">{stats.streams}</div><div className="ig-stat-l">Streams</div></div>
         </div>
       </div>
-      <div className="ig-grid">
-        {items.map((it) => (
-          <div className="ig-card" key={it.slug} onClick={() => onOpen(it.slug)}
-               role="button" tabIndex={0} onKeyDown={onKey(() => onOpen(it.slug))}
-               aria-label={`Configure ${it.name}`}>
-            <div className="ig-card-top">
-              <Logo slug={it.slug} name={it.name} />
-              <div style={{ minWidth: 0 }}>
-                <div className="ig-card-name">{it.name}</div>
-                <div className="ig-card-cat">{it.category || it.dlt_source}</div>
-              </div>
-            </div>
-            <div className="ig-card-desc">{it.description || `${it.stream_count} streams available.`}</div>
-            <div className="ig-card-foot">
-              <StatusPill status={it.status} />
-              <div className="ig-card-meta"><span>{it.stream_count} streams</span><span>{fmt(it.raw_count)} recs</span></div>
-            </div>
-          </div>
-        ))}
+
+      <div className="ig-toolbar">
+        <div className="ig-search-wrap">
+          <span className="ig-search-ico"><SearchIcon /></span>
+          <input className="ig-search-in" placeholder="Search integrations…" value={query}
+                 onChange={(e) => setQuery(e.target.value)} aria-label="Search integrations" />
+          {query && <button className="ig-search-clear" onClick={() => setQuery('')} aria-label="Clear search">×</button>}
+        </div>
+        <div className="ig-chips">
+          {chips.map((c) => (
+            <button key={c.id} className={`ig-chip ${filter === c.id ? 'ig-chip--on' : ''}`}
+                    onClick={() => setFilter(c.id)} aria-pressed={filter === c.id}>
+              {c.label}<span className="ig-chip-n">{c.n}</span>
+            </button>
+          ))}
+        </div>
       </div>
+
+      {groups.length === 0 ? (
+        <div className="ig-empty">No integrations match “{query}”.</div>
+      ) : (
+        groups.map(([cat, rows]) => (
+          <section className="ig-catsec" key={cat}>
+            <div className="ig-cathead">
+              <span className="ig-cathead-name">{cat}</span>
+              <span className="ig-cathead-n">{rows.length}</span>
+            </div>
+            <div className="ig-grid">
+              {rows.map((it) => <Card key={it.slug} it={it} onOpen={onOpen} />)}
+            </div>
+          </section>
+        ))
+      )}
     </>
   );
 }
@@ -377,7 +465,8 @@ export default function IntegrationConnect() {
     connected: catalog.integrations.filter((i) => i.has_credentials || i.status === 'connected').length,
     records: catalog.integrations.reduce((a, i) => a + (i.raw_count || 0), 0),
     streams: catalog.integrations.reduce((a, i) => a + (i.stream_count || 0), 0),
-  } : { connected: 0, records: 0, streams: 0 };
+    total: catalog.integrations.length,
+  } : { connected: 0, records: 0, streams: 0, total: 0 };
 
   return (
     <div className="ig-root">

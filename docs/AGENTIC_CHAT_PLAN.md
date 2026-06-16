@@ -290,8 +290,15 @@ Give the existing chat a real tool-use spine using ONLY in-process, already-buil
 - **Measured:** flag-OFF router matrix unchanged (4 intents, all lanes route as before); flag-ON
   "compare sentry errors to jira bugs" → `agent` (single count stays `lookup`); E2E `field_index→
   kg_count→kg_breakdown` → grounded comparison table; worker counts byte-match `evidence_tools` ground
-  truth; `/health` 0.03s during a tool call; STOP halts the loop. **NOT enabled by default** —
-  `deep_investigate` deferred (flag exists, OFF) per the memory-pressure note.
+  truth; `/health` 0.03s during a tool call; STOP halts the loop.
+- **`deep_investigate` BUILT (2026-06-16, `AGENT_DEEP_INVESTIGATE` default ON with the lane):** a
+  server-side agentloop tool that spawns the SAME `investigate_all` as `/api/investigate` (same pinned
+  models), relays its RJR stages as timeline steps, persists the case file, and returns the grounded
+  cited answer — the agent chains a full root-cause investigation WITH data/web tools in one turn. E2E:
+  agent → `deep_investigate`+`kg_count` → cited v2.2.1V/PromoValidationError root cause + evidence table.
+  Breaks on `answer_ready` (skips viz); `AGENT_DEEP_INVESTIGATE_MAX_SEC`=600 (the resident worker +
+  investigation contend → ~330-400s). A pure causal "why" still uses the existing `/api/investigate`
+  escalation (router sends only COMPOSITE turns to `agent`). `/api/investigate` untouched, no regression.
 
 Original spec (for reference):
 Make the chat model chain web→data→investigate in ONE turn over a fast KG worker.

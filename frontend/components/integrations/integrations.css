@@ -72,7 +72,7 @@ html.light .ig-root,
 .ig-card-desc { font-size: 12px; color: var(--ig-muted); line-height: 1.45; flex: 1;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ig-card-foot { display: flex; align-items: center; justify-content: space-between; }
-.ig-card-meta { font-size: 11.5px; color: var(--ig-faint); display: flex; gap: 10px; }
+.ig-card-meta { font-size: 11.5px; color: var(--ig-faint); display: flex; align-items: center; gap: 6px; }
 
 /* status pill */
 .ig-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
@@ -81,6 +81,55 @@ html.light .ig-root,
 .ig-pill--active, .ig-pill--connected { color: var(--ig-green); background: color-mix(in srgb, var(--ig-green) 14%, transparent); }
 .ig-pill--configured { color: var(--ig-amber); background: color-mix(in srgb, var(--ig-amber) 14%, transparent); }
 .ig-pill--not_connected, .ig-pill--disabled { color: var(--ig-faint); background: color-mix(in srgb, var(--ig-text) 8%, transparent); }
+
+/* ── hero stat "X / 18" suffix ───────────────────────────────────────────────── */
+.ig-stat-of { font-size: 14px; font-weight: 560; color: var(--ig-faint); letter-spacing: 0; }
+
+/* ── toolbar: search + status filter chips (premium connector page) ──────────── */
+.ig-toolbar { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; flex-wrap: wrap;
+  position: sticky; top: 0; z-index: 4; padding: 4px 0 10px;
+  background: linear-gradient(var(--ig-bg) 72%, transparent); }
+.ig-search-wrap { position: relative; flex: 1; min-width: 220px; max-width: 380px; display: flex; align-items: center; }
+.ig-search-ico { position: absolute; left: 12px; color: var(--ig-faint); display: grid; place-items: center; pointer-events: none; }
+.ig-search-in { width: 100%; background: var(--ig-panel); border: 1px solid var(--ig-border-soft); border-radius: 11px;
+  padding: 10px 34px 10px 36px; font-size: 13px; color: var(--ig-text); outline: none; transition: border-color .14s, box-shadow .14s; }
+.ig-search-in::placeholder { color: var(--ig-faint); }
+.ig-search-in:focus { border-color: var(--ig-accent); box-shadow: 0 0 0 3px var(--ig-accent-soft); }
+.ig-search-clear { position: absolute; right: 9px; background: none; border: none; color: var(--ig-faint); font-size: 18px;
+  line-height: 1; cursor: pointer; padding: 2px 5px; border-radius: 6px; }
+.ig-search-clear:hover { color: var(--ig-text); background: var(--ig-panel-2); }
+
+.ig-chips { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.ig-chip { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 580; cursor: pointer;
+  padding: 7px 13px; border-radius: 999px; border: 1px solid var(--ig-border-soft); background: var(--ig-panel);
+  color: var(--ig-muted); transition: all .13s; }
+.ig-chip:hover { border-color: var(--ig-border); color: var(--ig-text); }
+.ig-chip--on { background: var(--ig-accent); border-color: var(--ig-accent); color: #fff; }
+.ig-chip-n { font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 999px; min-width: 18px; text-align: center;
+  background: color-mix(in srgb, var(--ig-text) 9%, transparent); color: var(--ig-faint); }
+.ig-chip--on .ig-chip-n { background: rgba(255,255,255,.24); color: #fff; }
+
+/* ── category sections ───────────────────────────────────────────────────────── */
+.ig-catsec { margin-bottom: 26px; }
+.ig-cathead { display: flex; align-items: center; gap: 9px; margin: 0 0 13px; }
+.ig-cathead-name { font-size: 12px; font-weight: 680; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ig-muted); }
+.ig-cathead-n { font-size: 11px; font-weight: 700; color: var(--ig-faint); background: color-mix(in srgb, var(--ig-text) 8%, transparent);
+  padding: 1px 8px; border-radius: 999px; }
+.ig-cathead::after { content: ""; flex: 1; height: 1px; background: var(--ig-border-soft); }
+
+/* ── connected-card accent + status dot + CTA ────────────────────────────────── */
+.ig-card--on { border-color: color-mix(in srgb, var(--ig-green) 26%, var(--ig-border-soft)); }
+.ig-card--on::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; border-radius: var(--ig-radius) var(--ig-radius) 0 0;
+  background: linear-gradient(90deg, var(--ig-green), color-mix(in srgb, var(--ig-green) 40%, transparent)); opacity: .7; }
+.ig-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; margin-left: auto; align-self: flex-start; margin-top: 4px; }
+.ig-dot--on { background: var(--ig-green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ig-green) 22%, transparent); }
+.ig-dot--off { background: var(--ig-faint); opacity: .5; }
+.ig-card-dotsep { color: var(--ig-faint); opacity: .6; }
+.ig-card-cta { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 620; color: var(--ig-accent);
+  opacity: 0; transform: translateX(-3px); transition: opacity .14s, transform .14s; white-space: nowrap; }
+.ig-card-cta--manage { color: var(--ig-muted); }
+.ig-card:hover .ig-card-cta, .ig-card:focus-visible .ig-card-cta { opacity: 1; transform: translateX(0); }
+@media (hover: none) { .ig-card-cta { opacity: 1; transform: none; } }
 
 /* ── detail layout ───────────────────────────────────────────────────────── */
 .ig-detail { display: grid; grid-template-columns: 300px 1fr; gap: 20px; align-items: start; }

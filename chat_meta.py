@@ -64,6 +64,7 @@ MODEL_CONTEXT = {
     "glm-5.1":               {"context": 200000,  "reserve": _DEFAULT_RESERVE},
     "gemini-3.1-flash-lite": {"context": 1048576, "reserve": _DEFAULT_RESERVE},
     "minimax-m3":            {"context": 1000000, "reserve": _DEFAULT_RESERVE},
+    "step-3.7-flash":        {"context": 262144,  "reserve": _DEFAULT_RESERVE},   # 256K total (input+output summed, verified)
 }
 
 

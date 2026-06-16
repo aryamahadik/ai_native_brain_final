@@ -40,6 +40,13 @@ export const NAV_LABELS = Object.fromEntries(
   NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label]))
 );
 
+// Placeholder workspaces for the switcher dropdown — UI only (wired to a backend later).
+const WORKSPACES = [
+  { id: 'jiffy', name: 'jiffy shirts', slug: 'atmos_jiffy_shirts', avatar: 'J', state: 'joined', active: true },
+  { id: 'atoms', name: 'atoms',        slug: 'atmos_atoms',        avatar: 'A', state: 'created' },
+  { id: 'apple', name: 'apple',        slug: 'atmos_apple',        avatar: 'A', state: 'created' },
+];
+
 export default function MasterPanel({ activeSection, onSectionChange, reviewCount = 0 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [wsOpen, setWsOpen] = useState(false);
@@ -94,11 +101,48 @@ export default function MasterPanel({ activeSection, onSectionChange, reviewCoun
         </button>
         {wsOpen && (
           <div className="master-ws-menu" role="menu">
+            <div className="master-ws-menu-label">Switch workspace</div>
+            <div className="master-ws-list">
+              {WORKSPACES.map((w) => (
+                <button
+                  key={w.id}
+                  className={`master-ws-item${w.active ? ' master-ws-item--active' : ''}`}
+                  role="menuitemradio"
+                  aria-checked={w.active}
+                  onClick={() => setWsOpen(false)}
+                >
+                  <span className="master-ws-item-avatar" aria-hidden="true">{w.avatar}</span>
+                  <span className="master-ws-item-body">
+                    <span className="master-ws-item-top">
+                      <span className="master-ws-item-name">{w.name}</span>
+                      <span className={`master-ws-badge master-ws-badge--${w.state}`}>{w.state}</span>
+                    </span>
+                    <span className="master-ws-item-slug">{w.slug}</span>
+                  </span>
+                  {w.active && (
+                    <svg className="master-ws-item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m20 6-11 11-5-5" />
+                    </svg>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="master-ws-menusep" />
+
             <button className="master-ws-menuitem" role="menuitem" onClick={() => setWsOpen(false)}>
               <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
+              <span>Create workspace</span>
+            </button>
+            <button className="master-ws-menuitem" role="menuitem" onClick={() => setWsOpen(false)}>
+              <svg className="ic" aria-hidden="true"><use href="#i-link" /></svg>
               <span>Join workspace</span>
             </button>
-            <div className="master-ws-menusep" />
+            <button className="master-ws-menuitem" role="menuitem" onClick={() => setWsOpen(false)}>
+              <svg className="ic" aria-hidden="true"><use href="#i-sliders" /></svg>
+              <span>Workspace settings</span>
+            </button>
             <button
               className="master-ws-menuitem master-ws-menuitem--danger"
               role="menuitem"

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useEffect, useState } from 'react';
+import { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
@@ -545,6 +545,245 @@ function AnswerWithCharts({ text, result, theme }) {
   return <div className="cw-answer">{body}{extras}</div>;
 }
 
+// ── show_widget: a model-authored dashboard rendered in a SANDBOXED iframe ──────────────────────
+// The app's design tokens are re-declared inside the iframe (it's cross-origin/opaque, so it cannot
+// inherit the parent's .cw-root vars), so the model's HTML can use var(--accent) etc. and match theme.
+// A self-contained, opinionated component framework (Claude-artifact quality) so the model just USES
+// classes (.kpi, .bar-row, .tbl, .card, .pill) and gets a polished, high-contrast, theme-correct
+// dashboard — no hand-rolled inline colors, no washed-out text.
+const WIDGET_TOKENS_CSS = `
+:root{
+  --accent:#c96442;--accent-bright:#d97757;--accent-weak:#f3ece5;--accent-line:#e4d5cb;
+  --success:#1a7f4b;--success-weak:#e6f0e9;--warning:#b5781d;--warning-weak:#f6ecd9;
+  --danger:#c0392b;--danger-weak:#f6e6e2;--info:#3b6ea5;--info-weak:#e7eef6;
+  --canvas:#faf9f5;--pearl:#ffffff;--sunken:#efece4;--raised:#fbfaf7;
+  --hairline:#e7e2d6;--hairline-2:#d9d3c4;
+  --ink:#23211d;--ink-2:#544f46;--ink-3:#7a7367;
+  --r-sm:8px;--r-md:12px;--r-lg:16px;--r-pill:9999px;
+  --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:24px;--s-6:32px;
+  --t-h1:24px;--t-h2:18px;--t-lg:16px;--t-md:14px;--t-sm:13px;--t-xs:11px;
+  --grad:linear-gradient(90deg,var(--accent),var(--accent-bright));
+  --shadow:0 1px 2px rgba(50,40,20,.05),0 6px 20px rgba(50,40,20,.07);
+  --font:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+}
+[data-theme="dark"]{
+  --accent:#e08a6c;--accent-bright:#ec9a7d;--accent-weak:#33291f;--accent-line:#473529;
+  --success:#5cc187;--success-weak:#16271c;--warning:#dbab57;--warning-weak:#2c2410;
+  --danger:#ec8270;--danger-weak:#2e1813;--info:#7ba9da;--info-weak:#16202c;
+  --canvas:#1f1e1d;--pearl:#2a2927;--sunken:#191817;--raised:#302f2c;
+  --hairline:#3a3835;--hairline-2:#4a4843;
+  --ink:#f1eee7;--ink-2:#c4bfb4;--ink-3:#948e82;
+  --shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{background:var(--canvas);color:var(--ink);font-family:var(--font);font-size:var(--t-md);line-height:1.55;-webkit-font-smoothing:antialiased;}
+body{padding:var(--s-5);}
+.dash{max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:var(--s-5);}
+.dash-head{display:flex;flex-direction:column;gap:3px;}
+.dash-title,h1{font-size:var(--t-h1);font-weight:680;color:var(--ink);letter-spacing:-.02em;}
+.dash-sub{font-size:var(--t-md);color:var(--ink-2);}
+h2{font-size:var(--t-h2);font-weight:660;color:var(--ink);letter-spacing:-.01em;}
+h3{font-size:var(--t-lg);font-weight:640;color:var(--ink);}
+p{color:var(--ink-2);} .muted{color:var(--ink-2);} small,.tiny{color:var(--ink-3);font-size:var(--t-xs);}
+a{color:var(--accent);text-decoration:none;} b,strong{color:var(--ink);font-weight:660;}
+.section-title{font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);font-weight:720;margin-bottom:var(--s-2);}
+/* KPI tiles */
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--s-3);}
+.kpi{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-md);padding:var(--s-4);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:var(--s-1);}
+.kpi-label{font-size:var(--t-xs);color:var(--ink-2);text-transform:uppercase;letter-spacing:.05em;font-weight:680;}
+.kpi-num{font-size:30px;font-weight:740;color:var(--ink);line-height:1.04;letter-spacing:-.025em;font-variant-numeric:tabular-nums;}
+.kpi-sub{font-size:var(--t-xs);color:var(--ink-3);}
+.kpi.accent .kpi-num{color:var(--accent);} .kpi.ok .kpi-num,.pos{color:var(--success);} .kpi.bad .kpi-num,.neg{color:var(--danger);}
+/* Horizontal bars */
+.bars{display:flex;flex-direction:column;gap:var(--s-3);}
+.bar-row{display:grid;grid-template-columns:minmax(80px,140px) 1fr auto;align-items:center;gap:var(--s-3);font-size:var(--t-sm);}
+.bar-row .lbl{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.bar-track{height:10px;background:var(--sunken);border-radius:var(--r-pill);overflow:hidden;}
+.bar-fill{height:100%;background:var(--grad);border-radius:var(--r-pill);min-width:3px;}
+.bar-fill.ok{background:var(--success);} .bar-fill.bad{background:var(--danger);} .bar-fill.warn{background:var(--warning);}
+.bar-row .val{color:var(--ink);font-weight:680;font-variant-numeric:tabular-nums;min-width:36px;text-align:right;}
+/* Card */
+.card{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-md);padding:var(--s-4);box-shadow:var(--shadow);}
+/* Table */
+.tbl{width:100%;border-collapse:collapse;font-size:var(--t-sm);background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-md);overflow:hidden;box-shadow:var(--shadow);}
+.tbl th{text-align:left;padding:10px 14px;background:var(--sunken);color:var(--ink-2);font-weight:680;font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--hairline);}
+.tbl td{padding:10px 14px;color:var(--ink);border-bottom:1px solid var(--hairline);vertical-align:top;}
+.tbl tr:last-child td{border-bottom:0;} .tbl tbody tr:hover td{background:var(--accent-weak);}
+.tbl .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:640;}
+/* Pills / tags */
+.pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:var(--r-pill);font-size:var(--t-xs);font-weight:680;color:var(--ink-2);background:var(--sunken);border:1px solid var(--hairline);}
+.pill.ok{color:var(--success);background:var(--success-weak);border-color:transparent;}
+.pill.bad{color:var(--danger);background:var(--danger-weak);border-color:transparent;}
+.pill.warn{color:var(--warning);background:var(--warning-weak);border-color:transparent;}
+.pill.info{color:var(--info);background:var(--info-weak);border-color:transparent;}
+/* layout helpers */
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--s-3);}
+.row{display:flex;gap:var(--s-3);align-items:center;flex-wrap:wrap;}
+.between{display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);}
+[data-prompt]{cursor:pointer;transition:opacity .12s;} [data-prompt]:hover{opacity:.82;}
+svg{max-width:100%;height:auto;} code{font-family:var(--mono);font-size:.92em;}
+/* DEFENSIVE base — bare elements the model emits WITHOUT classes still look clean + readable */
+table{width:100%;border-collapse:collapse;font-size:var(--t-sm);}
+table th{text-align:left;padding:8px 12px;color:var(--ink-2);border-bottom:1px solid var(--hairline);font-weight:680;}
+table td{padding:8px 12px;color:var(--ink);border-bottom:1px solid var(--hairline);}
+ul,ol{padding-left:20px;color:var(--ink-2);} li{margin:3px 0;}
+hr{border:0;border-top:1px solid var(--hairline);margin:var(--s-3) 0;}
+/* DONUT ring (single ratio): style="--p:76" sets the fill % */
+.ring{--p:0;--c:var(--accent);width:104px;height:104px;border-radius:50%;display:grid;place-items:center;
+  background:conic-gradient(var(--c) calc(var(--p)*1%),var(--sunken) 0);}
+.ring .hole{width:76px;height:76px;border-radius:50%;background:var(--pearl);display:grid;place-items:center;
+  flex-direction:column;text-align:center;font-size:var(--t-h2);font-weight:740;color:var(--ink);font-variant-numeric:tabular-nums;}
+.ring.ok{--c:var(--success);} .ring.bad{--c:var(--danger);} .ring.warn{--c:var(--warning);} .ring.info{--c:var(--info);}
+/* LEGEND */
+.legend{display:flex;flex-wrap:wrap;gap:var(--s-4);font-size:var(--t-xs);color:var(--ink-2);}
+.legend-item{display:inline-flex;align-items:center;gap:6px;}
+.dot{width:9px;height:9px;border-radius:3px;background:var(--accent);display:inline-block;flex:none;}
+.dot.ok{background:var(--success);} .dot.bad{background:var(--danger);} .dot.warn{background:var(--warning);} .dot.info{background:var(--info);}
+/* DELTA chip */
+.delta{font-size:var(--t-xs);font-weight:720;display:inline-flex;align-items:center;gap:2px;}
+.delta.up{color:var(--success);} .delta.down{color:var(--danger);}
+/* full-width PROGRESS bar */
+.prog{height:8px;background:var(--sunken);border-radius:var(--r-pill);overflow:hidden;}
+.prog>span{display:block;height:100%;background:var(--grad);border-radius:var(--r-pill);}
+.prog>span.ok{background:var(--success);} .prog>span.bad{background:var(--danger);}
+/* STACKED bar (a single 100%-width row split into segments): style="width:..;background:.." per seg */
+.stack{display:flex;height:14px;border-radius:var(--r-pill);overflow:hidden;background:var(--sunken);}
+.stack>i{display:block;height:100%;}
+`;
+
+// Render a STRUCTURED dashboard spec (the model just provides data — KPIs/bars/table — and the frontend
+// guarantees a polished, themed result). Far more reliable than asking the model to author HTML.
+function specToHtml(spec) {
+  if (!spec || typeof spec !== 'object') return '';
+  const esc = (s) => String(s == null ? '' : s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+  const tone = (t, set) => (set.includes(t) ? ' ' + t : '');
+  let h = '<div class="dash">';
+  if (spec.title || spec.subtitle) {
+    h += '<div class="dash-head">';
+    if (spec.title) h += `<div class="dash-title">${esc(spec.title)}</div>`;
+    if (spec.subtitle) h += `<div class="dash-sub">${esc(spec.subtitle)}</div>`;
+    h += '</div>';
+  }
+  if (Array.isArray(spec.kpis) && spec.kpis.length) {
+    h += '<div class="kpi-grid">';
+    for (const k of spec.kpis) {
+      h += `<div class="kpi${tone(k.tone, ['ok', 'bad', 'accent', 'warn'])}">`;
+      if (k.label) h += `<div class="kpi-label">${esc(k.label)}</div>`;
+      h += `<div class="kpi-num">${esc(k.value)}</div>`;
+      if (k.sub) h += `<div class="kpi-sub">${esc(k.sub)}</div>`;
+      h += '</div>';
+    }
+    h += '</div>';
+  }
+  if (Array.isArray(spec.bars) && spec.bars.length) {
+    const max = Math.max(1, ...spec.bars.map((b) => Number(b.value) || 0));
+    h += '<div class="card"><div class="bars">';
+    for (const b of spec.bars) {
+      const pct = Math.max(2, Math.round(((Number(b.value) || 0) / max) * 100));
+      h += `<div class="bar-row"><span class="lbl">${esc(b.label)}</span><div class="bar-track"><div class="bar-fill${tone(b.tone, ['ok', 'bad', 'warn'])}" style="width:${pct}%"></div></div><span class="val">${esc(b.value)}</span></div>`;
+    }
+    h += '</div></div>';
+  }
+  if (spec.table && Array.isArray(spec.table.rows) && spec.table.rows.length) {
+    const cols = spec.table.columns || [];
+    h += '<table class="tbl"><thead><tr>';
+    cols.forEach((c, i) => { h += `<th${i > 0 ? ' class="num"' : ''}>${esc(c)}</th>`; });
+    h += '</tr></thead><tbody>';
+    for (const row of spec.table.rows) {
+      h += '<tr>';
+      (row || []).forEach((cell, i) => { h += `<td${i > 0 ? ' class="num"' : ''}>${esc(cell)}</td>`; });
+      h += '</tr>';
+    }
+    h += '</tbody></table>';
+  }
+  if (spec.note) h += `<p class="muted">${esc(spec.note)}</p>`;
+  return h + '</div>';
+}
+
+function buildWidgetSrcDoc(widget, theme) {
+  const inner = (widget.kind === 'spec' || widget.spec)
+    ? specToHtml(widget.spec || {})
+    : (widget.kind === 'svg' ? `<div class="cw-w-svg">${widget.code || ''}</div>` : (widget.code || ''));
+  // CSP: no network of any kind, only inline styles/scripts + data: images. The sandbox already
+  // blocks same-origin, cookies, storage, top-navigation, and forms.
+  const csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; "
+    + "script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
+  return `<!doctype html><html data-theme="${theme === 'light' ? 'light' : 'dark'}"><head>`
+    + `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">`
+    + `<style>${WIDGET_TOKENS_CSS}</style></head><body>${inner}`
+    + `<script>(function(){`
+    + `window.sendPrompt=function(t){try{parent.postMessage({__atmosWidget:1,type:'sendPrompt',text:String(t==null?'':t)},'*');}catch(e){}};`
+    + `function report(){try{var h=Math.min(document.documentElement.scrollHeight,1400);parent.postMessage({__atmosWidget:1,type:'resize',height:h},'*');}catch(e){}}`
+    + `window.addEventListener('load',report);try{new ResizeObserver(report).observe(document.body);}catch(e){}`
+    + `document.addEventListener('click',function(e){var el=e.target.closest&&e.target.closest('[data-prompt]');if(el){window.sendPrompt(el.getAttribute('data-prompt'));}});`
+    + `})();</script></body></html>`;
+}
+
+function WidgetFrame({ widget, theme, onPrompt }) {
+  const ref = useRef(null);
+  const [height, setHeight] = useState(160);
+  const lastPromptRef = useRef(0);   // cooldown: a malicious/buggy widget can't flood sendPrompt
+  const lastResizeRef = useRef(0);   // throttle: blocks resize-loop layout thrash
+  const mountRef = useRef(Date.now()); // block auto-sendPrompt fired on load (before any human gesture)
+  const srcDoc = useMemo(() => buildWidgetSrcDoc(widget, theme), [widget.id, widget.code, widget.kind, theme]);
+  useEffect(() => {
+    const onMsg = (e) => {
+      // SECURITY: only messages from THIS sandboxed (opaque "null" origin) frame, tagged ours.
+      if (e.origin !== 'null' && e.origin !== window.location.origin) return;
+      if (e.source !== ref.current?.contentWindow) return;          // only THIS frame
+      const d = e.data; if (!d || d.__atmosWidget !== 1) return;
+      const now = Date.now();
+      if (d.type === 'sendPrompt' && typeof d.text === 'string') {
+        if (now - mountRef.current < 800) return;                   // ignore auto-send-on-load (no gesture)
+        if (now - lastPromptRef.current < 1500) return;             // ≤1 follow-up / 1.5s (anti-flood/auto-spam)
+        lastPromptRef.current = now;
+        const t = d.text.slice(0, 2000).trim(); if (t) onPrompt?.(t);
+      } else if (d.type === 'resize' && typeof d.height === 'number') {
+        if (now - lastResizeRef.current < 100) return;              // ≤10 resizes/s
+        lastResizeRef.current = now;
+        setHeight(Math.max(80, Math.min(d.height + 8, 1400)));        // SIZE CAP 1400px
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [onPrompt]);
+  return (
+    <div className="cw-widget">
+      {widget.title ? <div className="cw-widget-head">{widget.title}</div> : null}
+      <iframe ref={ref} className="cw-widget-frame" title={widget.title || 'dashboard'}
+        sandbox="allow-scripts" referrerPolicy="no-referrer" loading="lazy"
+        srcDoc={srcDoc} style={{ height: `${height}px` }} />
+    </div>
+  );
+}
+
+function ElicitCard({ elicit, busy, spent, onChoose }) {
+  const done = spent || !!elicit.answered;
+  return (
+    <div className="cw-elicit" aria-disabled={done || busy}>
+      {(elicit.questions || []).map((q) => (
+        <div className="cw-elicit-q" key={q.id || q.prompt}>
+          {q.prompt ? <div className="cw-elicit-prompt">{q.prompt}</div> : null}
+          <div className="cw-elicit-opts">
+            {(q.options || []).map((o) => {
+              const val = o.value ?? o.label;
+              const picked = elicit.answered === val;
+              return (
+                <button type="button" key={o.label}
+                  className={`cw-elicit-opt${picked ? ' cw-elicit-opt--picked' : ''}`}
+                  disabled={done || busy} onClick={() => onChoose(val)}>
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // The home/new-chat greeting (Claude-style): a time-of-day greeting + the user's name, with a
 // terracotta sparkle. NAME is the signed-in user (no profile store yet, so it's a constant).
 const USER_NAME = 'Arya';
@@ -630,8 +869,13 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, onAttach, 
   );
 }
 
-export default function ChatView({ thread, loading, busy, model, onModelChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme }) {
+export default function ChatView({ thread, loading, busy, model, onModelChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, onElicitAnswered }) {
   const messages = thread?.messages || [];
+  // a widget click or an elicit choice feeds the SAME composer send path (just a normal chat turn)
+  const sendFollowUp = useCallback((text) => {
+    if (busy) return;                                  // guard double-submit
+    if (text && text.trim()) onSend(text.trim());
+  }, [busy, onSend]);
   const scrollRef = useRef(null);
   const taRef = useRef(null);
   const stickRef = useRef(true); // auto-stick to bottom only while the user is already at the bottom
@@ -867,7 +1111,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               <div className="cw-loading"><span className="spin spin--sm" aria-hidden="true" />Loading…</div>
             ) : (
               <div className="cw-messages">
-            {messages.map((m) => {
+            {messages.map((m, mi) => {
               if (m.role !== 'assistant') {
                 return (
                   <UserBubble key={m.id} m={m} canEdit={!busy && !!onEditResend}
@@ -937,6 +1181,18 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} />
                       {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
                     </div>
+                  ) : null}
+                  {m.widgets && m.widgets.length ? (
+                    <div className="cw-widgets">
+                      {m.widgets.map((w) => (
+                        <WidgetFrame key={w.id} widget={w} theme={theme} onPrompt={sendFollowUp} />
+                      ))}
+                    </div>
+                  ) : null}
+                  {m.elicit && (m.elicit.questions || []).length ? (
+                    <ElicitCard elicit={m.elicit} busy={busy}
+                      spent={mi !== messages.length - 1}
+                      onChoose={(val) => { onElicitAnswered && onElicitAnswered(m.id, val); sendFollowUp(val); }} />
                   ) : null}
                   {!m.streaming && m.text ? (
                     <MessageActions copyText={m.text} sources={turnSources(m)}

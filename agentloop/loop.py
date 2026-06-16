@@ -12,6 +12,7 @@ and what the frontend already renders.
 Transport (NVIDIA/Mistral OpenAI-compatible + Gemini native) is reused from `webtool.providers`; the
 tool schemas + handlers come from `agentloop.registry`. No webtool/server runtime path is modified.
 """
+import hashlib
 import json
 import os
 import re
@@ -92,11 +93,31 @@ def _emit_answer(text):
         yield {"type": "content", "delta": text[i:i + 24]}
 
 
+def _looks_like_html(text):
+    """A leaked DASHBOARD: the model wrote HTML into its answer instead of calling show_widget."""
+    t = (text or "").lstrip()
+    if not t.startswith("<"):
+        return False
+    return bool(re.search(r"<(div|table|svg|section|ul|ol)\b", t, re.I)) and "</" in t
+
+
+def _html_widget_event(text):
+    """Render a leaked HTML block as a widget (what the model meant to do via show_widget)."""
+    html = (text or "").strip()
+    kind = "svg" if html.lower().startswith("<svg") else "html"
+    m = re.search(r'dash-title[^>]*>([^<]{1,80})', html) or re.search(r"<h[1-3][^>]*>([^<]{1,80})", html, re.I)
+    title = (m.group(1).strip() if m else "Dashboard")
+    wid = "w" + hashlib.sha1(html.encode("utf-8", "ignore")).hexdigest()[:10]
+    return {"type": "widget", "widget": {"id": wid, "title": title, "kind": kind, "code": html}}
+
+
 _SYNTH_NUDGE = (
     "Now write the FINAL answer for me: clear, comprehensive prose that DIRECTLY answers my question "
     "using ONLY what the tools returned. Cite the specific numbers/sources the tools gave back; if the "
-    "evidence was thin or conflicting, say so and state your confidence. Do NOT output JSON and do NOT "
-    "describe tool calls — just the answer.")
+    "evidence was thin or conflicting, say so and state your confidence. If a tool returned a "
+    "'[TOOL ERROR]' or no data, treat it as a FAILURE — say the lookup failed and do NOT invent a "
+    "number, a source, or a chart to fill the gap (never show a dashboard built on missing data). Do "
+    "NOT output JSON and do NOT describe tool calls — just the answer.")
 
 
 def _exec(name, args, trace):
@@ -177,9 +198,9 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             elif kind == "content":
                 if first is None and data.strip():
                     first = data.lstrip()[0]
-                    suspect = (first == "{")     # a leaked tool call begins with '{'
+                    suspect = (first in "{<")     # leaked tool call '{' OR leaked dashboard HTML '<'
                 if suspect:
-                    buf.append(data)             # BUFFER — don't show suspect JSON live
+                    buf.append(data)             # BUFFER — don't show suspect JSON/HTML live
                 else:
                     live.append(data)
                     yield {"type": "content", "delta": data}
@@ -204,8 +225,12 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             continue
         final = streamed or buffered
         if final and not _is_jsonish(final):
-            if suspect:                          # buffered prose was never streamed → emit now
-                yield from _emit_answer(final)
+            if suspect:                          # buffered content was never streamed → emit now
+                if _looks_like_html(final):      # the model wrote a dashboard as text → render it
+                    yield _html_widget_event(final)
+                    yield from _emit_answer("Here's the dashboard above — built from the data I pulled.")
+                else:
+                    yield from _emit_answer(final)
             return
         break                                    # empty / leaked-JSON → guaranteed synthesis below
 
@@ -226,7 +251,7 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             elif kind == "content":
                 if sfirst is None and data.strip():
                     sfirst = data.lstrip()[0]
-                    ssus = (sfirst == "{")
+                    ssus = (sfirst in "{<")
                 if ssus:
                     sbuf.append(data)
                 else:
@@ -237,10 +262,17 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             break
         buffered = "".join(sbuf).strip()
         if buffered and not _is_jsonish(buffered):
-            yield from _emit_answer(buffered)
+            if _looks_like_html(buffered):       # leaked dashboard HTML → render as a widget
+                yield _html_widget_event(buffered)
+                yield from _emit_answer("Here's the dashboard above — built from the data I pulled.")
+            else:
+                yield from _emit_answer(buffered)
             answered = True
             break
         nudge("Write the answer now in plain prose — be direct and use the data you already gathered. No JSON.")
     if not answered:
-        yield from _emit_answer("Here's what I found from the tools above — I couldn't fully compose it "
-                                "into a summary, but the key results are shown.")
+        # Don't imply the tool results were good — they may have errored/been empty. Stay honest so a
+        # widget/number the model may have shown isn't endorsed as grounded.
+        yield from _emit_answer("I ran the tools but couldn't compose a clean summary this time. Please "
+                                "check the steps above — if any tool reported an error or no data, treat "
+                                "those results as incomplete rather than final.")

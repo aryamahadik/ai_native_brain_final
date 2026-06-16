@@ -611,7 +611,11 @@ CHAT_SYSTEM_PROMPT = (
 # CHAT_AGENT_LANE off (default) the router can't emit 'agent', the gen() dispatcher never branches
 # into it, and no worker spawns — chat is byte-identical to before. Flip CHAT_AGENT_LANE=1 to enable.
 CHAT_AGENT_LANE = os.environ.get("CHAT_AGENT_LANE", "0") == "1"
-AGENT_DEEP_INVESTIGATE = os.environ.get("AGENT_DEEP_INVESTIGATE", "0") == "1"  # in-chat deep_investigate tool (OFF)
+# in-chat deep_investigate tool: ON when the agent lane is on (so the agent has the FULL toolset —
+# it can chain a root-cause investigation with data/web tools in one turn). Set AGENT_DEEP_INVESTIGATE=0
+# to disable (each call spawns the heavyweight investigate_all subprocess alongside the KG worker).
+AGENT_DEEP_INVESTIGATE = os.environ.get("AGENT_DEEP_INVESTIGATE", "1") == "1"
+AGENT_DEEP_INVESTIGATE_MAX_SEC = float(os.environ.get("AGENT_DEEP_INVESTIGATE_MAX_SEC", "600"))
 AGENT_KG_WORKER_PORT = int(os.environ.get("AGENT_KG_WORKER_PORT", "8011"))
 AGENT_KG_WORKER_BOOT_SEC = float(os.environ.get("AGENT_KG_WORKER_BOOT_SEC", "90"))
 
@@ -630,6 +634,13 @@ CHAT_MODELS = {
     "glm-5.1":               {"provider": "nvidia", "id": "z-ai/glm-5.1",          "max_tokens": 131072, "extra": {"chat_template_kwargs": {"enable_thinking": True}}},
     "gemini-3.1-flash-lite": {"provider": "gemini", "id": "gemini-3.1-flash-lite", "max_tokens": 65536,  "extra": {}},
     "minimax-m3":            {"provider": "nvidia", "id": "minimaxai/minimax-m3",  "max_tokens": 131072, "extra": {"chat_template_kwargs": {"thinking_mode": "enabled"}}},
+    # StepFun Step 3.7 Flash → NVIDIA (works on the shared NVIDIA_API_KEY — no separate key needed). A
+    # reasoning model: emits reasoning_content then content, streams over SSE (no special params needed).
+    # REAL window (verified vs the gateway, 2026-06-16): 262,144 total tokens — here NVIDIA SUMS input+output
+    # (err: "input + output ≤ 262144"), so max_tokens must leave room for the prompt (can't be the full 262k).
+    # 32k output is generous for chat + reasoning and stays safe for any realistic input (env CHAT_STEP_MAX).
+    "step-3.7-flash":        {"provider": "nvidia", "id": "stepfun-ai/step-3.7-flash",
+                              "max_tokens": int(os.environ.get("CHAT_STEP_MAX", "32768")), "extra": {}},
 }
 DEFAULT_CHAT_MODEL = "gpt-oss-120b"
 _CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
@@ -657,6 +668,7 @@ def chat_models():
         {"id": "glm-5.1", "label": "GLM 5.1", "thinks": True},
         {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash Lite", "thinks": True},
         {"id": "minimax-m3", "label": "MiniMax M3", "thinks": True},
+        {"id": "step-3.7-flash", "label": "Step 3.7 Flash", "thinks": True},
     ]
     for m in base:
         mc = chat_meta.model_context(m["id"])
@@ -1223,15 +1235,18 @@ def _route_chat_turn(msgs, last_user, thread_id):
         sys = sys.replace('"intent":"chat"|"lookup"|"investigation"|"web"',
                           '"intent":"chat"|"lookup"|"investigation"|"web"|"agent"')
         sys += (
-            "\n\nEXTRA LANE — agent (a multi-step data workspace): pick `agent` when answering needs "
-            "SEVERAL data tools or steps chained together — comparing two or more slices/integrations "
-            "against each other, combining the user's OWN connected data with a web fact, or an "
-            "open-ended 'analyze / look into / break down X across the data' that is more than a single "
-            "count. Boundaries: a plain single count/list/breakdown of one slice stays `lookup` (NOT "
-            "agent); a causal root-cause 'why did X happen' stays `investigation` (NOT agent); a purely "
-            "external fact stays `web`. CONTRAST: 'how many sentry errors' = lookup | 'compare our "
-            "sentry error volume to our jira bug count' = agent; 'list jira checkout tickets' = lookup | "
-            "'analyze how checkout problems show up across jira, sentry and zendesk' = agent.")
+            "\n\nEXTRA LANE — agent (a multi-step data WORKSPACE that can also VISUALIZE): pick `agent` "
+            "when answering needs SEVERAL data tools or steps chained together (comparing two or more "
+            "slices/integrations, combining the user's OWN data with a web fact, an open-ended "
+            "'analyze / look into / break down X across the data'), OR when the user asks to SEE their "
+            "data as a VISUAL — a dashboard, chart, graph, funnel, plot, table, or 'show me' / "
+            "'visualize' / 'build a view of' (ONLY the agent can render visuals), OR when they want an "
+            "artifact built/saved (a report, a drafted update) from their data. Boundaries: a plain "
+            "single count/list as TEXT stays `lookup`; a causal root-cause 'why did X happen' stays "
+            "`investigation`; a purely external fact stays `web`. CONTRAST: 'how many stripe charges' = "
+            "lookup | 'show me a dashboard of stripe charges by status' = agent; 'compare our sentry "
+            "errors to our jira bugs' = agent; 'list jira checkout tickets' = lookup | 'visualize how "
+            "checkout problems show up across jira, sentry and zendesk' = agent.")
     user = (f"Conversation so far:\n{transcript}\n\nThe LAST user message is:\n\"{t}\"\n\n"
             "Decontextualize it against the conversation, then route it. JSON:")
     # DECISION CACHE: same turn + same conversation context → replay the identical route (hosted
@@ -1285,6 +1300,9 @@ def _route_chat_turn(msgs, last_user, thread_id):
 _KG_WORKER = {"proc": None, "url": None}
 _KG_WORKER_LOCK = threading.Lock()
 _KG_WORKER_PIDFILE = Path(os.path.expanduser("~/.cache/atmos_kg/kg_worker.pid"))
+# current agent turn's thread id, so the server-side deep_investigate tool can scope the investigation
+# subprocess (READ_THREAD_ID) + persist its case file. Set at the start of the gen() agent branch.
+_AGENT_TURN = {"thread_id": None}
 
 
 def _kg_worker_health(url, timeout=2.0):
@@ -1382,9 +1400,228 @@ def _ensure_agent_bound():
         import agentloop                                   # registers all tools on import
         import agentloop.tools_kg as _tk
         _tk.bind(_kg_worker_url, lambda: None)             # the 8 KG tools don't use thread-id (verified)
+        try:
+            import agentloop.tools_knowledge as _tkn
+            _tkn.bind(lambda: _AGENT_TURN.get("thread_id"))  # memory_write provenance
+        except Exception as e:
+            print("knowledge bind failed:", e)
+        # Phase 2/3 server-side tools (need a thread + the DB): artifacts, integration registry, skills, memory
+        agentloop.registry.register(
+            "write_artifact",
+            description=("Save a reusable artifact (a dashboard's HTML, a drafted stakeholder update, an "
+                         "exported report/table) so it persists and can be re-opened by handle later. "
+                         "Returns the handle. Use for heavy output you may reference again."),
+            parameters={"type": "object",
+                        "properties": {"type": {"type": "string",
+                            "enum": ["dashboard", "report", "draft", "note", "table", "other"]},
+                            "title": {"type": "string"}, "content": {"type": "string"}},
+                        "required": ["title", "content"]},
+            handler=_write_artifact_handler)
+        agentloop.registry.register(
+            "read_artifact",
+            description="Read back a previously saved artifact by its handle.",
+            parameters={"type": "object", "properties": {"handle": {"type": "string"}},
+                        "required": ["handle"]},
+            handler=_read_artifact_handler)
+        agentloop.registry.register(
+            "search_integration_registry",
+            description=("Search the user's 18-integration catalog: which integrations exist, what they "
+                         "are, and whether each is connected + synced. Use when the user asks what tools "
+                         "are available / connected, or whether a given source can be added."),
+            parameters={"type": "object",
+                        "properties": {"query": {"type": "string",
+                            "description": "Optional filter (a name, category, or 'connected'/'available')."}},
+                        "required": []},
+            handler=_search_integration_registry_handler)
+        if AGENT_DEEP_INVESTIGATE:                         # register the in-chat deep investigation tool
+            agentloop.registry.register(
+                "deep_investigate",
+                description=("Run a FULL root-cause investigation over the entire knowledge graph (the "
+                             "RJR pipeline: decompose → recall connected evidence → node-jury → "
+                             "hypothesize → PM/engineer debate → cited synthesis). Use for a DEEP causal "
+                             "'why is X happening / what's driving X' that needs evidence chained across "
+                             "many signals — NOT a simple count (use kg_count) or list (use "
+                             "kg_search_records). Returns a grounded, cited root-cause answer. Takes ~1 minute."),
+                parameters={"type": "object",
+                            "properties": {"query": {"type": "string",
+                                "description": "The why / root-cause question to investigate."}},
+                            "required": ["query"]},
+                handler=_deep_investigate_handler)
         _agent_bound = True
     except Exception as e:
         print("agent bind failed:", e)
+
+
+def _deep_investigate_summary(result):
+    """A bounded, grounded digest of an investigation result for the agent to synthesize from."""
+    parts = []
+    ans = (result.get("answer") or "").strip()
+    if ans:
+        parts.append(ans[:5000])
+    ev = result.get("events") or {}
+    if isinstance(ev, dict) and ev.get("total_events"):
+        nums = {k: ev.get(k) for k in ("total_events", "failure_events", "success_events",
+                                       "neutral_events", "by_integration_outcome")
+                if ev.get(k) is not None}
+        if nums:
+            parts.append("[MEASURED TELEMETRY] " + json.dumps(nums, default=str)[:800])
+    if result.get("confidence"):
+        parts.append(f"[investigation confidence: {result.get('confidence')}]")
+    return "\n\n".join(parts)
+
+
+def _deep_investigate_handler(args, trace):
+    """An agentloop tool (the _exec_tool generator contract): runs the SAME read-path investigator the
+    /api/investigate route uses (a system-python3 subprocess — it needs torch + the read-path models),
+    relays its RJR stage cards as timeline steps, persists the case file, and returns the grounded cited
+    answer for the agent to fold into its reply. Additive + flag-gated — /api/investigate is untouched."""
+    q = (args.get("query") or "").strip()
+    if not q:
+        yield ("__result__", "deep_investigate needs a 'query' — the why / root-cause question to investigate.")
+        return
+    tid = _AGENT_TURN.get("thread_id")
+    yield {"type": "step", "step": {"kind": "graph", "title": "Deep investigation", "detail": q[:140]}}
+    # SAME spawn env as /api/investigate: pin the read-path models so a stale shell export can't route
+    # to a dead model and stall the run; ignore SIGINT; scope to atmos_kg + this thread.
+    env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_THREAD_ID": str(tid or ""), "READ_SERVER_SPAWN": "1"}
+    for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
+               "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
+        env[_k] = "openai/gpt-oss-120b"
+    env["READ_JURY_MODEL"] = "ministral-3b-2512"
+    env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
+    env.pop("READ_ROUTER_V2", None)
+    proc, result, seen = None, None, set()
+    try:
+        proc = subprocess.Popen([BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", q],
+                                cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, bufsize=1, env=env, start_new_session=True)
+        deadline = time.time() + AGENT_DEEP_INVESTIGATE_MAX_SEC
+        for line in iter(proc.stdout.readline, ''):
+            if time.time() > deadline:
+                break
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            etype = ev.get("type")
+            if etype == "stage":
+                key = ev.get("stage")
+                if key and key not in seen:                # one clean timeline line per RJR stage
+                    seen.add(key)
+                    yield {"type": "step", "step": {"kind": "graph",
+                           "title": ev.get("title") or key, "detail": (ev.get("cot") or "")[:160]}}
+            elif etype in ("answer_ready", "final"):
+                result = ev.get("result") or result
+                if result and result.get("answer"):
+                    break                                  # answer ready → skip the viz stages (agent needs only text)
+    except GeneratorExit:                                  # client STOP/disconnect → kill the subprocess
+        if proc and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        raise
+    except Exception as e:                                 # noqa: BLE001
+        if proc and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        yield ("__result__", f"[TOOL ERROR] deep_investigate failed ({type(e).__name__}); report the "
+                             f"investigation could not run, do not invent findings.")
+        return
+    finally:
+        if proc:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+    if not result:
+        yield ("__result__", "[TOOL ERROR] the investigation produced no grounded result; say it "
+                             "couldn't complete rather than inventing a cause.")
+        return
+    if tid:                                                # make this the thread's active case file
+        try:
+            memory.store_case_file(tid, result)
+        except Exception as e:
+            print("deep_investigate store_case_file failed:", e)
+    trace.append(("deep_investigate", f"route={result.get('route')} conf={result.get('confidence')}"))
+    yield ("__result__", _deep_investigate_summary(result) or (result.get("answer") or "Investigation complete."))
+
+
+# ── Phase 2/3 server-side tool handlers (need a thread + the DB) ───────────────────────────────
+def _write_artifact_handler(args, trace):
+    from memory import artifacts
+    tid = _AGENT_TURN.get("thread_id")
+    h = artifacts.write_artifact(tid, args.get("type") or "report",
+                                 args.get("title") or "Untitled", args.get("content") or "", args.get("meta"))
+    if not h:
+        yield ("__result__", "[TOOL ERROR] could not save the artifact; report it wasn't saved.")
+        return
+    trace.append(("write_artifact", h))
+    yield ("__result__", f"Saved the artifact '{args.get('title')}' (handle {h}). You can re-open it later "
+                         f"with read_artifact('{h}').")
+
+
+def _read_artifact_handler(args, trace):
+    from memory import artifacts
+    h = (args.get("handle") or "").strip()
+    a = artifacts.read_artifact(h) if h else None
+    if not a:
+        yield ("__result__", f"No artifact found for handle {h!r}.")
+        return
+    trace.append(("read_artifact", h))
+    yield ("__result__", f"Artifact '{a.get('title')}' (type {a.get('type')}, v{a.get('version')}):\n"
+                         f"{(a.get('content') or '')[:8000]}")
+
+
+def _search_integration_registry_handler(args, trace):
+    qf = (args.get("query") or "").strip().lower()
+    yield {"type": "step", "step": {"kind": "graph", "title": "Searching the integration catalog",
+                                    "detail": qf or "all integrations"}}
+    try:
+        cats = arcade_query("SELECT slug, name, category, description FROM integrations ORDER BY slug") or []
+        conns = {r.get("integration_slug"): r for r in
+                 (arcade_query("SELECT integration_slug, status, auth_config FROM connections") or [])}
+        raw = {r.get("integration"): r.get("c") for r in
+               (arcade_query("SELECT integration, count(*) as c FROM integration_raw GROUP BY integration") or [])}
+    except Exception as e:                                  # noqa: BLE001
+        yield ("__result__", f"[TOOL ERROR] could not read the integration catalog ({type(e).__name__}).")
+        return
+    want_connected = qf in ("connected",)
+    want_available = qf in ("available", "not connected", "unconnected", "disconnected")
+    rows = []
+    for c in cats:
+        slug = c.get("slug")
+        conn = conns.get(slug) or {}
+        ac = conn.get("auth_config")
+        has_creds = bool(ac) and str(ac) not in ("null", "{}", "")
+        status = "connected" if has_creds else ("configured" if conn else "not connected")
+        blob = f"{slug} {c.get('name')} {c.get('category')} {c.get('description')}".lower()
+        if want_connected and status != "connected":
+            continue
+        if want_available and status == "connected":
+            continue
+        if qf and not (want_connected or want_available) and qf not in blob:
+            continue
+        # collapse newlines in the (DB-sourced) name/description so a crafted value can't inject a
+        # fake line into the tool result the model reads.
+        nm = re.sub(r"\s+", " ", str(c.get("name") or slug))[:60]
+        de = re.sub(r"\s+", " ", str(c.get("description") or ""))[:90]
+        rows.append(f"  • {nm} ({c.get('category') or '?'}) — {status}; {raw.get(slug, 0)} records synced. {de}")
+    trace.append(("search_integration_registry", f"{len(rows)} of {len(cats)}"))
+    if not rows:
+        yield ("__result__", f"No integrations matched {qf!r}." if qf else "No integrations in the catalog.")
+        return
+    yield ("__result__", f"Integrations ({len(rows)}):\n" + "\n".join(rows))
 
 
 def _agent_tool_names():
@@ -1395,10 +1632,97 @@ def _agent_tool_names():
              "distinct_field_values", "kg_search_records", "kg_multi_search"]
     if webtool.web_enabled():
         names += ["web_search", "read_page"]
-    names += ["conversation_search", "recent_chats"]
+    names += ["conversation_search", "recent_chats",
+              "show_widget", "ask_user_input", "write_artifact", "read_artifact",
+              "search_integration_registry", "read_skill", "memory_search", "memory_write"]
     if AGENT_DEEP_INVESTIGATE:
         names += ["deep_investigate"]
     return [n for n in names if reg.has(n)]
+
+
+_VISUAL_RX = re.compile(
+    r"\b(dashboard|dash\b|chart|graph|plot|visuali[sz]e|visual|funnel|kpi|donut|pie chart|bar chart|"
+    r"trend ?line|show me (a|the|my)|build (me )?a (chart|graph|dashboard|visual|view))\b", re.I)
+
+
+def _wants_visual(text):
+    """The user explicitly asked to SEE a visual (not just read a number) → force a show_widget call."""
+    return bool(_VISUAL_RX.search(text or ""))
+
+
+def _is_num(s):
+    return bool(re.fullmatch(r"-?[\d,]+(?:\.\d+)?%?", str(s).strip()))
+
+
+def _num(s):
+    try:
+        return float(re.sub(r"[,%\s]", "", str(s)))
+    except Exception:
+        return 0.0
+
+
+def _split_md_row(l):
+    """Split a markdown table row on | and drop the empty edge cells from optional outer pipes."""
+    cells = [c.strip() for c in l.split("|")]
+    if cells and cells[0] == "":
+        cells = cells[1:]
+    if cells and cells and cells[-1] == "":
+        cells = cells[:-1]
+    return cells
+
+
+def _md_tables(text):
+    """Every markdown table in `text` as (header, rows). Anchors on each |---|---| separator row, so it
+    handles tables WITH or WITHOUT outer pipes (GFM) and any number of tables in one answer."""
+    lines = (text or "").splitlines()
+    tables, i = [], 0
+    while i < len(lines):
+        l = lines[i].strip()
+        is_sep = "|" in l and "-" in l and set(l) <= set("-:| ") and l.replace(" ", "")
+        if is_sep and i > 0 and "|" in lines[i - 1]:
+            header = _split_md_row(lines[i - 1].strip())
+            rows, j = [], i + 1
+            while j < len(lines) and "|" in lines[j]:
+                cells = _split_md_row(lines[j].strip())
+                if any(cells):
+                    rows.append(cells)
+                j += 1
+            if header and rows and len(header) >= 2:
+                tables.append((header, rows))
+            i = j
+        else:
+            i += 1
+    return tables
+
+
+def _table_to_widget_spec(text):
+    """Pick the RICHEST markdown table in `text` (most rows) and build a dashboard spec — a
+    deterministic fallback so a visual request ALWAYS renders a dashboard, even when the model answered
+    with one or many markdown tables instead of calling show_widget."""
+    tables = _md_tables(text)
+    if not tables:
+        return None
+    header, rows = max(tables, key=lambda t: len(t[1]))             # the data table (most rows)
+    num_idx = None                                                    # the count/value column
+    for i in range(len(header)):
+        vals = [r[i] for r in rows if i < len(r) and r[i]]
+        if vals and all(_is_num(v) for v in vals):
+            num_idx = i
+    spec = {"table": {"columns": header, "rows": [list(r) for r in rows[:25]]}}
+    if num_idx is not None and num_idx != 0:
+        bars, kpis = [], []
+        for r in rows[:8]:
+            if num_idx < len(r) and r[0]:
+                lbl, val = r[0], r[num_idx]
+                tone = ("ok" if re.search(r"succ|paid|complete|won|active|purchas|deliver|add to cart|sign", lbl, re.I)
+                        else ("bad" if re.search(r"fail|error|declin|cancel|abandon|lost|refund|churn|void", lbl, re.I)
+                              else ""))
+                bars.append({"label": lbl, "value": _num(val), "tone": tone})
+                kpis.append({"label": lbl, "value": val, "tone": tone or "accent"})
+        if bars:
+            spec["bars"] = bars
+            spec["kpis"] = kpis[:4]
+    return spec
 
 
 def _build_agent_msgs(msgs, last_user, thread_id):
@@ -1406,6 +1730,12 @@ def _build_agent_msgs(msgs, last_user, thread_id):
     (prior investigation + recalled memory) + the conversation, for the agent loop."""
     import agentloop
     extra_parts = []
+    try:
+        sk_dir = agentloop.skills.directory_text()           # SKILLS directory (names + triggers only)
+        if sk_dir:
+            extra_parts.append(sk_dir)
+    except Exception as e:
+        print("skills directory failed:", e)
     inv_ctx = _thread_investigation_context(thread_id)
     if inv_ctx:
         extra_parts.append(inv_ctx)
@@ -1416,6 +1746,16 @@ def _build_agent_msgs(msgs, last_user, thread_id):
     except Exception as e:
         print("agent recall error:", e)
     sysp = agentloop.prompts.assemble(lane="agentic", extra=("\n\n".join(extra_parts) or None))
+    if _wants_visual(last_user):
+        # The user explicitly asked to SEE a visual → make the show_widget call mandatory this turn
+        # (gpt-oss otherwise often answers with a plain markdown table). Emphasis only, not routing.
+        sysp += ("\n\nTHIS TURN — the user asked to SEE a dashboard. Get the data with the tools (sample/"
+                 "search/count), then BEST: call show_widget with a structured `spec` (title + kpis + bars "
+                 "+ table). If you don't call show_widget, you MUST still output a clean GitHub-flavored "
+                 "markdown TABLE of the records (it is auto-rendered as a dashboard). Build it from "
+                 "WHATEVER fields you have — if a column like 'status' isn't in the data, put 'N/A', don't "
+                 "drop it. You MUST produce the dashboard: NEVER reply that you 'couldn't retrieve' the "
+                 "fields or refuse — you already have the records, present them. End with one takeaway line.")
     out = [{"role": "system", "content": sysp}]
     out += [{"role": m["role"], "content": m["content"]} for m in msgs if m["role"] != "system"]
     return out
@@ -1505,6 +1845,14 @@ def chat_complete(req: CompleteReq):
                  "thought": "An attached file is present — answering in chat so the model reads it."}
     else:
         route = _route_chat_turn(msgs, last, req.thread_id)
+    # HARD OVERRIDE: an explicit VISUAL request ("build/show me a dashboard/chart/graph", incl. a
+    # follow-up like "build the dashboard of this") MUST use the agent lane — it is the ONLY lane that
+    # can render a show_widget visual. The LLM router otherwise often sends these to lookup/chat (which
+    # return text), so the user never gets a dashboard. Deterministic + justified (visuals need the agent).
+    if CHAT_AGENT_LANE and _wants_visual(last) and route.get("intent") not in ("investigation", "web"):
+        if route.get("intent") != "agent":
+            print("[router] visual override -> agent")
+        route["intent"] = "agent"
     # the router can escalate to the DEEP INVESTIGATION — the chat endpoint can't run it (it's the
     # /api/investigate route), so signal the frontend to switch this turn to the investigator.
     route_investigation = route.get("intent") == "investigation"
@@ -1587,10 +1935,14 @@ def chat_complete(req: CompleteReq):
             yield sse({"type": "start", "model": req.model})
             if _thought_sse:
                 yield _thought_sse
+            _AGENT_TURN["thread_id"] = req.thread_id        # scope deep_investigate to this turn's thread
             _ensure_agent_bound()
             threading.Thread(target=_kg_worker_url, daemon=True).start()  # pre-warm worker while the model reasons
             cancel_ev = webtool.cancel.register(req.thread_id)
-            a_acc, a_trace, got, agent_gen, errored = [], [], False, None, False
+            a_acc, a_trace, got, agent_gen, errored, widget_seen = [], [], False, None, False, False
+            last_data = None                               # last structured tool table (for the dashboard fallback)
+            stopped = False                                # the USER pressed STOP — distinct from the finally's
+            # belt-and-suspenders cancel() (which SETS cancel_ev, so the post-loop checks can't use is_set()).
             try:
                 import agentloop
                 a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id)
@@ -1598,9 +1950,16 @@ def chat_complete(req: CompleteReq):
                                           trace=a_trace, cancel_fn=cancel_ev.is_set)
                 for ev in agent_gen:
                     if cancel_ev.is_set():
+                        stopped = True
                         agent_gen.close()                  # stop the model stream now (triggers cleanup)
                         break
                     et = ev.get("type")
+                    if et == "widget":
+                        widget_seen = True
+                    if et == "agent_data":                 # structured records from a search tool — capture,
+                        if isinstance(ev.get("data"), dict) and ev["data"].get("rows"):
+                            last_data = ev["data"]          # don't relay (internal); used by the fallback
+                        continue
                     if et == "done":
                         continue                          # the dispatcher owns the canonical done
                     if et == "content" and ev.get("delta"):
@@ -1608,22 +1967,51 @@ def chat_complete(req: CompleteReq):
                         a_acc.append(ev["delta"])
                     yield sse(ev)
             except GeneratorExit:
+                stopped = True
                 webtool.cancel.cancel(req.thread_id)      # client STOP/disconnect → stop the loop
                 raise
             except Exception as e:
                 print("agent lane failed:", e)
                 errored = True
+                err_msg = str(e)
             finally:
                 webtool.cancel.cancel(req.thread_id)
                 webtool.cancel.clear(req.thread_id)
-            # Fallback message ONLY for a real failure with no answer — never when the USER pressed STOP
-            # (a stopped turn just ends), and flag the error case so the user knows it wasn't a no-data answer.
-            if not got and not cancel_ev.is_set():
-                yield sse({"type": "content", "delta": (
-                    "The data tools hit an error and I couldn't complete that — please try again."
-                    if errored else
-                    "I couldn't complete that with the data tools just now — please try again, or ask it "
-                    "as a single specific lookup.")})
+            # A 429 is the NVIDIA free-tier rate limit (the agent lane makes several model calls per turn);
+            # surface a CLEAR, specific retry message instead of a silent hang — even if some partial
+            # content streamed before the failure. Never message on a user STOP.
+            _rate_limited = errored and "429" in (locals().get("err_msg") or "")
+            if not stopped:                                # NOT the finally's cancel() (which set cancel_ev)
+                if _rate_limited:
+                    yield sse({"type": "content", "delta": (
+                        ("\n\n" if got else "") + "⚠️ The model API is rate-limited right now (NVIDIA "
+                        "free tier — too many requests in a short window). Please wait ~30 seconds and "
+                        "send it again; it'll go through.")})
+                elif not got:
+                    yield sse({"type": "content", "delta": (
+                        "The tools hit an error and I couldn't complete that — please try again."
+                        if errored else
+                        "I couldn't complete that just now — please try again, or ask it as a single "
+                        "specific lookup.")})
+            # DETERMINISTIC DASHBOARD FALLBACK — a visual request with NO show_widget call still renders a
+            # dashboard, so the user ALWAYS gets the visual they asked for (gpt-oss often answers with a
+            # table, or even refuses). Two sources, in order: (1) a markdown table in the model's answer;
+            # (2) the STRUCTURED records the search tools returned (works even if the model gave up/prose).
+            if not widget_seen and not stopped and _wants_visual(last_user):
+                try:
+                    _spec = _table_to_widget_spec("".join(a_acc))
+                    if not _spec and isinstance(last_data, dict) and last_data.get("rows"):
+                        _spec = {"title": "Results", "subtitle": f"{len(last_data['rows'])} records",
+                                 "table": last_data}
+                    if _spec:
+                        _wid = "w" + hashlib.sha1(
+                            json.dumps(_spec, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:10]
+                        yield sse({"type": "widget", "widget": {"id": _wid, "title": "Dashboard",
+                                                                "kind": "spec", "spec": _spec}})
+                        if not got:                        # the model produced no prose → add a line so it's not blank
+                            yield sse({"type": "content", "delta": "Here's the dashboard from your data."})
+                except Exception as _e:
+                    print("dashboard fallback failed:", _e)
             yield sse({"type": "done"})
             if req.thread_id and "".join(a_acc).strip():
                 threading.Thread(target=memory.remember_turn,

@@ -1,0 +1,100 @@
+/* Fixed top navbar — sits at the top of the content/section pages (right of the master panel).
+   Stays put (flex-shrink:0) while the page body scrolls below it. */
+.topbar {
+  flex-shrink: 0;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 20px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* Global search bar */
+.topbar-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  max-width: 640px;
+  height: 38px;
+  padding: 0 12px;
+  background: var(--parchment);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  color: var(--ink-4);
+  transition: border-color var(--dur-2) var(--ease);
+}
+.topbar-search:focus-within { border-color: var(--ink-4); }
+.topbar-search .ic { width: 16px; height: 16px; flex: none; }
+.topbar-search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  color: var(--ink);
+  font-size: var(--t-sm);
+}
+.topbar-search input::placeholder { color: var(--ink-4); }
+.topbar-kbd {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-4);
+  padding: 2px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background: var(--canvas);
+}
+
+/* Right-side controls */
+.topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.topbar-quickadd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+}
+.topbar-quickadd:hover { background: var(--hairline-soft); color: var(--ink); }
+.topbar-quickadd .ic { width: 15px; height: 15px; }
+.topbar-iconbtn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.topbar-iconbtn:hover { background: var(--hairline-soft); color: var(--ink); }
+.topbar-iconbtn .ic { width: 18px; height: 18px; }
+.topbar-avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--hairline);
+  background: var(--parchment);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease);
+}
+.topbar-avatar:hover { border-color: var(--ink-4); }

@@ -522,12 +522,106 @@ pattern as `investigation`).
 - **Routing boundary:** single count/list/slice stays `lookup` (deterministic, cached — NOT regressed);
   a multi-tool/cross-integration/data+web question → `agent`; causal why → `investigation`; external →
   `web`. Verified: "how many sentry errors"→lookup, "compare sentry errors to jira bugs"→agent.
-- **deep_investigate DEFERRED** (flag `AGENT_DEEP_INVESTIGATE` exists, OFF; not built — two heavy
-  subprocesses memory-pressure note). Causal "why" still escalates to the existing `/api/investigate`.
+- **deep_investigate BUILT** (`AGENT_DEEP_INVESTIGATE` default ON when the agent lane is on): a
+  server-side agentloop tool (`_deep_investigate_handler`) that spawns the SAME `brain.read.investigate_all`
+  the `/api/investigate` route uses (same pinned-model env), relays its RJR stage cards as timeline
+  steps, persists the case file (`store_case_file`), and returns the grounded cited answer for the agent
+  to weave in. So the agent can chain a root-cause investigation WITH data/web tools in one turn (E2E:
+  agent → `deep_investigate`+`kg_count` → cited v2.2.1V/PromoValidationError root cause + evidence
+  table). `/api/investigate` is UNTOUCHED (separate spawn, read-only). GOTCHAS: (1) breaks on
+  `answer_ready` to skip the viz stages (agent needs only text); (2) the resident KG worker + the
+  investigate_all subprocess CONTEND (two heavy KG+embedder loads) → a run that's ~216s standalone takes
+  ~330-400s under the agent lane, so `AGENT_DEEP_INVESTIGATE_MAX_SEC`=600; (3) a PURE causal "why" still
+  routes to the existing `/api/investigate` escalation (router sends only COMPOSITE/multi-tool turns to
+  `agent`) — deep_investigate fires when an `agent` turn needs root-cause as one of several steps.
+  `_AGENT_TURN["thread_id"]` (module global, set at the agent-branch start) scopes it to the turn's thread.
 - **Verified:** flag-OFF byte-identical; flag-ON E2E `start→route_thought→reasoning→step×N→content→done`
   with a grounded cited answer; 10-finding adversarial review all fixed (0 flag-off breakers). To enable:
   start the server with `CHAT_AGENT_LANE=1`. The chat server + worker BOTH run under SYSTEM framework
   python3.12 (`.venv` lacks python-multipart/torch).
+
+## 0v. AGENTIC CHAT Phases 2-3 — dashboards · elicitation · artifacts · skills · memory · registry (BUILT 2026-06-16, flag-gated)
+
+Built on §0u (still gated by `CHAT_AGENT_LANE`, default OFF). The agent lane now has **21 tools** and is
+a Claude-level PM workspace. **Verified E2E in the live preview.**
+
+**Phase 2 — visualize + elicit + artifacts:**
+- **show_widget** (`agentloop/tools_artifacts.py`) — renders a DASHBOARD grounded in tool numbers in a
+  **sandboxed iframe**. **REBUILT 2026-06-16 for quality + reliability** (the first version rendered an
+  ugly washed-out white-on-dark list): (1) the iframe ships a full **component design system**
+  (`WIDGET_TOKENS_CSS` in ChatView.js — `.dash/.kpi-grid/.kpi/.bars/.bar-row/.tbl/.pill/.ring/.legend`,
+  high-contrast in BOTH themes, + a DEFENSIVE base so bare `<table>`/`<ul>` still look clean); (2) the
+  PREFERRED tool arg is now a structured `spec` ({title,subtitle,kpis,bars,table}) that the frontend
+  renders via `specToHtml` — far easier for gpt-oss than authoring HTML, and always beautiful; (3) the
+  loop salvages leaked HTML-in-text into a widget (`_looks_like_html`/`_html_widget_event`); (4) a
+  DETERMINISTIC server fallback (`_table_to_widget_spec` + `_wants_visual`) — a visual request the model
+  answered with a plain markdown table is parsed into a dashboard spec, so a "dashboard/chart/show me"
+  ask ALWAYS renders a dashboard even though gpt-oss only calls show_widget ~half the time; (5) a
+  flag-gated turn directive makes show_widget mandatory for visual requests. Verified E2E (both themes;
+  grounded 53/17). **DASHBOARD-FALLBACK BUG FIXED (2026-06-16):** the fallback (and the agent-lane error
+  messages) silently NEVER fired — a visual request that the model answered with a markdown table stayed
+  text, never rendering a widget. ROOT CAUSE: the agent branch's `finally` calls `webtool.cancel.cancel(tid)`
+  (belt-and-suspenders cleanup) which `.set()`s the SAME `threading.Event` `cancel_ev` references, and
+  `clear()` only pops the registry slot — it never resets the local Event. So after the loop,
+  `cancel_ev.is_set()` is ALWAYS True, and every post-loop `if not cancel_ev.is_set()` guard (the dashboard
+  fallback AND the 429/error messages) was dead. FIX: a dedicated `stopped` flag set ONLY on a real user STOP
+  (the in-loop `cancel_ev.is_set()` break + the `GeneratorExit` handler); the post-loop guards now check
+  `not stopped`, not `not cancel_ev.is_set()`. Verified live: "visualize stripe charges by status as a
+  dashboard"/"dashboard of mixpanel by outcome" render full-width spec widgets (53/17, 90/62/28), 0 console
+  errors. LESSON: never reuse a cancel Event's `is_set()` for post-turn control flow when the cleanup path
+  cancels it. The model may still emit either `{kind:"spec",spec}` or `{kind:"html"/"svg",code}` →
+  SSE `{type:"widget",widget:{id,...}}` → the agent branch relays it. SECURITY: `sandbox="allow-scripts"`
+  ONLY (no allow-same-origin → opaque origin, no parent/cookie/localStorage access — verified
+  contentDocument access throws), `srcDoc` (no URL fetch), CSP `default-src 'none'` (no network/exfil),
+  the app design tokens re-declared inside (`WIDGET_TOKENS_CSS` — the iframe can't inherit `.cw-root`),
+  a `postMessage` `sendPrompt` bridge validated on receive (origin∈{null,self} + `e.source===frame` +
+  `__atmosWidget` tag) that ONLY produces a normal capped chat turn, rate-limited (≤1/1.5s) + mount-gated
+  (≥800ms, blocks auto-send-on-load) + resize-throttled + height-capped 1400px. So a malicious widget can
+  at worst send ONE visible capped chat message — no exfil, no privileged action.
+- **ask_user_input** → SSE `{type:"elicit",elicit:{id,questions:[{prompt,options:[{label,value}]}]}}` →
+  tappable option cards; a tap sends the value as the next turn + disables all (single-use via an
+  `answered` flag AND a derived-spent rule `mi !== last` so it stays disabled on reload).
+- **write_artifact/read_artifact** (`memory/artifacts.py`, NEW `agent_artifacts` type) — versioned
+  handle-addressed store (separate from casefile; content cap 200k; per-thread cap 300).
+- Frontend: `chatComplete.js` (onWidget/onElicit), `ChatWorkspace.js` (accWidgets/accElicit + persist in
+  `render` + restore), `ChatView.js` (`buildWidgetSrcDoc`/`WidgetFrame`/`ElicitCard`/`sendFollowUp`),
+  `chat.css` (`.cw-widget*`/`.cw-elicit*`). **GOTCHA: the live server `python server.py` watches the WHOLE
+  repo (reload=True) → editing ANY file (incl. frontend) reloads the backend + can drop an in-flight SSE
+  (§0d); don't edit during a live turn. Preview serves a stale bundle after edits → preview_stop/start.**
+- **ROUTER:** a request for a VISUAL/dashboard/chart/"show me"/"visualize" now routes to `agent` (only it
+  can render); a plain count stays `lookup`. (Taught in the flag-gated router block.)
+
+**Phase 3 — skills + memory + registry:**
+- **skills** (`agentloop/skills.py` + `skills/*.md`) — description-triggered playbooks (build-dashboard,
+  outcome-semantics, multi-integration-lookup, field-discovery, root-cause-investigation = the §0
+  knowledge as runbooks). Only the DIRECTORY (names+triggers) is injected into the agent prompt
+  (`_build_agent_msgs`); the agent calls **read_skill(name)** to load a body on demand. Verified E2E: a
+  mixpanel dashboard turn applied outcome-semantics → classified by event name → 90 success/62 failure.
+- **search_integration_registry** (server.py) — lists the 18-integration catalog + connected status +
+  record counts from the live `atmos` `integrations`/`connections`/`integration_raw` (dynamic, grounded;
+  newlines sanitized so a DB value can't inject a fake result line).
+- **memory_search/memory_write** (`agentloop/tools_knowledge.py` → `memory.facts`) — recall/save durable
+  user facts; degrade gracefully when the embedder is cold.
+
+**Phase 4/5 SCOPED OUT (deliberate):** NO `run_python`/code-runner (user directive — PM data product, not
+a coding agent); the JSON→native-tool-calling migration skipped (internal refactor, regression risk, the
+JSON path works); vision `view` + external-MCP need models/infra not in the stack; draft/report =
+write_artifact + the agent's own composition.
+
+**Final 5-agent sweep (2026-06-16) + hardening applied:** toolkit correct, flag-off byte-identical, lanes
+unregressed. Real fixes shipped: (a) anti-hallucination — `loop.py` synth-nudge + VISUALIZE prompt now
+FORBID inventing a number/chart when a tool returns `[TOOL ERROR]`/no data, and the no-answer fallback
+no longer implies grounding; (b) `kg_worker` breakdown/sample SURFACE the `capped` flag (no silent
+truncation — the model is told results may be incomplete); (c) `evidence_tools._esc` also strips `"` +
+control chars (LIKE-literal/line-injection defense — verified an injection attempt returns 0, no crash;
+note: read-only SELECT over signal_clean, agent already has read access → no escalation); (d)
+`_flatten` depth is now a knob (`EVIDENCE_FLATTEN_DEPTH`, default 3 = unchanged). Assessed NOT-real / not
+fixed: SQL "exfiltration" (no escalation — read-only, authorized), subprocess "arg injection" (list-form
+Popen, no shell), timestamp-regex "drops .123Z" (false — `_ISO.match` is a prefix match), elicit-persist
+(the derived-spent `mi !== last` rule already disables it on reload). KNOWN ENHANCEMENT (additive, not
+done — would touch the core compile_filters that investigation/lookup share): range/NULL/negation/array
+filter operators for fuller "adapt-anything" query expression. **Ground truth re-verified after all
+hardening: stripe 200, status 53/17, mixpanel classify 90/62 — unchanged.**
 
 ## 0. Where we are (current state)
 

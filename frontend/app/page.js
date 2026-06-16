@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import './App.css';
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
+import TopBar from '@/components/TopBar';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import GraphPage from '@/components/GraphPage';
 import ChatWorkspace from '@/components/chat/ChatWorkspace';
@@ -32,10 +33,15 @@ export default function App() {
   const [activeSection, setActiveSection] = useState('chat');
   const [sidebarCollapsed] = useState(false);
 
+  // Shell: master panel (left, full height) + a content column with the fixed TopBar on top
+  // and the active section below it — so the search navbar is present in EVERY section.
   const shell = (content) => (
     <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <MasterPanel activeSection={activeSection} onSectionChange={setActiveSection} reviewCount={3} />
-      {content}
+      <div className="app-content">
+        <TopBar />
+        {content}
+      </div>
     </div>
   );
 
