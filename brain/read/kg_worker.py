@@ -18,18 +18,37 @@ Protocol (plain JSON, not streamed — steps ride in the response body):
 numbers). `steps` = timeline events the server relays into the chat UI. `receipt` = the raw tool
 receipt for audit. Every number comes from the EXISTING tools verbatim — zero new analytics here.
 """
+import atexit
 import json
 import os
 import signal
 import threading
 
+_PIDFILE = os.path.expanduser("~/.cache/atmos_kg/kg_worker.pid")
+
+
+def _cleanup_pidfile():
+    """Remove our pidfile so the server never SIGTERMs a recycled, unrelated PID by mistake."""
+    try:
+        if os.path.exists(_PIDFILE):
+            os.remove(_PIDFILE)
+    except Exception:
+        pass
+
+
+atexit.register(_cleanup_pidfile)
+
 # Server-managed spawns must ignore SIGINT (the user's Ctrl-C / STOP is delivered to the group);
-# the chat server kills this process explicitly via proc.kill().
+# the chat server stops this process with SIGTERM, on which we clean the pidfile then exit.
 if os.environ.get("READ_SERVER_SPAWN") == "1":
     try:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     except Exception:
         pass
+try:
+    signal.signal(signal.SIGTERM, lambda *_a: (_cleanup_pidfile(), os._exit(0)))
+except Exception:
+    pass
 
 from .. import arcade                       # noqa: E402  (brain.arcade — reads BRAIN_DB = atmos_kg)
 from . import graph, evidence_tools, lookup_tools  # noqa: E402
@@ -211,7 +230,7 @@ _HANDLERS = {
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────────────────────
 def _make_app():
-    from fastapi import FastAPI, Request
+    from fastapi import Body, FastAPI
     from fastapi.responses import JSONResponse
     app = FastAPI()
 
@@ -219,12 +238,11 @@ def _make_app():
     def health():
         return {"ok": KG is not None, "sig": SIG, "embed_ready": EMBED_READY}
 
+    # SYNC endpoint (not async): FastAPI runs it in a threadpool, so the blocking KG/arcade work +
+    # the threading.Lock here serialize tool calls WITHOUT blocking the event loop (an async def
+    # holding a sync lock around blocking I/O would stall /health and every other request).
     @app.post("/tool/{name}")
-    async def tool(name: str, request: Request):
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+    def tool(name: str, body: dict = Body(default={})):
         args = (body or {}).get("args") or {}
         fn = _HANDLERS.get(name)
         if fn is None:

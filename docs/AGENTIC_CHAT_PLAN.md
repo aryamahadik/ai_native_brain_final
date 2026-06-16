@@ -270,7 +270,30 @@ Give the existing chat a real tool-use spine using ONLY in-process, already-buil
 - Generalize the `chat_messages` `investigation` JSON column → a generic `agent_run` trace so
   multi-step turns reload with their timeline.
 
-### Phase 1 — Unify the agentic lane + persistent KG worker — *the center*
+### Phase 1 — Unify the agentic lane + persistent KG worker — *the center* — ✅ SHIPPED 2026-06-15
+**Flag-gated (`CHAT_AGENT_LANE`, default OFF → chat byte-identical until flipped). Verified E2E +
+10-finding adversarial review (all fixed; 0 flag-off breakers).** Delivered:
+- `brain/read/kg_worker.py` — a long-lived system-python3 FastAPI worker (127.0.0.1) that loads the KG
+  + EmbeddingGemma ONCE and serves 8 receipt-carrying KG tools as sub-second RPCs (replaces the
+  per-turn `chat_lookup` subprocess). SYNC endpoints (threadpool + lock, event-loop never blocks),
+  `/health` fingerprint (sig+embed_ready), SIGTERM pidfile cleanup.
+- `agentloop/tools_kg.py` — `kg_count/kg_breakdown/kg_sample/kg_classify/field_index/
+  distinct_field_values/kg_search_records/kg_multi_search`, each RPCs the worker, relays steps, returns
+  the grounded receipt, and degrades to an honest `[TOOL ERROR]` (never a fabricated number).
+- `agentloop/loop.py` — `run(...)` gained `cancel_fn` so STOP halts the loop promptly.
+- `server.py` — flags (`CHAT_AGENT_LANE`/`AGENT_DEEP_INVESTIGATE`/`AGENT_KG_WORKER_*`); worker manager
+  (`_kg_worker_url`/`_kill_kg_worker`, lazy spawn, reload-reuse, health-guarded kill, lock-free boot
+  poll); `_build_agent_msgs`/`_agent_tool_names`/`_ensure_agent_bound`; `agent` added to `_ROUTE_INTENTS`
+  + the router prompt + the route-cache key ONLY when the flag is on (so flag-off is byte-identical);
+  the `gen()` `route_agent` terminal branch (SSE relay + STOP + grounding + `remember_turn` + worker
+  pre-warm); `brain_run` kills a stale worker on KG rebuild.
+- **Measured:** flag-OFF router matrix unchanged (4 intents, all lanes route as before); flag-ON
+  "compare sentry errors to jira bugs" → `agent` (single count stays `lookup`); E2E `field_index→
+  kg_count→kg_breakdown` → grounded comparison table; worker counts byte-match `evidence_tools` ground
+  truth; `/health` 0.03s during a tool call; STOP halts the loop. **NOT enabled by default** —
+  `deep_investigate` deferred (flag exists, OFF) per the memory-pressure note.
+
+Original spec (for reference):
 Make the chat model chain web→data→investigate in ONE turn over a fast KG worker.
 - Stand up the long-lived system-python3 KG worker (loads KG+embedder once, tiny local FastAPI) to
   replace the per-turn `brain.read.chat_lookup` subprocess.

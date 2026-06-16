@@ -606,6 +606,15 @@ CHAT_SYSTEM_PROMPT = (
     "reply naturally and briefly."
 )
 
+# ── Agent lane (Phase 1) ───────────────────────────────────────────────────────────────────────
+# A flag-gated, multi-tool agentic chat lane (the agentloop package + a persistent KG worker). With
+# CHAT_AGENT_LANE off (default) the router can't emit 'agent', the gen() dispatcher never branches
+# into it, and no worker spawns — chat is byte-identical to before. Flip CHAT_AGENT_LANE=1 to enable.
+CHAT_AGENT_LANE = os.environ.get("CHAT_AGENT_LANE", "0") == "1"
+AGENT_DEEP_INVESTIGATE = os.environ.get("AGENT_DEEP_INVESTIGATE", "0") == "1"  # in-chat deep_investigate tool (OFF)
+AGENT_KG_WORKER_PORT = int(os.environ.get("AGENT_KG_WORKER_PORT", "8011"))
+AGENT_KG_WORKER_BOOT_SEC = float(os.environ.get("AGENT_KG_WORKER_BOOT_SEC", "90"))
+
 # UI id → provider + model id + max OUTPUT tokens (sized to each model's full output window
 # so long answers/thinking aren't truncated) + per-model extras.
 #   gpt-oss-120b          → NVIDIA, thinking via reasoning_effort.       128k ctx / 131k out
@@ -1052,7 +1061,7 @@ def _contextualize_data_query(msgs, last_user, thread_id):
 
 
 _ROUTE_CACHE_DIR = Path(os.path.expanduser("~/.cache/atmos_kg"))
-_ROUTE_INTENTS = ("chat", "lookup", "investigation", "web")
+_ROUTE_INTENTS = ("chat", "lookup", "investigation", "web") + (("agent",) if CHAT_AGENT_LANE else ())
 
 
 def _route_parse(out, t):
@@ -1208,6 +1217,21 @@ def _route_chat_turn(msgs, last_user, thread_id):
         'starting with the decontextualized standalone meaning>","intent":"chat"|"lookup"|'
         '"investigation"|"web","query":"<standalone restatement for lookup/web, else empty>","scope":'
         '"fresh"|"prior_result","reason":true|false,"confidence":"high"|"medium"|"low"}')
+    # AGENT LANE (flag-gated): teach a 5th lane + add it to the JSON enum. With the flag OFF this block
+    # is skipped, so the prompt — and therefore every route decision + the route cache — is byte-identical.
+    if CHAT_AGENT_LANE:
+        sys = sys.replace('"intent":"chat"|"lookup"|"investigation"|"web"',
+                          '"intent":"chat"|"lookup"|"investigation"|"web"|"agent"')
+        sys += (
+            "\n\nEXTRA LANE — agent (a multi-step data workspace): pick `agent` when answering needs "
+            "SEVERAL data tools or steps chained together — comparing two or more slices/integrations "
+            "against each other, combining the user's OWN connected data with a web fact, or an "
+            "open-ended 'analyze / look into / break down X across the data' that is more than a single "
+            "count. Boundaries: a plain single count/list/breakdown of one slice stays `lookup` (NOT "
+            "agent); a causal root-cause 'why did X happen' stays `investigation` (NOT agent); a purely "
+            "external fact stays `web`. CONTRAST: 'how many sentry errors' = lookup | 'compare our "
+            "sentry error volume to our jira bug count' = agent; 'list jira checkout tickets' = lookup | "
+            "'analyze how checkout problems show up across jira, sentry and zendesk' = agent.")
     user = (f"Conversation so far:\n{transcript}\n\nThe LAST user message is:\n\"{t}\"\n\n"
             "Decontextualize it against the conversation, then route it. JSON:")
     # DECISION CACHE: same turn + same conversation context → replay the identical route (hosted
@@ -1217,7 +1241,10 @@ def _route_chat_turn(msgs, last_user, thread_id):
     cpath = None
     if os.environ.get("READ_ROUTE_CACHE", "1") == "1":
         ctx_sig = hashlib.sha1(transcript.encode("utf-8")).hexdigest()[:16]
-        ckey = hashlib.sha1((re.sub(r"\s+", " ", t.lower()) + "||" + ctx_sig).encode("utf-8")).hexdigest()[:20]
+        # mix the agent-lane flag into the key so flipping CHAT_AGENT_LANE invalidates every cached
+        # decision (a stale pre-flag 'lookup' must not replay once the agent lane exists).
+        ckey = hashlib.sha1((re.sub(r"\s+", " ", t.lower()) + "||" + ctx_sig
+                             + ("||agent" if CHAT_AGENT_LANE else "")).encode("utf-8")).hexdigest()[:20]
         cpath = _ROUTE_CACHE_DIR / f"route_{ckey}.json"
         if cpath.exists():
             try:
@@ -1249,6 +1276,149 @@ def _route_chat_turn(msgs, last_user, thread_id):
         except Exception:
             pass
     return d
+
+
+# ── Agent lane: the persistent KG worker (loads KG+embedder ONCE in system python3) ────────────
+# The receipt-carrying KG tools need torch/EmbeddingGemma (system python3); the chat server is .venv.
+# This spawns ONE long-lived worker (brain.read.kg_worker) on 127.0.0.1 and the agentloop KG-tool
+# handlers RPC it. Lazy (only on the first agent turn), reused across hot-reloads, killed on KG rebuild.
+_KG_WORKER = {"proc": None, "url": None}
+_KG_WORKER_LOCK = threading.Lock()
+_KG_WORKER_PIDFILE = Path(os.path.expanduser("~/.cache/atmos_kg/kg_worker.pid"))
+
+
+def _kg_worker_health(url, timeout=2.0):
+    """True only for a REAL kg_worker (full /health fingerprint), so we never RPC / reuse a rogue
+    service that happens to answer {ok:true} on the port."""
+    try:
+        d = httpx.get(f"{url}/health", timeout=timeout).json()
+        return bool(d.get("ok") and d.get("sig") and "embed_ready" in d)
+    except Exception:
+        return False
+
+
+def _kill_kg_worker():
+    """Stop the worker — this process's handle (SIGKILL) AND any reload-survived one via the pidfile.
+    The pidfile PID is SIGTERM'd ONLY when a worker is actually healthy on the port, so a stale pidfile
+    (whose PID the OS may have recycled to an unrelated process) is just removed, never killed."""
+    p = _KG_WORKER.get("proc")
+    if p is not None:
+        try:
+            p.kill()
+        except Exception:
+            pass
+    try:
+        url = f"http://127.0.0.1:{AGENT_KG_WORKER_PORT}"
+        if _KG_WORKER_PIDFILE.exists():
+            pid = int(_KG_WORKER_PIDFILE.read_text().strip() or "0")
+            if pid > 0 and _kg_worker_health(url):
+                try:
+                    os.kill(pid, 15)           # SIGTERM — the worker cleans its pidfile then exits
+                except Exception:
+                    pass
+            else:
+                _KG_WORKER_PIDFILE.unlink()     # stale: no live worker on the port → remove, kill nothing
+    except Exception:
+        pass
+    _KG_WORKER["proc"] = None
+    _KG_WORKER["url"] = None
+
+
+def _kg_worker_url():
+    """Base url of the persistent KG worker, spawning it on first need. Returns None on failure so the
+    KG tools degrade gracefully (they report the lookup failed rather than inventing a number). The
+    spawn DECISION is locked (so only one caller spawns), but the boot poll runs UNLOCKED so concurrent
+    agent turns don't serialize ~40s behind each other — they all poll the same booting worker."""
+    url = f"http://127.0.0.1:{AGENT_KG_WORKER_PORT}"
+    with _KG_WORKER_LOCK:
+        if _KG_WORKER.get("url") and _kg_worker_health(_KG_WORKER["url"]):
+            return _KG_WORKER["url"]
+        if _kg_worker_health(url):              # reuse a worker that survived a server hot-reload
+            _KG_WORKER["url"] = url
+            return url
+        proc = _KG_WORKER.get("proc")
+        if proc is None or proc.poll() is not None:   # nobody has spawned a live one yet → spawn ONE
+            try:
+                env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_SERVER_SPAWN": "1",
+                       "PYTHONUNBUFFERED": "1", "AGENT_KG_WORKER_PORT": str(AGENT_KG_WORKER_PORT)}
+                proc = subprocess.Popen([BRAIN_PYTHON, "-m", "brain.read.kg_worker"],
+                                        cwd=str(PROJECT_ROOT), env=env, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, start_new_session=True)
+                _KG_WORKER["proc"] = proc
+                try:
+                    _KG_WORKER_PIDFILE.parent.mkdir(parents=True, exist_ok=True)
+                    _KG_WORKER_PIDFILE.write_text(str(proc.pid))
+                except Exception:
+                    pass
+            except Exception as e:
+                print("kg_worker spawn failed:", e)
+                return None
+    # poll for readiness OUTSIDE the lock (KG load + embedder warm ≈ 40s) — concurrent callers wait here
+    deadline = time.time() + AGENT_KG_WORKER_BOOT_SEC
+    while time.time() < deadline:
+        if _kg_worker_health(url):
+            with _KG_WORKER_LOCK:
+                _KG_WORKER["url"] = url
+            print("kg_worker ready at", url)
+            return url
+        p = _KG_WORKER.get("proc")
+        if p is not None and p.poll() is not None:
+            print("kg_worker exited during boot (code", p.returncode, ")")
+            return None
+        time.sleep(0.5)
+    print("kg_worker boot timed out after", AGENT_KG_WORKER_BOOT_SEC, "s")
+    return None
+
+
+_agent_bound = False
+
+
+def _ensure_agent_bound():
+    """Wire the agentloop KG tools to this server's worker-url resolver (idempotent, lazy)."""
+    global _agent_bound
+    if _agent_bound:
+        return
+    try:
+        import agentloop                                   # registers all tools on import
+        import agentloop.tools_kg as _tk
+        _tk.bind(_kg_worker_url, lambda: None)             # the 8 KG tools don't use thread-id (verified)
+        _agent_bound = True
+    except Exception as e:
+        print("agent bind failed:", e)
+
+
+def _agent_tool_names():
+    """Which registered tools the agent lane exposes this turn (filtered to what's actually registered)."""
+    import agentloop
+    reg = agentloop.registry
+    names = ["kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
+             "distinct_field_values", "kg_search_records", "kg_multi_search"]
+    if webtool.web_enabled():
+        names += ["web_search", "read_page"]
+    names += ["conversation_search", "recent_chats"]
+    if AGENT_DEEP_INVESTIGATE:
+        names += ["deep_investigate"]
+    return [n for n in names if reg.has(n)]
+
+
+def _build_agent_msgs(msgs, last_user, thread_id):
+    """System prompt (agentloop discipline blocks) + the same thread context the lookup path uses
+    (prior investigation + recalled memory) + the conversation, for the agent loop."""
+    import agentloop
+    extra_parts = []
+    inv_ctx = _thread_investigation_context(thread_id)
+    if inv_ctx:
+        extra_parts.append(inv_ctx)
+    try:
+        mem = memory.recall_context(thread_id, last_user)
+        if mem:
+            extra_parts.append(mem)
+    except Exception as e:
+        print("agent recall error:", e)
+    sysp = agentloop.prompts.assemble(lane="agentic", extra=("\n\n".join(extra_parts) or None))
+    out = [{"role": "system", "content": sysp}]
+    out += [{"role": m["role"], "content": m["content"]} for m in msgs if m["role"] != "system"]
+    return out
 
 
 @app.post("/api/chat/complete")
@@ -1340,6 +1510,7 @@ def chat_complete(req: CompleteReq):
     route_investigation = route.get("intent") == "investigation"
     is_dl = route.get("intent") == "lookup"
     route_web = route.get("intent") == "web"   # the ROUTER decides web (context-aware), not the model
+    route_agent = CHAT_AGENT_LANE and route.get("intent") == "agent"   # flag-gated multi-tool lane
     # The router (max-reasoning LLM) owns BOTH intent and scope, and emits a DECONTEXTUALIZED standalone
     # restatement in `query` — it inlines every referent from the conversation, so a contextual fresh
     # follow-up like "now give me 10" becomes "latest 10 jira issues related to checkouts". We USE that
@@ -1406,6 +1577,57 @@ def chat_complete(req: CompleteReq):
                 yield _thought_sse
             yield sse({"type": "route", "to": "investigation", "query": effective_q or last_user})
             yield sse({"type": "done"})
+            return
+        # AGENT LANE (flag-gated): a multi-step tool loop — the model chains KG data tools + web +
+        # conversation memory in ONE turn and synthesizes a grounded answer. Self-contained terminal
+        # branch (like the investigation escalation + deep research): relays the loop's reasoning/step/
+        # content events straight into SSE, supports STOP via webtool.cancel, and degrades to an honest
+        # message if the data worker can't be reached (the KG handlers never fabricate a number).
+        if route_agent:
+            yield sse({"type": "start", "model": req.model})
+            if _thought_sse:
+                yield _thought_sse
+            _ensure_agent_bound()
+            threading.Thread(target=_kg_worker_url, daemon=True).start()  # pre-warm worker while the model reasons
+            cancel_ev = webtool.cancel.register(req.thread_id)
+            a_acc, a_trace, got, agent_gen, errored = [], [], False, None, False
+            try:
+                import agentloop
+                a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id)
+                agent_gen = agentloop.run(spec, a_msgs, tool_names=_agent_tool_names(),
+                                          trace=a_trace, cancel_fn=cancel_ev.is_set)
+                for ev in agent_gen:
+                    if cancel_ev.is_set():
+                        agent_gen.close()                  # stop the model stream now (triggers cleanup)
+                        break
+                    et = ev.get("type")
+                    if et == "done":
+                        continue                          # the dispatcher owns the canonical done
+                    if et == "content" and ev.get("delta"):
+                        got = True
+                        a_acc.append(ev["delta"])
+                    yield sse(ev)
+            except GeneratorExit:
+                webtool.cancel.cancel(req.thread_id)      # client STOP/disconnect → stop the loop
+                raise
+            except Exception as e:
+                print("agent lane failed:", e)
+                errored = True
+            finally:
+                webtool.cancel.cancel(req.thread_id)
+                webtool.cancel.clear(req.thread_id)
+            # Fallback message ONLY for a real failure with no answer — never when the USER pressed STOP
+            # (a stopped turn just ends), and flag the error case so the user knows it wasn't a no-data answer.
+            if not got and not cancel_ev.is_set():
+                yield sse({"type": "content", "delta": (
+                    "The data tools hit an error and I couldn't complete that — please try again."
+                    if errored else
+                    "I couldn't complete that with the data tools just now — please try again, or ask it "
+                    "as a single specific lookup.")})
+            yield sse({"type": "done"})
+            if req.thread_id and "".join(a_acc).strip():
+                threading.Thread(target=memory.remember_turn,
+                                 args=(req.thread_id, last_user, "".join(a_acc)), daemon=True).start()
             return
         started = False
         grounded = None   # the lookup's exact grounded answer (verbatim, or fed to the model to reason)
@@ -1653,6 +1875,12 @@ def brain_run():
             {"s": json.dumps({"running": True, "current": "starting", "stages": [], "counts": {}}),
              "t": now_iso()},
         )
+    except Exception:
+        pass
+    # The rebuild changes the KG, so any running agent-lane KG worker now holds a stale snapshot →
+    # kill it; the next agent turn lazily respawns one that loads the rebuilt graph. No-op if none runs.
+    try:
+        _kill_kg_worker()
     except Exception:
         pass
     try:

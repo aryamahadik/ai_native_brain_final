@@ -12,19 +12,26 @@ export function AtmosphorLogo({ height = 28, className = '' }) {
   );
 }
 
-// Icon-only crop — clips the wordmark to just the leading "A" glyph.
-export function AtmosphorMark({ size = 24, className = '' }) {
+// Icon-only mark — the standalone, CENTERED "A" (its own asset). Rendered as a centered
+// background so the glitch dashes to the left of the glyph can't pull it off-center the way
+// a left-crop of the wordmark did. backgroundSize zooms past the asset's padding.
+export function AtmosphorMark({ size = 28, className = '' }) {
   return (
     <span
-      className={`atmosphor-mark ${className}`.trim()}
-      style={{ width: size, height: size, overflow: 'hidden', flexShrink: 0, display: 'inline-block' }}
-    >
-      <img
-        src="/atmosphor-logo.png"
-        alt="Atmosphor"
-        style={{ height: size, width: 'auto', objectFit: 'cover', objectPosition: 'left center', maxWidth: 'none' }}
-      />
-    </span>
+      className={`atmosphor-mark atmosphor-mark--solo ${className}`.trim()}
+      role="img"
+      aria-label="Atmosphor"
+      style={{
+        width: size,
+        height: size,
+        flexShrink: 0,
+        display: 'inline-block',
+        backgroundImage: 'url(/atmosphor-mark.png)',
+        backgroundSize: '158%',
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat',
+      }}
+    />
   );
 }
 

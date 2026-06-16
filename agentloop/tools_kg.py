@@ -43,9 +43,9 @@ def _make_handler(name):
     def handler(args, trace):
         url = _safe(_WORKER_URL_FN)
         if not url:
-            yield ("__result__", f"The data tool `{name}` is unavailable right now (the KG data worker "
-                                 f"isn't running). I can't produce a grounded number for this — say so "
-                                 f"rather than guessing.")
+            yield ("__result__", f"[TOOL ERROR] `{name}` is unavailable (the KG data worker isn't "
+                                 f"running). This is a system failure, NOT data — tell the user the "
+                                 f"lookup failed; do not cite it as a number or guess one.")
             return
         import httpx
         try:
@@ -54,8 +54,9 @@ def _make_handler(name):
                               timeout=_RPC_TIMEOUT)
             d = resp.json()
         except Exception as e:                                  # noqa: BLE001
-            yield ("__result__", f"`{name}` could not reach the data worker: {type(e).__name__}. "
-                                 f"Report that the lookup failed; do not invent a number.")
+            yield ("__result__", f"[TOOL ERROR] `{name}` could not reach the data worker "
+                                 f"({type(e).__name__}). This is a system failure, NOT data — report "
+                                 f"that the lookup failed; do not invent a number.")
             return
         for st in (d.get("steps") or []):
             if isinstance(st, dict):

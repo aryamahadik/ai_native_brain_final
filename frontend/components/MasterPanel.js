@@ -73,7 +73,7 @@ export default function MasterPanel({ activeSection, onSectionChange, reviewCoun
     <nav className={`master-panel${collapsed ? ' master-panel--collapsed' : ''}`} aria-label="Primary">
       {/* Brand — full wordmark expanded, the "A" mark when collapsed */}
       <div className="master-panel-brand" title="Atmosphor">
-        {collapsed ? <AtmosphorMark size={26} /> : <AtmosphorLogo height={26} />}
+        {collapsed ? <AtmosphorMark size={32} /> : <AtmosphorLogo height={30} />}
       </div>
 
       {/* Workspace switcher — the chevron opens a dropdown (join / delete workspace) */}

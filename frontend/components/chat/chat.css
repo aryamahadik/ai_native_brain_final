@@ -22,7 +22,7 @@
 
 /* ── Thread panel ───────────────────────────────────────────────────────── */
 .cw-panel {
-  width: 264px;
+  width: 280px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -36,7 +36,7 @@
 /* Fixed-width inner — the panel's width animates to 0 around it, so the content CLIPS instead of
    reflowing. Without this the "New chat" row re-wrapped mid-animation and the text dropped down. */
 .cw-panel-inner {
-  width: 264px;
+  width: 280px;
   flex: none;
   height: 100%;
   min-height: 0;

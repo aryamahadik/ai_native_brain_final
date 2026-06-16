@@ -475,6 +475,60 @@ created_at, restore→all 7)→disconnect(data kept)→purge(synthetic, both DBs
 untouched); UI: 18 cards, data-driven Connect modal, connected actions (Edit creds/Test/Disconnect),
 Purge danger button, 0 console errors.
 
+## 0u. AGENTIC CHAT — multi-tool agent lane + persistent KG worker (Phase 0+1, BUILT 2026-06-15, flag-gated OFF)
+
+A Claude-Code-style multi-tool chat lane: one chat turn chains KG data tools + web + conversation
+memory and synthesizes a grounded answer. Plan: `docs/AGENTIC_CHAT_PLAN.md`. **FLAG-GATED:
+`CHAT_AGENT_LANE` (default OFF) → chat/web/lookup/investigation are BYTE-IDENTICAL until flipped
+(verified: router matrix unchanged, route-cache key + prompt only mutate when the flag is on).**
+
+**Phase 0 — `agentloop/` package (additive, no live path touched):** `registry.py` (tool registry;
+handler contract = the EXACT `webtool/agent.py::_exec_tool` generator shape, so any tool renders on the
+existing timeline) · `loop.py` (`run(spec,msgs,tool_names,trace,cancel_fn)` = the generic ReAct loop
+lifted from `_run_single` — provider-agnostic nvidia/mistral/gemini, suspect-JSON buffering, leaked-call
+salvage, forced-synthesis fallback; ONLY change vs the original = the web-only if-ladder → a registry
+lookup) · `tools_web.py` (web_search/read_page) · `tools_chat.py` (conversation_search/recent_chats over
+the live `atmos` chat tables) · `prompts.py` (composable discipline blocks + `assemble(lane=…)`, incl.
+the "count via kg_count, don't sum sub-streams / don't guess field names" rule that fixed a 200-vs-120
+gpt-oss drift). `save_message(…, agent_run=None)` = the generic multi-tool trace column (same schemaless
+pattern as `investigation`).
+
+**Phase 1 — KG worker + wired agent lane:**
+- **`brain/read/kg_worker.py`** = a long-lived **system-python3** FastAPI worker (127.0.0.1:`AGENT_KG_WORKER_PORT`
+  =8011) that loads the KG + EmbeddingGemma ONCE and serves 8 receipt-carrying tools (`kg_count`/
+  `kg_breakdown`/`kg_sample`/`kg_classify`/`field_index`/`distinct_field_values`/`kg_search_records`/
+  `kg_multi_search`) as sub-second RPCs — replaces the per-turn `chat_lookup` subprocess (KG reload +
+  30s cold embedder EVERY turn). Calls `evidence_tools`/`lookup_tools` VERBATIM (zero new analytics →
+  worker counts byte-match ground truth: stripe 200, jira 151, jira+sentry error 163, mixpanel success
+  90=Purchase33+AddToCart30+SignUp27). **GOTCHA (critical, fixed): the `/tool/{name}` endpoint MUST be
+  `def` (sync, threadpool + `threading.Lock`), NOT `async def` — an async endpoint holding a sync lock
+  around blocking arcade/embedder I/O stalls the whole event loop incl. `/health`** (proven: `/health`
+  0.03s during a tool call). `/health` returns a `sig`(nodes-edges-signals)+`embed_ready` fingerprint;
+  SIGTERM cleans its pidfile.
+- **`agentloop/tools_kg.py`** = the 8 handlers (RPC the worker via httpx, relay steps, return the
+  grounded receipt; `[TOOL ERROR]` on worker-down so the model never fabricates a number). `bind(url_fn,
+  thread_id_fn)` injects the worker url from the server. (The 8 tools DON'T use `READ_THREAD_ID` — only
+  `lookup_agent`/`investigate_all` do — so thread-scoping is a no-op for them.)
+- **`server.py`** (all flag-gated): worker manager `_kg_worker_url` (lazy spawn via `BRAIN_PYTHON`,
+  reused across hot-reloads, **lock held ONLY for the spawn decision — boot poll runs UNLOCKED so
+  concurrent turns don't serialize ~40s**) / `_kill_kg_worker` (**health-guarded: only SIGTERMs the
+  pidfile PID when a worker is actually healthy on the port — never a recycled unrelated PID**) /
+  `_kg_worker_health` (full fingerprint, not just `{ok}`); `_build_agent_msgs` (agentloop prompt +
+  `_thread_investigation_context` + `memory.recall_context`) / `_agent_tool_names` / `_ensure_agent_bound`;
+  router gets `agent` in `_ROUTE_INTENTS` + a taught lane + a flag-mixed cache key ONLY when on; the
+  `gen()` `route_agent` terminal branch (SSE relay, `webtool.cancel` STOP via `cancel_ev.is_set` +
+  `agent_gen.close()` + `cancel_fn`, no fallback-message-on-STOP, `memory.remember_turn`, worker
+  pre-warm thread); `brain_run` kills a stale worker on KG rebuild.
+- **Routing boundary:** single count/list/slice stays `lookup` (deterministic, cached — NOT regressed);
+  a multi-tool/cross-integration/data+web question → `agent`; causal why → `investigation`; external →
+  `web`. Verified: "how many sentry errors"→lookup, "compare sentry errors to jira bugs"→agent.
+- **deep_investigate DEFERRED** (flag `AGENT_DEEP_INVESTIGATE` exists, OFF; not built — two heavy
+  subprocesses memory-pressure note). Causal "why" still escalates to the existing `/api/investigate`.
+- **Verified:** flag-OFF byte-identical; flag-ON E2E `start→route_thought→reasoning→step×N→content→done`
+  with a grounded cited answer; 10-finding adversarial review all fixed (0 flag-off breakers). To enable:
+  start the server with `CHAT_AGENT_LANE=1`. The chat server + worker BOTH run under SYSTEM framework
+  python3.12 (`.venv` lacks python-multipart/torch).
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

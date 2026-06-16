@@ -2,8 +2,8 @@
    in the UI stack): horizontal icon+label rows on parchment with a hairline divider,
    and the Apple active state (canvas lift + inset hairline ring + accent icon). */
 .master-panel {
-  width: 184px;
-  min-width: 184px;
+  width: 200px;
+  min-width: 200px;
   height: 100vh;
   flex-shrink: 0;
   background: var(--parchment);
@@ -36,6 +36,9 @@
 }
 .master-brand-mark { display: flex; align-items: center; min-width: 0; }
 .master-panel--collapsed .master-panel-brand { padding-left: 0; padding-right: 0; justify-content: center; }
+/* Center the avatar in the collapsed rail so it lines up with the nav icons (no jump:
+   it's just a small left-padding shift, not a justify-content flip). */
+.master-panel--collapsed .master-ws-trigger { padding-left: 2px; padding-right: 2px; }
 
 /* Workspace switcher — a clickable row that opens the workspace dropdown */
 .master-workspace {
@@ -47,7 +50,7 @@
 }
 .master-ws-trigger {
   display: flex; align-items: center; gap: 9px; width: 100%;
-  padding: 5px 6px; border: none; background: transparent;
+  padding: 5px 8px; border: none; background: transparent;
   border-radius: var(--r-sm); cursor: pointer; text-align: left;
   transition: background var(--dur-1) var(--ease);
 }
@@ -233,11 +236,13 @@
   letter-spacing: 0;
 }
 
-/* Footer — account row pinned to the base (like the shell's bottom link) */
+/* Footer — account row pinned to the base (like the shell's bottom link). flex-shrink:0 so
+   it's ALWAYS visible: on a short screen the nav scrolls internally, the footer never moves. */
 .master-panel-foot {
   margin-top: auto;
   padding-top: var(--s-3);
   width: 100%;
+  flex-shrink: 0;
 }
 .master-nav-account { color: var(--ink-3); }
 .master-nav-account:hover { color: var(--ink); }
@@ -256,3 +261,30 @@
   padding-bottom: 0;
   opacity: 0;
 }
+
+/* ── Adaptive to short viewports: tighten the rail so more fits before the nav scrolls.
+   The nav always scrolls internally (footer pinned), but on a laptop/short screen this
+   keeps everything in view without scrolling. Comfortable spacing stays on tall screens. ── */
+@media (max-height: 820px) {
+  .master-panel { padding-top: 10px; padding-bottom: 10px; }
+  .master-panel-brand { padding-bottom: 8px; }
+  .master-workspace { padding-bottom: 8px; margin-bottom: 2px; }
+  .master-ws-trigger { padding-top: 4px; padding-bottom: 4px; }
+  .master-nav-item,
+  .master-nav-account,
+  .master-collapse-btn { padding-top: 4px; padding-bottom: 4px; }
+  .master-nav-group + .master-nav-group { margin-top: 7px; }
+  .master-nav-grouptitle { height: 18px; padding-top: 3px; padding-bottom: 3px; }
+}
+@media (max-height: 680px) {
+  .master-panel { padding-top: 9px; padding-bottom: 9px; }
+  .master-nav-item,
+  .master-nav-account,
+  .master-collapse-btn { padding-top: 3px; padding-bottom: 3px; }
+  .master-nav-group + .master-nav-group { margin-top: 5px; }
+  .master-nav-grouptitle { height: 16px; padding-top: 2px; padding-bottom: 2px; }
+  .master-panel-brand { padding-bottom: 7px; }
+  .master-workspace { padding-bottom: 7px; }
+}
+/* Collapsed group titles stay fully removed regardless of the height media queries above. */
+.master-panel--collapsed .master-nav-grouptitle { height: 0; padding-top: 0; padding-bottom: 0; }

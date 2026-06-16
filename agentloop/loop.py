@@ -113,12 +113,20 @@ def _exec(name, args, trace):
 
 
 # ── the loop (structure lifted from webtool/agent.py::_run_single) ─────────────────────────────
-def run(spec, msgs, tool_names=None, trace=None):
+def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
     """Generic agent loop. `spec` = a model spec ({provider,id,max_tokens,extra}); `msgs` = the
     OpenAI-style message list (system + conversation); `tool_names` = which registered tools to expose
-    (None = all). Yields SSE event dicts."""
+    (None = all); `cancel_fn` = optional callable → True to stop (a STOP button). Yields SSE event
+    dicts."""
     if trace is None:
         trace = []
+
+    def _stop():
+        try:
+            return bool(cancel_fn and cancel_fn())
+        except Exception:                                       # noqa: BLE001
+            return False
+
     provider = (spec or {}).get("provider", "nvidia")
 
     if provider == "gemini":
@@ -158,8 +166,12 @@ def run(spec, msgs, tool_names=None, trace=None):
             messages.append({"role": "user", "content": text})
 
     for _turn in range(MAX_TURNS):
+        if _stop():
+            return
         calls, live, buf, first, suspect = None, [], [], None, False
         for kind, data in stream("auto"):
+            if _stop():
+                return
             if kind == "reasoning":
                 yield {"type": "reasoning", "delta": data}
             elif kind == "content":
@@ -198,11 +210,17 @@ def run(spec, msgs, tool_names=None, trace=None):
         break                                    # empty / leaked-JSON → guaranteed synthesis below
 
     # GUARANTEE a clean prose answer (RETRY once if the model returns EMPTY — reasoning ate the budget).
+    if _stop():
+        return
     nudge(_SYNTH_NUDGE)
     answered = False
     for _attempt in range(2):
+        if _stop():
+            return
         sbuf, slive, sfirst, ssus = [], [], None, False
         for kind, data in stream("none"):
+            if _stop():
+                return
             if kind == "reasoning":
                 yield {"type": "reasoning", "delta": data}
             elif kind == "content":

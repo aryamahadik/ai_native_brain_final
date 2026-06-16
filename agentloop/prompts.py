@@ -31,10 +31,14 @@ GROUNDING = (
 
 DATA_DISCIPLINE = (
     "DATA DISCIPLINE. You do NOT know the user's field/event names a priori — they differ per "
-    "integration. SAMPLE a few records first to learn the real keys, THEN filter or count. Cite only "
-    "numbers a tool actually returned; never count the rows shown in a sample as if they were the "
-    "total. Outcome words like 'successful'/'failed' are rarely literal field values — discover where "
-    "the outcome lives (event name, a status field, a boolean) before counting.")
+    "integration. SAMPLE a few records first to learn the real keys, THEN filter or count. To get a "
+    "COUNT or TOTAL, call kg_count with the right filters — do NOT infer a total from the row numbers "
+    "in field_index (those are per-stream, not the whole integration) and never count the rows shown "
+    "in a sample as if they were the total. For a total over an integration (or the whole corpus), "
+    "make ONE kg_count call scoped to it — do not enumerate sub-streams and add them up, which risks "
+    "missing some. Cite only numbers a tool actually returned. Outcome words "
+    "like 'successful'/'failed' are rarely literal field values — use kg_classify to discover where the "
+    "outcome lives (event name, a status field, a boolean) before counting.")
 
 STYLE = (
     "STYLE. Answer directly first, then support it. Use plain prose; use a short list or small table "

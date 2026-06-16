@@ -105,7 +105,8 @@ textarea, input, select { font-family: var(--font-sans); outline: none; border: 
 
 /* ── Logo treatment per theme ── */
 [data-theme="dark"] .atmosphor-logo,
-[data-theme="dark"] .atmosphor-mark img {
+[data-theme="dark"] .atmosphor-mark img,
+[data-theme="dark"] .atmosphor-mark--solo {
   filter: invert(1) brightness(1.05);
 }
 
