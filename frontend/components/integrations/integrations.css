@@ -64,6 +64,9 @@ html.light .ig-root,
   font-size: 18px; font-weight: 700; flex-shrink: 0; color: #fff;
   background: linear-gradient(135deg, var(--ig-accent), color-mix(in srgb, var(--ig-accent) 55%, #b06cff));
 }
+/* real brand logo (Simple Icons) — neutral card so the colored mark reads in both themes */
+.ig-logo--brand { background: #fff; border: 1px solid var(--ig-border-soft); }
+.ig-logo--brand img { width: 62%; height: 62%; object-fit: contain; display: block; }
 .ig-card-name { font-size: 14.5px; font-weight: 620; letter-spacing: -0.01em; }
 .ig-card-cat { font-size: 11px; color: var(--ig-faint); text-transform: capitalize; }
 .ig-card-desc { font-size: 12px; color: var(--ig-muted); line-height: 1.45; flex: 1;
@@ -250,6 +253,19 @@ html.light .ig-root,
   font-size: 13px; color: var(--ig-text); outline: none; font-family: var(--mono, ui-monospace, monospace); }
 .ig-input:focus { border-color: var(--ig-accent); }
 .ig-confirm-body { font-size: 13px; color: var(--ig-muted); line-height: 1.55; margin: 0; }
+
+/* ── our own per-integration setup guide (inside the Connect modal) ──────────── */
+.ig-modal--wide { max-width: 540px; }
+.ig-guide { margin: 0 20px 6px; border: 1px solid var(--ig-border-soft); border-radius: var(--ig-radius-sm); background: var(--ig-bg); overflow: hidden; }
+.ig-guide-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: none; border: none; color: var(--ig-text); font-size: 12.5px; font-weight: 580; cursor: pointer; text-align: left; }
+.ig-guide-chev { transition: transform .15s var(--ease, ease); flex: none; }
+.ig-guide-chev--open { transform: rotate(90deg); }
+.ig-guide-open { margin-left: auto; font-size: 11.5px; font-weight: 560; color: var(--ig-accent); text-decoration: none; white-space: nowrap; }
+.ig-guide-open:hover { text-decoration: underline; }
+.ig-guide-steps { margin: 0; padding: 2px 16px 12px 34px; display: flex; flex-direction: column; gap: 6px; }
+.ig-guide-steps li { font-size: 12px; color: var(--ig-muted); line-height: 1.5; }
+.ig-guide-note { padding: 0 14px 12px; font-size: 11.5px; color: var(--ig-amber); line-height: 1.45; }
+.ig-field-hint { font-size: 11px; color: var(--ig-faint); margin-top: 3px; line-height: 1.4; }
 .ig-modal-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .ig-modal-docs { font-size: 12px; color: var(--ig-accent); text-decoration: none; }
 .ig-modal-docs:hover { text-decoration: underline; }

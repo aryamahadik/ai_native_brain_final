@@ -128,17 +128,16 @@ def _ensure_source_snapshot(slug):
 
 
 def _fetch_records(slug, stream, meta, since_cursor):
-    """Return (records, source). Tries the REAL live API when credentials exist (buffered so a
-    mid-stream failure can't leave a partial load), else / on failure falls back to the
-    immutable integration_source snapshot. `source` ∈ {'live','snapshot'}."""
+    """Return (records, source). A REAL connection (has credentials) is authoritative: the live
+    API result is used even when empty (0 rows = the stream is genuinely empty) and a fetch error
+    propagates so the stream is marked errored — we NEVER inject the seed snapshot into a real
+    connection. Only a credential-less DEMO connection uses the immutable integration_source seed.
+    `source` ∈ {'live','snapshot'}."""
     integ, creds = _load_integration_auth(slug)
     if lf.has_credentials(creds):
-        try:
-            recs = list(lf.fetch_stream(slug, stream, meta, integ, creds, since_cursor))
-            if recs:
-                return recs, "live"
-        except Exception as e:
-            print(f"[ingest] live fetch {slug}/{stream} failed ({e}); using snapshot source")
+        # buffered so a mid-stream failure can't leave a partial load; exceptions propagate to
+        # the engine (→ records=0 + error on that stream), never a silent seed fallback.
+        return list(lf.fetch_stream(slug, stream, meta, integ, creds, since_cursor)), "live"
     _ensure_source_snapshot(slug)
     return list(lf.fetch_from_snapshot(slug, stream, since_cursor)), "snapshot"
 

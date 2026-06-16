@@ -117,58 +117,283 @@ def has_credentials(creds):
 
 
 def test_connection(slug, creds, integ):
-    """One real authenticated request → {live, status_code, message}. `integ` is the
-    integrations-table row (auth_type, api_base_url)."""
+    """One real authenticated request to a REAL catalog endpoint (not the bare base, which many
+    APIs 401/404) → {live, status_code, message}."""
     if not has_credentials(creds):
         return {"live": False, "status_code": None, "message": "No credentials entered."}
-    base = resolve_base(integ.get("api_base_url"), creds, creds.get("_base"))
+    from . import catalog as _catalog
+    imeta = _catalog.integ_meta(slug)
+    headers, auth = _headers_for(slug, imeta, integ, creds)
+    ctx = {k: v for k, v in creds.items() if not str(k).startswith("_")}
+    # pick a top-level (no-parent) stream to probe; else fall back to the bare base
+    streams = (_catalog.CATALOG.get(slug) or {}).get("streams", {})
+    probe = next(((st, sp) for st, sp in streams.items() if not sp.get("requires")), None)
+    base_tmpl = (probe[1].get("base") if probe else None) or imeta.get("base") or integ.get("api_base_url")
+    base = _fill(resolve_base(base_tmpl, creds, creds.get("_base")), ctx)
     if not base:
         return {"live": False, "status_code": None, "message": "No API base URL for this integration."}
-    headers, auth = build_auth(integ.get("auth_type"), creds)
-    headers.update(_EXTRA_HEADERS.get(slug, {}))
+    fmt = probe[1].get("format") if probe else None
+    if fmt:                                               # export-style streams have dedicated handlers
+        gen = {"amplitude_export": lambda: _amplitude_export(base, creds),
+               "mixpanel_export": lambda: _mixpanel_export(creds),
+               "mixpanel_engage": lambda: _mixpanel_engage(creds)}.get(fmt)
+        try:
+            next(gen(), None)                            # triggers the auth'd request; raises on auth error
+            return {"live": True, "status_code": 200, "message": "Connection live."}
+        except RuntimeError as e:
+            m = str(e).lower()
+            rej = any(t in m for t in ("401", "403", "400", "authenticate", "unauthor"))
+            return {"live": False, "status_code": None,
+                    "message": "Credentials rejected (unauthorized)." if rej else str(e)[:90]}
+        except Exception as e:
+            return {"live": False, "status_code": None, "message": f"Could not reach the API ({type(e).__name__})."}
     try:
-        r = httpx.get(base, headers=headers, auth=auth, timeout=LIVE_TIMEOUT,
-                      follow_redirects=True)
+        if probe and imeta.get("graphql"):
+            r = httpx.post(base, headers=headers, auth=auth, json={"query": probe[1].get("graphql")},
+                           timeout=LIVE_TIMEOUT, follow_redirects=True)
+        elif probe:
+            ctx["stream"] = probe[0]
+            endpoint = _fill(probe[1].get("endpoint") or "", ctx).lstrip("/")
+            url = f"{base.rstrip('/')}/{endpoint}"
+            if (probe[1].get("method") or "GET").upper() == "POST":
+                r = httpx.post(url, headers=headers, auth=auth, json=probe[1].get("body"),
+                               timeout=LIVE_TIMEOUT, follow_redirects=True)
+            else:
+                r = httpx.get(url, headers=headers, auth=auth, params=dict(probe[1].get("params") or {}),
+                              timeout=LIVE_TIMEOUT, follow_redirects=True)
+        else:
+            r = httpx.get(base, headers=headers, auth=auth, timeout=LIVE_TIMEOUT, follow_redirects=True)
     except Exception as e:                              # network / DNS / TLS
-        return {"live": False, "status_code": None,
-                "message": f"Could not reach {base} ({type(e).__name__})."}
+        return {"live": False, "status_code": None, "message": f"Could not reach the API ({type(e).__name__})."}
     sc = r.status_code
     if sc in (401, 403, 407):
         return {"live": False, "status_code": sc, "message": "Credentials rejected (unauthorized)."}
     if sc >= 500:
         return {"live": False, "status_code": sc, "message": f"Server error from API (HTTP {sc})."}
-    # 2xx/3xx, or 404/405 on the bare base (resource/method differs but auth passed) → live
     return {"live": True, "status_code": sc, "message": f"Connection live (HTTP {sc})."}
 
 
-def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
-    """REAL live pull — generator over raw record dicts. Raises on any hard failure so the
-    engine can fall back to the snapshot. `meta` = integration_streams row, `integ` =
-    integrations row."""
-    base = resolve_base(integ.get("api_base_url"), creds, creds.get("_base"))
-    path = (meta.get("endpoint_path") or stream or "").lstrip("/")
-    if not base or not path:
-        raise RuntimeError(f"live fetch needs base+endpoint for {slug}/{stream}")
-    url = f"{base}/{path}"
-    headers, auth = build_auth(integ.get("auth_type"), creds)
-    headers.update(_EXTRA_HEADERS.get(slug, {}))
-    pagination = (integ.get("pagination") or "").lower()
+# ── catalog-driven fetch ───────────────────────────────────────────────────────────────────
+# Every stream's endpoint / method / body / response-key / pagination / fields lives in
+# ingest/catalog.py (sourced from each vendor's official API docs). This builds the live request
+# from that catalog so the connector calls the REAL endpoint for every stream of every
+# integration. Child streams that need a parent id (a repo, org, team, channel, file, or a date
+# window) are flagged `requires` — we resolve the ones we can (sentry org, datadog date window)
+# and honestly skip the rest until parent traversal is added.
+_PARENT_REQUIRES = {"repo", "project", "team", "channel", "file"}
 
+
+def _fill(template, ctx):
+    out = template or ""
+    for k, v in ctx.items():
+        if v is not None:
+            out = out.replace("{" + k + "}", str(v))
+    return out
+
+
+def _extract(body, data_key):
+    if data_key:
+        cur = body
+        for part in data_key.split("."):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        if isinstance(cur, list):
+            return [r for r in cur if isinstance(r, dict)]
+        return []
+    return _records_from(body)
+
+
+def _resolve_org(base, headers, auth):
+    """Sentry needs the org slug in the path — fetch the first org."""
+    try:
+        r = httpx.get(f"{base}/organizations/", headers=headers, auth=auth, timeout=LIVE_TIMEOUT)
+        orgs = r.json() if r.status_code < 400 else []
+        if isinstance(orgs, list) and orgs:
+            return orgs[0].get("slug")
+    except Exception:
+        pass
+    return None
+
+
+def _headers_for(slug, imeta, integ, creds):
+    headers, auth = build_auth(integ.get("auth_type") or imeta.get("auth"), creds)
+    headers.update(_EXTRA_HEADERS.get(slug, {}))
+    headers.update(imeta.get("header_extra") or {})
+    style = imeta.get("header")
+    if style == "figma":                                  # Figma PATs use X-Figma-Token, not Bearer
+        headers = {"X-Figma-Token": creds.get("access_token", "")}
+        auth = None
+    elif style == "linear":                               # Linear API keys use a RAW Authorization header
+        headers = {"Authorization": creds.get("api_key", ""), "Content-Type": "application/json"}
+        auth = None
+    if slug == "zendesk" and creds.get("email") and creds.get("api_token"):
+        auth = (creds["email"] + "/token", creds["api_token"])   # Zendesk API-token basic auth
+    return headers, auth
+
+
+def _export_window_days():
+    return int(os.environ.get("INGEST_EXPORT_WINDOW_DAYS", "30"))
+
+
+def _amplitude_export(base, creds):
+    """Amplitude Export API: GET /export?start=&end= → a ZIP of gzipped JSON-lines event files."""
+    import io, zipfile, gzip, time as _t
+    now = _t.time(); days = _export_window_days()
+    start = _t.strftime("%Y%m%dT00", _t.gmtime(now - days * 86400))
+    end = _t.strftime("%Y%m%dT%H", _t.gmtime(now))
+    auth = (creds.get("api_key", ""), creds.get("secret_key", ""))
+    r = httpx.get(f"{base.rstrip('/')}/export", params={"start": start, "end": end},
+                  auth=auth, timeout=LIVE_TIMEOUT * 5)
+    if r.status_code == 404:                              # 404 = no data in the window
+        return
+    if r.status_code >= 400:
+        raise RuntimeError(f"amplitude export HTTP {r.status_code}: {r.text[:80]}")
+    n = 0
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        for name in zf.namelist():
+            data = zf.read(name)
+            if name.endswith(".gz"):
+                try:
+                    data = gzip.decompress(data)
+                except Exception:
+                    continue
+            for line in data.decode("utf-8", "ignore").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except Exception:
+                    continue
+                yield rec
+                n += 1
+                if n >= LIVE_MAX_RECORDS:
+                    return
+
+
+def _mp_auth(creds):
+    """Mixpanel auth = the project API Secret as the basic-auth username (empty password)."""
+    return (creds.get("secret") or creds.get("api_secret") or "", "")
+
+
+def _mixpanel_export(creds):
+    """Mixpanel raw Export API on data.mixpanel.com → JSONL (one event per line)."""
+    import time as _t
+    now = _t.time(); days = _export_window_days()
+    # NOTE: with API-secret auth the project is inferred — project_id is NOT allowed here.
+    params = {"from_date": _t.strftime("%Y-%m-%d", _t.gmtime(now - days * 86400)),
+              "to_date": _t.strftime("%Y-%m-%d", _t.gmtime(now))}
+    auth = _mp_auth(creds)
+    n = 0
+    with httpx.stream("GET", "https://data.mixpanel.com/api/2.0/export", params=params,
+                      auth=auth, timeout=LIVE_TIMEOUT * 5) as r:
+        if r.status_code >= 400:
+            raise RuntimeError(f"mixpanel export HTTP {r.status_code}")
+        for line in r.iter_lines():
+            line = (line or "").strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            yield rec
+            n += 1
+            if n >= LIVE_MAX_RECORDS:
+                return
+
+
+def _mixpanel_engage(creds):
+    """Mixpanel Engage (user profiles): POST /api/query/engage → {results:[...]}."""
+    params = {"project_id": creds["project_id"]} if creds.get("project_id") else {}
+    auth = _mp_auth(creds)
+    r = httpx.post("https://mixpanel.com/api/query/engage", params=params, auth=auth,
+                   timeout=LIVE_TIMEOUT * 2)
+    if r.status_code >= 400:
+        raise RuntimeError(f"mixpanel engage HTTP {r.status_code}: {r.text[:80]}")
+    for rec in (r.json().get("results") or []):
+        yield rec
+
+
+def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
+    """REAL live pull — generator over raw record dicts, driven by ingest/catalog.py. Raises on a
+    hard failure so the engine marks the stream errored (a credentialed connection never falls
+    back to the seed)."""
+    from . import catalog as _catalog
+    spec = _catalog.stream_spec(slug, stream)
+    imeta = _catalog.integ_meta(slug)
+    ctx = {k: v for k, v in (creds or {}).items() if not str(k).startswith("_")}
+    ctx["stream"] = stream
+
+    if not spec:                                          # no catalog entry → generic fallback
+        spec = {"endpoint": "/" + (meta.get("endpoint_path") or stream or ""), "method": "GET"}
+
+    base_tmpl = spec.get("base") or imeta.get("base") or integ.get("api_base_url")
+    base = _fill(resolve_base(base_tmpl, creds, creds.get("_base")), ctx)
+    if not base:
+        raise RuntimeError(f"live fetch needs a base URL for {slug}")
+    headers, auth = _headers_for(slug, imeta, integ, creds)
+
+    # analytics export APIs (non-JSON: ZIP/gzip/JSONL) have dedicated handlers
+    fmt = spec.get("format")
+    if fmt == "amplitude_export":
+        yield from _amplitude_export(base, creds)
+        return
+    if fmt == "mixpanel_export":
+        yield from _mixpanel_export(creds)
+        return
+    if fmt == "mixpanel_engage":
+        yield from _mixpanel_engage(creds)
+        return
+
+    req = spec.get("requires")
+    if req == "org":
+        ctx["org"] = _resolve_org(base, headers, auth)
+        if not ctx["org"]:
+            raise RuntimeError("sentry: could not resolve org slug")
+    elif req in _PARENT_REQUIRES:
+        raise RuntimeError(f"{slug}/{stream}: needs a parent '{req}' id (child stream — sync the parent stream first)")
+    elif req == "date_window":
+        if slug != "datadog":                             # amplitude/mixpanel export = gzip/JSONL, not JSON
+            raise RuntimeError(f"{slug}/{stream}: export API (date-window + non-JSON) not auto-synced")
+
+    # build the request
+    if imeta.get("graphql"):                              # Linear GraphQL
+        url, method, params, body = base, "POST", {}, {"query": spec.get("graphql")}
+        data_key = spec.get("data_key")
+    else:
+        endpoint = _fill(spec.get("endpoint") or ("/" + stream), ctx)
+        url = f"{base.rstrip('/')}/{endpoint.lstrip('/')}"
+        method = (spec.get("method") or "GET").upper()
+        params = dict(spec.get("params") or {"limit": LIVE_PAGE_SIZE})
+        body = spec.get("body")
+        data_key = spec.get("data_key") or spec.get("list_key")
+        if req == "date_window" and slug == "datadog":    # provide a recent window for v2 events
+            import time as _t
+            now = int(_t.time() * 1000)
+            params["filter[from]"] = str(now - 30 * 86400000)
+            params["filter[to]"] = str(now)
+
+    pagination = (spec.get("pagination") or integ.get("pagination") or "").lower()
     emitted, page = 0, 0
-    params = {"limit": LIVE_PAGE_SIZE, "per_page": LIVE_PAGE_SIZE, "page_size": LIVE_PAGE_SIZE}
     next_url, next_cursor = url, None
     with httpx.Client(timeout=LIVE_TIMEOUT, follow_redirects=True) as client:
         while next_url and page < LIVE_MAX_PAGES and emitted < LIVE_MAX_RECORDS:
             page += 1
             p = dict(params)
-            if "cursor" in pagination and next_cursor:
+            if "starting_after" in pagination and next_cursor:
                 p["starting_after"] = next_cursor
-            if "page" in pagination and "cursor" not in pagination:
+            if "page" in pagination and "cursor" not in pagination and "link" not in pagination:
                 p["page"] = page
-            r = client.get(next_url, headers=headers, auth=auth, params=p)
+            if method == "POST":
+                r = client.post(next_url, headers=headers, auth=auth, json=body)
+            else:
+                r = client.get(next_url, headers=headers, auth=auth, params=p)
             if r.status_code >= 400:
-                raise RuntimeError(f"live fetch {slug}/{stream} HTTP {r.status_code}")
-            recs = _records_from(r.json())
+                raise RuntimeError(f"live fetch {slug}/{stream} HTTP {r.status_code}: {r.text[:80]}")
+            try:
+                recs = _extract(r.json(), data_key)
+            except Exception:
+                raise RuntimeError(f"live fetch {slug}/{stream}: non-JSON response")
             if not recs:
                 break
             for rec in recs:
@@ -177,20 +402,19 @@ def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
                 next_cursor = rec.get("id") or next_cursor
                 if emitted >= LIVE_MAX_RECORDS:
                     break
-            # advance pagination
-            if "link" in pagination:                   # GitHub-style Link: <…>; rel="next"
-                link = r.headers.get("link", "")
+            if "link" in pagination:                      # GitHub/Sentry Link header (rel="next")
                 nxt = None
-                for part in link.split(","):
-                    if 'rel="next"' in part:
-                        nxt = part[part.find("<") + 1:part.find(">")]
+                for part in r.headers.get("link", "").split(","):
+                    if 'rel="next"' not in part:
+                        continue
+                    if 'results="false"' in part.replace(" ", ""):   # Sentry: no more pages
+                        continue
+                    nxt = part[part.find("<") + 1:part.find(">")]
                 next_url = nxt
-            elif "cursor" in pagination:
-                next_url = url if (len(recs) >= LIVE_PAGE_SIZE) else None
-            elif "page" in pagination:
+            elif method == "GET" and ("starting_after" in pagination or "page" in pagination):
                 next_url = url if (len(recs) >= LIVE_PAGE_SIZE) else None
             else:
-                next_url = None                         # single page
+                next_url = None                           # single page (cursor styles we don't deep-paginate yet)
 
 
 def fetch_from_snapshot(slug, stream, since_cursor=None):

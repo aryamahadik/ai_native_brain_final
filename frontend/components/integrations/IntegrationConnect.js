@@ -12,6 +12,24 @@ import {
 const fmt = (n) => (n == null ? '—' : n.toLocaleString());
 const initials = (name) => (name || '?').slice(0, 2).toUpperCase();
 
+// real brand logos via Simple Icons CDN (brand SVGs by slug); initials fallback if it 404s/offline.
+const SIMPLE_ICON = {
+  amplitude: 'amplitude', stripe: 'stripe', github: 'github', gitlab: 'gitlab', notion: 'notion',
+  linear: 'linear', sentry: 'sentry', jira: 'jira', confluence: 'confluence', zendesk: 'zendesk',
+  posthog: 'posthog', mixpanel: 'mixpanel', datadog: 'datadog', slack: 'slack', figma: 'figma',
+  intercom: 'intercom', gdrive: 'googledrive', teams: 'microsoftteams',
+};
+function Logo({ slug, name }) {
+  const [bad, setBad] = useState(false);
+  const icon = SIMPLE_ICON[slug];
+  if (!icon || bad) return <div className="ig-logo">{initials(name)}</div>;
+  return (
+    <div className="ig-logo ig-logo--brand">
+      <img src={`https://cdn.simpleicons.org/${icon}`} alt={`${name} logo`} loading="lazy" onError={() => setBad(true)} />
+    </div>
+  );
+}
+
 function StatusPill({ status }) {
   const label = { active: 'connected', connected: 'connected', configured: 'configured',
     not_connected: 'not connected' }[status] || status || 'not connected';
@@ -69,7 +87,7 @@ function Catalog({ items, onOpen, stats }) {
                role="button" tabIndex={0} onKeyDown={onKey(() => onOpen(it.slug))}
                aria-label={`Configure ${it.name}`}>
             <div className="ig-card-top">
-              <div className="ig-logo">{initials(it.name)}</div>
+              <Logo slug={it.slug} name={it.name} />
               <div style={{ minWidth: 0 }}>
                 <div className="ig-card-name">{it.name}</div>
                 <div className="ig-card-cat">{it.category || it.dlt_source}</div>
@@ -225,7 +243,7 @@ function Detail({ slug, onBack, toast }) {
         <aside className="ig-sidebar">
           <div className="ig-panel">
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-              <div className="ig-logo">{initials(detail.name)}</div>
+              <Logo slug={detail.slug} name={detail.name} />
               <div>
                 <div style={{ fontSize: 17, fontWeight: 660 }}>{detail.name}</div>
                 <StatusPill status={status} />
@@ -237,7 +255,7 @@ function Detail({ slug, onBack, toast }) {
               <Row k="Source" v={detail.dlt_source} />
               <Row k="Streams" v={`${enabledCount}/${detail.streams.length} enabled`} />
               {cinfo.last_test_status && <Row k="Last test" v={cinfo.last_test_status === 'live' ? 'live ✓' : 'failed'} />}
-              {detail.docs_url && <Row k="Docs" v={<a href={detail.docs_url} target="_blank" rel="noreferrer" style={{ color: 'var(--ig-accent)' }}>API ↗</a>} />}
+              <Row k="Setup" v={<button type="button" className="ig-linkbtn" style={{ padding: 0, fontSize: 12 }} onClick={() => setShowConnect(true)}>Setup guide ↗</button>} />
             </div>
             <div className="ig-conn-actions">
               {!isConnected ? (
