@@ -76,6 +76,19 @@ export async function deleteThread(tid) {
   } catch { /* ignore */ }
 }
 
+// Rename a thread (the ⋯ menu → Rename). Optimistic on the client; this just persists it.
+export async function renameThread(tid, title) {
+  try {
+    const r = await fetch(`${API_BASE}/api/chat/threads/${encodeURIComponent(tid)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    });
+    if (r.ok) return await r.json(); // { ok, id, title }
+  } catch { /* ignore */ }
+  return null;
+}
+
 // Delete specific messages (by DB id) from a thread — used by edit/regenerate to drop the
 // superseded turns so they don't reload.
 export async function deleteMessages(tid, ids) {

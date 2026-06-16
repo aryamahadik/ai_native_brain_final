@@ -12,32 +12,97 @@
   flex-direction: column;
   padding: 14px 10px;
   gap: var(--s-1);
-  overflow: hidden;
+  overflow: visible;         /* let the workspace dropdown escape; labels self-clip */
   transition: width var(--dur-3) var(--ease-out),
               min-width var(--dur-3) var(--ease-out),
               padding var(--dur-3) var(--ease-out);
   animation: fadeIn var(--dur-3) var(--ease-out) both;
 }
 
-/* Collapsed → a slim rail holding just the expand arrow */
+/* Collapsed → a slim icon-only rail. Horizontal padding is UNCHANGED so the icons stay
+   put (≈centered in the narrow rail); only the labels/titles/meta fade + clip away. */
 .master-panel--collapsed {
-  width: 48px;
-  min-width: 48px;
-  padding: 14px 0;
-  align-items: center;
+  width: 56px;
+  min-width: 56px;
 }
 
-/* Brand — left-aligned wordmark anchor (full width; no control beside it) */
+/* Brand — wordmark anchored at the top; the "A" mark when collapsed */
 .master-panel-brand {
   display: flex;
   align-items: center;
-  padding: 0 8px var(--s-5);
+  padding: 0 8px 12px;
   flex-shrink: 0;
+  overflow: hidden;
 }
 .master-brand-mark { display: flex; align-items: center; min-width: 0; }
+.master-panel--collapsed .master-panel-brand { padding-left: 0; padding-right: 0; justify-content: center; }
 
-/* Collapse control — a quiet row pinned to the BOTTOM of the panel (below Account),
-   set apart from the brand. Shares the side-link row geometry but reads muted. */
+/* Workspace switcher — a clickable row that opens the workspace dropdown */
+.master-workspace {
+  position: relative;
+  padding: 0 0 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+.master-ws-trigger {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 5px 6px; border: none; background: transparent;
+  border-radius: var(--r-sm); cursor: pointer; text-align: left;
+  transition: background var(--dur-1) var(--ease);
+}
+.master-ws-trigger:hover { background: var(--hairline-soft); }
+.master-ws-trigger:focus-visible { outline: none; box-shadow: var(--ring); }
+.master-ws-avatar {
+  width: 30px; height: 30px; flex-shrink: 0;
+  display: grid; place-items: center;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--canvas);
+  font-size: 13px; font-weight: 700; line-height: 1;
+}
+.master-ws-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+.master-ws-name {
+  font-size: var(--t-sm); font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.master-ws-role { font-size: 11px; color: var(--ink-4); }
+.master-ws-chev {
+  width: 15px; height: 15px; flex-shrink: 0; color: var(--ink-4);
+  transition: transform var(--dur-2) var(--ease), opacity var(--dur-1) var(--ease);
+}
+.master-ws-trigger[aria-expanded="true"] .master-ws-chev { transform: rotate(180deg); }
+
+/* Workspace dropdown — join / delete workspace */
+.master-ws-menu {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 4px; right: 4px;
+  z-index: 50;
+  min-width: 184px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+  padding: 5px;
+  display: flex; flex-direction: column; gap: 2px;
+  animation: fadeIn var(--dur-2) var(--ease-out) both;
+}
+.master-ws-menuitem {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 7px 8px; border: none; background: transparent;
+  border-radius: var(--r-sm); font-size: var(--t-sm); color: var(--ink-2);
+  cursor: pointer; text-align: left;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.master-ws-menuitem:hover { background: var(--hairline-soft); color: var(--ink); }
+.master-ws-menuitem .ic { width: 15px; height: 15px; color: var(--ink-4); flex-shrink: 0; }
+.master-ws-menuitem--danger { color: var(--danger); }
+.master-ws-menuitem--danger .ic { color: var(--danger); }
+.master-ws-menuitem--danger:hover { background: rgba(192, 57, 43, .1); color: var(--danger); }
+.master-ws-menusep { height: 1px; background: var(--hairline); margin: 3px 4px; }
+
+/* Collapse control — a quiet row pinned to the BOTTOM of the panel (below Account). */
 .master-collapse-btn {
   display: flex;
   align-items: center;
@@ -59,30 +124,36 @@
 .master-collapse-btn .master-nav-icon .ic { color: var(--ink-4); }
 .master-collapse-btn:hover .master-nav-icon .ic { color: var(--ink-2); }
 
-/* Expand arrow — sits at the BOTTOM of the collapsed rail (same zone as collapse). */
-.master-expand-btn {
-  margin-top: auto;
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border: none;
-  background: transparent;
-  border-radius: var(--r-sm);
-  color: var(--ink-3);
-  cursor: pointer;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
-}
-.master-expand-btn:hover { background: var(--hairline-soft); color: var(--ink); }
-.master-expand-btn:focus-visible { outline: none; box-shadow: var(--ring); }
-.master-expand-btn .ic { width: 18px; height: 18px; }
-
-/* Nav stack */
+/* Nav stack — grows to fill, scrolls internally when the groups overflow */
 .master-panel-nav {
   display: flex;
   flex-direction: column;
-  gap: var(--s-1);
+  gap: 2px;
   width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+
+/* Grouped sections (PINNED · WORK · KNOWLEDGE · SETUP) */
+.master-nav-group { display: flex; flex-direction: column; gap: 1px; }
+.master-nav-group + .master-nav-group { margin-top: var(--s-3); }
+.master-nav-grouptitle {
+  box-sizing: border-box;
+  height: 22px;
+  padding: 5px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--ink-4);
+  transition: height var(--dur-3) var(--ease-out),
+              padding var(--dur-3) var(--ease-out),
+              opacity var(--dur-1) var(--ease);
 }
 
 /* side-link row */
@@ -132,6 +203,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: opacity var(--dur-1) var(--ease);
 }
 
 /* Count pill on the right of a row (e.g. Review) */
@@ -151,6 +223,16 @@
   font-feature-settings: "tnum";
 }
 
+/* Plain muted count on the right of a row (Inbox) — a faint number, not the red pill */
+.master-nav-num {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ink-4);
+  font-feature-settings: "tnum";
+  letter-spacing: 0;
+}
+
 /* Footer — account row pinned to the base (like the shell's bottom link) */
 .master-panel-foot {
   margin-top: auto;
@@ -159,3 +241,18 @@
 }
 .master-nav-account { color: var(--ink-3); }
 .master-nav-account:hover { color: var(--ink); }
+
+/* ── Collapsed rail: icons stay put; everything textual fades + clips away (seamless) ── */
+.master-panel--collapsed .master-nav-label,
+.master-panel--collapsed .master-nav-num,
+.master-panel--collapsed .master-ws-meta,
+.master-panel--collapsed .master-ws-chev {
+  opacity: 0;
+  pointer-events: none;
+}
+.master-panel--collapsed .master-nav-grouptitle {
+  height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+}

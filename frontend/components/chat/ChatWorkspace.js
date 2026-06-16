@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import './chat.css';
 import ChatThreadPanel from './ChatThreadPanel';
 import ChatView from './ChatView';
-import { listThreads, createThread, getThreadMessages, addMessage, deleteThread, deleteMessages } from '@/lib/chatThreadsApi';
+import { listThreads, createThread, getThreadMessages, addMessage, deleteThread, deleteMessages, renameThread } from '@/lib/chatThreadsApi';
 import { streamChat } from '@/lib/chatComplete';
 import { runInvestigation } from '@/lib/investigateStream';
 import { DEFAULT_MODEL } from '@/lib/chatModels';
@@ -140,6 +140,13 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     loadedRef.current.delete(id);
     setThreads((prev) => prev.filter((t) => t.id !== id));
     setActiveId((cur) => (cur === id ? null : cur));
+  }, []);
+
+  const handleRename = useCallback((id, title) => {
+    const clean = (title || '').trim();
+    if (!clean) return;
+    setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, title: clean } : t)));
+    renameThread(id, clean);
   }, []);
 
   // patch one message inside one thread
@@ -402,6 +409,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         onNew={handleNew}
         onSelect={handleSelect}
         onDelete={handleDelete}
+        onRename={handleRename}
         onToggle={() => setPanelCollapsed((c) => !c)}
       />
       <ChatView

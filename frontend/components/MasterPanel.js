@@ -1,18 +1,50 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './MasterPanel.css';
-import { AtmosphorLogo } from './AtmosphorLogo';
+import { AtmosphorLogo, AtmosphorMark } from './AtmosphorLogo';
 
-const SECTIONS = [
-  { id: 'chat', label: 'Chat', icon: 'i-message' },
-  { id: 'integrations', label: 'Integrations', icon: 'i-grid' },
-  { id: 'review', label: 'Review', icon: 'i-inbox' },
-  { id: 'graph', label: 'Graph', icon: 'i-share' },
+// Grouped primary navigation (Pinned · Work · Knowledge · Setup). Items whose id maps to a
+// built page (chat · graph → "Validation graph" · integrations) route there; every other
+// item renders a "coming soon" placeholder (see app/page.js). Order/labels mirror the design.
+export const NAV_GROUPS = [
+  { title: 'Pinned', items: [
+    { id: 'chat',         label: 'Chat',              icon: 'i-spark' },
+    { id: 'dashboard',    label: 'Dashboard',         icon: 'i-home' },
+    { id: 'inbox',        label: 'Inbox',             icon: 'i-inbox', badge: true },
+  ] },
+  { title: 'Work', items: [
+    { id: 'products',     label: 'Products',          icon: 'i-grid' },
+    { id: 'initiatives',  label: 'Initiatives',       icon: 'i-star' },
+    { id: 'launches',     label: 'Launches',          icon: 'i-rocket' },
+    { id: 'livechat',     label: 'Live chat',         icon: 'i-users' },
+  ] },
+  { title: 'Knowledge', items: [
+    { id: 'sources',      label: 'Sources & scrapes', icon: 'i-layers' },
+    { id: 'data',         label: 'Data',              icon: 'i-db' },
+    { id: 'graph',        label: 'Validation graph',  icon: 'i-share' },
+    { id: 'reports',      label: 'Reports',           icon: 'i-chart' },
+  ] },
+  { title: 'Setup', items: [
+    { id: 'team',         label: 'Team',              icon: 'i-users' },
+    { id: 'activity',     label: 'Activity log',      icon: 'i-bolt' },
+    { id: 'integrations', label: 'Integrations',      icon: 'i-link' },
+    { id: 'billing',      label: 'Billing',           icon: 'i-card' },
+    { id: 'settings',     label: 'Settings',          icon: 'i-sliders' },
+    { id: 'help',         label: 'Help & docs',       icon: 'i-help' },
+  ] },
 ];
+
+// id → label, so app/page.js can title the placeholder for unbuilt sections.
+export const NAV_LABELS = Object.fromEntries(
+  NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label]))
+);
 
 export default function MasterPanel({ activeSection, onSectionChange, reviewCount = 0 }) {
   const [collapsed, setCollapsed] = useState(false);
+  const [wsOpen, setWsOpen] = useState(false);
+  const wsRef = useRef(null);
+
   // restore the last choice (client-only, so SSR stays expanded)
   useEffect(() => {
     try { setCollapsed(localStorage.getItem('masterCollapsed') === '1'); } catch { /* ignore */ }
@@ -20,76 +52,116 @@ export default function MasterPanel({ activeSection, onSectionChange, reviewCoun
   const toggle = () => setCollapsed((c) => {
     const next = !c;
     try { localStorage.setItem('masterCollapsed', next ? '1' : '0'); } catch { /* ignore */ }
+    if (next) setWsOpen(false); // close the workspace menu when collapsing
     return next;
   });
 
+  // close the workspace dropdown on outside-click / Escape
+  useEffect(() => {
+    if (!wsOpen) return undefined;
+    const onDoc = (e) => { if (wsRef.current && !wsRef.current.contains(e.target)) setWsOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setWsOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [wsOpen]);
+
   return (
     <nav className={`master-panel${collapsed ? ' master-panel--collapsed' : ''}`} aria-label="Primary">
-      {collapsed ? (
-        <button
-          className="master-expand-btn"
-          onClick={toggle}
-          aria-label="Expand navigation"
-          aria-expanded="false"
-          title="Expand"
-        >
-          <svg className="ic" aria-hidden="true"><use href="#i-chev-right" /></svg>
-        </button>
-      ) : (
-        <>
-          <div className="master-panel-brand">
-            <span className="master-brand-mark" title="Atmosphor"><AtmosphorLogo height={26} /></span>
-          </div>
+      {/* Brand — full wordmark expanded, the "A" mark when collapsed */}
+      <div className="master-panel-brand" title="Atmosphor">
+        {collapsed ? <AtmosphorMark size={26} /> : <AtmosphorLogo height={26} />}
+      </div>
 
-          <div className="master-panel-nav">
-            {SECTIONS.map((section, i) => {
-              const active = activeSection === section.id;
+      {/* Workspace switcher — the chevron opens a dropdown (join / delete workspace) */}
+      <div className="master-workspace" ref={wsRef}>
+        <button
+          className="master-ws-trigger"
+          onClick={() => { if (collapsed) { toggle(); } else { setWsOpen((o) => !o); } }}
+          aria-haspopup="menu"
+          aria-expanded={wsOpen}
+          title={collapsed ? 'Expand sidebar' : 'jiffy shirts — workspace'}
+        >
+          <span className="master-ws-avatar" aria-hidden="true">J</span>
+          <span className="master-ws-meta">
+            <span className="master-ws-name">jiffy shirts</span>
+            <span className="master-ws-role">Admin</span>
+          </span>
+          <svg className="ic master-ws-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
+        </button>
+        {wsOpen && (
+          <div className="master-ws-menu" role="menu">
+            <button className="master-ws-menuitem" role="menuitem" onClick={() => setWsOpen(false)}>
+              <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
+              <span>Join workspace</span>
+            </button>
+            <div className="master-ws-menusep" />
+            <button
+              className="master-ws-menuitem master-ws-menuitem--danger"
+              role="menuitem"
+              onClick={() => setWsOpen(false)}
+            >
+              <svg className="ic" aria-hidden="true"><use href="#i-trash" /></svg>
+              <span>Delete workspace</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="master-panel-nav">
+        {NAV_GROUPS.map((group) => (
+          <div className="master-nav-group" key={group.title}>
+            <div className="master-nav-grouptitle">{group.title}</div>
+            {group.items.map((item) => {
+              const active = activeSection === item.id;
               return (
                 <button
-                  key={section.id}
+                  key={item.id}
                   className={`master-nav-item${active ? ' master-nav-item--active' : ''}`}
-                  style={{ animationDelay: `${70 + i * 50}ms` }}
                   aria-current={active ? 'page' : undefined}
-                  onClick={() => onSectionChange(section.id)}
+                  onClick={() => onSectionChange(item.id)}
+                  title={item.label}
                 >
                   <span className="master-nav-icon">
                     <svg className="ic" aria-hidden="true">
-                      <use href={`#${section.icon}`} />
+                      <use href={`#${item.icon}`} />
                     </svg>
                   </span>
-                  <span className="master-nav-label">{section.label}</span>
-                  {section.id === 'review' && reviewCount > 0 && (
-                    <span className="master-nav-count">{reviewCount > 99 ? '99+' : reviewCount}</span>
+                  <span className="master-nav-label">{item.label}</span>
+                  {item.badge && reviewCount > 0 && (
+                    <span className="master-nav-num">{reviewCount > 99 ? '99+' : reviewCount}</span>
                   )}
                 </button>
               );
             })}
           </div>
+        ))}
+      </div>
 
-          <div className="master-panel-foot">
-            <button className="master-nav-item master-nav-account" type="button" aria-label="Account" title="Account">
-              <span className="master-nav-icon">
-                <svg className="ic" aria-hidden="true">
-                  <use href="#i-user" />
-                </svg>
-              </span>
-              <span className="master-nav-label">Account</span>
-            </button>
-            <button
-              className="master-collapse-btn"
-              onClick={toggle}
-              aria-label="Collapse navigation"
-              aria-expanded="true"
-              title="Collapse sidebar"
-            >
-              <span className="master-nav-icon">
-                <svg className="ic" aria-hidden="true"><use href="#i-chev-left" /></svg>
-              </span>
-              <span className="master-nav-label">Collapse</span>
-            </button>
-          </div>
-        </>
-      )}
+      {/* Footer — account row + collapse control, pinned to the base */}
+      <div className="master-panel-foot">
+        <button className="master-nav-item master-nav-account" type="button" title="Account">
+          <span className="master-nav-icon">
+            <svg className="ic" aria-hidden="true"><use href="#i-user" /></svg>
+          </span>
+          <span className="master-nav-label">Account</span>
+        </button>
+        <button
+          className="master-collapse-btn"
+          onClick={toggle}
+          aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          <span className="master-nav-icon">
+            <svg className="ic" aria-hidden="true"><use href={collapsed ? '#i-chev-right' : '#i-chev-left'} /></svg>
+          </span>
+          <span className="master-nav-label">Collapse</span>
+        </button>
+      </div>
     </nav>
   );
 }

@@ -1,0 +1,188 @@
+"""Register the KG DATA tools into the agentloop registry — each RPCs the persistent `kg_worker`.
+
+The 8 receipt-carrying tools (count/breakdown/sample/classify/field_index/distinct_field_values/
+search_records/multi_search) live in `brain/read/{evidence_tools,lookup_tools}.py` and need the KG
+graph + EmbeddingGemma embedder, which exist only in system python3. The chat server runs in `.venv`,
+so these handlers don't call those functions directly — they POST to the long-lived `kg_worker`
+(127.0.0.1) and relay its streamed steps + grounded result. Every number is the worker's verbatim
+tool number (the recipe is in the result string + the raw receipt goes to `trace` for audit), so the
+anti-hallucination contract (CLAUDE.md §0h NUMBER PROTOCOL) holds.
+
+The worker URL + current thread id are injected by the server via `bind(url_fn, thread_id_fn)` so this
+module stays import-safe and env-agnostic (loop.py runs in .venv; `httpx` is lazy-imported).
+
+ADDITIVE: registering these is inert until `agentloop.run(..., tool_names=[...])` is called with their
+names — the live chat path never does that unless the agent lane is on.
+"""
+from . import registry
+
+# Injected from server.py at agent-lane setup (defaults make the tools degrade gracefully when unset).
+_WORKER_URL_FN = lambda: None          # noqa: E731
+_THREAD_ID_FN = lambda: None           # noqa: E731
+_RPC_TIMEOUT = 120
+
+
+def bind(url_fn, thread_id_fn=None):
+    """Wire the worker-url resolver (and optional thread-id resolver) from the server."""
+    global _WORKER_URL_FN, _THREAD_ID_FN
+    if callable(url_fn):
+        _WORKER_URL_FN = url_fn
+    if callable(thread_id_fn):
+        _THREAD_ID_FN = thread_id_fn
+
+
+def _safe(fn):
+    try:
+        return fn()
+    except Exception:
+        return None
+
+
+def _make_handler(name):
+    """Build the _exec_tool-shaped generator for one worker tool (identical body, differs by name)."""
+    def handler(args, trace):
+        url = _safe(_WORKER_URL_FN)
+        if not url:
+            yield ("__result__", f"The data tool `{name}` is unavailable right now (the KG data worker "
+                                 f"isn't running). I can't produce a grounded number for this — say so "
+                                 f"rather than guessing.")
+            return
+        import httpx
+        try:
+            resp = httpx.post(f"{url}/tool/{name}",
+                              json={"args": args or {}, "thread_id": _safe(_THREAD_ID_FN)},
+                              timeout=_RPC_TIMEOUT)
+            d = resp.json()
+        except Exception as e:                                  # noqa: BLE001
+            yield ("__result__", f"`{name}` could not reach the data worker: {type(e).__name__}. "
+                                 f"Report that the lookup failed; do not invent a number.")
+            return
+        for st in (d.get("steps") or []):
+            if isinstance(st, dict):
+                yield {"type": "step", "step": st}
+        if d.get("receipt") is not None:
+            trace.append((name, str(d["receipt"])[:200]))       # audit only — NOT shown to the model
+        res = d.get("result")
+        if not res and d.get("error"):
+            res = f"`{name}` error: {d['error']}"
+        yield ("__result__", res or f"`{name}` returned no result.")
+    handler.__name__ = f"_kg_{name}"
+    return handler
+
+
+# ── schemas (derived from the REAL signatures in evidence_tools.py / lookup_tools.py) ──────────
+_FILTERS = {
+    "type": "object",
+    "description": "Filter the events/records. All optional; combine freely.",
+    "properties": {
+        "integrations": {"type": "array", "items": {"type": "string"},
+                         "description": "Restrict to these integrations (e.g. ['stripe','mixpanel'])."},
+        "streams": {"type": "array", "items": {"type": "string"}},
+        "pairs": {"type": "object",
+                  "description": "Exact field=value pairs, e.g. {\"status\":\"failed\"}. Use REAL field "
+                                 "keys learned from kg_sample/field_index — never guess."},
+        "text": {"type": "string", "description": "Free-text substring match over the record text."},
+        "time_from": {"type": "string", "description": "ISO date lower bound."},
+        "time_to": {"type": "string", "description": "ISO date upper bound."},
+        "ids": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+
+def register_all():
+    registry.register(
+        "kg_sample",
+        description=("Return up to N REAL records matching filters, with their actual field keys + "
+                     "values. ALWAYS sample before counting/filtering so you use the data's real "
+                     "field/event names, not guesses."),
+        parameters={"type": "object",
+                    "properties": {"filters": _FILTERS, "n": {"type": "integer"}},
+                    "required": ["filters"]},
+        handler=_make_handler("kg_sample"))
+
+    registry.register(
+        "kg_count",
+        description=("Count events/records matching exact filters. Returns a grounded number with its "
+                     "filter recipe. Sample first to learn the real field/event names before filtering."),
+        parameters={"type": "object", "properties": {"filters": _FILTERS}, "required": ["filters"]},
+        handler=_make_handler("kg_count"))
+
+    registry.register(
+        "kg_breakdown",
+        description=("Group matching events by a dimension and return (value,count) pairs. `by` may be "
+                     "a canonical dim (event_name|version|platform|actor|outcome|time) or a literal "
+                     "dotted field key. Use to learn a distribution before counting a slice."),
+        parameters={"type": "object",
+                    "properties": {"filters": _FILTERS,
+                                   "by": {"type": "string"},
+                                   "top_n": {"type": "integer"}},
+                    "required": ["filters", "by"]},
+        handler=_make_handler("kg_breakdown"))
+
+    registry.register(
+        "kg_classify",
+        description=("Classify matching events into success/failure/neutral by DISCOVERING where the "
+                     "outcome lives (event name, a status field, a boolean) — not by keyword. Returns "
+                     "grounded counts per bucket and which concrete values were treated as each outcome."),
+        parameters={"type": "object",
+                    "properties": {"filters": _FILTERS,
+                                   "intent": {"type": "string", "enum": ["success", "failure", "both"]}},
+                    "required": ["filters"]},
+        handler=_make_handler("kg_classify"))
+
+    registry.register(
+        "field_index",
+        description=("Discover the real schema — the field/event-name keys per integration+stream "
+                     "across all 18 integrations. Call when you don't know a tool's field names."),
+        parameters={"type": "object",
+                    "properties": {"integration": {"type": "string"}},
+                    "required": []},
+        handler=_make_handler("field_index"))
+
+    registry.register(
+        "distinct_field_values",
+        description=("List the distinct values (with counts) of one field in one integration — e.g. all "
+                     "'status' values in jira."),
+        parameters={"type": "object",
+                    "properties": {"integration": {"type": "string"},
+                                   "field": {"type": "string"},
+                                   "stream": {"type": "string"},
+                                   "limit": {"type": "integer"}},
+                    "required": ["integration", "field"]},
+        handler=_make_handler("distinct_field_values"))
+
+    registry.register(
+        "kg_search_records",
+        description=("Search records in one or more integrations by keywords / semantic query / field "
+                     "filters / time window, sorted by relevance|latest|oldest. Returns matching "
+                     "records + the total. Use for specific records (jira tickets, slack messages, files)."),
+        parameters={"type": "object",
+                    "properties": {
+                        "integrations": {"type": "array", "items": {"type": "string"}},
+                        "keywords": {"type": "array", "items": {"type": "string"}},
+                        "semantic_query": {"type": "string"},
+                        "field_filters": {"type": "object"},
+                        "stream": {"type": "string"},
+                        "since": {"type": "string"}, "until": {"type": "string"},
+                        "sort": {"type": "string", "enum": ["relevance", "latest", "oldest"]},
+                        "limit": {"type": "integer"}},
+                    "required": []},
+        handler=_make_handler("kg_search_records"))
+
+    registry.register(
+        "kg_multi_search",
+        description=("Search ACROSS several named integrations at once and get per-integration counts + "
+                     "a grand total (e.g. error tickets in jira + sentry + datadog). Use when the user "
+                     "names 2+ tools or asks for a cross-tool total."),
+        parameters={"type": "object",
+                    "properties": {
+                        "integrations": {"type": "array", "items": {"type": "string"}},
+                        "keywords": {"type": "array", "items": {"type": "string"}},
+                        "semantic_query": {"type": "string"},
+                        "field_filters": {"type": "object"},
+                        "per_integration": {"type": "integer"},
+                        "total_limit": {"type": "integer"},
+                        "sort": {"type": "string"},
+                        "since": {"type": "string"}, "until": {"type": "string"}},
+                    "required": []},
+        handler=_make_handler("kg_multi_search"))

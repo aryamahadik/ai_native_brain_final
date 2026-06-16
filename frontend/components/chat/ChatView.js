@@ -790,7 +790,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           {busy ? (
             <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <rect x="7" y="7" width="10" height="10" rx="2" />
+                <rect x="5.5" y="5.5" width="13" height="13" rx="3.5" />
               </svg>
             </button>
           ) : (

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import './App.css';
-import MasterPanel from '@/components/MasterPanel';
+import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import GraphPage from '@/components/GraphPage';
 import ChatWorkspace from '@/components/chat/ChatWorkspace';
@@ -32,39 +32,23 @@ export default function App() {
   const [activeSection, setActiveSection] = useState('chat');
   const [sidebarCollapsed] = useState(false);
 
-  if (activeSection === 'integrations') {
-    return (
-      <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
-        <MasterPanel activeSection={activeSection} onSectionChange={setActiveSection} reviewCount={3} />
-        <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />
-      </div>
-    );
-  }
-  if (activeSection === 'graph') {
-    return (
-      <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
-        <MasterPanel activeSection={activeSection} onSectionChange={setActiveSection} reviewCount={3} />
-        <GraphPage />
-      </div>
-    );
-  }
-  if (activeSection === 'review') {
-    return (
-      <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
-        <MasterPanel activeSection={activeSection} onSectionChange={setActiveSection} reviewCount={3} />
-        <div className="placeholder-page">
-          <h2>Review</h2>
-          <p>Coming soon — this section isn&apos;t built yet.</p>
-        </div>
-      </div>
-    );
-  }
-
-  // ── Chat ──
-  return (
-    <div className="app">
+  const shell = (content) => (
+    <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <MasterPanel activeSection={activeSection} onSectionChange={setActiveSection} reviewCount={3} />
-      <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} />
+      {content}
+    </div>
+  );
+
+  // ── Built pages ──
+  if (activeSection === 'integrations') return shell(<IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />);
+  if (activeSection === 'graph') return shell(<GraphPage />);
+  if (activeSection === 'chat') return shell(<ChatWorkspace theme={theme} onToggleTheme={toggleTheme} />);
+
+  // ── Everything else — not built yet ──
+  return shell(
+    <div className="placeholder-page">
+      <h2>{NAV_LABELS[activeSection] || 'Coming soon'}</h2>
+      <p>Coming soon — this section isn&apos;t built yet.</p>
     </div>
   );
 }

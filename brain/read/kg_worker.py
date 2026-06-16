@@ -1,0 +1,274 @@
+"""brain.read.kg_worker — a long-lived KG tool server for the agentic chat lane.
+
+WHY: the receipt-carrying KG tools (evidence_tools / lookup_tools) need the in-memory KG graph + the
+EmbeddingGemma embedder, both of which live ONLY in system python3.12 (torch). Today the chat server
+(`.venv`) bridges this by spawning `brain.read.chat_lookup` per turn — a fresh `KG().load()` + a cold
+30s embedder load EVERY time. This worker loads the KG + embedder ONCE at startup and serves each KG
+tool as a sub-second local HTTP RPC, so the agent loop can chain many tool calls in one chat turn.
+
+It is a PURE READ over `atmos_kg` (BRAIN_DB) — it never writes. It is launched on demand by the chat
+server (see server.py `_kg_worker_url`) under BRAIN_PYTHON, bound to 127.0.0.1 only.
+
+Protocol (plain JSON, not streamed — steps ride in the response body):
+    GET  /health            -> {"ok":true, "sig":"<nodes-edges-signals>", "embed_ready":bool}
+    POST /tool/{name}        body {"args":{...}, "thread_id": str|null}
+        -> {"ok":bool, "result":str, "steps":[{kind,title,detail,...}], "receipt":obj|null, "error":str|null}
+
+`result` = the model-facing string (already embeds the filter recipe so the model cites grounded
+numbers). `steps` = timeline events the server relays into the chat UI. `receipt` = the raw tool
+receipt for audit. Every number comes from the EXISTING tools verbatim — zero new analytics here.
+"""
+import json
+import os
+import signal
+import threading
+
+# Server-managed spawns must ignore SIGINT (the user's Ctrl-C / STOP is delivered to the group);
+# the chat server kills this process explicitly via proc.kill().
+if os.environ.get("READ_SERVER_SPAWN") == "1":
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except Exception:
+        pass
+
+from .. import arcade                       # noqa: E402  (brain.arcade — reads BRAIN_DB = atmos_kg)
+from . import graph, evidence_tools, lookup_tools  # noqa: E402
+
+# ── module state (loaded ONCE in main, kept hot) ──────────────────────────────────────────────
+KG = None
+SIG = ""
+EMBED_READY = False
+_LOCK = threading.Lock()   # serialize tool calls: KG numpy reads / the arcade client / the
+                           # field_index cache are not guaranteed thread-safe, and FastAPI runs sync
+                           # endpoints in a threadpool. Tools are sub-second so a global lock is fine.
+
+
+def _kg_sig():
+    s = KG.stats if KG else {}
+    return f"{s.get('nodes')}-{s.get('edges')}-{s.get('signals')}"
+
+
+# ── result formatters (turn a tool receipt into the model-facing string) ──────────────────────
+def _recipe_note(recipe):
+    try:
+        r = recipe.get("filters", recipe) if isinstance(recipe, dict) else recipe
+        parts = []
+        for k, v in (r or {}).items():
+            if k in ("notes",) or v in (None, "", [], {}):
+                continue
+            parts.append(f"{k}={v}")
+        return "; ".join(parts) if parts else "no filters (whole corpus)"
+    except Exception:
+        return str(recipe)[:200]
+
+
+def _h_count(args):
+    r = evidence_tools.count(args.get("filters") or {})
+    note = _recipe_note(r.get("recipe"))
+    rec = r.get("recipe") or {}
+    extra = ""
+    if isinstance(rec, dict) and rec.get("capped"):
+        extra = f" (scan capped at {rec.get('rows_scanned')} rows — count may be a lower bound)"
+    result = f"count = {r['value']} matching [{note}]{extra}."
+    steps = [{"kind": "count", "title": "Counting events", "detail": note}]
+    return result, steps, r.get("recipe")
+
+
+def _h_breakdown(args):
+    by = args.get("by") or "event_name"
+    r = evidence_tools.breakdown(args.get("filters") or {}, by, args.get("top_n"))
+    lines = [f"breakdown by {by} [{_recipe_note(r.get('recipe'))}]:"]
+    for val, cnt in r.get("rows", []):
+        lines.append(f"  {val}: {cnt}")
+    if r.get("other_count"):
+        lines.append(f"  (+{r['other_count']} more across {r['other_values']} other values)")
+    if r.get("missing_field"):
+        lines.append(f"  ({r['missing_field']} records had no '{by}' field)")
+    steps = [{"kind": "funnel", "title": f"Breaking down by {by}",
+              "detail": f"{len(r.get('rows', []))} values"}]
+    return "\n".join(lines), steps, r.get("recipe")
+
+
+def _h_sample(args):
+    r = evidence_tools.sample(args.get("filters") or {}, args.get("n"))
+    rows = r.get("rows", [])
+    lines = [f"{len(rows)} sample record(s) [{_recipe_note(r.get('recipe'))}] — use their REAL field keys:"]
+    for rec in rows:
+        fkeys = ", ".join(list((rec.get("fields") or {}).keys())[:10])
+        txt = (rec.get("text") or "").replace("\n", " ")[:140]
+        lines.append(f"  • [{rec.get('integration')}/{rec.get('stream')}] {txt}")
+        if fkeys:
+            lines.append(f"      fields: {fkeys}")
+    steps = [{"kind": "list", "title": "Sampling records", "detail": f"{len(rows)} shown"}]
+    return "\n".join(lines), steps, r.get("recipe")
+
+
+def _h_classify(args):
+    intent = args.get("intent")
+    r = evidence_tools.classify_events(args.get("filters") or {}, intent if intent in ("success", "failure", "both") else None)
+    b = r.get("buckets", {})
+    lines = [f"outcome classification [{_recipe_note(r.get('recipe'))}]:"]
+    for bucket in ("success", "failure", "neutral"):
+        vals = b.get(bucket, [])
+        tot = sum(x["count"] for x in vals)
+        names = ", ".join(f"{x['value']}={x['count']}" for x in vals[:8])
+        lines.append(f"  {bucket}: {tot}" + (f"  ({names})" if names else ""))
+    if r.get("intent") in ("success", "failure"):
+        lines.append(f"  → {r['intent']} matched_count = {r.get('matched_count')} "
+                     f"(values: {', '.join(r.get('matched_values', [])[:10])})")
+    if r.get("truncated"):
+        lines.append(f"  (note: {r.get('unclassified_tail')} events beyond the top values went unclassified)")
+    steps = [{"kind": "funnel", "title": "Classifying outcomes", "detail": intent or "success+failure"}]
+    return "\n".join(lines), steps, r.get("recipe")
+
+
+def _h_field_index(args):
+    idx = evidence_tools.field_index()
+    want = (args.get("integration") or "").strip().lower()
+    dims = ("event_name", "version", "platform", "actor", "outcome", "time")
+    lines = ["data schema (integration/stream → discovered dimension keys):"]
+    shown = 0
+    for (integ, stream), meta in sorted(idx.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
+        if want and str(integ).lower() != want:
+            continue
+        parts = []
+        for d in dims:
+            keys = meta.get(d) or []
+            if keys:
+                parts.append(f"{d}={keys[:3]}")
+        lines.append(f"  • {integ}/{stream} (rows={meta.get('row_count')}): " + ("; ".join(parts) or "no typed dims"))
+        shown += 1
+        if shown >= 120:
+            lines.append("  … (truncated)")
+            break
+    if shown == 0:
+        lines.append("  (no matching integration/stream)")
+    steps = [{"kind": "graph", "title": "Reading data schema", "detail": want or "all integrations"}]
+    return "\n".join(lines), steps, None
+
+
+def _h_distinct(args):
+    r = lookup_tools.distinct_field_values(KG, args.get("integration"), args.get("field"),
+                                           args.get("stream"), args.get("limit") or 40)
+    lines = [f"distinct values of '{r.get('field')}' in {args.get('integration')}:"]
+    for v in r.get("values", []):
+        lines.append(f"  {v['value']}: {v['count']}")
+    if not r.get("values"):
+        lines.append("  (no values — check the field/integration name via field_index)")
+    steps = [{"kind": "list", "title": f"Distinct {args.get('field')}",
+              "detail": args.get("integration")}]
+    return "\n".join(lines), steps, None
+
+
+def _rec_line(rec):
+    txt = (rec.get("text") or rec.get("label") or "").replace("\n", " ")[:140]
+    ts = (rec.get("timestamp") or "")[:10]
+    return f"  • [{rec.get('integration')}/{rec.get('stream')}] {txt} {('(' + ts + ')') if ts else ''}"
+
+
+def _h_search_records(args):
+    a = {k: args.get(k) for k in ("integrations", "keywords", "semantic_query", "field_filters",
+                                  "stream", "since", "until", "sort", "limit") if args.get(k) is not None}
+    r = lookup_tools.search_records(KG, **a)
+    recs = r.get("records", [])
+    lines = [f"{r.get('total', 0)} record(s) match; showing {len(recs)}:"]
+    lines += [_rec_line(x) for x in recs]
+    steps = [{"kind": "list", "title": "Searching records",
+              "detail": ", ".join(a.get("integrations") or []) or "all integrations"}]
+    return "\n".join(lines), steps, r.get("applied")
+
+
+def _h_multi_search(args):
+    a = {k: args.get(k) for k in ("integrations", "keywords", "semantic_query", "field_filters",
+                                  "per_integration", "total_limit", "sort", "since", "until")
+         if args.get(k) is not None}
+    r = lookup_tools.multi_integration_search(KG, **a)
+    counts = r.get("integration_counts", {})
+    grand = sum(counts.values())
+    lines = [f"across {len(counts)} integration(s) — grand total {grand}:"]
+    for ix, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        lines.append(f"  {ix}: {n}")
+    merged = r.get("merged", [])[:8]
+    if merged:
+        lines.append("sample records:")
+        lines += [_rec_line(x) for x in merged]
+    steps = [{"kind": "graph", "title": "Searching across integrations",
+              "detail": ", ".join(sorted(counts)) or "all"}]
+    return "\n".join(lines), steps, counts
+
+
+_HANDLERS = {
+    "kg_count": _h_count,
+    "kg_breakdown": _h_breakdown,
+    "kg_sample": _h_sample,
+    "kg_classify": _h_classify,
+    "field_index": _h_field_index,
+    "distinct_field_values": _h_distinct,
+    "kg_search_records": _h_search_records,
+    "kg_multi_search": _h_multi_search,
+}
+
+
+# ── FastAPI app ───────────────────────────────────────────────────────────────────────────────
+def _make_app():
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+    app = FastAPI()
+
+    @app.get("/health")
+    def health():
+        return {"ok": KG is not None, "sig": SIG, "embed_ready": EMBED_READY}
+
+    @app.post("/tool/{name}")
+    async def tool(name: str, request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        args = (body or {}).get("args") or {}
+        fn = _HANDLERS.get(name)
+        if fn is None:
+            return JSONResponse({"ok": False, "result": "", "steps": [], "receipt": None,
+                                 "error": f"unknown tool {name!r}"}, status_code=404)
+        try:
+            with _LOCK:                       # serialize KG/arcade/field_index access
+                result, steps, receipt = fn(args)
+            return {"ok": True, "result": result, "steps": steps, "receipt": receipt, "error": None}
+        except Exception as e:                # a tool error must return cleanly, never 500 the loop
+            return {"ok": False, "result": f"{name} failed: {type(e).__name__}: {str(e)[:200]}",
+                    "steps": [], "receipt": None, "error": str(e)[:300]}
+
+    return app
+
+
+def main():
+    global KG, SIG, EMBED_READY
+    print("[kg_worker] loading KG…", flush=True)
+    KG = graph.KG()
+    KG.load()
+    if KG.looks_empty():
+        print("[kg_worker] WARNING: KG looks empty — tools will return zeros.", flush=True)
+    SIG = _kg_sig()
+    print(f"[kg_worker] KG loaded (sig={SIG}).", flush=True)
+    try:
+        evidence_tools.field_index()          # prime the 75-pair schema cache
+        print("[kg_worker] field_index primed.", flush=True)
+    except Exception as e:
+        print(f"[kg_worker] field_index prime failed: {e}", flush=True)
+    try:
+        from .. import embedder
+        embedder.embed(["warmup"])            # eager-load EmbeddingGemma so the first semantic query is hot
+        EMBED_READY = True
+        print("[kg_worker] embedder warm.", flush=True)
+    except Exception as e:
+        EMBED_READY = False
+        print(f"[kg_worker] embedder warm failed (semantic tools degrade): {e}", flush=True)
+
+    import uvicorn
+    port = int(os.environ.get("AGENT_KG_WORKER_PORT", "8011"))
+    print(f"[kg_worker] serving on 127.0.0.1:{port}", flush=True)
+    uvicorn.run(_make_app(), host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

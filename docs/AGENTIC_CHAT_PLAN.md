@@ -231,7 +231,33 @@ covered generically by `show_widget`.)
 
 ## 6. The phased roadmap
 
-### Phase 0 — Tool-use foundation (days, no new infra) — *the quick wins*
+### Phase 0 — Tool-use foundation (days, no new infra) — *the quick wins* — ✅ SHIPPED 2026-06-15
+**Built as a self-contained, ADDITIVE `agentloop/` package + one optional `save_message` param — ZERO
+changes to any live `webtool`/`server` runtime path (chat + web behave byte-identically; the loop is
+not wired into chat until Phase 1).** Delivered:
+- `agentloop/registry.py` — the tool registry (`register`/`has`/`names`/`handler` + `nvidia_tools`/
+  `gemini_tools` wire-schema builders). The handler contract is the EXACT `_exec_tool` generator shape,
+  so any tool renders on the existing frontend timeline with no per-tool work.
+- `agentloop/loop.py` — `run(spec, msgs, tool_names, trace)`, the generic ReAct loop lifted verbatim in
+  structure from `webtool/agent.py::_run_single` (provider-agnostic NVIDIA/Mistral/Gemini, suspect-JSON
+  buffering, registry-aware leaked-call salvage, forced-synthesis fallback) with the only change being
+  the web-only if-ladder → a registry lookup.
+- `agentloop/tools_web.py` — `web_search`/`read_page` re-registered with schemas + step events copied
+  verbatim from webtool (the proven web path, now registry-driven).
+- `agentloop/tools_chat.py` — `conversation_search`/`recent_chats` over the live `atmos` chat tables
+  (`memory.store.arcade`) + best-effort `memory.episodic` semantic recall (degrades to empty when the
+  embedder is cold).
+- `agentloop/prompts.py` — composable system-prompt blocks (identity/tool_use/grounding/
+  data_discipline/style/web) + `assemble(lane=…)`. **Built, NOT wired** — `server.py` keeps its own
+  `CHAT_SYSTEM_PROMPT` byte-for-byte; the rewrite lands in Phase 1 behind a flag.
+- `save_message(…, agent_run=None)` — the generic multi-tool trace column (same schemaless pattern as
+  `investigation`, stored + backed-up + restored only when passed; all 4 existing callers unaffected).
+- **Verified (framework python3.12):** server.py compiles; 4 tools register; loop smoke-tests pass
+  (tool→result→multi-turn synth, reasoning passthrough, leaked-JSON salvage, empty-synth fallback,
+  Gemini branch); live chat-memory tools return real data; `git`: only `server.py` modified (+11/−2,
+  all additive), `webtool/` byte-identical; running server healthy (HTTP 200) after hot-reload.
+
+Original spec (for reference):
 Give the existing chat a real tool-use spine using ONLY in-process, already-built pieces.
 - Rewrite `CHAT_SYSTEM_PROMPT` (server.py:559) into composable blocks with tool-use discipline +
   grounding rule + "don't guess field names."

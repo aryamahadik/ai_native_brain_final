@@ -214,6 +214,8 @@ def _restore_chat_from_backup():
                       "c": o.get("created_at") or now_iso(), "seq": o.get("seq") or 0}
             if o.get("investigation") is not None:
                 cols += ", investigation=:inv"; params["inv"] = o["investigation"]
+            if o.get("agent_run") is not None:
+                cols += ", agent_run=:ar"; params["ar"] = o["agent_run"]
             arcade_command(f"UPDATE chat_messages SET {cols} UPSERT WHERE id=:id", params)
             restored += 1
         except Exception:
@@ -223,7 +225,10 @@ def _restore_chat_from_backup():
     return restored
 
 
-def save_message(cid, role, text, investigation=None, token_count=0, attachments=None):
+def save_message(cid, role, text, investigation=None, token_count=0, attachments=None, agent_run=None):
+    # `agent_run` is the generic multi-tool trace for the new agentloop lane (additive, optional):
+    # same schemaless-column pattern as `investigation`, stored only when passed, so every existing
+    # caller is unaffected. Investigation rendering keeps using `investigation`.
     mid = str(uuid.uuid4())
     ts = now_iso()
     # created_at is only second-resolution, so two messages saved in the same second
@@ -236,12 +241,16 @@ def save_message(cid, role, text, investigation=None, token_count=0, attachments
     if investigation is not None:
         params["inv"] = json.dumps(investigation)
         cols += ", investigation=:inv"
+    if agent_run is not None:
+        params["ar"] = json.dumps(agent_run)
+        cols += ", agent_run=:ar"
     arcade_command(f"INSERT INTO chat_messages SET {cols}", params)
     # mirror to the host-side append-only backup so a DB wipe can't lose this turn
     _append_backup(CHAT_MSG_LOG, {"id": mid, "conversation_id": cid, "role": role, "text": text or "",
                                   "token_count": token_count, "attachments": json.dumps(attachments or []),
                                   "created_at": ts, "seq": seq,
-                                  "investigation": json.dumps(investigation) if investigation is not None else None})
+                                  "investigation": json.dumps(investigation) if investigation is not None else None,
+                                  "agent_run": json.dumps(agent_run) if agent_run is not None else None})
     return mid
 
 
@@ -412,6 +421,10 @@ class ThreadCreate(BaseModel):
     id: str | None = None   # optional client-minted id (optimistic create) — server uses it as-is
 
 
+class ThreadRename(BaseModel):
+    title: str
+
+
 class MessageCreate(BaseModel):
     role: str = "user"
     text: str = ""
@@ -517,6 +530,25 @@ def add_message(tid: str, req: MessageCreate):
         print("add_message failed:", e)
         return {"ok": False, "error": str(e)}
     return {"ok": True, "id": mid}
+
+
+@app.patch("/api/chat/threads/{tid}")
+def rename_thread(tid: str, req: ThreadRename):
+    """Rename a thread's title (the ⋯ menu → Rename). Updates the title only — NOT
+    updated_at — so a rename doesn't reorder the thread list. Mirrors the change into
+    the JSONL backup so a restore keeps the new name."""
+    title = re.sub(r"\s+", " ", (req.title or "").strip())[:120]
+    if not title:
+        return {"ok": False, "error": "empty title"}
+    try:
+        arcade_command("UPDATE chat_conversations SET title=:t WHERE id=:cid", {"t": title, "cid": tid})
+        rows = arcade_query("SELECT created_at, updated_at FROM chat_conversations WHERE id=:cid", {"cid": tid})
+        if rows:
+            _backup_conv(tid, title, rows[0].get("created_at") or now_iso(), rows[0].get("updated_at") or now_iso())
+    except Exception as e:
+        print("rename_thread failed:", e)
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "id": tid, "title": title}
 
 
 @app.delete("/api/chat/threads/{tid}")
