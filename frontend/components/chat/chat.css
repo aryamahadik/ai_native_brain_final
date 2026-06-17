@@ -995,6 +995,12 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-flytoggle-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .cw-flytoggle-label { font-size: var(--t-xs); font-weight: 500; color: var(--ink); }
 .cw-flytoggle-note { font-size: var(--t-2xs); color: var(--ink-4); line-height: 1.3; }
+/* binary on/off models (kimi/glm/minimax): the toggle sits as a top-level menu row, not in a flyout */
+.cw-flytoggle--menu { padding: 7px 10px; border-radius: var(--r-sm); }
+.cw-flytoggle--menu:hover { background: var(--hairline-soft); }
+/* always-on models (step): a non-interactive informational row */
+.cw-model-row--static { cursor: default; color: var(--ink-3); }
+.cw-model-row--static:hover { background: transparent; }
 
 /* Thinking toggle switch (UI only for now) */
 .cw-switch {
@@ -1064,7 +1070,7 @@ html[data-theme="dark"] .cw-rec-badge {
   transition: background var(--dur-1) var(--ease);
 }
 .cw-plus-item:hover { background: var(--hairline-soft); }
-.cw-plus-item-ic { width: 16px; height: 16px; flex: none; color: var(--ink-3); }
+.cw-plus-item-ic { width: 16px; height: 16px; flex: none; color: var(--ink-2); }
 .cw-plus-item--on, .cw-plus-item--on .cw-plus-item-ic { color: var(--accent); }
 .cw-plus-item-check { width: 15px; height: 15px; margin-left: auto; color: var(--accent); }
 .cw-plus-sep { height: 1px; margin: 5px 6px; background: var(--hairline); }

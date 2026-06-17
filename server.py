@@ -645,12 +645,69 @@ CHAT_MODELS = {
 DEFAULT_CHAT_MODEL = "gpt-oss-120b"
 _CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
 
+# ── Per-model THINKING capability — VERIFIED live vs each provider (2026-06-16) ──────────────────
+# Drives BOTH the dynamic chat-bar UI (which controls to show) and the mapping of the user's choice
+# to each model's REAL reasoning mechanism. Fields: `off` = can be fully disabled · `levels` = graded
+# effort options (empty ⇒ binary on/off) · `mech` = how to express it · `default_*` = the natural
+# state (so the UI shows the right thing and an un-touched turn behaves exactly as before).
+#   gpt-oss → reasoning_effort low/med/high (can't hard-off: low ≈ minimal) · kimi/glm/minimax → a
+#   chat_template_kwargs flag (clean on/off, no levels) · gemini → thinkingLevel low/high + budget 0
+#   to disable · step → always reasons (no control).
+THINKING_CAPS = {
+    "gpt-oss-120b":          {"off": False, "levels": ["low", "medium", "high"], "mech": "effort",                 "default_on": True,  "default_level": "medium"},
+    "kimi-k2.6":             {"off": True,  "levels": [],                         "mech": "ctk:thinking:bool",       "default_on": False, "default_level": None},
+    "glm-5.1":               {"off": True,  "levels": [],                         "mech": "ctk:enable_thinking:bool","default_on": True,  "default_level": None},
+    "gemini-3.1-flash-lite": {"off": True,  "levels": ["low", "high"],            "mech": "gemini",                  "default_on": True,  "default_level": "high"},
+    "minimax-m3":            {"off": True,  "levels": [],                         "mech": "ctk:thinking_mode:mode",  "default_on": True,  "default_level": None},
+    "step-3.7-flash":        {"off": False, "levels": [],                         "mech": "none",                    "default_on": True,  "default_level": None},
+}
+
+
+def _apply_thinking(model_id, spec, thinking, effort):
+    """Return a COPY of `spec` with reasoning params set from the user's chat-bar choice, BOUNDED by
+    what the model actually supports. `thinking` None ⇒ leave the model default untouched (so an
+    un-customized turn is byte-identical to before). Applied ONLY to the chat MODEL's own answer
+    (chat / lookup / web / agent lanes); the INVESTIGATION lane spawns its own pinned pipeline and
+    always reasons high — it never reads this spec, so 'investigation high no matter what' holds."""
+    cap = THINKING_CAPS.get(model_id)
+    if not cap or thinking is None:
+        return spec
+    on = bool(thinking)
+    eff = effort if effort in cap["levels"] else None
+    new = dict(spec)
+    extra = dict(spec.get("extra") or {})
+    ctk = dict(extra.get("chat_template_kwargs") or {})
+    mech = cap["mech"]
+    if mech == "effort":                                  # graded, no hard-off → off maps to lowest level
+        extra["reasoning_effort"] = (eff or cap["default_level"] or "high") if on else cap["levels"][0]
+    elif mech.startswith("ctk:"):                          # chat_template_kwargs flag (bool or mode word)
+        _, key, kind = mech.split(":")
+        ctk[key] = bool(on) if kind == "bool" else ("enabled" if on else "disabled")
+        extra["chat_template_kwargs"] = ctk
+    elif mech == "gemini":                                 # hints consumed by _stream_gemini
+        new["_think_on"] = on
+        new["_think_level"] = eff or cap["default_level"] or "high"
+    # mech == "none" (step): always on — nothing to change
+    new["extra"] = extra
+    return new
+
+
+def _thinking_meta(model_id):
+    """The thinking capability shape sent to the frontend (so the chat bar renders the right controls)."""
+    cap = THINKING_CAPS.get(model_id) or {"off": False, "levels": [], "default_on": True, "default_level": None}
+    return {"can_off": cap["off"], "levels": cap["levels"],
+            "always_on": (not cap["off"] and not cap["levels"]),
+            "default_on": cap["default_on"], "default_level": cap["default_level"]}
+
 
 class CompleteReq(BaseModel):
     messages: list = []
     model: str = DEFAULT_CHAT_MODEL
     thread_id: str | None = None  # lets the memory layer scope the case-file header + learn the turn
     deep: bool = False            # web DEEP-RESEARCH toggle (chat-bar button) → parallel-agent web research
+    thinking: bool | None = None  # chat-bar thinking ON/OFF (None = model default) — chat/lookup/web/agent only
+    effort: str | None = None     # chat-bar reasoning level for models with graded effort (low/medium/high…)
+    force_lane: str | None = None # chat-bar lane button: 'lookup'|'web'|'investigation' → bypass the router
 
 
 class _ChatError(Exception):
@@ -674,6 +731,7 @@ def chat_models():
         mc = chat_meta.model_context(m["id"])
         m["context"] = mc["context"]
         m["reserve"] = mc["reserve"]
+        m["thinking"] = _thinking_meta(m["id"])   # dynamic chat-bar controls: can_off / levels / defaults
     return {"models": base, "default": DEFAULT_CHAT_MODEL, "tokenizer": chat_meta.tokenizer_name()}
 
 
@@ -811,12 +869,18 @@ def _stream_gemini(spec, msgs):
     """Yield ('reasoning'|'content', text) from Gemini's native streaming API (max thinking:
     thinkingLevel 'high' + includeThoughts; thought parts are flagged part.thought=true)."""
     contents, system = _to_gemini(msgs)
+    # Thinking is set from the chat-bar choice (hints stamped on `spec` by _apply_thinking): OFF →
+    # thinkingBudget 0 (verified to fully disable); ON → thinkingLevel low|high. Default (no hint) =
+    # max thinking ('high'), preserving the prior behavior.
+    _t_on = spec.get("_think_on", True)
+    _t_level = spec.get("_think_level", "high")
+    _tcfg = {"thinkingLevel": _t_level, "includeThoughts": True} if _t_on else {"thinkingBudget": 0}
     body = {
         "contents": contents,
         "generationConfig": {
             "temperature": CHAT_TEMPERATURE,
             "maxOutputTokens": spec["max_tokens"],
-            "thinkingConfig": {"thinkingLevel": "high", "includeThoughts": True},
+            "thinkingConfig": _tcfg,
         },
     }
     if system.strip():
@@ -1157,12 +1221,19 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "or 'of the 90' to the exact prior set, carry the integration/metric/time under discussion). "
         "Route THAT standalone meaning. Begin `thought` with this rewrite.\n\n"
         "STEP 2 — pick the lane (intent), exactly one:\n"
-        "  - chat: answer from the conversation already on screen or your own general knowledge; NO "
-        "tool. Covers continuing the discussion (summaries, 'explain', 'in short', reactions, opinions, "
-        "agreeing/correcting) and general questions answerable from what you already know. NOT a request "
-        "for a NEW number from their data (-> lookup). NOT a question about a SPECIFIC external person / "
-        "company / thing you don't already know — that is web, NOT a refusal (never say 'I can't look "
-        "that up'; route to web so the assistant searches).\n"
+        "  - chat: answer from the conversation already on screen, YOUR STORED MEMORY OF THE USER, or your "
+        "own general knowledge; NO tool. Covers continuing the discussion (summaries, 'explain', 'in "
+        "short', reactions, opinions, agreeing/correcting); general questions answerable from what you "
+        "already know; AND — IMPORTANT — any question about THE USER THEMSELVES: their own identity, name, "
+        "role, background, work, goals, or preferences, and anything they TOLD YOU about themselves in this "
+        "or an earlier chat ('tell me about myself', 'who am I', 'what do you know about me', 'what's my "
+        "name/role', 'remember what I said about me'). The assistant HOLDS a stored USER PROFILE + "
+        "remembered facts and answers these from that memory — they are chat. They are NOT a number from "
+        "their event data (NOT lookup), and they are NOT an external person to search for (NOT web — the "
+        "USER is not a stranger on the public web). NOT a request for a NEW number from their data "
+        "(-> lookup). NOT a question about a SPECIFIC EXTERNAL person / company / thing you don't already "
+        "know — that is web, NOT a refusal (never say 'I can't look that up'; route to web so the assistant "
+        "searches).\n"
         "  - lookup: a specific number / count / list / breakdown / slice of THEIR OWN connected data "
         "not already shown. NOT a causal 'why' (-> investigation); NOT an external/world fact (-> web); "
         "NOT a number already on screen (-> chat).\n"
@@ -1184,6 +1255,9 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "  - 'latest 5 jira tickets' (their records) = lookup  |  'latest news on a Jira outage' = web\n"
         "  - 'who is Jay Patil from Duke' / 'who is <external person>' / 'what is <outside company>' = web "
         "(search the public web — do NOT refuse)  |  'who is assigned to AT-355' (their jira) = lookup\n"
+        "  - 'tell me about myself' / 'who am I' / 'what do you know about me' (the USER -> answer from your "
+        "stored profile/memory) = chat  |  'who is <some other named person>' (a stranger) = web. The user "
+        "asking about THEMSELVES is NEVER a data count and NEVER a web search.\n"
         "  - after '180 mixpanel events' shown: 'of those how many failed' = lookup+prior_result  |  "
         "'what does that mean' = chat\n\n"
         "STEP 3 — scope: does the message point BACK at a result already produced in this conversation "
@@ -1221,6 +1295,9 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "events in mixpanel'.\n"
         "- 'why are checkouts dropping' / 'top 3 ways to improve NPS' -> investigation. 'what's the "
         "weather in NYC' -> web. 'thanks, that helps' -> chat.\n"
+        "- 'can you tell me about myself' -> the user is asking about THEMSELVES; you hold a stored USER "
+        "PROFILE + remembered facts and answer from that -> chat (NOT lookup, NOT web). Same for 'who am "
+        "I', 'what do you remember about me', 'what's my role'.\n"
         "- 'who is Jay Patil from Duke uni' -> a specific person OUTSIDE their workspace; you don't know "
         "them and the conversation can't answer -> web, query='who is Jay Patil from Duke University'. "
         "This is a normal public-web identity lookup — do NOT route it to chat and do NOT refuse it as "
@@ -1241,12 +1318,19 @@ def _route_chat_turn(msgs, last_user, thread_id):
             "'analyze / look into / break down X across the data'), OR when the user asks to SEE their "
             "data as a VISUAL — a dashboard, chart, graph, funnel, plot, table, or 'show me' / "
             "'visualize' / 'build a view of' (ONLY the agent can render visuals), OR when they want an "
-            "artifact built/saved (a report, a drafted update) from their data. Boundaries: a plain "
-            "single count/list as TEXT stays `lookup`; a causal root-cause 'why did X happen' stays "
-            "`investigation`; a purely external fact stays `web`. CONTRAST: 'how many stripe charges' = "
-            "lookup | 'show me a dashboard of stripe charges by status' = agent; 'compare our sentry "
-            "errors to our jira bugs' = agent; 'list jira checkout tickets' = lookup | 'visualize how "
-            "checkout problems show up across jira, sentry and zendesk' = agent.")
+            "artifact built/saved (a report, a drafted update) from their data. ALSO pick `agent` for a "
+            "question about a PERSON / TEAMMATE IN THEIR WORKSPACE and what that person is WORKING ON — "
+            "'tell me about <colleague>', 'what is <person> working on', 'what are <person>'s tickets / "
+            "issues', 'what has <person> been doing' — because the agent can resolve that person to their "
+            "knowledge-graph entity and reason over the actual work assigned to / reported by them "
+            "(entity-scoped), instead of dumping a keyword list. This is DIFFERENT from an EXTERNAL "
+            "stranger ('who is Jay Patil from Duke' = web): a workspace colleague's WORK -> agent. "
+            "Boundaries: a plain single count/list as TEXT stays `lookup`; a causal root-cause 'why did X "
+            "happen' stays `investigation`; a purely external fact stays `web`. CONTRAST: 'how many stripe "
+            "charges' = lookup | 'show me a dashboard of stripe charges by status' = agent; 'compare our "
+            "sentry errors to our jira bugs' = agent; 'list jira checkout tickets' = lookup | 'what is "
+            "Emma Wilson working on' = agent (resolve her entity, reason over her work) | 'who is some "
+            "external founder' = web.")
     user = (f"Conversation so far:\n{transcript}\n\nThe LAST user message is:\n\"{t}\"\n\n"
             "Decontextualize it against the conversation, then route it. JSON:")
     # DECISION CACHE: same turn + same conversation context → replay the identical route (hosted
@@ -1256,9 +1340,11 @@ def _route_chat_turn(msgs, last_user, thread_id):
     cpath = None
     if os.environ.get("READ_ROUTE_CACHE", "1") == "1":
         ctx_sig = hashlib.sha1(transcript.encode("utf-8")).hexdigest()[:16]
-        # mix the agent-lane flag into the key so flipping CHAT_AGENT_LANE invalidates every cached
-        # decision (a stale pre-flag 'lookup' must not replay once the agent lane exists).
-        ckey = hashlib.sha1((re.sub(r"\s+", " ", t.lower()) + "||" + ctx_sig
+        # mix the agent-lane flag AND a signature of the ROUTER PROMPT into the key, so flipping
+        # CHAT_AGENT_LANE *or* editing the routing prompt invalidates every cached decision (a stale
+        # pre-fix 'lookup' for 'tell me about myself' must not replay after the prompt is corrected).
+        prompt_sig = hashlib.sha1(sys.encode("utf-8")).hexdigest()[:8]
+        ckey = hashlib.sha1((re.sub(r"\s+", " ", t.lower()) + "||" + ctx_sig + "||" + prompt_sig
                              + ("||agent" if CHAT_AGENT_LANE else "")).encode("utf-8")).hexdigest()[:20]
         cpath = _ROUTE_CACHE_DIR / f"route_{ckey}.json"
         if cpath.exists():
@@ -1629,7 +1715,7 @@ def _agent_tool_names():
     import agentloop
     reg = agentloop.registry
     names = ["kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
-             "distinct_field_values", "kg_search_records", "kg_multi_search"]
+             "distinct_field_values", "kg_search_records", "kg_multi_search", "kg_who_is"]
     if webtool.web_enabled():
         names += ["web_search", "read_page"]
     names += ["conversation_search", "recent_chats",
@@ -1725,9 +1811,10 @@ def _table_to_widget_spec(text):
     return spec
 
 
-def _build_agent_msgs(msgs, last_user, thread_id):
+def _build_agent_msgs(msgs, last_user, thread_id, forced_pref=None):
     """System prompt (agentloop discipline blocks) + the same thread context the lookup path uses
-    (prior investigation + recalled memory) + the conversation, for the agent loop."""
+    (prior investigation + recalled memory) + the conversation, for the agent loop. `forced_pref`
+    (set when the user pressed a chat-bar lane button) biases the agent toward that tool family."""
     import agentloop
     extra_parts = []
     try:
@@ -1756,6 +1843,16 @@ def _build_agent_msgs(msgs, last_user, thread_id):
                  "WHATEVER fields you have — if a column like 'status' isn't in the data, put 'N/A', don't "
                  "drop it. You MUST produce the dashboard: NEVER reply that you 'couldn't retrieve' the "
                  "fields or refuse — you already have the records, present them. End with one takeaway line.")
+    if forced_pref == "lookup":
+        # The user pressed the DATA LOOKUP button → answer from THEIR connected data using the KG data
+        # tools, never the web. Crucially: a person/entity question ('what is X working on') is a data
+        # lookup too — use kg_who_is. Always ground an answer; never reply 'no data' without trying.
+        sysp += ("\n\nTHIS TURN — the user pressed the DATA LOOKUP button, so answer from THEIR connected "
+                 "data using the KG data tools (kg_count / kg_breakdown / kg_classify / kg_search_records / "
+                 "kg_multi_search / kg_who_is) — do NOT web-search. A question about a PERSON/TEAMMATE and "
+                 "what they're working on IS a data lookup: use kg_who_is to resolve them and reason over "
+                 "their connected work. ALWAYS produce a grounded answer; never reply that you found no "
+                 "data without first using the RIGHT tool (kg_who_is for a person, kg_count for a count).")
     out = [{"role": "system", "content": sysp}]
     out += [{"role": m["role"], "content": m["content"]} for m in msgs if m["role"] != "system"]
     return out
@@ -1768,6 +1865,10 @@ def chat_complete(req: CompleteReq):
     SSE so the frontend shows the thinking then the reply. Persists nothing — the frontend
     saves the finished assistant message via POST /api/chat/threads/{tid}/messages."""
     spec = CHAT_MODELS.get(req.model) or CHAT_MODELS[DEFAULT_CHAT_MODEL]
+    # Apply the chat-bar thinking/effort choice to the chat MODEL's reasoning (chat/lookup/web/agent
+    # lanes). No-op when the user sent nothing (thinking=None). Investigation spawns its own pinned
+    # pipeline (always high) and never reads this spec, so it's unaffected by an OFF choice here.
+    spec = _apply_thinking(req.model, spec, req.thinking, req.effort)
     msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")}
             for m in (req.messages or []) if (m.get("content") or "").strip()]
     if not any(m["role"] == "system" for m in msgs):
@@ -1840,16 +1941,34 @@ def chat_complete(req: CompleteReq):
     # embedded in the message. Routing it to web/lookup/investigation IGNORES the file and the model
     # confabulates ("I'll fetch it from the link you provided"). So force chat when the attachment
     # marker (the frontend's delimiter) is present; skip the router entirely (also saves a call).
+    _forced = (req.force_lane or "").strip().lower()
     if "===== ATTACHED FILE:" in last:
         route = {"intent": "chat", "query": "", "scope": "fresh",
                  "thought": "An attached file is present — answering in chat so the model reads it."}
+    elif _forced in ("lookup", "web", "investigation", "agent", "chat"):
+        # MANUAL LANE OVERRIDE: the user picked a chat-bar lane button (Data lookup / Web search /
+        # Investigation) — bypass the LLM router entirely and force that lane (for when the auto-router
+        # mis-picks). The downstream flags all read route['intent'], so setting it is the whole override.
+        # ROBUSTNESS: the narrow data-lookup engine can only answer count/list queries — a forced 'lookup'
+        # on a person/entity question ("what is X working on") returns a useless "no data". So when the
+        # AGENT lane is available, a forced 'lookup' runs THROUGH the agent (which has ALL the data tools —
+        # kg_who_is / kg_count / kg_search — and ALWAYS produces a grounded answer), biased to the data
+        # tools via `forced_pref`. Forcing must never be WEAKER than auto-routing. (web/investigation
+        # already answer robustly, so they pass through unchanged.)
+        _intent, _pref = _forced, None
+        if _forced == "lookup" and CHAT_AGENT_LANE:
+            _intent, _pref = "agent", "lookup"
+        route = {"intent": _intent, "query": last, "scope": "fresh", "reason": False, "confidence": "high",
+                 "forced_pref": _pref,
+                 "thought": f"(You selected the {_forced} button — the router is bypassed and this turn "
+                            f"is forced to the {_forced} lane.)"}
     else:
         route = _route_chat_turn(msgs, last, req.thread_id)
     # HARD OVERRIDE: an explicit VISUAL request ("build/show me a dashboard/chart/graph", incl. a
     # follow-up like "build the dashboard of this") MUST use the agent lane — it is the ONLY lane that
     # can render a show_widget visual. The LLM router otherwise often sends these to lookup/chat (which
     # return text), so the user never gets a dashboard. Deterministic + justified (visuals need the agent).
-    if CHAT_AGENT_LANE and _wants_visual(last) and route.get("intent") not in ("investigation", "web"):
+    if CHAT_AGENT_LANE and not _forced and _wants_visual(last) and route.get("intent") not in ("investigation", "web"):
         if route.get("intent") != "agent":
             print("[router] visual override -> agent")
         route["intent"] = "agent"
@@ -1945,7 +2064,7 @@ def chat_complete(req: CompleteReq):
             # belt-and-suspenders cancel() (which SETS cancel_ev, so the post-loop checks can't use is_set()).
             try:
                 import agentloop
-                a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id)
+                a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id, forced_pref=route.get("forced_pref"))
                 agent_gen = agentloop.run(spec, a_msgs, tool_names=_agent_tool_names(),
                                           trace=a_trace, cancel_fn=cancel_ev.is_set)
                 for ev in agent_gen:

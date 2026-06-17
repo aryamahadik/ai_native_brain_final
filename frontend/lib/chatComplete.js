@@ -4,7 +4,7 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
-export async function streamChat({ messages, model, threadId, deep = false, signal, onStart, onReasoning, onRouteThought, onContent, onStep, onRoute, onWidget, onElicit, onError, onDone }) {
+export async function streamChat({ messages, model, threadId, deep = false, thinking = null, effort = null, forceLane = null, signal, onStart, onReasoning, onRouteThought, onContent, onStep, onRoute, onWidget, onElicit, onError, onDone }) {
   let finished = false;
   const finish = () => { if (!finished) { finished = true; onDone?.(); } };
   const aborted = () => signal?.aborted;
@@ -14,7 +14,7 @@ export async function streamChat({ messages, model, threadId, deep = false, sign
     res = await fetch(`${API_BASE}/api/chat/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages, model, thread_id: threadId || null, deep: !!deep }),
+      body: JSON.stringify({ messages, model, thread_id: threadId || null, deep: !!deep, thinking, effort, force_lane: forceLane }),
       signal,                                  // user STOP button aborts the in-flight request
     });
   } catch (e) {

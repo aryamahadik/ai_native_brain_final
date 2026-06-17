@@ -245,6 +245,62 @@ def _h_multi_search(args):
     return "\n".join(lines), steps, counts, _records_table(merged)
 
 
+def _h_who_is(args):
+    """Resolve a PERSON (or company/service) IN THE WORKSPACE to their KG entity and return the REAL
+    work items connected to them — the records they're assigned_to / reported_by / own / are mentioned
+    in — ENTITY-SCOPED via the graph, so the model can REASON about what they're actually working on
+    instead of dumping a keyword search. If the name isn't an entity in the KG, say so (don't fabricate,
+    and don't confuse it with a public-web 'who is <stranger>' lookup)."""
+    name = (args.get("name") or args.get("entity") or args.get("person") or "").strip()
+    if not name:
+        return "who_is needs a `name`.", [{"kind": "tool", "title": "who_is", "detail": "missing name"}], None, None
+    esc = name.lower().replace("'", "''")
+    ents = arcade.query(
+        "SELECT node_id, label, entity_type FROM kg_nodes WHERE node_type='entity' "
+        f"AND label.toLowerCase() LIKE '%{esc}%' ORDER BY entity_type LIMIT 6")
+    person = next((e for e in ents if e.get("entity_type") == "person"), None) or (ents[0] if ents else None)
+    if not person:
+        msg = (f"No entity named '{name}' exists in the knowledge graph — they are not a person/company in "
+               f"the connected workspace. Do NOT fabricate their work; tell the user there's no record of "
+               f"them (and that this isn't a public-web identity lookup).")
+        return msg, [{"kind": "search", "title": "Looking up person", "detail": f"'{name}' — not found"}], \
+            {"name": name, "found": False}, None
+    enid = person["node_id"].replace("'", "''")
+    edges = arcade.query(
+        "SELECT predicate, source_signal_id FROM kg_edges "
+        f"WHERE (outV().node_id='{enid}' OR inV().node_id='{enid}') AND source_signal_id IS NOT NULL LIMIT 150")
+    pred_by = {}
+    for e in edges:
+        sid = e.get("source_signal_id")
+        if sid and sid not in pred_by:
+            pred_by[sid] = e.get("predicate") or "linked"
+    rows = []
+    if pred_by:
+        idlist = ",".join("'" + s.replace("'", "''") + "'" for s in list(pred_by)[:80])
+        sigs = arcade.query("SELECT signal_id, integration, stream, normalized_text FROM signal_clean "
+                            f"WHERE signal_id IN [{idlist}] LIMIT 80")
+        for s in sigs:
+            txt = (s.get("normalized_text") or "").replace("\n", " ").strip()
+            if not txt:                          # skip contentless stubs (user-table rows etc.)
+                continue
+            rows.append({"rel": pred_by.get(s["signal_id"], "linked"),
+                         "src": f"{s.get('integration')}/{s.get('stream')}", "text": txt})
+    lines = [f"PERSON '{person['label']}' (entity_type={person.get('entity_type')}) — connected in the KG to "
+             f"{len(rows)} content-bearing work item(s), scoped by assigned_to/reported_by/owns/mentions "
+             f"edges (what they ACTUALLY work on, not a keyword match). Reason over these to answer:"]
+    for r in rows[:30]:
+        lines.append(f"  • [{r['src']}] ({r['rel']}) {r['text'][:140]}")
+    if not rows:
+        lines.append("  (entity exists but has no content-bearing connected work items.)")
+    steps = [{"kind": "graph", "title": f"Looking up {person['label']} in the knowledge graph",
+              "detail": f"{len(rows)} connected work items"}]
+    data = ({"columns": ["Relation", "Source", "Work item"],
+             "rows": [[r["rel"], r["src"], r["text"][:90]] for r in rows[:30]]} if rows else None)
+    receipt = {"name": name, "resolved": person["label"], "entity_type": person.get("entity_type"),
+               "node_id": person["node_id"], "work_items": len(rows)}
+    return "\n".join(lines), steps, receipt, data
+
+
 _HANDLERS = {
     "kg_count": _h_count,
     "kg_breakdown": _h_breakdown,
@@ -254,6 +310,7 @@ _HANDLERS = {
     "distinct_field_values": _h_distinct,
     "kg_search_records": _h_search_records,
     "kg_multi_search": _h_multi_search,
+    "kg_who_is": _h_who_is,
 }
 
 

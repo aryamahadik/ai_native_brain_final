@@ -382,10 +382,8 @@ function ToolDisclosure({ label, liveLabel, active, count, children }) {
 
 // Model selector for the chat bar — each model shows its CONTEXT WINDOW so the user can switch by
 // need (e.g. MiniMax M3 · 1M for a huge context). `models` = server meta with per-model context.
-function ModelPicker({ model, onChange, disabled, models }) {
+function ModelPicker({ model, onChange, disabled, models, thinking = null, effort = null, onThinkingChange, onEffortChange }) {
   const [open, setOpen] = useState(false);
-  const [effort, setEffort] = useState('low');      // UI only — not wired to the backend
-  const [thinking, setThinking] = useState(false);  // UI only — not wired (extended-thinking toggle)
   const [fly, setFly] = useState(null);             // open right-flyout submenu: 'effort' | 'models' | null
   const [flyLeft, setFlyLeft] = useState(false);    // flip the flyout to the LEFT if it would overflow
   const [flyShift, setFlyShift] = useState(0);      // pull the flyout UP if it would clip the bottom
@@ -409,7 +407,20 @@ function ModelPicker({ model, onChange, disabled, models }) {
   const cur = CHAT_MODELS.find((m) => m.id === model) || CHAT_MODELS[0];
   const primaryModels = CHAT_MODELS.filter((m) => m.primary);
   const moreModels = CHAT_MODELS.filter((m) => !m.primary);
-  const effortLabel = (EFFORT_LEVELS.find((e) => e.id === effort) || EFFORT_LEVELS[0]).label;
+  // THINKING capability for the selected model (from server meta) → which controls to show + the
+  // EFFECTIVE state (the user's choice, or the model's default when un-set/null).
+  const caps = (models || []).find((x) => x.id === model)?.thinking
+    || { can_off: false, levels: [], always_on: true, default_on: true, default_level: null };
+  const effOn = thinking ?? caps.default_on;
+  const effLevel = effort ?? caps.default_level;
+  const levelLabel = (id) => (EFFORT_LEVELS.find((e) => e.id === id)?.label) || (id ? id[0].toUpperCase() + id.slice(1) : '');
+  const levelOpts = EFFORT_LEVELS.filter((e) => (caps.levels || []).includes(e.id));
+  const chipLabel = caps.always_on ? 'Thinking'
+    : (caps.can_off && !effOn) ? 'Thinking off'
+    : (caps.levels || []).length ? levelLabel(effLevel)
+    : 'Thinking on';
+  const pickLevel = (id) => { onEffortChange?.(id); onThinkingChange?.(true); };   // a level pick implies thinking ON
+  const toggleThinking = () => onThinkingChange?.(!effOn);
   const renderModelItem = (m) => {
     const c = ctxOf(m.id);
     return (
@@ -437,8 +448,8 @@ function ModelPicker({ model, onChange, disabled, models }) {
       <button type="button" className="cw-model-btn" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
         <span className="cw-model-dot" aria-hidden="true" />
         <span>{cur.label}</span>
-        {/* show the selected EFFORT here (not the context length — that lives in the dropdown). */}
-        <span className="cw-model-ctx">{effortLabel}</span>
+        {/* show the model's THINKING state here (level / on / off / always) — dynamic per model. */}
+        <span className="cw-model-ctx">{chipLabel}</span>
         <svg className="cw-model-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
       </button>
       {open && (
@@ -447,42 +458,64 @@ function ModelPicker({ model, onChange, disabled, models }) {
           {primaryModels.map(renderModelItem)}
           <div className="cw-model-divline" />
 
-          {/* Effort — opens a flyout to the RIGHT with a note on top (UI only, not wired). */}
-          <div className="cw-flyrow">
-            <button type="button" className="cw-model-row" aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
-              <span>Effort</span><span className="cw-row-spacer" />
-              <span className="cw-row-val">{effortLabel}</span>
-              <svg className="cw-row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg>
-            </button>
-            {fly === 'effort' && (
-              <div ref={flyRef} className={`cw-flymenu cw-flymenu--effort${flyLeft ? ' cw-flymenu--left' : ''}`} role="menu" style={flyShift ? { top: `${-6 + flyShift}px` } : undefined}>
-                <div className="cw-flynote">Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
-                {EFFORT_LEVELS.map((e) => (
-                  <button key={e.id} type="button" role="menuitemradio" aria-checked={effort === e.id}
-                    className={`cw-flyitem${effort === e.id ? ' cw-flyitem--active' : ''}`} onClick={() => { setEffort(e.id); setFly(null); setOpen(false); }}>
-                    <span className="cw-flyitem-l">
-                      {e.label}
-                      {e.badge ? <span className="cw-flybadge">{e.badge}</span> : null}
-                      {e.info ? <svg className="cw-flyitem-info" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.3" /><path d="M8 7.3v3.4M8 5.2h.01" strokeLinecap="round" /></svg> : null}
-                    </span>
-                    {effort === e.id && <svg className="cw-flyitem-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>}
-                  </button>
-                ))}
-                <div className="cw-flydiv" />
-                {/* Thinking toggle — inside the effort flyout (UI only for now). */}
-                <div className="cw-flytoggle">
-                  <span className="cw-flytoggle-main">
-                    <span className="cw-flytoggle-label">Thinking</span>
-                    <span className="cw-flytoggle-note">Can think for more complex tasks</span>
-                  </span>
-                  <button type="button" role="switch" aria-checked={thinking} aria-label="Extended thinking"
-                    className={`cw-switch${thinking ? ' cw-switch--on' : ''}`} onClick={() => setThinking((v) => !v)}>
-                    <span className="cw-switch-knob" />
-                  </button>
+          {/* THINKING — dynamic per the SELECTED model's real capability (from server meta):
+               · graded levels (gpt-oss/gemini) → an Effort flyout (+ on/off toggle if the model allows off)
+               · binary (kimi/glm/minimax)      → a single on/off toggle row
+               · always-on (step)               → a static "Always on" row (no control) */}
+          {(caps.levels || []).length > 0 ? (
+            <div className="cw-flyrow">
+              <button type="button" className="cw-model-row" aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
+                <span>Thinking effort</span><span className="cw-row-spacer" />
+                <span className="cw-row-val">{caps.can_off && !effOn ? 'Off' : levelLabel(effLevel)}</span>
+                <svg className="cw-row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg>
+              </button>
+              {fly === 'effort' && (
+                <div ref={flyRef} className={`cw-flymenu cw-flymenu--effort${flyLeft ? ' cw-flymenu--left' : ''}`} role="menu" style={flyShift ? { top: `${-6 + flyShift}px` } : undefined}>
+                  <div className="cw-flynote">Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
+                  {levelOpts.map((e) => (
+                    <button key={e.id} type="button" role="menuitemradio" aria-checked={effOn && effLevel === e.id}
+                      className={`cw-flyitem${effOn && effLevel === e.id ? ' cw-flyitem--active' : ''}`} onClick={() => { pickLevel(e.id); setFly(null); setOpen(false); }}>
+                      <span className="cw-flyitem-l">
+                        {e.label}
+                        {e.id === caps.default_level ? <span className="cw-flybadge">Default</span> : null}
+                      </span>
+                      {effOn && effLevel === e.id && <svg className="cw-flyitem-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>}
+                    </button>
+                  ))}
+                  <div className="cw-flydiv" />
+                  {caps.can_off ? (
+                    <div className="cw-flytoggle">
+                      <span className="cw-flytoggle-main">
+                        <span className="cw-flytoggle-label">Thinking</span>
+                        <span className="cw-flytoggle-note">Turn off for faster, direct answers</span>
+                      </span>
+                      <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
+                        className={`cw-switch${effOn ? ' cw-switch--on' : ''}`} onClick={toggleThinking}>
+                        <span className="cw-switch-knob" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="cw-flynote">This model always reasons — it can’t be turned off.</div>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          ) : caps.can_off ? (
+            <div className="cw-flytoggle cw-flytoggle--menu">
+              <span className="cw-flytoggle-main">
+                <span className="cw-flytoggle-label">Thinking</span>
+                <span className="cw-flytoggle-note">{effOn ? 'On — reasons before answering' : 'Off — faster, direct answers'}</span>
+              </span>
+              <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
+                className={`cw-switch${effOn ? ' cw-switch--on' : ''}`} onClick={toggleThinking}>
+                <span className="cw-switch-knob" />
+              </button>
+            </div>
+          ) : (
+            <div className="cw-model-row cw-model-row--static" aria-disabled="true">
+              <span>Thinking</span><span className="cw-row-spacer" /><span className="cw-row-val">Always on</span>
+            </div>
+          )}
 
           <div className="cw-model-divline" />
 
@@ -833,7 +866,7 @@ function FileCard({ f, onRemove }) {
 
 // Claude-style "+" menu in the composer — groups Attach file + Deep research + AI Web scraping into
 // one tidy popover instead of loose inline pills.
-function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, onAttach, disabled }) {
+function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane, setForceLane, onAttach, disabled }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -849,6 +882,11 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, onAttach, 
       {on ? <svg className="cw-plus-item-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg> : null}
     </button>
   );
+  // ONE tool at a time: picking a lane clears deep/scrape (and re-clicking the active lane turns it off);
+  // turning on deep/scrape clears the forced lane. So at most one of the five is ever active.
+  const pickLane = (lane) => { setForceLane((c) => (c === lane ? null : lane)); setDeepResearch(false); setScrape(false); };
+  const toggleDeep = () => setDeepResearch((v) => { const nv = !v; if (nv) { setForceLane(null); setScrape(false); } return nv; });
+  const toggleScrape = () => setScrape((v) => { const nv = !v; if (nv) { setForceLane(null); setDeepResearch(false); } return nv; });
   return (
     <div className="cw-plus" ref={ref}>
       <button type="button" className="cw-plus-btn" onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} aria-label="Add files and tools" title="Add files and tools">
@@ -859,9 +897,17 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, onAttach, 
           <Item label="Attach file" on={false} onClick={() => { onAttach(); setOpen(false); }}
             icon={<><path d="M9.8 3.3 4.2 8.9a2.6 2.6 0 0 0 3.7 3.7l5.4-5.4a1.6 1.6 0 0 0-2.3-2.3L6 10" /></>} />
           <div className="cw-plus-sep" />
-          <Item label="Deep research" on={deepResearch} onClick={() => setDeepResearch((v) => !v)}
+          {/* Pick a lane past the auto-router (one at a time). Use when the router mis-picks. */}
+          <Item label="Investigation" on={forceLane === 'investigation'} onClick={() => pickLane('investigation')}
             icon={<><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
-          <Item label="AI Web scraping" on={scrape} onClick={() => setScrape((v) => !v)}
+          <Item label="Data lookup" on={forceLane === 'lookup'} onClick={() => pickLane('lookup')}
+            icon={<><path d="M2.8 4h10.4M2.8 8h10.4M2.8 12h6.4" /></>} />
+          <Item label="Web search" on={forceLane === 'web'} onClick={() => pickLane('web')}
+            icon={<><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.9 1.7 1.9 9.3 0 11M8 2.5c-1.9 1.7-1.9 9.3 0 11" /></>} />
+          <div className="cw-plus-sep" />
+          <Item label="Deep research" on={deepResearch} onClick={toggleDeep}
+            icon={<><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
+          <Item label="AI Web scraping" on={scrape} onClick={toggleScrape}
             icon={<><rect x="2.5" y="2.5" width="11" height="11" rx="1.6" /><path d="M2.5 6h11M6 13.5V6" /></>} />
         </div>
       )}
@@ -869,7 +915,7 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, onAttach, 
   );
 }
 
-export default function ChatView({ thread, loading, busy, model, onModelChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, onElicitAnswered }) {
+export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, onElicitAnswered }) {
   const messages = thread?.messages || [];
   // a widget click or an elicit choice feeds the SAME composer send path (just a normal chat turn)
   const sendFollowUp = useCallback((text) => {
@@ -894,6 +940,9 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   });
   const [deepResearch, setDeepResearch] = useState(false);   // chat-bar "Deep research" toggle
   const [scrape, setScrape] = useState(false);               // chat-bar "AI Web scraping" toggle
+  // Manual LANE OVERRIDE button: forces this turn's lane past the auto-router. One at a time
+  // ('investigation' | 'lookup' | 'web' | null); selecting one also clears deep/scrape (see PlusMenu).
+  const [forceLane, setForceLane] = useState(null);
   const fileRef = useRef(null);                              // hidden <input type=file> for Attach file
   const fileIdRef = useRef(0);                               // stable per-chip id
   const [files, setFiles] = useState([]);                    // attachments: {id,name,size,status,text,tokens,chars,truncated,error}
@@ -964,7 +1013,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     if (!canSend) return;
     const v = draft.trim();
     const attachments = readyFiles.map((f) => ({ name: f.name, text: f.text, chars: f.chars, tokens: f.tokens }));
-    onSend(v, deepResearch, attachments);
+    onSend(v, deepResearch, attachments, null, forceLane);
     setSent(true);  // keep the chips hidden through the send→render gap (see `sent`)
     setDraft('');
     setFiles([]);
@@ -990,8 +1039,14 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       <div className="cw-composer-inner">
         <input ref={fileRef} type="file" multiple style={{ display: 'none' }}
           onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) addFiles(fs); e.target.value = ''; }} />
-        {(deepResearch || scrape) && (
+        {(deepResearch || scrape || forceLane) && (
           <div className="cw-cchips">
+            {forceLane && (
+              <span className="cw-cchip cw-cchip--tool">
+                {forceLane === 'investigation' ? 'Investigation' : forceLane === 'lookup' ? 'Data lookup' : 'Web search'}
+                <button type="button" onClick={() => setForceLane(null)} aria-label="Clear lane">×</button>
+              </span>
+            )}
             {deepResearch && (
               <span className="cw-cchip cw-cchip--tool">Deep research<button type="button" onClick={() => setDeepResearch(false)} aria-label="Turn off Deep research">×</button></span>
             )}
@@ -1019,8 +1074,10 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         />
         <div className="cw-composer-row">
           <PlusMenu deepResearch={deepResearch} setDeepResearch={setDeepResearch}
-            scrape={scrape} setScrape={setScrape} onAttach={() => fileRef.current?.click()} disabled={busy} />
-          <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models} />
+            scrape={scrape} setScrape={setScrape} forceLane={forceLane} setForceLane={setForceLane}
+            onAttach={() => fileRef.current?.click()} disabled={busy} />
+          <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models}
+            thinking={thinking} effort={effort} onThinkingChange={onThinkingChange} onEffortChange={onEffortChange} />
           <span className="cw-composer-spacer" />
           <ContextMeter meter={meter} model={model} models={models} />
           {/* voice input — UI only for now (not wired) */}
@@ -1150,18 +1207,16 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               return (
                 <div key={m.id} className="cw-msg cw-msg--assistant">
                   {/* ONE thinking block per turn, labeled with the TASK (web search / lookup / deep
-                      research). Its body reads top→bottom: the router's decision → the tool TIMELINE →
-                      the model's live reasoning over the results. The answer renders below it. There is
-                      never a second "Thinking…" block. */}
-                  {(m.routeThought || m.reasoning || hasSteps || (m.streaming && !m.text)) ? (
+                      research). Its body reads top→bottom: the tool TIMELINE → the model's REAL live
+                      reasoning over the results. The ROUTER's own thinking is intentionally NEVER shown
+                      — it's internal lane-selection plumbing, not the model's reasoning. So a plain chat
+                      turn with thinking OFF renders NO block at all (no stray "Thought for Xs"). The
+                      answer renders below it. (Investigation has its own block above — untouched.) */}
+                  {(m.reasoning || hasSteps || (m.streaming && !m.text)) ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
                       liveText="Thinking…" doneText="Thought for">
-                      {/* Claude-style nested thinking: the router's decision (ONLY when it precedes a
-                          TOOL — there it explains the tool choice; for a plain chat turn it just
-                          restates the model's reasoning, so we don't double it up), then the TOOL
-                          (web search / lookup / deep research) as its OWN collapsible box with the
-                          timeline inside, then the model's reasoning. The answer renders below. */}
-                      {m.routeThought && (hasSteps || !m.reasoning) ? <div className="cw-think-reason">{m.routeThought}</div> : null}
+                      {/* the TOOL (web search / lookup / deep research) as its OWN collapsible box with
+                          the timeline inside, then the model's reasoning. The router thought is omitted. */}
                       {hasSteps ? (
                         /* Claude-style web/deep search: a collapsible DROPDOWN BOX with the search
                            timeline inside — each query is its own card, sources listed compactly.

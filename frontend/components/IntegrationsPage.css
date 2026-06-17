@@ -9,20 +9,34 @@
   animation: fadeIn var(--dur-3) var(--ease-out) both;
 }
 
-/* ── Header (chrome) ─────────────────────────────────────────────────────── */
-.intg-header {
+/* ── Slim top nav (replaces the tall header + tab bar) ───────────────────── */
+.intg-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--s-3) var(--s-5);
+  gap: 12px;
+  padding: 10px var(--s-7, 32px);
   border-bottom: 1px solid var(--hairline);
   flex-shrink: 0;
 }
-.intg-title { font-size: var(--t-lead); font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
-.intg-sub { font-size: var(--t-xs); color: var(--ink-3); margin-top: 1px; }
+.intg-topbar-title { font-size: 14px; font-weight: 640; color: var(--ink); letter-spacing: -0.01em; }
+.intg-topbar-actions { display: flex; align-items: center; gap: 8px; }
+.intg-brain-btn {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600;
+  padding: 8px 14px; border-radius: 10px; cursor: pointer;
+  background: var(--accent, #d97757); color: #fff; border: 1px solid var(--accent, #d97757);
+  transition: filter .14s, background .14s;
+}
+.intg-brain-btn:hover { filter: brightness(1.05); }
+.intg-brain-btn .ic { width: 15px; height: 15px; }
+.intg-brain-btn--back {
+  background: none; color: var(--ink-2); border-color: var(--hairline-strong, var(--hairline));
+}
+.intg-brain-btn--back:hover { background: var(--pearl, rgba(0,0,0,.04)); color: var(--ink); filter: none; }
 
-.intg-scroll { flex: 1; overflow-y: auto; padding: var(--s-6) var(--s-5) var(--s-8); }
-.intg-content { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-6); }
+.intg-scroll { flex: 1; overflow-y: auto; padding: var(--s-5) var(--s-7, 32px) var(--s-8); }
+/* full-width platform layout — was capped at 880px (chat-column look) */
+.intg-content { max-width: none; margin: 0; display: flex; flex-direction: column; gap: var(--s-6); }
 
 /* ── Hero / run action ───────────────────────────────────────────────────── */
 .intg-hero {

@@ -146,31 +146,27 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
 
   return (
     <div className="intg-page">
-      <div className="intg-header">
-        <div className="intg-title-wrap">
-          <h1 className="intg-title">Integrations</h1>
-          <p className="intg-sub">Build the knowledge graph from your synced integration data</p>
+      <div className="intg-topbar">
+        <span className="intg-topbar-title">{tab === 'brain' ? 'Run AI Brain' : 'Integrations'}</span>
+        <div className="intg-topbar-actions">
+          {tab === 'connect' ? (
+            <button className="intg-brain-btn" onClick={() => setTab('brain')}>
+              <svg className="ic" aria-hidden="true"><use href="#i-bolt" /></svg> Run AI Brain
+            </button>
+          ) : (
+            <button className="intg-brain-btn intg-brain-btn--back" onClick={() => setTab('connect')}>← Integrations</button>
+          )}
+          {onToggleTheme && (
+            <button className="topbar-btn" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
+              <svg className="ic"><use href={theme === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
+            </button>
+          )}
         </div>
-        {onToggleTheme && (
-          <button className="topbar-btn" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
-            <svg className="ic"><use href={theme === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
-          </button>
-        )}
-      </div>
-
-      <div className="intg-tabs" style={{ display: 'flex', gap: 4, padding: '0 28px', borderBottom: '1px solid var(--ig-border-soft, rgba(255,255,255,.08))' }}>
-        {['connect', 'brain'].map((t) => (
-          <button key={t} className={`intg-tab${tab === t ? ' intg-tab--on' : ''}`} onClick={() => setTab(t)}
-            style={{ background: 'none', border: 'none', borderBottom: tab === t ? '2px solid var(--accent,#d97757)' : '2px solid transparent',
-              color: tab === t ? 'var(--text)' : 'var(--text-muted, #9a9488)', fontSize: 13.5, fontWeight: 580, padding: '12px 14px', cursor: 'pointer', marginBottom: -1 }}>
-            {t === 'connect' ? 'Connect & Sync' : 'Run AI Brain'}
-          </button>
-        ))}
       </div>
 
       <div className="intg-scroll">
         {tab === 'connect' && (
-          <div className="intg-content" style={{ paddingTop: 22 }}>
+          <div className="intg-content">
             <IntegrationConnect />
           </div>
         )}

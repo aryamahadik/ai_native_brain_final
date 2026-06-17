@@ -53,6 +53,15 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [loadingId, setLoadingId] = useState(null);
   const [model, setModel] = useState(DEFAULT_MODEL);
+  // Chat-bar thinking controls, per the SELECTED model's capability. null ⇒ use that model's default
+  // (so an un-customized turn is byte-identical to before). Persisted across reloads (with `model`).
+  const [thinking, setThinking] = useState(null);   // null | true | false
+  const [effort, setEffort] = useState(null);        // null | 'low' | 'medium' | 'high'
+  // `restored` is STATE (not a ref) on purpose: the persist effect must SKIP its first run after the
+  // restore effect, else it writes the still-default state and clobbers the saved value. A ref flips
+  // synchronously (persist would see it true with stale state); a state flag only flips on the NEXT
+  // render — after the restored model/thinking have been applied — so persist never clobbers.
+  const [restored, setRestored] = useState(false);
   // PER-THREAD busy: a turn streaming in thread A must NOT freeze thread B (its stop button, model
   // picker, send). Each running thread is tracked by id, so only the thread you're VIEWING reflects
   // its own running state — other threads stay fully usable, and turns can run concurrently.
@@ -68,6 +77,32 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
 
   // model context lengths (for the picker + meter denominator), once
   useEffect(() => { fetchModelMeta().then((d) => d && setModelMeta(d)); }, []);
+
+  // Restore the user's last model + thinking choice on mount (so leaving Chat for another section and
+  // coming back — which REMOUNTS this component — keeps the selection; it must NOT reset to GPT-OSS).
+  // Done in an effect (not a lazy initializer) to avoid an SSR/hydration mismatch.
+  useEffect(() => {
+    try {
+      const m = localStorage.getItem('atmos_chat_model'); if (m) setModel(m);
+      const t = localStorage.getItem('atmos_chat_thinking'); if (t === 'true' || t === 'false') setThinking(t === 'true');
+      const e = localStorage.getItem('atmos_chat_effort'); if (e) setEffort(e);
+    } catch { /* localStorage unavailable — fall back to defaults */ }
+    setRestored(true);
+  }, []);
+  // Persist on change — but ONLY after restore has been APPLIED (`restored` is state, so this skips its
+  // first run while the values are still the mount defaults, never clobbering the saved selection).
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      localStorage.setItem('atmos_chat_model', model);
+      if (thinking === null) localStorage.removeItem('atmos_chat_thinking'); else localStorage.setItem('atmos_chat_thinking', String(thinking));
+      if (effort == null) localStorage.removeItem('atmos_chat_effort'); else localStorage.setItem('atmos_chat_effort', effort);
+    } catch { /* ignore */ }
+  }, [restored, model, thinking, effort]);
+
+  // Switching model resets the thinking choice to that model's default (null) — so a stale level
+  // isn't carried to a model that doesn't support it; the user can then re-tune for the new model.
+  const changeModel = useCallback((id) => { setModel(id); setThinking(null); setEffort(null); }, []);
 
   // LIVE token meter — recompute on model change, thread switch, or a finished turn (NOT per stream
   // delta). Uses the server's Mistral tokenizer over the active thread's messages.
@@ -177,16 +212,21 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     setTurnSeq((s) => s + 1);
   }, [activeId, patchMsg, endTurn]);
 
-  const handleSend = useCallback(async (text, deep = false, attachments = [], priorOverride = null) => {
+  const handleSend = useCallback(async (text, deep = false, attachments = [], priorOverride = null, forceLane = null) => {
     const bodyText = (text || '').trim();
     const atts = Array.isArray(attachments) ? attachments.filter((a) => a && a.text) : [];
     if (!bodyText && atts.length === 0) return;
     // a thread can't run two turns at once — but OTHER threads stay free (per-thread, not global)
     if (activeId && inflightRef.current.has(activeId)) return;
-    // deep web research is an explicit opt-in (the chat-bar toggle) → always the chat/web path,
-    // never the graph investigation, even for a "why" phrasing. An attached file ALSO forces the
-    // chat path (the model must read the file — a KG investigation would ignore it).
-    const investigate = !deep && atts.length === 0 && looksLikeInvestigation(bodyText);
+    // MANUAL LANE OVERRIDE (chat-bar button): forceLane forces this turn's lane regardless of the auto
+    // router — 'investigation' takes the graph-investigator path; 'lookup'/'web' take the chat path and
+    // tell the server to force that lane. With no button selected, the normal heuristic + server router
+    // decide. deep web research / an attached file still force the chat path (the model must read the file).
+    const investigate = forceLane === 'investigation'
+      ? true
+      : (forceLane === 'lookup' || forceLane === 'web')
+        ? false
+        : (!deep && atts.length === 0 && looksLikeInvestigation(bodyText));
 
     // The model-facing content carries the extracted file text; the DISPLAYED user text stays clean
     // (just what they typed) and the file shows as a chip (userMsg.attachments).
@@ -291,6 +331,9 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       messages: history,
       threadId: tid,
       deep,
+      thinking,            // chat-bar thinking choice (null = model default) — chat/lookup/web/agent only
+      effort,              // chat-bar reasoning level for graded models
+      forceLane: (forceLane === 'lookup' || forceLane === 'web') ? forceLane : null,  // chat-bar lane button (server forces it)
       signal,
       onRoute: (r) => { routedTo = r; },
       onRouteThought: (d) => {   // router's routing decision — its own block, BEFORE the timeline
@@ -385,7 +428,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     }
     endTurn(tid);
     setTurnSeq((s) => s + 1);   // turn done → recompute the context meter
-  }, [activeId, threads, active, model, patchMsg, endTurn]);
+  }, [activeId, threads, active, model, thinking, effort, patchMsg, endTurn]);
 
   // Edit / regenerate share one primitive: truncate the thread FROM a user message, delete the
   // superseded rows from the DB, then re-run the (possibly edited) query as a fresh turn. The
@@ -434,7 +477,11 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         loading={loadingId !== null && loadingId === activeId}
         busy={activeBusy}
         model={model}
-        onModelChange={setModel}
+        onModelChange={changeModel}
+        thinking={thinking}
+        effort={effort}
+        onThinkingChange={setThinking}
+        onEffortChange={setEffort}
         panelCollapsed={panelCollapsed}
         onTogglePanel={() => setPanelCollapsed((c) => !c)}
         onSend={handleSend}

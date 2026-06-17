@@ -1,0 +1,2751 @@
+"""
+AI Web Scraper — selenium-driverless (async CDP, no WebDriver fingerprint)
+Requirements:
+  pip install selenium-driverless
+"""
+
+import asyncio
+import logging
+import os
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlparse, urljoin, parse_qs, urlencode
+from urllib.request import Request, urlopen
+from dotenv import load_dotenv
+from mistralai import Mistral
+from ddgs import DDGS
+from trafilatura import extract
+from bs4 import BeautifulSoup
+import json
+import hashlib
+from functools import partial
+from datetime import datetime
+import time
+
+load_dotenv(Path(__file__).parent / ".env")
+
+try:
+    from selenium_driverless import webdriver as driverless_webdriver
+except ImportError as e:
+    print(f"[ERROR] Missing dependency: {e}")
+    print("Run:  pip install selenium-driverless")
+    sys.exit(1)
+
+
+DEFAULT_URL      = "https://stake.com"
+HEADLESS         = False
+TIMEOUT_MS       = 60_000
+OUTPUT_HTML_FILE = "output.html"
+# selenium-driverless waits this long for CDP to connect after spawning Chrome (default 30 is tight on macOS)
+CHROME_CONNECT_TIMEOUT = float(os.getenv("SCRAPER_CHROME_CONNECT_TIMEOUT", "90"))
+SCRAPER_CHROME_DEBUG = os.getenv("SCRAPER_CHROME_DEBUG", "").strip().lower() in ("1", "true", "yes")
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s  %(levelname)-8s  %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger("scraper")
+
+MISTRAL_API_KEY     = os.getenv("MISTRAL_API_KEY", "")
+MISTRAL_MODEL       = "mistral-small-2603"
+MISTRAL_EMBED_MODEL = "mistral-embed"   # 1024-dim cosine embeddings
+MISTRAL_MAX_TOKENS  = 30000
+
+# API Keys for Mistral
+API_KEYS = [os.getenv(f"MISTRAL_API_KEY_{i}", os.getenv("MISTRAL_API_KEY", "")) for i in range(1, 6)]
+API_KEYS = [k for k in API_KEYS if k]
+
+# Search configuration
+QUERY_VARIATION_SUFFIXES = [
+    "reviews OR customer reviews",
+    "forum discussions OR reddit",
+    "social media comments OR blogs",
+    "ratings OR complaints",
+    "articles OR experiences",
+]
+
+# Stop flag
+_stop_requested = False
+_logs = []
+
+def request_stop():
+    global _stop_requested
+    _stop_requested = True
+
+def clear_stop():
+    global _stop_requested
+    _stop_requested = False
+
+def is_stopped():
+    return _stop_requested
+
+def get_logs(max_lines: int = 200) -> list:
+    return _logs[-max_lines:] if _logs else []
+
+def _add_log(msg: str):
+    global _logs
+    timestamp = datetime.now().strftime("%H:%M:%S")
+    line = f"{timestamp}  {msg}"
+    _logs.append(line)
+    if len(_logs) > 2000:
+        _logs = _logs[-1500:]
+    return line
+
+
+def build_query_variations(base_query: str) -> list[str]:
+    return [f"{base_query} {suffix}" for suffix in QUERY_VARIATION_SUFFIXES]
+
+
+def search_duckduckgo(query: str, max_results: int = 20) -> list[dict]:
+    ddgs = DDGS()
+    try:
+        results = ddgs.text(query, max_results=max_results)
+        return results or []
+    except Exception as e:
+        log.warning(f"⚠️  Search error: {e}")
+        try:
+            partial = list(ddgs._results) if hasattr(ddgs, "_results") else []
+            if partial:
+                log.info(f"  Using {len(partial)} partial results")
+                return partial
+        except Exception:
+            pass
+        return []
+
+
+def generate_content_with_intelligent_fallback(model: str, contents: str, json_mode: bool = False):
+    """Generate content using Mistral AI with retry on failure (sync, runs in thread)."""
+    client = Mistral(api_key=MISTRAL_API_KEY)
+    retries = 0
+
+    while True:
+        try:
+            log.info(f"📤 Requesting Mistral model: {model}")
+            response = client.chat.complete(
+                model=model,
+                messages=[{"role": "user", "content": contents}],
+                max_tokens=MISTRAL_MAX_TOKENS,
+                response_format={"type": "json_object"} if json_mode else None,
+            )
+            text = response.choices[0].message.content
+            log.info(f"✅ Mistral success — response length: {len(text) if text else 0}")
+            return text
+        except Exception as e:
+            retries += 1
+            error_str = str(e)
+            log.warning(f"⚠️  Mistral error (attempt {retries}): {error_str[:100]}")
+            if "Prompt contains" in error_str or ("400" in error_str and "token" in error_str.lower()):
+                log.error("❌ Prompt too large for Mistral context window — skipping this page")
+                raise
+            log.info("⏳ Waiting 10 sec before retry...")
+            time.sleep(10)
+
+
+async def _mistral_async(model: str, contents: str, json_mode: bool = False):
+    """Non-blocking wrapper — runs the sync Mistral call in a thread pool
+    so it never blocks the asyncio event loop (and freezes FastAPI)."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(
+        None,
+        generate_content_with_intelligent_fallback,
+        model, contents, json_mode,
+    )
+
+
+async def _to_thread(fn, *args, **kwargs):
+    """Run any blocking sync function in the thread pool — never blocks the event loop."""
+    import functools
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, functools.partial(fn, *args, **kwargs))
+
+
+async def scrape(url: str) -> str:
+    """Fetch HTML using the shared selenium-driverless Chrome (async CDP, no WebDriver)."""
+    try:
+        driver = await _get_driver()
+    except RuntimeError as e:
+        log.error(f"❌ Cannot scrape — Chrome unavailable: {e}")
+        return None
+
+    log.info(f"Navigating → {url}")
+    try:
+        # wait_load=False = don't block on stylesheets/images/fonts; just DOM
+        await driver.get(url, wait_load=False, timeout=20)
+    except Exception as exc:
+        log.warning(f"goto: {exc} — grabbing whatever is on the page")
+
+    # Short adaptive wait: poll until body has content (max 6 s)
+    html = None
+    for attempt in range(6):
+        await asyncio.sleep(1)
+        try:
+            html = await driver.page_source
+        except Exception:
+            await _reset_driver()
+            return None
+        # Stop early once we have meaningful content (>500 chars)
+        if html and len(html) > 500:
+            break
+
+    if not html:
+        log.warning(f"Empty page_source for {url}")
+        return None
+
+    log.info(f"HTML fetched ({len(html):,} chars)")
+    return html
+
+
+_DATE_META_KEY_SUBSTRINGS = (
+    "date", "time", "published", "modified", "created", "issued", "upload",
+)
+
+
+def _walk_jsonld_collect_dates(obj, acc: list, depth: int = 0) -> None:
+    if depth > 42:
+        return
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            lk = str(k).lower()
+            if isinstance(v, str) and len(v) > 3 and re.search(r"\d{4}", v):
+                if any(t in lk for t in ("date", "time", "upload")):
+                    acc.append(f"{k}: {v}")
+            else:
+                _walk_jsonld_collect_dates(v, acc, depth + 1)
+    elif isinstance(obj, list):
+        for it in obj[:100]:
+            _walk_jsonld_collect_dates(it, acc, depth + 1)
+
+
+def build_date_ai_prefix(soup: BeautifulSoup, meta_tags: dict, max_dom_lines: int = 220) -> str:
+    """
+    Collect machine-readable dates from the *original* DOM + meta + JSON-LD.
+    Prepended to page text for the model (critical when USE_RAW omitted these before,
+    and when trafilatura strips <time> nodes from the extracted body).
+    """
+    parts: list[str] = []
+
+    meta_lines = []
+    for k, v in sorted(meta_tags.items()):
+        if not v:
+            continue
+        kl = str(k).lower()
+        if any(s in kl for s in _DATE_META_KEY_SUBSTRINGS):
+            meta_lines.append(f"{k}: {v}")
+    if meta_lines:
+        parts.append(
+            "[DOCUMENT DATES FROM META TAGS — prefer for page/article dates when they match an item]\n"
+            + "\n".join(meta_lines)
+        )
+
+    jd_acc: list[str] = []
+    for script in soup.find_all("script", type=lambda x: x and "ld+json" in str(x).lower()):
+        raw = (script.string or script.get_text() or "").strip()
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+        _walk_jsonld_collect_dates(data, jd_acc)
+    if jd_acc:
+        jd_uniq = list(dict.fromkeys(jd_acc))[:50]
+        parts.append("[DATES FROM JSON-LD — use when they match an item]\n" + "\n".join(jd_uniq))
+
+    ip_lines: list[str] = []
+    for el in soup.find_all(attrs={"itemprop": True}):
+        ip = str(el.get("itemprop", "")).lower()
+        if "date" not in ip and ip not in (
+            "datepublished",
+            "datecreated",
+            "datemodified",
+            "uploaddate",
+        ):
+            continue
+        dt = el.get("datetime") or el.get("content")
+        txt = (dt or el.get_text(" ", strip=True) or "").strip()
+        if txt and len(ip_lines) < 100:
+            ip_lines.append(f"itemprop={el.get('itemprop')!r} value={txt[:220]!r}")
+    if ip_lines:
+        parts.append("[MICRODATA / ITEMPROP DATE FIELDS]\n" + "\n".join(ip_lines))
+
+    seen_ids: set[int] = set()
+    dom_lines: list[str] = []
+    for el in soup.find_all(attrs={"datetime": True}):
+        if len(dom_lines) >= max_dom_lines:
+            break
+        if id(el) in seen_ids:
+            continue
+        seen_ids.add(id(el))
+        dt = el.get("datetime", "") or ""
+        txt = el.get_text(" ", strip=True)
+        if dt or txt:
+            dom_lines.append(f"<{el.name}> datetime={dt!r} text={txt!r}")
+    for el in soup.find_all("time"):
+        if len(dom_lines) >= max_dom_lines:
+            break
+        if id(el) in seen_ids:
+            continue
+        seen_ids.add(id(el))
+        dt = el.get("datetime", "") or ""
+        txt = el.get_text(" ", strip=True)
+        if dt or txt:
+            dom_lines.append(f"<time> datetime={dt!r} text={txt!r}")
+    if dom_lines:
+        parts.append(
+            f"[DATETIME ELEMENTS IN DOM — up to {max_dom_lines} lines; map to nearest item in reading order]\n"
+            + "\n".join(dom_lines)
+        )
+
+    if not parts:
+        return ""
+    return "\n\n" + "\n\n".join(parts) + "\n\n"
+
+
+def process_html(
+    html: str,
+    current_url: str = "",
+    search_query: str = "",
+    scope_keywords: list | None = None,
+    scope_exclusions: list | None = None,
+):
+    """
+    Send HTML to Mistral for JSON extraction. Topic relevance is enforced here in the
+    prompt (not by post-hoc string matching): scope_keywords narrow what items to emit.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+
+    meta_tags = {}
+    for tag in soup.find_all("meta"):
+        name = tag.get("property") or tag.get("name") or ""
+        content = tag.get("content", "")
+        if name and content:
+            meta_tags[name.lower()] = content
+
+    review_metadata = []
+    articles = soup.find_all("article")
+    for i, article in enumerate(articles):
+        entry = {"index": i}
+
+        time_el = article.find("time")
+        if time_el:
+            raw_dt = time_el.get("datetime", "") or ""
+            entry["date"] = raw_dt[:10] if len(raw_dt) >= 10 else (raw_dt or None)
+            entry["date_text"] = time_el.get_text(strip=True)
+            if raw_dt:
+                entry["datetime_attr_full"] = raw_dt
+
+        times_in = []
+        for tel in article.find_all("time"):
+            times_in.append(
+                {
+                    "datetime": tel.get("datetime", "") or None,
+                    "text": tel.get_text(" ", strip=True)[:220],
+                }
+            )
+        if times_in:
+            entry["all_time_tags_in_article"] = times_in[:15]
+
+        ip_dates = []
+        for el in article.find_all(attrs={"itemprop": True}):
+            ip = str(el.get("itemprop", "")).lower()
+            if "date" not in ip and ip not in (
+                "datepublished",
+                "datecreated",
+                "datemodified",
+                "uploaddate",
+            ):
+                continue
+            val = el.get("datetime") or el.get("content") or el.get_text(" ", strip=True)
+            if val:
+                ip_dates.append({"itemprop": el.get("itemprop"), "value": str(val)[:240]})
+        if ip_dates:
+            entry["microdata_dates"] = ip_dates[:12]
+
+        review_metadata.append(entry)
+
+    date_ai_prefix = build_date_ai_prefix(soup, meta_tags)
+
+    raw_chars = len(html)
+    raw_tokens = raw_chars // 2
+    USE_RAW = raw_tokens <= 190_000
+
+    print(f"── Input size ──────────────────────────")
+    print(f"  Characters : {raw_chars:,}")
+    print(f"  Est. tokens: {raw_tokens:,}  (limit: 190,000)")
+    print(f"  Raw HTML   : {USE_RAW}")
+    print(f"────────────────────────────────────────")
+
+    # Extract pagination links from raw HTML BEFORE trafilatura strips them
+    pagination_links = []
+    for a in soup.find_all("a", href=True):
+        href = a.get("href", "")
+        text = a.get_text(strip=True)
+        classes = " ".join(a.get("class", []))
+        if "page" in href.lower() or "pagination" in classes.lower() or "next" in text.lower():
+            pagination_links.append(f'href="{href}" text="{text}"')
+    pagination_context = ""
+    if pagination_links:
+        pagination_context = "\n\n[PAGINATION LINKS FOUND IN HTML — use these for the href field]\n" + "\n".join(pagination_links[:30]) + "\n"
+
+    if USE_RAW:
+        content = date_ai_prefix + pagination_context + html
+    else:
+        extracted = extract(html, include_comments=True, include_tables=True, no_fallback=False, favor_recall=True)
+        body = extracted if extracted else html
+        content = date_ai_prefix + pagination_context + body[:1_000_000]
+
+    chars  = len(content)
+    words  = len(content.split())
+    tokens = chars // 4
+    print(f"  Processed chars: {chars:,}")
+    print(f"  Words      : {words:,}")
+    print(f"  Tokens     : {tokens:,}")
+    print(f"  Review metadata found: {len(review_metadata)}")
+    print(f"────────────────────────────────────────")
+
+    # Determine current page number from URL so we can tell the AI exactly what next page is
+    current_page_num = 1
+    next_page_num = 2
+    if current_url:
+        parsed_current = urlparse(current_url)
+        qs = parse_qs(parsed_current.query)
+        page_vals = qs.get("page", [])
+        if page_vals:
+            try:
+                current_page_num = int(page_vals[0])
+                next_page_num = current_page_num + 1
+            except ValueError:
+                pass
+
+    current_url_info = f"""
+CURRENT PAGE CONTEXT (CRITICAL — read before doing pagination):
+  Current URL being scraped: {current_url if current_url else "unknown"}
+  Current page number      : {current_page_num}  (a URL with no ?page= param = page 1)
+  Next page number         : {next_page_num}
+""" if current_url else ""
+
+    kw_list = [str(k).strip() for k in (scope_keywords or []) if k and str(k).strip()]
+    ex_list = [str(e).strip() for e in (scope_exclusions or []) if e and str(e).strip()]
+    sq = (search_query or "").strip()
+
+    if kw_list or ex_list or sq:
+        relevance_block = f"""
+RELEVANCE & TOPIC SCOPE (APPLIES TO THE "items" ARRAY — READ BEFORE EXTRACTING):
+  User search / crawl intent: "{sq if sq else "(not provided)"}"
+  Topic keywords — include an item in "items" ONLY if its main substance (title + text) is clearly related to the search intent above AND to these topic angle(s) (e.g. product line, method, or feature such as "DTF"):
+    {", ".join(kw_list) if kw_list else "— (none listed) — in that case, use the search intent + this page’s actual subject; still omit irrelevant side topics and boilerplate."}
+  Exclusion phrases — do NOT include any item whose primary content is about or dominated by:
+    {", ".join(ex_list) if ex_list else "— (none) —"}
+  - Skip: navigation, cookie/legal boilerplate, login walls, category menus, unrelated product blocks, and generic "Trustpilot experience" / platform meta text that is not a real user review.
+  - If nothing on the page matches the topic scope, return "items": [].
+"""
+        rule7 = (
+            "7. TOPIC SCOPE: Obey RELEVANCE & TOPIC SCOPE above for every item. "
+            "Off-topic or duplicate-of-navigation content must not appear in \"items\"."
+        )
+    else:
+        relevance_block = """
+RELEVANCE: No specific topic scope was set. Extract substantive on-page content (reviews, comments, article body) and skip navigation, footers, and boilerplate.
+"""
+        rule7 = (
+            "7. Extract all substantive on-topic items (see RELEVANCE); omit pure navigation, "
+            "cookie banners, and non-content UI strings."
+        )
+
+    full_prompt = f"""You are a universal web page content extractor. Return ONLY valid JSON — no markdown, no explanation.
+{current_url_info}
+{relevance_block}
+PAGE METADATA:
+{json.dumps(meta_tags, indent=2)}
+
+REVIEW METADATA (MATCH BY INDEX - use these for date/time):
+{json.dumps(review_metadata, indent=2)}
+
+DATE ASSIGNMENT (additional instructions — keep following every rule above): Before "Page content", blocks may list dates from meta tags, JSON-LD, microdata itemprop, and <time>/datetime nodes from the original page. Use them to fill each item's "date" (prefer ISO YYYY-MM-DD when derivable) and "time" (use relative phrases like "3 days ago" when the page only shows those). When REVIEW METADATA lists dates or "all_time_tags_in_article" for index N, assign those to the item that corresponds to that article index in reading order. If several datetimes appear near one item, choose the one that clearly belongs to that post (not global site chrome or sidebars).
+
+STEP 1 — Detect the page type.
+
+Common fields for ALL item types (every single item MUST include ALL of these):
+  - "type": "overview" | "summary" | "review" | "social_mention" | "article" | "bullet_list" | "faq" | "comment" | "forum_post" | "other"
+  - "title": section heading or article title if present, else null
+  - "text": the full text content (do NOT truncate, merge all paragraphs into one text field)
+  - "sentiment": MANDATORY on every item — "positive", "neutral", or "negative". Read the tone of the text carefully. NEVER omit this field on any item, regardless of type.
+  - "confidence": MANDATORY on every item — float 0.0–1.0 representing how certain you are about the sentiment. NEVER omit this field on any item.
+
+Fields for REVIEWS (ALL are required — include field even if null):
+  - "rating": float. Use 0.0–5.0 for 5-star scale, 0.0–10.0 for 10-point scale. Do NOT multiply 5-star ratings — a 5-star review = rating: 5.0, scale: "5-star". A 10/10 review = rating: 10.0, scale: "10-point". % → ÷10, thumbs up = 5, thumbs down = 1
+  - "scale": "5-star" | "10-point" | "percentage" | "letter-grade" | "thumbs"
+  - "sentiment": derive from rating — "positive" if rating ≥7.0, "neutral" if 4.0–6.9, "negative" if <4.0. If no rating, infer from text.
+  - "confidence": float 0.0–1.0
+  - "date": published date (e.g. "2024-03-15"), or null if not found
+  - "time": relative time if present ("3 days ago", "2 weeks ago"), or null
+
+Fields for ARTICLES/BLOGS:
+  - "sentiment": infer from overall tone of the article — required
+  - "confidence": required
+  - "date": published date, else null
+
+Fields for FORUM POSTS / COMMENTS / SOCIAL_MENTIONS:
+  - "sentiment": infer from the opinion/tone expressed — required
+  - "confidence": required
+  - "date": posted date, else null
+
+CRITICAL RULES:
+1. EVERY item — review, article, comment, forum_post, social_mention, bullet_list, faq, other — MUST have "sentiment" and "confidence". No exceptions. If unsure, pick the closest match and set confidence low (e.g. 0.5).
+2. ALWAYS include date/time/rating fields for reviews - set to null if not found (do NOT omit the keys)
+3. For HTML pages, look in: aria-label attributes, data-* attributes, <time datetime="..."> tags, class names containing "date", "rating", "star", meta tags with "date"
+4. For articles/blogs: Merge ALL sections into ONE "text" field - do NOT split by subheadings
+5. Each review/forum post = ONE item, never merge
+6. NEVER omit sentiment/confidence on any item — this is non-negotiable
+{rule7}
+
+STEP 3 — Overall sentiment: "label" + "confidence" float.
+
+STEP 4 — Pagination: detect how more content is loaded and find the next page link if one exists.
+
+  First, classify the pagination TYPE:
+  - "next_page"      → a clickable link/button with an href that leads to the next page (e.g. "Next", "›", "page=N")
+  - "load_more"      → a button that loads more content into the SAME page without a URL (no href, JS-triggered)
+  - "infinite_scroll" → content loads automatically as you scroll (no button, no link)
+  - "none"           → single-page content, no more pages exist
+
+  Then, ONLY if type is "next_page":
+  - We are on page {current_page_num}. Next page is {next_page_num}.
+  - Look for links/buttons labelled "Next", "Next page", "›", "»", OR numbered page links (e.g. a link showing "{next_page_num}") where the href contains "page={next_page_num}".
+  - NEVER return the href for the current page ({current_page_num}) or any earlier page.
+  - CRITICAL: Copy the href EXACTLY as it appears in the HTML — do NOT rewrite or guess the URL. If the link says href="/review/foo.com?page=2" return that verbatim. Never change the path (e.g. /review/ vs /reviews/).
+  - IMPORTANT: If the href contains a fragment (e.g. href="/reviews?page=2#section"), copy the ENTIRE href including the fragment. Do NOT return just the fragment (#section) alone — always return the full href.
+  - Set has_link=true and return the href exactly as it appears (relative or absolute).
+  - If type is NOT "next_page", set has_link=false and href=null.
+
+Return this exact JSON structure with ALL fields populated:
+{{
+  "page_type": "product_reviews",
+  "overall_sentiment": "negative",
+  "overall_confidence": 0.95,
+  "items": [
+    {{
+      "type": "summary",
+      "title": "Overall Rating Summary",
+      "text": "...",
+      "rating": 7.8,
+      "scale": "5-star",
+      "sentiment": "positive",
+      "confidence": 0.92,
+      "date": "2024-03-15",
+      "time": null
+    }},
+    {{
+      "type": "review",
+      "title": "Review title if present",
+      "text": "Full review text...",
+      "rating": 5.0,
+      "scale": "5-star",
+      "sentiment": "positive",
+      "confidence": 0.95,
+      "date": "2024-03-20",
+      "time": "2 days ago"
+    }},
+    {{
+      "type": "comment",
+      "title": null,
+      "text": "Example comment expressing an opinion...",
+      "sentiment": "neutral",
+      "confidence": 0.78,
+      "date": "2024-03-18",
+      "time": "2 days ago"
+    }},
+    {{
+      "type": "forum_post",
+      "title": "Thread title here",
+      "text": "Full forum post text...",
+      "sentiment": "negative",
+      "confidence": 0.85,
+      "date": "2024-03-10"
+    }},
+    {{
+      "type": "article",
+      "title": "Full Article Title",
+      "text": "Complete article text merged together...",
+      "sentiment": "positive",
+      "confidence": 0.72,
+      "date": "2024-03-10"
+    }}
+  ],
+  "pagination": {{
+    "type": "next_page",
+    "href": "/reviews?page=2",
+    "has_link": true
+  }}
+}}
+
+Page content:
+{content}"""
+
+    response = generate_content_with_intelligent_fallback(
+        model=MISTRAL_MODEL,
+        contents=full_prompt,
+        json_mode=True,
+    )
+    
+    text = response.strip()
+    if text.startswith("```"):
+        parts = text.split("```")
+        text = parts[1] if len(parts) > 1 else text
+        if text.startswith("json"):
+            text = text[4:]
+    text = text.strip()
+    
+    output = text
+    print(output)
+    print("── JSON Extraction Complete ─────────────────")
+    return output
+
+
+_SOCIAL_DOMAINS = {
+    "youtube.com", "youtu.be", "reddit.com", "tiktok.com",
+    "linkedin.com", "instagram.com", "facebook.com", "fb.com",
+    "x.com", "twitter.com", "threads.net", "pinterest.com",
+    "quora.com", "discord.com", "medium.com", "substack.com",
+    "hackernews.com", "news.ycombinator.com", "producthunt.com",
+}
+
+
+def heuristic_filter(urls: list) -> list:
+    """Remove obviously irrelevant URLs using patterns. Always keeps social/forum URLs."""
+    bad_patterns = [
+        '.pdf', '.zip', '.exe', '.jpg', '.png', '.gif', '.mp3', '.mp4',  # Files
+        'cdn.', 'ads.', 'analytics.', 'tracker.',  # Ad/tracking domains
+        'static.', 'images.', 'api.', 'cdn.',  # Resource domains
+        'javascript:', 'mailto:', 'tel:',  # Non-HTTP
+    ]
+
+    filtered = []
+    removed = []
+
+    for url in urls:
+        url_lower = url.lower()
+        domain = urlparse(url).netloc.lstrip("www.")
+        # Never remove social media / forums regardless of other patterns
+        if any(domain == s or domain.endswith("." + s) for s in _SOCIAL_DOMAINS):
+            filtered.append(url)
+            continue
+        is_bad = any(pattern in url_lower for pattern in bad_patterns)
+
+        if is_bad:
+            removed.append(url)
+        else:
+            filtered.append(url)
+
+    if removed:
+        log.info(f"🗑️  Heuristic filter removed {len(removed)} URLs (files, ads, etc.)")
+
+    return filtered
+
+
+def ai_filter_urls(
+    urls: list,
+    query: str,
+    score_threshold: float = 0.6,
+    extra_keywords: list | None = None,
+) -> list:
+    """
+    Single Mistral call that:
+    1. Scores each URL for relevance to query (removes low-score URLs)
+    2. Removes paginated duplicates of the same URL series (keeps only the lowest page)
+    """
+    if not urls:
+        return []
+
+    kw_block = ""
+    if extra_keywords:
+        kw = ", ".join(str(k) for k in extra_keywords if k)
+        if kw:
+            kw_block = f"\n3. SCOPE KEYWORDS: The user also cares that pages relate to: {kw}. Prefer URLs likely to discuss these terms (adds to relevance)."
+
+    prompt = f"""You are a URL filter. Given a search query and a list of URLs, do TWO things in one pass:
+
+1. RELEVANCE: Remove URLs that are clearly irrelevant to the query (score < 0.6).
+   IMPORTANT: ALWAYS keep URLs from social media and forums (YouTube, Reddit, TikTok, LinkedIn, Instagram, Facebook, X/Twitter, Threads, Pinterest, Quora, Discord, Medium, Substack, Hacker News, Product Hunt) even if the relevance is uncertain — they often contain real user reviews and discussions.
+2. PAGINATION DEDUP: If multiple URLs share the same domain + path but differ only by a page parameter (e.g. /reviews, /reviews?page=5, /reviews?page=10), keep ONLY the lowest-page one (or the one with no page param). The scraper will follow pagination automatically.{kw_block}
+
+Search query: "{query}"
+
+Return ONLY a JSON array of URLs to keep, no explanation:
+["url1", "url2", ...]
+
+URLs:
+{json.dumps(urls, indent=2)}"""
+
+    try:
+        response = generate_content_with_intelligent_fallback(
+            model=MISTRAL_MODEL,
+            contents=prompt,
+            json_mode=True,
+        )
+        text = response.strip()
+        if text.startswith("```"):
+            parts = text.split("```")
+            text = parts[1] if len(parts) > 1 else text
+            if text.startswith("json"):
+                text = text[4:]
+        text = text.strip()
+        kept = json.loads(text)
+        if isinstance(kept, list) and all(isinstance(u, str) for u in kept):
+            removed = len(urls) - len(kept)
+            if removed > 0:
+                log.info(f"🤖 AI filter removed {removed} URLs (irrelevant or pagination duplicates)")
+            return kept
+    except Exception as e:
+        log.warning(f"⚠️  AI filter error: {e}, keeping all URLs")
+
+    return urls
+
+
+def diagnose_blocked_html(visible_text: str, url: str) -> bool:
+    """
+    Feed the visible text of a thin page to AI and determine if it is blocked/gated
+    or just a legitimately sparse page with real content.
+
+    Args:
+        visible_text: Visible text already extracted (scripts/styles stripped).
+                      Passing visible text — not raw HTML — so Gemini sees actual
+                      content even if sparse, and isn't confused by JS/CSS noise.
+        url: The URL being checked (for context).
+
+    Returns True  → page is blocked/gated, stop pagination for this domain.
+    Returns False → page is genuinely sparse but real content, continue.
+    """
+    # Cap at 3000 chars — enough to see any block/login message or sparse real reviews
+    sample = visible_text[:3000]
+
+    prompt = f"""You are a web scraping assistant. A page returned very little visible text. Determine if it is a real (but sparse) content page or a blocked/gated page.
+
+URL: {url}
+
+Visible page text (scripts and styles already removed):
+{sample}
+
+Return ONLY valid JSON — no explanation:
+{{
+  "status": "blocked" | "login_required" | "captcha" | "cloudflare" | "real_content",
+  "reason": "one-line explanation"
+}}
+
+Rules:
+- "blocked"         → bot-block page, access denied, error page with no real data
+- "login_required"  → page asks user to sign in / create account to view content
+- "captcha"         → CAPTCHA or challenge page
+- "cloudflare"      → Cloudflare "Just a moment" / DDoS protection page
+- "real_content"    → page has actual reviews / articles / data, even if only 1-2 items (sparse is fine)
+
+IMPORTANT: If the text contains any real reviews, articles, or product data — even just 1 or 2 — classify as "real_content". Only classify as blocked/gated if the page is clearly preventing access."""
+
+    try:
+        response = generate_content_with_intelligent_fallback(
+            model=MISTRAL_MODEL,
+            contents=prompt,
+            json_mode=True,
+        )
+        text = response.strip()
+        if text.startswith("```"):
+            text = text.split("```")[1]
+            if text.startswith("json"):
+                text = text[4:]
+        result = json.loads(text)
+        status = result.get("status", "real_content")
+        reason = result.get("reason", "")
+        if status != "real_content":
+            log.warning(f"🚫 Page diagnosis: {status} — {reason}")
+            return True, status   # blocked, with specific reason
+        log.info(f"✅ Page diagnosis: real_content — {reason}")
+        return False, "real_content"
+    except Exception as e:
+        log.warning(f"⚠️  Page diagnosis failed ({e}), assuming real content")
+        return False, "real_content"
+
+
+# Threshold: if VISIBLE text word count is below this, run the block diagnosis.
+# Checked on extracted text (scripts/styles stripped), not raw HTML.
+THIN_CONTENT_WORD_THRESHOLD = 600
+
+
+def get_visible_text(html: str) -> str:
+    """Extract visible text only — strips all script/style/noscript/head tags."""
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "noscript", "head"]):
+        tag.decompose()
+    return soup.get_text(separator=" ", strip=True)
+
+
+def _safe_items(raw_items) -> list[dict]:
+    """
+    Normalize the 'items' array returned by Mistral.
+    Mistral occasionally returns items as strings or mixed types instead of
+    plain JSON objects. This helper filters to only dict elements, silently
+    dropping anything that isn't a dict (strings, nulls, etc.).
+    """
+    if not isinstance(raw_items, list):
+        return []
+    result = []
+    for it in raw_items:
+        if isinstance(it, dict):
+            result.append(it)
+        elif isinstance(it, str):
+            # Mistral sometimes wraps a JSON object in a string — try to parse it
+            stripped = it.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, dict):
+                        result.append(parsed)
+                except (json.JSONDecodeError, ValueError):
+                    pass
+            # plain string fields (field names or freetext) are discarded
+    return result
+
+
+async def scrape_and_extract(
+    url: str,
+    search_query: str = "",
+    scope_keywords: list | None = None,
+    scope_exclusions: list | None = None,
+):
+    """
+    Scrape URL and extract content using AI.
+    Returns raw JSON data (no file saving), or the string "BLOCKED" if the page
+    is a login wall / Cloudflare block / CAPTCHA (caller should stop pagination).
+
+    Args:
+        url: The URL to scrape
+        search_query: User search string (context for what to extract)
+        scope_keywords: Narrow topics the model must focus on in each item (e.g. DTF)
+        scope_exclusions: Phrases/themes to exclude from items
+
+    Returns:
+        str: Extracted JSON content, "BLOCKED", or None on hard failure
+    """
+    try:
+        # Step 1: Fetch HTML
+        log.info(f"🌐 Processing: {url}")
+        html = await scrape(url)
+
+        if not html:
+            log.error("Failed to fetch HTML.")
+            return None
+
+        # Step 2: Thin-content guard — count VISIBLE words (raw HTML is always large)
+        visible_text = get_visible_text(html)
+        visible_words = len(visible_text.split())
+        print(f"  Visible text words: {visible_words}")
+        if visible_words == 0:
+            log.warning(f"⚠️  Zero visible words for {url} — diagnosing raw HTML ({len(html):,} chars)")
+            is_blocked, block_reason = await _to_thread(diagnose_blocked_html, html[:3000], url)
+            if is_blocked:
+                return f"BLOCKED:{block_reason}"
+            return "BLOCKED:empty_page"
+        if visible_words < THIN_CONTENT_WORD_THRESHOLD:
+            log.warning(f"⚠️  Thin content detected ({visible_words} visible words) for {url} — running block diagnosis")
+            is_blocked, block_reason = await _to_thread(diagnose_blocked_html, visible_text, url)
+            if is_blocked:
+                return f"BLOCKED:{block_reason}"
+
+        # Step 3: Process and extract (run in thread — calls Mistral which is blocking)
+        log.info("🤖 Extracting content with AI...")
+        output = await _to_thread(
+            process_html,
+            html,
+            url,
+            search_query,
+            scope_keywords,
+            scope_exclusions,
+        )
+
+        # Step 4: Sanity-check extracted output — reject if AI found no real items
+        # (e.g. page was a bot-protection shell that slipped past the word threshold)
+        try:
+            extracted_json = json.loads(output)
+            items = _safe_items(extracted_json.get("items", []))
+            # Write normalised items back so downstream code also gets clean dicts
+            extracted_json["items"] = items
+            output = json.dumps(extracted_json)
+            real_items = [
+                it for it in items
+                if it.get("type") in ("review", "article", "summary") and it.get("rating") is not None
+            ]
+            block_keywords = ("access denied", "captcha", "not accessible", "verify you are human", "security check")
+            all_text = " ".join(it.get("text", "") for it in items).lower()
+            if not real_items and any(kw in all_text for kw in block_keywords):
+                log.warning(f"⚠️  Extracted output contains block message, not real content — treating as blocked")
+                return "BLOCKED:captcha_in_content"
+        except (json.JSONDecodeError, TypeError):
+            pass
+
+        return output
+
+    except Exception as e:
+        log.error(f"❌ Error processing {url}: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
+
+
+def resolve_next_page_url(parent_url: str, pagination_href: str, domain_cache: dict) -> str:
+    """
+    Resolve a pagination href (relative or absolute) to a full URL.
+    Uses AI once per domain to understand the URL pattern, then caches it.
+
+    Args:
+        parent_url: The URL that was just scraped (page 1, 2, etc.)
+        pagination_href: The href value returned by the AI (may be relative)
+        domain_cache: Dict keyed by netloc — set to True after first AI analysis
+
+    Returns:
+        Full absolute URL string, or empty string on failure.
+    """
+    if not pagination_href:
+        return ""
+
+    # Already a full URL — return directly (no AI needed)
+    if pagination_href.startswith("http://") or pagination_href.startswith("https://"):
+        return pagination_href
+
+    domain = urlparse(parent_url).netloc
+
+    if domain not in domain_cache:
+        # First time seeing this domain — ask AI to resolve the pattern
+        prompt = f"""You are a URL resolver. Given a parent page URL and a relative pagination href found on that page, return the full absolute URL for the next page.
+
+Parent URL: {parent_url}
+Pagination href: {pagination_href}
+
+Rules:
+- Combine the parent URL's scheme+domain with the relative href correctly
+- Handle query strings, fragments, and path-relative links properly
+- Return ONLY valid JSON, no explanation:
+
+{{"full_url": "https://example.com/path?page=2"}}"""
+
+        try:
+            response = generate_content_with_intelligent_fallback(
+                model=MISTRAL_MODEL,
+                contents=prompt,
+                json_mode=True,
+            )
+            text = response.strip()
+            # Strip markdown code fences if present
+            if text.startswith("```"):
+                text = text.split("```")[1]
+                if text.startswith("json"):
+                    text = text[4:]
+            result = json.loads(text)
+            full_url = result.get("full_url", "").strip()
+            if full_url.startswith("http"):
+                domain_cache[domain] = True
+                log.info(f"🔗 AI resolved pagination URL (domain: {domain}): {full_url}")
+                return full_url
+        except Exception as e:
+            log.warning(f"⚠️  AI URL resolution failed ({e}), falling back to urljoin")
+
+        domain_cache[domain] = True  # Mark as analyzed even on failure
+
+    # Fallback / subsequent pages: standard urljoin
+    resolved = urljoin(parent_url, pagination_href)
+    log.info(f"🔗 Resolved pagination URL via urljoin: {resolved}")
+    return resolved
+
+
+# ─── Shared selenium-driverless Chrome (async CDP, no WebDriver fingerprint) ──
+
+_driver: driverless_webdriver.Chrome | None = None
+
+
+async def _kill_orphan_driverless_chromes():
+    """Kill Chrome processes left from crashed runs (user-data-dir path contains selenium_driverless_).
+
+    Skipped when SCRAPER_SKIP_CHROME_KILL=1. Safe to call before each new browser session.
+    """
+    if os.getenv("SCRAPER_SKIP_CHROME_KILL", "").strip().lower() in ("1", "true", "yes"):
+        return
+    import platform as _plat
+    if _plat.system() not in ("Darwin", "Linux"):
+        return
+    try:
+        proc = await asyncio.create_subprocess_shell(
+            "pkill -9 -f 'selenium_driverless_' 2>/dev/null || true",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.wait()
+        log.info("🧹 Stale selenium_driverless Chrome processes cleared (if any were running)")
+    except Exception as e:
+        log.warning(f"Chrome cleanup (pkill) skipped: {e}")
+
+
+async def _get_driver() -> driverless_webdriver.Chrome:
+    global _driver
+    if _driver is not None:
+        return _driver
+
+    await _kill_orphan_driverless_chromes()
+    await asyncio.sleep(0.4)
+
+    mode = "headless" if HEADLESS else "visible window"
+    log.info(f"🌐 Launching Chrome (selenium-driverless, CDP, {mode}, connect timeout {CHROME_CONNECT_TIMEOUT}s)...")
+    options = driverless_webdriver.ChromeOptions()
+    options.headless = HEADLESS
+
+    # Point explicitly to the macOS Chrome binary so it's found regardless of PATH
+    import platform as _platform
+    if _platform.system() == "Darwin":
+        _chrome_bin = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        import os as _os
+        if _os.path.exists(_chrome_bin):
+            options.binary_location = _chrome_bin
+
+    # Required args for headless / server environments
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-extensions")
+    options.add_argument("--disable-background-networking")
+    options.add_argument("--disable-default-apps")
+    if HEADLESS:
+        options.add_argument("--disable-gpu")
+        options.add_argument("--headless=new")
+    else:
+        # Visible mode: keep GPU; helps real rendering and debugging
+        options.add_argument("--window-size=1280,900")
+
+    # Assign before __aenter__ so that on failure we can clear it
+    candidate = driverless_webdriver.Chrome(
+        options=options,
+        timeout=CHROME_CONNECT_TIMEOUT,
+        debug=SCRAPER_CHROME_DEBUG,
+    )
+    try:
+        await candidate.__aenter__()
+    except Exception as e:
+        log.error(f"❌ Chrome failed to start: {e}")
+        try:
+            await candidate.__aexit__(None, None, None)
+        except Exception:
+            pass
+        _driver = None
+        raise RuntimeError(f"Chrome startup failed: {e}") from e
+
+    _driver = candidate
+    return _driver
+
+
+async def _reset_driver():
+    global _driver
+    if _driver is None:
+        return
+    d = _driver
+    _driver = None  # clear first so re-entrant calls see None
+    try:
+        await asyncio.shield(d.__aexit__(None, None, None))
+        log.info("🔒 Chrome closed")
+    except Exception as e:
+        log.warning(f"Chrome close error (ignored): {e}")
+
+
+async def bypass_and_extract(
+    url: str,
+    is_pagination_child: bool = False,
+    search_query: str = "",
+    scope_keywords: list | None = None,
+    scope_exclusions: list | None = None,
+):
+    """
+    Bypass Cloudflare/CAPTCHA using the shared driverless Chrome.
+    Same driver as normal scraping — just waits longer for the challenge to clear.
+
+    Returns:
+        (success: bool, extracted_json_str: str | None, fail_reason: str | None)
+    """
+    log.info(f"🔓 Attempting bypass for: {url}")
+    try:
+        driver = await _get_driver()
+
+        if not is_pagination_child:
+            parsed = urlparse(url)
+            homepage = f"{parsed.scheme}://{parsed.netloc}/"
+            if homepage != url:
+                log.info(f"  🏠 Warming up via homepage: {homepage}")
+                await driver.get(homepage, wait_load=False, timeout=15)
+                await asyncio.sleep(1)
+
+        await driver.get(url, wait_load=True, timeout=30)
+        await asyncio.sleep(8)  # let Cloudflare managed challenge auto-pass
+
+        html = await driver.page_source
+
+        # Same thin-content + block diagnosis as scrape_and_extract()
+        visible_text = get_visible_text(html)
+        visible_words = len(visible_text.split())
+        print(f"  [bypass] Visible text words: {visible_words}")
+        if visible_words == 0:
+            log.warning(f"  ⚠️  Bypass: zero visible words for {url} — diagnosing raw HTML ({len(html):,} chars)")
+            is_blocked, block_reason = await _to_thread(diagnose_blocked_html, html[:3000], url)
+            return False, None, block_reason if is_blocked else "empty_page"
+        if visible_words < THIN_CONTENT_WORD_THRESHOLD:
+            log.warning(f"  ⚠️  Bypass: thin content ({visible_words} words) — running block diagnosis")
+            is_blocked, block_reason = await _to_thread(diagnose_blocked_html, visible_text, url)
+            if is_blocked:
+                log.warning(f"  🚫 Bypass: page is still blocked ({block_reason}) — not extracting")
+                return False, None, block_reason
+
+        extracted = await _to_thread(
+            process_html,
+            html,
+            url,
+            search_query,
+            scope_keywords,
+            scope_exclusions,
+        )
+        return True, extracted, None
+    except Exception as e:
+        log.warning(f"  ⚠️  Bypass error: {e}")
+        return False, None, str(e)
+
+
+async def scrape_multiple_urls_to_file(
+    urls: list,
+    output_filename: str = "output.json",
+    query: str = "",
+    use_filters: bool = True,
+    max_pages: int | str = "all",
+    search_query: str = "",
+    scope_keywords: list | None = None,
+    scope_exclusions: list | None = None,
+):
+    """
+    Scrape multiple URLs and save results to JSON file.
+    Optionally filters URLs before scraping for relevance.
+
+    Args:
+        urls: List of URLs to scrape
+        output_filename: Output JSON filename (default: output.json)
+        query: Search query (used for URL-stage AI filter when use_filters is True)
+        use_filters: Enable URL filtering (default: True)
+        max_pages: Max pagination pages to follow per parent URL.
+        search_query: Shown to Mistral as crawl/search intent (defaults to `query` if empty)
+        scope_keywords: Pass to Mistral so extraction keeps only items about these topics
+        scope_exclusions: Phrases the model should not emit as item content
+
+    Usage:
+        await scrape_multiple_urls_to_file(urls, "reviews.json", query="notion reviews", max_pages=5)
+        await scrape_multiple_urls_to_file(urls, "reviews.json", query="notion reviews", max_pages="all")
+    """
+    output_file = Path(__file__).parent / output_filename
+    # Extraction context (HTML → Mistral): align with product search + wizard keywords
+    _extract_q = (search_query or query or "").strip()
+    _extract_kw = list(scope_keywords) if scope_keywords else []
+    _extract_ex = list(scope_exclusions) if scope_exclusions else []
+
+    print(f"\n{'='*60}")
+    print(f"🔍 URL FILTERING PIPELINE")
+    print(f"{'='*60}")
+    print(f"Total URLs before filtering: {len(urls)}")
+    if _extract_kw or _extract_ex or _extract_q:
+        print(
+            f"🎯 Extraction scope for Mistral — query: {_extract_q!r} | "
+            f"keywords: {_extract_kw} | exclusions: {_extract_ex}"
+        )
+
+    # Step 1: Heuristic filter (removes obvious junk)
+    if use_filters:
+        urls = heuristic_filter(urls)
+        print(f"After heuristic filter: {len(urls)} URLs")
+
+        # Step 2: AI filter — relevance scoring + pagination dedup in one call
+        if query:
+            urls = await _to_thread(ai_filter_urls, urls, query, score_threshold=0.6)
+            print(f"After AI filter (relevance + pagination dedup): {len(urls)} URLs")
+
+    print(f"{'='*60}")
+    print(f"📋 Proceeding to scrape {len(urls)} relevant URLs\n")
+
+    # Create blank output file
+    all_results = []
+    with open(output_file, "w", encoding="utf-8") as f:
+        json.dump(all_results, f, indent=2, ensure_ascii=False)
+    log.info(f"📝 Created blank {output_filename}")
+
+    # --- URL Status Tracker ---
+    # Saved alongside output as <name>_status.json
+    status_filename = output_filename.replace(".json", "_status.json")
+    status_file = Path(__file__).parent / status_filename
+    # url_tracker: root_url → {status, reason, pages_scraped, domain}
+    url_tracker: dict = {}
+
+    def save_tracker():
+        summary = {
+            "total": len(url_tracker),
+            "open": sum(1 for v in url_tracker.values() if v["status"] == "open"),
+            "partial": sum(1 for v in url_tracker.values() if v["status"] == "partial"),
+            "blocked": sum(1 for v in url_tracker.values() if v["status"] == "blocked"),
+            "failed": sum(1 for v in url_tracker.values() if v["status"] == "failed"),
+            "urls": url_tracker,
+        }
+        with open(status_file, "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2, ensure_ascii=False)
+
+    def _ensure(root_url: str, domain: str):
+        if root_url not in url_tracker:
+            url_tracker[root_url] = {
+                "status": "open",
+                "domain": domain,
+                "pages_scraped": 0,
+                "captcha": False,
+                "captcha_bypassed": False,
+                "blocked_after_page": None,
+                "block_reason": None,
+                "note": None,
+            }
+
+    def mark_open(root_url: str, domain: str, pages: int = 1):
+        _ensure(root_url, domain)
+        url_tracker[root_url]["status"] = "open"
+        url_tracker[root_url]["pages_scraped"] = pages
+        url_tracker[root_url]["note"] = f"{pages} page(s) fully accessible"
+        save_tracker()
+
+    def mark_captcha_open(root_url: str, domain: str, pages: int = 1):
+        """Captcha present but bypass succeeded — data extracted."""
+        _ensure(root_url, domain)
+        url_tracker[root_url]["status"] = "open"
+        url_tracker[root_url]["captcha"] = True
+        url_tracker[root_url]["captcha_bypassed"] = True
+        url_tracker[root_url]["pages_scraped"] = pages
+        url_tracker[root_url]["note"] = f"{pages} page(s) accessible — captcha was present but bypassed"
+        save_tracker()
+        print(f"🟢 CAPTCHA SOLVED → OPEN [{domain}]")
+
+    def mark_captcha_blocked(root_url: str, domain: str, reason: str):
+        """Captcha encountered and could not be solved."""
+        _ensure(root_url, domain)
+        pages_already = url_tracker[root_url].get("pages_scraped", 0)
+        url_tracker[root_url]["captcha"] = True
+        url_tracker[root_url]["captcha_bypassed"] = False
+        url_tracker[root_url]["block_reason"] = reason
+        if pages_already > 0:
+            url_tracker[root_url]["status"] = "partial"
+            url_tracker[root_url]["blocked_after_page"] = pages_already
+            url_tracker[root_url]["note"] = (
+                f"{pages_already} page(s) publicly available — "
+                f"captcha wall encountered after page {pages_already}, could not be solved"
+            )
+        else:
+            url_tracker[root_url]["status"] = "blocked"
+            url_tracker[root_url]["note"] = "Blocked by captcha from the start — no data extracted"
+        save_tracker()
+        print(f"🔴 CAPTCHA BLOCKED [{reason}] → {root_url}")
+
+    def mark_blocked(root_url: str, domain: str, reason: str):
+        """Blocked without captcha (login wall, hard block, etc.)"""
+        _ensure(root_url, domain)
+        pages_already = url_tracker[root_url].get("pages_scraped", 0)
+        url_tracker[root_url]["block_reason"] = reason
+        if pages_already > 0:
+            url_tracker[root_url]["status"] = "partial"
+            url_tracker[root_url]["blocked_after_page"] = pages_already
+            url_tracker[root_url]["note"] = (
+                f"{pages_already} page(s) publicly available — "
+                f"blocked after page {pages_already} ({reason})"
+            )
+        else:
+            url_tracker[root_url]["status"] = "blocked"
+            url_tracker[root_url]["note"] = f"Blocked from the start — reason: {reason}"
+        save_tracker()
+        print(f"🔴 BLOCKED [{reason}] → {root_url}")
+
+    def mark_failed(root_url: str, domain: str):
+        _ensure(root_url, domain)
+        url_tracker[root_url]["status"] = "failed"
+        url_tracker[root_url]["reason"] = "fetch_failed"
+        save_tracker()
+        print(f"❌ FAILED → {root_url}")
+
+    log.info(f"📊 Status tracker: {status_filename}")
+
+    # --- Pagination tracking state ---
+    # domain_pagination_cache: set to True after first AI URL-pattern analysis for a domain
+    domain_pagination_cache: dict = {}
+    # scraped_urls: every URL we have already scraped or enqueued — prevents loops
+    scraped_urls: set = set(urls)
+    # domain_items_seen: maps domain → set of item texts seen across all pages
+    #   used to detect when a "next page" contains only duplicate content
+    domain_items_seen: dict = {}
+    # parent_page_count: tracks how many pages have been scraped per parent URL (for max_pages)
+    parent_page_count: dict = {}
+
+    page_limit = None if isinstance(max_pages, str) else int(max_pages)
+    if page_limit is not None:
+        print(f"📄 Pagination limit: {page_limit} pages per URL")
+
+    # Each entry: (url, index, parent_url_or_none)
+    # parent_url is the original (page-1) URL for pagination children — used for dedup
+    pending_urls = [(url, i, None) for i, url in enumerate(urls, 1)]
+    global_index = len(urls)  # counter for pagination pages added dynamically
+    attempt = 0
+
+    failed_urls = []
+    cursor = 0  # index into pending_urls; new pagination pages inserted at cursor+1
+    bypassed_domains: set = set()  # domains that required captcha bypass — skip normal scrape for these
+
+    while cursor < len(pending_urls):
+        # Check stop flag
+        if _stop_requested:
+            _add_log("⏹ Stop requested - exiting scrape loop")
+            break
+            
+        url, index, parent_url = pending_urls[cursor]
+
+        print(f"\n{'='*60}")
+        print(f"[#{index}] {url}")
+        if parent_url:
+            print(f"  ↳ pagination child of: {parent_url}")
+        print(f"{'='*60}")
+
+        root_url = parent_url if parent_url else url
+        root_domain = urlparse(root_url).netloc
+
+        # If this domain previously needed a bypass, skip normal scrape and go straight to bypass
+        if urlparse(url).netloc in bypassed_domains:
+            log.info(f"♻️  Known captcha domain — using bypass directly for {url}")
+            result = "BLOCKED:captcha_domain"
+        else:
+            result = await scrape_and_extract(
+                url,
+                _extract_q,
+                _extract_kw,
+                _extract_ex,
+            )
+
+        # Block/login/CAPTCHA detected — attempt bypass before giving up
+        if isinstance(result, str) and result.startswith("BLOCKED:"):
+            block_reason = result.split(":", 1)[1]
+            bypass_next_url = None
+
+            # Login walls can't be bypassed — skip immediately
+            if block_reason == "login_required":
+                print(f"🔒 Login required for {root_domain} — skipping")
+                mark_blocked(root_url, root_domain, "login_required")
+                pending_urls = [
+                    entry for i, entry in enumerate(pending_urls)
+                    if i <= cursor or urlparse(entry[0]).netloc != root_domain
+                ]
+                cursor += 1
+                continue
+
+            print(f"🚫 BLOCKED [{block_reason}] — attempting bypass for {root_domain}...")
+
+            bypass_ok, bypass_extracted, bypass_fail = await bypass_and_extract(
+                url,
+                is_pagination_child=(parent_url is not None),
+                search_query=_extract_q,
+                scope_keywords=_extract_kw,
+                scope_exclusions=_extract_ex,
+            )
+
+            if bypass_ok and bypass_extracted:
+                try:
+                    text = bypass_extracted.strip()
+                    if text.startswith("```"):
+                        parts = text.split("```")
+                        text = parts[1] if len(parts) > 1 else text
+                        if text.startswith("json"):
+                            text = text[4:]
+                    text = text.strip()
+                    result_json = json.loads(text)
+                    items = _safe_items(result_json.get("items", []))
+                    result_json["items"] = items
+                    page_texts = {item.get("text","") for item in items if item.get("text")}
+                    if root_domain not in domain_items_seen:
+                        domain_items_seen[root_domain] = set()
+                    domain_items_seen[root_domain].update(page_texts)
+
+                    all_results.append({
+                        "url": url,
+                        "index": index,
+                        "parent_url": parent_url,
+                        "bypassed": True,
+                        "data": result_json,
+                    })
+                    with open(output_file, "w", encoding="utf-8") as f:
+                        json.dump(all_results, f, indent=2, ensure_ascii=False)
+                    bypassed_domains.add(urlparse(url).netloc)
+
+                    # root_parent is always the page-1 URL — used as the stable key
+                    # for both parent_page_count and output_status tracking
+                    root_parent = root_url  # root_url = parent_url if parent_url else url
+
+                    pages_so_far = parent_page_count.get(root_parent, 1)
+                    parent_page_count[root_parent] = pages_so_far
+                    mark_captcha_open(root_parent, root_domain, pages=pages_so_far)
+                    print(f"✅ Bypass succeeded for {root_domain} — content saved")
+
+                    bypass_next_url = None
+                    pagination = result_json.get("pagination", {})
+                    if pagination.get("has_link") and pagination.get("href"):
+                        next_url = await _to_thread(resolve_next_page_url, url, pagination["href"], domain_pagination_cache)
+                        if next_url and next_url not in scraped_urls:
+                            if page_limit is not None and pages_so_far >= page_limit:
+                                print(f"⏹️  Reached max_pages={page_limit} for {root_domain}, stopping bypass pagination")
+                            else:
+                                parent_page_count[root_parent] = pages_so_far + 1
+                                bypass_next_url = next_url
+                                scraped_urls.add(next_url)
+                except json.JSONDecodeError:
+                    mark_blocked(root_url, root_domain, f"bypass_ok_parse_failed")
+                    print(f"⚠️  Bypass OK but JSON parse failed for {root_domain}")
+            else:
+                reason = bypass_fail or block_reason
+                # login_required / empty_page = hard block, not a captcha we can solve
+                if reason in ("login_required", "empty_page", "blocked"):
+                    mark_blocked(root_url, root_domain, reason)
+                    print(f"🔒 Bypass: hard block [{reason}] for {root_domain} — not retrying")
+                else:
+                    mark_captcha_blocked(root_url, root_domain, reason)
+                    print(f"❌ Bypass failed for {root_domain} — reason: {reason}")
+
+            # Either way, remove remaining queued pagination for this domain
+            pending_urls = [
+                entry for i, entry in enumerate(pending_urls)
+                if i <= cursor or urlparse(entry[0]).netloc != root_domain
+            ]
+
+            # Insert post-bypass pagination AFTER the filter so it isn't removed
+            if bypass_next_url:
+                global_index += 1
+                pending_urls.insert(cursor + 1, (bypass_next_url, global_index, root_url))
+                print(f"📄 Queued post-bypass pagination: {bypass_next_url}")
+
+            # Don't close Chrome during pagination - keep it open for next URL
+            # Chrome will only be closed when the entire scrape is complete
+
+            cursor += 1
+            continue
+
+        if result:
+            try:
+                text = result.strip()
+                if text.startswith("```"):
+                    parts = text.split("```")
+                    text = parts[1] if len(parts) > 1 else text
+                    if text.startswith("json"):
+                        text = text[4:]
+                text = text.strip()
+                result_json = json.loads(text)
+            except json.JSONDecodeError:
+                print(f"⚠️  Could not parse JSON, will retry...")
+                failed_urls.append((url, index, parent_url))
+                cursor += 1
+                continue
+
+            # --- Duplicate-content guard ---
+            items = _safe_items(result_json.get("items", []))
+            result_json["items"] = items  # normalise in-place for downstream code
+            page_texts = {item.get("text", "") for item in items if item.get("text")}
+
+            if root_domain not in domain_items_seen:
+                domain_items_seen[root_domain] = set()
+
+            seen = domain_items_seen[root_domain]
+            if page_texts and seen:
+                overlap = len(page_texts & seen) / len(page_texts)
+                if overlap >= 0.8:
+                    print(f"🔁 Skipping — {overlap:.0%} of items already seen for {root_domain} (duplicate page)")
+                    cursor += 1
+                    continue
+
+            seen.update(page_texts)
+
+            all_results.append({
+                "url": url,
+                "index": index,
+                "parent_url": parent_url,
+                "data": result_json
+            })
+
+            with open(output_file, "w", encoding="utf-8") as f:
+                json.dump(all_results, f, indent=2, ensure_ascii=False)
+            print(f"✅ Saved to {output_filename} ({len(all_results)} total)")
+
+            # Mark root URL as open, update page count
+            pages_so_far = parent_page_count.get(root_url, 1)
+            if root_domain in bypassed_domains:
+                mark_captcha_open(root_url, root_domain, pages=pages_so_far)
+            else:
+                mark_open(root_url, root_domain, pages=pages_so_far)
+            print(f"🟢 OPEN [{root_domain}] — {pages_so_far} page(s) scraped")
+
+            # --- Pagination: insert next page RIGHT AFTER current position ---
+            pagination = result_json.get("pagination", {})
+            pagination_type = pagination.get("type", "none")
+            has_next = pagination.get("has_link", False)
+            next_href = pagination.get("href") or ""
+
+            if pagination_type == "load_more":
+                print(f"🖱️  Load-more pagination detected for {root_domain} — cannot follow automatically")
+            elif pagination_type == "infinite_scroll":
+                print(f"♾️  Infinite scroll detected for {root_domain} — cannot follow automatically")
+            elif pagination_type == "none":
+                pass  # single page, nothing to do
+
+            # Content quality gate: stop pagination if page had no real items
+            real_items = [
+                it for it in items
+                if it.get("type") in ("review", "article") and it.get("text")
+            ]
+            if parent_url and not real_items:
+                print(f"⛔ No real content on {url} for {root_domain} — stopping pagination")
+                cursor += 1
+                continue
+
+            if has_next and next_href and pagination_type == "next_page":
+                next_url = await _to_thread(resolve_next_page_url, url, next_href, domain_pagination_cache)
+
+                if next_url and next_url not in scraped_urls:
+                    child_parent = parent_url if parent_url else url
+                    pages_done = parent_page_count.get(child_parent, 1)  # page 1 already scraped
+                    if page_limit is not None and pages_done >= page_limit:
+                        print(f"⏹️  Reached max_pages={page_limit} for {child_parent}, stopping pagination")
+                    else:
+                        global_index += 1
+                        parent_page_count[child_parent] = pages_done + 1
+                        # Insert immediately after cursor so it runs next, before other domains
+                        pending_urls.insert(cursor + 1, (next_url, global_index, child_parent))
+                        scraped_urls.add(next_url)
+                        print(f"📄 Next pagination page [{global_index}] (page {pages_done + 1}/{page_limit if page_limit else '∞'}): {next_url}")
+                elif next_url in scraped_urls:
+                    # URL may be in the initial DuckDuckGo list but not yet processed.
+                    # If so, move it to run immediately next (cursor+1) to keep domain pages together.
+                    pending_entry = next((e for e in pending_urls[cursor + 1:] if e[0] == next_url), None)
+                    if pending_entry:
+                        pending_urls.remove(pending_entry)
+                        pending_urls.insert(cursor + 1, pending_entry)
+                        print(f"📄 Pagination: moved {next_url} to run next (was queued from search results)")
+                    else:
+                        print(f"🔁 Pagination URL already scraped, stopping: {next_url}")
+                else:
+                    print(f"⚠️  Could not resolve pagination URL from href: {next_href!r}")
+            else:
+                if parent_url:
+                    print(f"⏹️  No more pagination for {root_domain}")
+
+        else:
+            print(f"❌ Failed, will retry later...")
+            failed_urls.append((url, index, parent_url))
+            mark_failed(root_url, root_domain)
+
+        cursor += 1
+
+    if failed_urls:
+        print(f"\n⏳ {len(failed_urls)} URLs failed (not retried automatically).")
+
+    # Close Chrome at the end of entire scrape, not during pagination
+    if _driver is not None:
+        await _reset_driver()
+
+    # Final tracker summary
+    open_urls    = [u for u, v in url_tracker.items() if v["status"] == "open"]
+    partial_urls = [u for u, v in url_tracker.items() if v["status"] == "partial"]
+    blocked_urls = [u for u, v in url_tracker.items() if v["status"] == "blocked"]
+    failed_list  = [u for u, v in url_tracker.items() if v["status"] == "failed"]
+
+    print(f"\n{'='*60}")
+    print(f"✅ COMPLETE! Scraped {len(all_results)} pages")
+    print(f"📊 Output   : {output_file}")
+    print(f"📋 Status   : {status_file}")
+    print(f"{'='*60}")
+    print(f"🟢 Open     : {len(open_urls)}")
+    for u in open_urls:
+        t = url_tracker[u]
+        print(f"   {t['domain']} — {t['pages_scraped']} page(s)")
+    if partial_urls:
+        print(f"🟡 Partial  : {len(partial_urls)}")
+        for u in partial_urls:
+            t = url_tracker[u]
+            print(f"   {t['domain']} — {t['note']}")
+    print(f"🔴 Blocked  : {len(blocked_urls)}")
+    for u in blocked_urls:
+        t = url_tracker[u]
+        print(f"   {t['domain']} — {t['note']}")
+    if failed_list:
+        print(f"❌ Failed   : {len(failed_list)}")
+        for u in failed_list:
+            print(f"   {url_tracker[u]['domain']}")
+    print(f"{'='*60}")
+
+    return {
+        "status": "complete" if not _stop_requested else "stopped",
+        "total_scraped": len(all_results),
+        "output_file": str(output_file),
+        "status_file": str(status_file),
+        "open": len(open_urls),
+        "blocked": len(blocked_urls),
+        "failed": len(failed_list),
+    }
+
+
+# ─── Main wrapper function with intensity control ─────────────────────────────────────
+
+INTENSITY_CAPS = {"none": 1, "low": 6, "med": 20, "high": None}
+
+
+# ─── Source-to-domain mapping for paid API sources ───────────────────────────
+# When a paid source is selected, we restrict searches to that domain via DuckDuckGo
+# site: operator instead of the general free-form search.
+SOURCE_DOMAIN_MAP = {
+    "X / Twitter API v2":       "twitter.com OR x.com",
+    "App Store reviews":        "apps.apple.com",
+    "Play Store reviews":       "play.google.com",
+    "YouTube comments":         "youtube.com",
+    "LinkedIn posts":           "linkedin.com",
+    "Instagram posts":          "instagram.com",
+    "Reddit (official API)":    "reddit.com",
+    "Trustpilot":               "trustpilot.com",
+    "G2 public reviews":        "g2.com",
+    "Capterra":                 "capterra.com",
+    "Glassdoor":                "glassdoor.com",
+    "SurveyMonkey":             "surveymonkey.com",
+}
+
+FREE_SOURCE_DOMAIN_MAP = {
+    "Reddit (Pushshift mirror)": "reddit.com",
+    "HackerNews":                "news.ycombinator.com",
+    "ProductHunt discussions":   "producthunt.com",
+    "Trustpilot":                "trustpilot.com",
+    "G2 public reviews":         "g2.com",
+    "Indie Hackers":             "indiehackers.com",
+}
+
+PUBLIC_SOURCE_DOMAIN_MAP = {
+    "HackerNews":                "news.ycombinator.com",
+    "ProductHunt discussions":   "producthunt.com",
+    "Trustpilot":                "trustpilot.com",
+    "G2 public reviews":         "g2.com",
+    "Indie Hackers":             "indiehackers.com",
+}
+
+CAPTCHA_MARKERS = [
+    ("recaptcha", r"g-recaptcha|recaptcha/api|www\.google\.com/recaptcha|grecaptcha"),
+    ("hcaptcha", r"hcaptcha\.com|h-captcha"),
+    ("cloudflare_turnstile", r"turnstile|cf-turnstile|challenges\.cloudflare\.com"),
+    ("cloudflare_challenge", r"cf-browser-verification|cf-challenge|just a moment|checking your browser"),
+    ("arkose_labs", r"arkoselabs|funcaptcha|enforcement\.[a-z0-9.-]*arkoselabs"),
+    ("datadome", r"datadome|geo\.captcha-delivery\.com"),
+    ("perimeterx", r"perimeterx|px-captcha|_pxvid|_px3"),
+    ("geetest", r"geetest|gt_captcha"),
+    ("amazon_waf", r"aws-waf-token|captcha\.aws|awswaf"),
+    ("human_verification", r"verify you are human|prove you are human|security check|anti-bot|bot detection|captcha"),
+]
+
+
+def _plain_domain(domain_expr: str) -> str:
+    return (domain_expr or "").split()[0].replace("site:", "").strip().lower()
+
+
+def _norm_domain(host: str) -> str:
+    return (host or "").lower().split("@")[-1].lstrip("www.")
+
+
+def detect_captcha_html(html: str) -> tuple[bool, str | None]:
+    text = (html or "").lower()
+    for captcha_type, pattern in CAPTCHA_MARKERS:
+        if re.search(pattern, text, flags=re.I):
+            return True, captcha_type
+    return False, None
+
+
+def _fetch_probe_html(url: str, timeout: int = 8) -> str:
+    req = Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+    with urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(350_000)
+    return raw.decode("utf-8", errors="ignore")
+
+
+def _find_first_next_url(html: str, base_url: str) -> str | None:
+    """Best-effort first pagination/action URL for captcha checks."""
+    try:
+        soup = BeautifulSoup(html or "", "html.parser")
+        candidates = []
+        candidates.extend(soup.select('a[rel~="next"], link[rel~="next"]'))
+        for a in soup.find_all("a"):
+            label = " ".join([
+                a.get_text(" ", strip=True),
+                a.get("aria-label", ""),
+                a.get("title", ""),
+                " ".join(a.get("class") or []),
+            ]).lower()
+            if re.search(r"\b(next|older|more|page\s*2|load more)\b|^>$|›|→", label):
+                candidates.append(a)
+
+        base_host = _norm_domain(urlparse(base_url).netloc)
+        for node in candidates:
+            href = (node.get("href") or "").strip()
+            if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+                continue
+            resolved = urljoin(base_url, href)
+            host = _norm_domain(urlparse(resolved).netloc)
+            if host and host == base_host:
+                return resolved
+    except Exception:
+        return None
+    return None
+
+
+def _url_pattern_key(url: str) -> tuple:
+    """Group URLs by path/query shape so captcha preflight samples varied pages per domain."""
+    try:
+        p = urlparse(url)
+        path = (p.path or "/").rstrip("/") or "/"
+        parts = [x for x in path.split("/") if x]
+        shape = "/" + "/".join(
+            "{num}" if re.fullmatch(r"\d+", part) else
+            "{slug}" if re.search(r"\d", part) and re.search(r"[a-zA-Z]", part) else
+            part.lower()
+            for part in parts[:3]
+        )
+        query_keys = tuple(sorted(parse_qs(p.query).keys())[:4])
+        return (shape, query_keys)
+    except Exception:
+        return (url, ())
+
+
+def _pick_domain_probe_samples(urls: list[str], domain: str, limit: int = 3) -> list[str]:
+    """Pick up to `limit` URLs with different URL patterns from one domain."""
+    selected: list[str] = []
+    seen_patterns: set = set()
+    seen_urls: set = set()
+
+    clean_urls = []
+    for url in urls or []:
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        if _norm_domain(urlparse(url).netloc) != domain:
+            continue
+        clean_urls.append(url)
+
+    # Prefer varied path/query patterns first.
+    for url in clean_urls:
+        key = _url_pattern_key(url)
+        if key in seen_patterns:
+            continue
+        selected.append(url)
+        seen_patterns.add(key)
+        if len(selected) >= limit:
+            return selected
+
+    # Fill remaining slots with additional same-pattern URLs if needed.
+    for url in clean_urls:
+        if url not in selected:
+            selected.append(url)
+            if len(selected) >= limit:
+                return selected
+
+    return selected or [f"https://{domain}/"]
+
+
+async def _read_rendered_captcha_state(driver, url: str) -> dict:
+    """Read rendered page state and captcha-related DOM signals from Chrome."""
+    title = ""
+    current_url = url
+    html = ""
+    rendered_signals = ""
+    try:
+        title = await driver.execute_script("return document.title || '';")
+    except Exception:
+        pass
+    try:
+        current_url = await driver.execute_script("return location.href || '';") or url
+    except Exception:
+        pass
+    try:
+        html = await driver.page_source
+    except Exception:
+        pass
+    try:
+        rendered_signals = await driver.execute_script(
+            """
+            const attrs = [];
+            for (const el of document.querySelectorAll('iframe, script, div, input, button')) {
+              const bits = [
+                el.tagName,
+                el.id || '',
+                el.className || '',
+                el.name || '',
+                el.getAttribute('src') || '',
+                el.getAttribute('data-sitekey') || '',
+                el.getAttribute('aria-label') || '',
+                el.getAttribute('title') || '',
+                (el.innerText || '').slice(0, 200)
+              ].join(' ');
+              if (/captcha|recaptcha|hcaptcha|turnstile|cloudflare|arkose|funcaptcha|datadome|perimeterx|px-|geetest|verify|human|challenge/i.test(bits)) {
+                attrs.push(bits);
+              }
+            }
+            const globals = Object.keys(window).filter(k => /captcha|recaptcha|grecaptcha|hcaptcha|turnstile|arkose|datadome|perimeterx|geetest|challenge/i.test(k));
+            return JSON.stringify({attrs, globals});
+            """
+        ) or ""
+    except Exception:
+        pass
+
+    combined = "\n".join([str(title or ""), str(current_url or ""), rendered_signals or "", html or ""])
+    has_captcha, captcha_type = detect_captcha_html(combined)
+    return {
+        "title": title,
+        "current_url": current_url,
+        "html": html,
+        "rendered_signals": rendered_signals,
+        "captcha": has_captcha,
+        "captcha_type": captcha_type,
+    }
+
+
+async def _dismiss_non_captcha_popups(driver) -> int:
+    """Close cookie/newsletter/promo modals, but avoid elements with captcha/challenge markers."""
+    try:
+        clicked = await driver.execute_script(
+            """
+            const captchaRe = /captcha|recaptcha|hcaptcha|turnstile|cloudflare|arkose|funcaptcha|datadome|perimeterx|px-|geetest|verify\\s+you\\s+are\\s+human|security\\s+check|challenge/i;
+            const closeRe = /^(×|x|close|dismiss|no thanks|not now|maybe later|skip|accept|accept all|agree|got it|continue)$/i;
+            const candidates = Array.from(document.querySelectorAll(
+              'button, [role="button"], a, [aria-label], [title], .close, .modal-close, .popup-close, [data-dismiss], [data-testid*="close" i], [class*="close" i]'
+            ));
+            let clicked = 0;
+            for (const el of candidates) {
+              if (clicked >= 3) break;
+              const rect = el.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) continue;
+              const style = window.getComputedStyle(el);
+              if (style.visibility === 'hidden' || style.display === 'none' || style.pointerEvents === 'none') continue;
+              const txt = [
+                el.innerText || '',
+                el.textContent || '',
+                el.getAttribute('aria-label') || '',
+                el.getAttribute('title') || '',
+                el.id || '',
+                el.className || ''
+              ].join(' ').trim();
+              const containerText = (el.closest('[role="dialog"], .modal, .popup, .overlay, [class*="modal" i], [class*="popup" i], [class*="overlay" i], [class*="cookie" i]')?.innerText || '').slice(0, 1000);
+              if (captchaRe.test(txt) || captchaRe.test(containerText)) continue;
+              if (!closeRe.test(txt) && !/close|dismiss|cookie|consent/i.test(txt)) continue;
+              el.click();
+              clicked++;
+            }
+            return clicked;
+            """
+        )
+        return int(clicked or 0)
+    except Exception:
+        return 0
+
+
+async def _rendered_chrome_captcha_probe(url: str, follow_next: bool = True) -> dict:
+    """Load a URL in the shared Chrome scraper and detect rendered captcha/challenge state."""
+    driver = await _get_driver()
+    dismissed_popups = 0
+
+    try:
+        await driver.get(url, wait_load=True, timeout=25)
+    except Exception as exc:
+        log.warning(f"captcha preflight Chrome goto: {exc} — inspecting current page")
+
+    # Let JS-rendered challenges appear, then trigger lazy/scroll based checks.
+    await asyncio.sleep(3)
+    try:
+        await driver.execute_script("window.scrollTo(0, Math.max(document.body.scrollHeight, document.documentElement.scrollHeight));")
+        await asyncio.sleep(1)
+        await driver.execute_script("window.scrollTo(0, 0);")
+        await asyncio.sleep(0.5)
+    except Exception:
+        pass
+
+    state = await _read_rendered_captcha_state(driver, url)
+    if not state["captcha"]:
+        dismissed_popups = await _dismiss_non_captcha_popups(driver)
+        if dismissed_popups:
+            await asyncio.sleep(1)
+            state = await _read_rendered_captcha_state(driver, url)
+
+    if state["captcha"]:
+        return {
+            "captcha": True,
+            "captcha_type": state["captcha_type"],
+            "reason": f"{state['captcha_type']} marker detected after Chrome render",
+            "html": state["html"],
+            "checked_url": state["current_url"] or url,
+            "next_url": None,
+            "popup_dismissed": dismissed_popups,
+        }
+
+    if follow_next:
+        next_url = _find_first_next_url(state["html"], state["current_url"] or url)
+        if next_url and next_url != (state["current_url"] or url):
+            next_probe = await _rendered_chrome_captcha_probe(next_url, follow_next=False)
+            if next_probe.get("captcha"):
+                return {
+                    **next_probe,
+                    "reason": f"{next_probe.get('captcha_type') or 'captcha'} marker detected after following first next/page link",
+                    "next_url": next_url,
+                }
+            return {
+                "captcha": False,
+                "captcha_type": None,
+                "reason": "Popup dismissed; Chrome-rendered page and first next/page link opened without captcha marker" if dismissed_popups else "Chrome-rendered page and first next/page link opened without captcha marker",
+                "html": state["html"],
+                "checked_url": state["current_url"] or url,
+                "next_url": next_url,
+                "popup_dismissed": dismissed_popups,
+            }
+
+    return {
+        "captcha": False,
+        "captcha_type": None,
+        "reason": "Popup dismissed; Chrome-rendered page opened without captcha marker" if dismissed_popups else "Chrome-rendered page opened without captcha marker",
+        "html": state["html"],
+        "checked_url": state["current_url"] or url,
+        "next_url": None,
+        "popup_dismissed": dismissed_popups,
+    }
+
+
+async def captcha_preflight_check(
+    query: str,
+    public_sources: list[str] | None = None,
+    keywords: list[str] | None = None,
+    max_results_per_source: int = 5,
+) -> dict:
+    """Search DuckDuckGo for the query and classify returned domains for captcha/challenges."""
+    selected_sources = public_sources or []
+    effective_query = " ".join([query.strip(), *(keywords or [])]).strip()
+    by_domain: dict[str, dict] = {}
+
+    search_batches: list[tuple[str, str, list[str]]] = []
+    # Always run the broad/system DuckDuckGo query first. Selected public source
+    # checkboxes are additive site/domain scans; they must never replace this.
+    broad_results = await asyncio.to_thread(search_duckduckgo, effective_query, 25)
+    broad_urls = [r.get("href", "") for r in (broad_results or []) if r.get("href")]
+    search_batches.append(("DuckDuckGo system query", "", broad_urls))
+
+    if selected_sources:
+        for source in selected_sources:
+            domain_expr = PUBLIC_SOURCE_DOMAIN_MAP.get(source)
+            if not domain_expr:
+                continue
+            plain = _plain_domain(domain_expr)
+            search_q = f'"{effective_query}" site:{domain_expr}'
+            results = await asyncio.to_thread(search_duckduckgo, search_q, max_results_per_source)
+            urls = [r.get("href", "") for r in (results or []) if r.get("href")]
+            if not urls:
+                urls = [f"https://{plain}/"]
+            search_batches.append((source, plain, urls))
+
+    for source, fallback_domain, urls in search_batches:
+        for url in urls:
+            host = _norm_domain(urlparse(url).netloc) or fallback_domain
+            if not host:
+                continue
+            item = by_domain.setdefault(host, {
+                "domain": host,
+                "source": source,
+                "urls": [],
+                "sample_urls": [],
+                "status": "open",
+                "captcha": False,
+                "captcha_type": None,
+                "reason": "No captcha marker detected in quick check",
+            })
+            if len(item["urls"]) < 5:
+                item["urls"].append(url)
+
+    async def probe(domain: str, item: dict) -> None:
+        sample_urls = _pick_domain_probe_samples(item.get("urls", []), domain, limit=3)
+        item["sample_urls"] = sample_urls
+        for url in sample_urls:
+            try:
+                chrome_probe = await _rendered_chrome_captcha_probe(url)
+                if chrome_probe.get("captcha"):
+                    item.update({
+                        "status": "captcha",
+                        "captcha": True,
+                        "captcha_type": chrome_probe.get("captcha_type"),
+                        "reason": chrome_probe.get("reason") or "Captcha marker detected after Chrome render",
+                    })
+                    if chrome_probe.get("checked_url") and chrome_probe["checked_url"] not in item["urls"]:
+                        item["urls"].append(chrome_probe["checked_url"])
+                    if chrome_probe.get("next_url") and chrome_probe["next_url"] not in item["urls"]:
+                        item["urls"].append(chrome_probe["next_url"])
+                    return
+
+                html = chrome_probe.get("html") or ""
+                if html:
+                    item.update({
+                        "status": "open",
+                        "reason": chrome_probe.get("reason") or "Chrome-rendered page opened without captcha marker",
+                    })
+                    if chrome_probe.get("popup_dismissed"):
+                        item["popup_dismissed"] = chrome_probe["popup_dismissed"]
+                    if chrome_probe.get("checked_url") and chrome_probe["checked_url"] not in item["urls"]:
+                        item["urls"].append(chrome_probe["checked_url"])
+                    if chrome_probe.get("next_url") and chrome_probe["next_url"] not in item["urls"]:
+                        item["urls"].append(chrome_probe["next_url"])
+                    return
+            except Exception as exc:
+                msg = str(exc).lower()
+                if any(token in msg for token in ("403", "429", "captcha", "forbidden", "cloudflare")):
+                    item.update({
+                        "status": "captcha",
+                        "captcha": True,
+                        "captcha_type": "http_challenge",
+                        "reason": f"HTTP challenge while checking: {str(exc)[:120]}",
+                    })
+                    return
+                try:
+                    # Last fallback: raw HTTP can still catch static captcha pages if Chrome failed.
+                    html = await asyncio.to_thread(_fetch_probe_html, url)
+                    has_captcha, captcha_type = detect_captcha_html(html)
+                    if has_captcha:
+                        item.update({
+                            "status": "captcha",
+                            "captcha": True,
+                            "captcha_type": captcha_type,
+                            "reason": f"{captcha_type} marker detected in HTTP fallback after Chrome error",
+                        })
+                        return
+                except Exception:
+                    pass
+                item.update({
+                    "status": "unknown",
+                    "reason": f"Could not verify with Chrome: {str(exc)[:120]}",
+                })
+
+    # Shared Chrome/CDP session is single-browser; probe sequentially to avoid navigation races.
+    for domain, item in by_domain.items():
+        await probe(domain, item)
+
+    domains = sorted(by_domain.values(), key=lambda d: (d["status"] != "captcha", d["domain"]))
+    captcha_domains = [d for d in domains if d["captcha"]]
+    open_domains = [d for d in domains if not d["captcha"]]
+    return {
+        "query": effective_query,
+        "domains": domains,
+        "captcha_domains": captcha_domains,
+        "open_domains": open_domains,
+    }
+
+
+def build_keyword_aware_variations(
+    base_query: str,
+    keywords: list[str],
+    exclusions: list[str],
+    free_sources: list[str],
+    paid_sources: list[str],
+    use_official_apis: bool = False,
+    intensity: str = "low",
+) -> list[str]:
+    """
+    Build search query variations with the following layered logic:
+
+    1. ALWAYS emit intensity-capped system query variations (generic broadnet).
+    2. For each CHECKED free source → add "[base_query] [source name]" targeted search.
+       e.g. "jiffy shirts HackerNews", "jiffy shirts ProductHunt discussions"
+    3. For each CHECKED paid source → add site-restricted query.
+       e.g. site:reddit.com "jiffy shirts", site:trustpilot.com "jiffy shirts"
+    4. If use_official_apis=True → additionally query ALL source domains
+       (even unchecked ones), so nothing is missed.
+    5. Exclusion keywords appended as -"term" to every query.
+    6. Deduplicate queries before returning.
+    """
+    cap = INTENSITY_CAPS.get(intensity, 6)
+    exclusion_str = " ".join(f'-"{e}"' for e in exclusions) if exclusions else ""
+
+    def _with_exc(q: str) -> str:
+        return f"{q} {exclusion_str}".strip() if exclusion_str else q.strip()
+
+    seen: set[str] = set()
+    queries: list[str] = []
+
+    def _add(q: str):
+        q = q.strip()
+        if q and q not in seen:
+            seen.add(q)
+            queries.append(q)
+
+    # ── 1. Base system query variations (always run) ──────────────────────────
+    _add(_with_exc(base_query))
+    base_variations = build_query_variations(base_query)
+    if cap is not None:
+        base_variations = base_variations[:cap]
+    for v in base_variations:
+        _add(_with_exc(v))
+
+    # ── 2. Checked FREE sources → "[query] [source name]" ────────────────────
+    for src in free_sources:
+        domain = FREE_SOURCE_DOMAIN_MAP.get(src)
+        if domain:
+            _add(_with_exc(f'"{base_query}" site:{domain}'))
+        else:
+            _add(_with_exc(f'{base_query} {src}'))
+
+    # ── 3. Checked PAID sources → site-restricted query ───────────────────────
+    for src in paid_sources:
+        domain = SOURCE_DOMAIN_MAP.get(src)
+        if domain:
+            _add(_with_exc(f'"{base_query}" site:{domain}'))
+        else:
+            _add(_with_exc(f'{base_query} {src}'))
+
+    # ── 4. use_official_apis=True → query ALL domains including unchecked ──────
+    if use_official_apis:
+        checked_srcs = set(free_sources) | set(paid_sources)
+        all_domain_map = {**FREE_SOURCE_DOMAIN_MAP, **SOURCE_DOMAIN_MAP}
+        for src, domain in all_domain_map.items():
+            if src not in checked_srcs:
+                _add(_with_exc(f'"{base_query}" site:{domain}'))
+
+    return queries
+
+
+def stable_content_hash(text: str) -> str:
+    """Deterministic content fingerprint for cross-run deduplication (not Python's hash())."""
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+def normalize_scrape_url(u: str) -> str:
+    """Canonical form for URL-level dedup (host/path/query; drops fragment)."""
+    if not u or not u.strip():
+        return ""
+    try:
+        p = urlparse(u.strip())
+        host = (p.netloc or "").lower().split("@")[-1].lstrip("www.")
+        path = p.path or "/"
+        if path != "/" and path.endswith("/"):
+            path = path.rstrip("/")
+        q = (p.query or "").lower()
+        return f"https://{host}{path}" + (f"?{q}" if q else "")
+    except Exception:
+        return u.strip().lower()
+
+
+def load_seen_urls_from_supabase(product_id: str, workspace_schema: str) -> set[str]:
+    """Load already-stored page URLs for a product (normalized) for pre-scrape URL dedup."""
+    db_url = os.getenv("SUPABASE_DB_URL", "")
+    if not db_url or not product_id:
+        return set()
+    try:
+        import psycopg2
+        from psycopg2 import sql
+        conn = psycopg2.connect(db_url)
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT url FROM {}.signals WHERE product_id=%s AND url IS NOT NULL")
+                    .format(sql.Identifier(workspace_schema)),
+                (product_id,),
+            )
+            rows = cur.fetchall()
+        conn.close()
+        return {normalize_scrape_url(r[0]) for r in rows if r[0]}
+    except Exception as e:
+        log.warning(f"⚠️  Could not load seen URLs from Supabase: {e}")
+        return set()
+
+
+def load_seen_content_hashes_from_supabase(product_id: str, workspace_schema: str) -> set[str]:
+    """Stable content hashes already stored for this product (for signal-level dedup)."""
+    db_url = os.getenv("SUPABASE_DB_URL", "")
+    if not db_url or not product_id:
+        return set()
+    try:
+        import psycopg2
+        from psycopg2 import sql
+        conn = psycopg2.connect(db_url)
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    "SELECT content_hash FROM {}.signals "
+                    "WHERE product_id=%s AND content_hash IS NOT NULL"
+                ).format(sql.Identifier(workspace_schema)),
+                (product_id,),
+            )
+            rows = cur.fetchall()
+        conn.close()
+        return {r[0] for r in rows if r[0]}
+    except Exception as e:
+        log.warning(f"⚠️  Could not load content hashes from Supabase: {e}")
+        return set()
+
+
+def embed_texts_batch(texts: list[str], batch_size: int = 32) -> list[list[float] | None]:
+    """
+    Embed a list of texts using Mistral's mistral-embed model (1024 dims).
+    Processes in batches to respect API limits.
+    Returns a list of embedding vectors (same length as `texts`).
+    On any error for a batch, fills that batch's slots with None.
+    """
+    if not MISTRAL_API_KEY or not texts:
+        return [None] * len(texts)
+
+    client = Mistral(api_key=MISTRAL_API_KEY)
+    embeddings: list[list[float] | None] = []
+
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i : i + batch_size]
+        try:
+            response = client.embeddings.create(
+                model=MISTRAL_EMBED_MODEL,
+                inputs=batch,
+            )
+            batch_vecs = [item.embedding for item in response.data]
+        except Exception as e:
+            log.warning(f"⚠️  Embedding batch {i // batch_size + 1} failed: {e} — storing NULL vectors")
+            batch_vecs = [None] * len(batch)
+        embeddings.extend(batch_vecs)
+
+    log.info(f"🔢 Embedded {sum(1 for e in embeddings if e is not None)}/{len(texts)} texts")
+    return embeddings
+
+
+def push_signals_to_supabase(
+    items: list[dict],
+    product_id: str,
+    scrape_id: str,
+    source_name: str,
+    workspace_schema: str,
+    page_url: str = "",
+    seen_content_hashes: set | None = None,
+    dedup_content: bool = True,
+) -> dict:
+    """
+    Push extracted signal items to Supabase (embeddings + stable content_hash + page url).
+    Skips items whose stable hash is already in seen_content_hashes (when dedup_content).
+
+    Returns counts for run-level ingest stats (new vs duplicate-already-in-DB).
+    """
+    empty_stats = {
+        "inserted": 0,
+        "skipped_prehash": 0,
+        "skipped_conflict": 0,
+        "candidates_with_text": 0,
+    }
+    db_url = os.getenv("SUPABASE_DB_URL", "")
+    if not db_url or not product_id:
+        return empty_stats
+    try:
+        import psycopg2
+        from psycopg2 import sql as pgsql
+
+        norm_url = normalize_scrape_url(page_url) or None
+        skipped_prehash = 0
+        skipped_conflict = 0
+        candidates_with_text = 0
+
+        # Filter + stable hashes; skip already-seen content in this run / prior runs
+        to_embed: list[tuple[dict, str, str]] = []  # item, text, chash
+        for it in items:
+            text = (it.get("text") or "").strip()
+            if not text:
+                continue
+            candidates_with_text += 1
+            ch = stable_content_hash(text)
+            if dedup_content and seen_content_hashes is not None and ch in seen_content_hashes:
+                skipped_prehash += 1
+                continue
+            to_embed.append((it, text, ch))
+
+        if not to_embed:
+            log.info(
+                f"📥 No rows to insert ({candidates_with_text} with text; "
+                f"{skipped_prehash} already known hash) — {workspace_schema}.signals"
+            )
+            return {
+                "inserted": 0,
+                "skipped_prehash": skipped_prehash,
+                "skipped_conflict": 0,
+                "candidates_with_text": candidates_with_text,
+            }
+
+        texts = [t[1] for t in to_embed]
+        log.info(f"🔢 Generating embeddings for {len(texts)} signals…")
+        embeddings = embed_texts_batch(texts)
+
+        conn = psycopg2.connect(db_url)
+        inserted = 0
+        with conn.cursor() as cur:
+            for (item, text, ch), vec in zip(to_embed, embeddings):
+                vec_param = vec if vec is not None else None
+                cur.execute(
+                    pgsql.SQL(
+                        """
+                        INSERT INTO {schema}.signals
+                            (product_id, scrape_id, source, content, title, sentiment,
+                             sentiment_score, content_hash, url, metadata, embedding, scraped_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::vector, now())
+                        ON CONFLICT (product_id, content_hash) DO NOTHING
+                        """
+                    ).format(schema=pgsql.Identifier(workspace_schema)),
+                    (
+                        product_id,
+                        scrape_id,
+                        source_name,
+                        text,
+                        item.get("title"),
+                        item.get("sentiment"),
+                        item.get("confidence"),
+                        ch,
+                        norm_url,
+                        json.dumps({
+                            "type": item.get("type"),
+                            "rating": item.get("rating"),
+                            "scale": item.get("scale"),
+                            "date": item.get("date"),
+                        }),
+                        str(vec_param) if vec_param is not None else None,
+                    ),
+                )
+                if cur.rowcount:
+                    inserted += 1
+                    if seen_content_hashes is not None:
+                        seen_content_hashes.add(ch)
+                else:
+                    skipped_conflict += 1
+                    if seen_content_hashes is not None:
+                        seen_content_hashes.add(ch)
+        conn.commit()
+        conn.close()
+        log.info(
+            f"📥 Inserted {inserted} new · {skipped_prehash} pre-skipped · {skipped_conflict} conflict — "
+            f"{workspace_schema}.signals"
+        )
+        return {
+            "inserted": inserted,
+            "skipped_prehash": skipped_prehash,
+            "skipped_conflict": skipped_conflict,
+            "candidates_with_text": candidates_with_text,
+        }
+    except Exception as e:
+        log.warning(f"⚠️  Supabase push failed: {e}")
+        return empty_stats
+
+
+def update_scrape_run_in_supabase(
+    scrape_id: str,
+    workspace_schema: str,
+    status: str,
+    total_signals: int,
+    cost_usd: float,
+    ingest_stats: dict | None = None,
+):
+    """Update a scrape run row in Supabase; optional ingest_stats merged into metadata."""
+    db_url = os.getenv("SUPABASE_DB_URL", "")
+    if not db_url:
+        return
+    try:
+        import psycopg2
+        from psycopg2 import sql as pgsql
+        conn = psycopg2.connect(db_url)
+        with conn.cursor() as cur:
+            if ingest_stats:
+                ins = int(ingest_stats.get("inserted") or 0)
+                pre = int(ingest_stats.get("skipped_prehash") or 0)
+                cfl = int(ingest_stats.get("skipped_conflict") or 0)
+                cand = int(ingest_stats.get("candidates_with_text") or 0)
+                dup_total = pre + cfl
+                dup_pct = round(100.0 * dup_total / max(1, cand), 1)
+                meta_patch = {
+                    "ingest_inserted": ins,
+                    "ingest_skipped_prehash": pre,
+                    "ingest_skipped_conflict": cfl,
+                    "ingest_skipped_duplicate": dup_total,
+                    "ingest_candidates": cand,
+                    "ingest_dup_pct": dup_pct,
+                }
+                cur.execute(
+                    pgsql.SQL(
+                        """
+                        UPDATE {schema}.scrapes
+                        SET status=%s, total_signals=%s, cost_usd=%s, ended_at=now(),
+                            dedup_excluded=%s,
+                            metadata = COALESCE(metadata, '{{}}'::jsonb) || %s::jsonb
+                        WHERE id=%s
+                        """
+                    ).format(schema=pgsql.Identifier(workspace_schema)),
+                    (
+                        status,
+                        total_signals,
+                        cost_usd,
+                        dup_total,
+                        json.dumps(meta_patch),
+                        scrape_id,
+                    ),
+                )
+            else:
+                cur.execute(
+                    pgsql.SQL(
+                        """
+                        UPDATE {schema}.scrapes
+                        SET status=%s, total_signals=%s, cost_usd=%s, ended_at=now()
+                        WHERE id=%s
+                        """
+                    ).format(schema=pgsql.Identifier(workspace_schema)),
+                    (status, total_signals, cost_usd, scrape_id),
+                )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        log.warning(f"⚠️  Supabase scrape update failed: {e}")
+
+
+async def ai_web_scraper(
+    query: str,
+    output_filename: str = "output.json",
+    max_pages: int | str = 12,
+    headless: bool = False,
+    use_filters: bool = True,
+    intensity: str = "low",
+    # ── New parameters wired from frontend wizard ──────────────────────────
+    keywords: list[str] | None = None,
+    exclusions: list[str] | None = None,
+    free_sources: list[str] | None = None,
+    paid_sources: list[str] | None = None,
+    captcha_allowed_domains: list[str] | None = None,
+    captcha_blocked_domains: list[str] | None = None,
+    preflight_urls: list[str] | None = None,
+    use_official_apis: bool = False,
+    pagination_enabled: bool = True,
+    dedup_exclude_seen: bool = True,
+    dedup_refetch_edited: bool = False,
+    product_id: str | None = None,
+    scrape_id: str | None = None,
+    workspace_schema: str = "atmos_data",
+    # ────────────────────────────────────────────────────────────────────────
+    progress_callback=None,
+) -> dict:
+    """
+    Main entry point — search, scrape, keyword/exclusion filter, dedup, push to Supabase.
+
+    Args:
+        query:              Base search query (e.g. "jiffy shirts reviews")
+        keywords:           Brand terms to require in extracted content
+        exclusions:         Terms that disqualify a result
+        free_sources:       Selected free sources from the wizard (HackerNews, Reddit…)
+        paid_sources:       Selected paid API sources (Twitter, Trustpilot…)
+        dedup_exclude_seen: Skip URLs already in Supabase for this product
+        dedup_refetch_edited: (future) Re-fetch edited content
+        product_id:         Supabase product id for signal storage
+        scrape_id:          Supabase scrape row id to update on completion
+        workspace_schema:   Supabase schema name (e.g. "atmos_jiffy_shirts")
+        intensity:          "none" | "low" | "med" | "high"
+        progress_callback:  Optional async callback
+    """
+    global HEADLESS, _stop_requested
+    HEADLESS = headless
+    _stop_requested = False
+
+    # Fresh browser per job: avoids broken CDP session after timeouts / crashes
+    await _reset_driver()
+    await _kill_orphan_driverless_chromes()
+    await asyncio.sleep(0.3)
+    _add_log(f"Chrome: {'headless' if HEADLESS else 'visible (you should see a Chrome window)'} · CDP wait {CHROME_CONNECT_TIMEOUT}s")
+
+    keywords    = keywords or []
+    exclusions  = exclusions or []
+    free_sources  = free_sources  or []
+    paid_sources  = paid_sources  or []
+    preflight_urls = preflight_urls or []
+    captcha_allowed_domains = [_norm_domain(d) for d in (captcha_allowed_domains or []) if d]
+    captcha_blocked_domains = {_norm_domain(d) for d in (captcha_blocked_domains or []) if d}
+
+    _add_log(f"🔍 Starting AI Web Scraper for: {query}")
+    _add_log(f"Keywords: {keywords} | Exclusions: {exclusions}")
+    _add_log(f"Free sources: {free_sources} | Paid sources: {paid_sources}")
+    if captcha_allowed_domains or captcha_blocked_domains:
+        _add_log(f"Captcha preflight — bypass allowed: {captcha_allowed_domains} | excluded: {sorted(captcha_blocked_domains)}")
+    _add_log(f"Intensity: {intensity}, max_pages: {max_pages}")
+
+    if progress_callback:
+        await progress_callback({"event": "started", "query": query, "intensity": intensity})
+
+    # ── Load seen URLs + content hashes (when "exclude already-seen" is on) ──
+    seen_urls: set[str] = set()
+    seen_content_hashes: set | None = None
+    if dedup_exclude_seen and product_id:
+        seen_urls = await asyncio.to_thread(
+            load_seen_urls_from_supabase, product_id, workspace_schema
+        )
+        seen_content_hashes = await asyncio.to_thread(
+            load_seen_content_hashes_from_supabase, product_id, workspace_schema
+        )
+        _add_log(
+            f"Dedup: {len(seen_urls)} seen URL(s), {len(seen_content_hashes or ())} known content hash(es)"
+        )
+
+    # ── Build search queries (keyword + source aware) ───────────────────────
+    # pagination_enabled False → first page only; else use max_pages (int cap or str "all")
+    _effective_max_pages = max_pages if pagination_enabled else 1
+    if isinstance(_effective_max_pages, str) and str(_effective_max_pages).lower() in ("all", "unlimited", "∞"):
+        _effective_max_pages = "all"
+
+    if preflight_urls:
+        _add_log(f"Using {len(preflight_urls)} URL(s) from captcha preflight; skipping DuckDuckGo search")
+        if progress_callback:
+            await progress_callback({"event": "search_complete", "total_urls": len(preflight_urls), "source": "captcha_preflight"})
+        all_urls = preflight_urls
+    else:
+        variations = build_keyword_aware_variations(
+            base_query=query,
+            keywords=keywords,
+            exclusions=exclusions,
+            free_sources=free_sources,
+            paid_sources=paid_sources,
+            use_official_apis=use_official_apis,
+            intensity=intensity,
+        )
+        _add_log(f"Searching with {len(variations)} query variations...")
+
+        if progress_callback:
+            await progress_callback({"event": "search_start", "variations_count": len(variations)})
+
+        sem = asyncio.Semaphore(3)
+
+        async def _search_one(i: int, variant: str) -> list:
+            if _stop_requested:
+                return []
+            await asyncio.sleep(i * 0.15)
+            if _stop_requested:
+                return []
+            async with sem:
+                if _stop_requested:
+                    return []
+                results = await asyncio.to_thread(search_duckduckgo, variant)
+                if _stop_requested:
+                    return []
+                urls = [r.get("href", "") for r in results if r.get("href")]
+                _add_log(f"[{i+1}/{len(variations)}] {variant[:50]} → {len(urls)} URLs")
+                if progress_callback:
+                    await progress_callback({
+                        "event": "search_progress",
+                        "variant": variant,
+                        "url_count": len(urls),
+                        "progress": i + 1,
+                        "total": len(variations),
+                    })
+                return urls
+
+        results_list = await asyncio.gather(*[_search_one(i, v) for i, v in enumerate(variations)])
+
+        if _stop_requested:
+            _add_log("⏹ Search stopped by user")
+            if progress_callback:
+                await progress_callback({"event": "stopped", "message": "Search stopped by user"})
+            return {"status": "stopped", "message": "Search stopped by user"}
+
+        all_urls = [url for batch in results_list for url in batch]
+
+    # Deduplicate URL list
+    seen_local: set[str] = set()
+    unique_urls = []
+    for url in all_urls:
+        if url not in seen_local:
+            seen_local.add(url)
+            unique_urls.append(url)
+
+    # Dedup against Supabase seen URLs (normalized)
+    if dedup_exclude_seen and seen_urls:
+        before = len(unique_urls)
+        unique_urls = [u for u in unique_urls if normalize_scrape_url(u) not in seen_urls]
+        _add_log(f"Dedup: removed {before - len(unique_urls)} already-seen URLs")
+
+    if captcha_blocked_domains:
+        before = len(unique_urls)
+        unique_urls = [
+            u for u in unique_urls
+            if _norm_domain(urlparse(u).netloc) not in captcha_blocked_domains
+        ]
+        _add_log(f"Captcha preflight: excluded {before - len(unique_urls)} URL(s) from unchecked captcha domain(s)")
+
+    _add_log(f"Total: {len(all_urls)} | After dedup: {len(unique_urls)}")
+
+    if progress_callback:
+        await progress_callback({"event": "search_complete", "total_urls": len(unique_urls)})
+
+    if not unique_urls:
+        if scrape_id:
+            await asyncio.to_thread(
+                update_scrape_run_in_supabase, scrape_id, workspace_schema, "completed", 0, 0.0
+            )
+        return {"status": "error", "message": "No new URLs found after dedup"}
+
+    # ── URL filtering ───────────────────────────────────────────────────────
+    if use_filters:
+        unique_urls = heuristic_filter(unique_urls)
+        _add_log(f"After heuristic filter: {len(unique_urls)} URLs")
+        kws = [k for k in keywords if k and str(k).strip()] if keywords else []
+        unique_urls = await _to_thread(ai_filter_urls, unique_urls, query, 0.6, kws or None)
+        _add_log(f"After AI filter: {len(unique_urls)} URLs")
+        if progress_callback:
+            await progress_callback({"event": "filter_complete", "filtered_urls": len(unique_urls)})
+
+    # ── Scrape ──────────────────────────────────────────────────────────────
+    result = await scrape_multiple_urls_to_file(
+        urls=unique_urls,
+        output_filename=output_filename,
+        query=query,
+        use_filters=False,   # Already filtered above
+        max_pages=_effective_max_pages,
+        search_query=query,
+        scope_keywords=keywords,
+        scope_exclusions=exclusions,
+    )
+
+    # ── Post-process: keyword filter + push to Supabase ────────────────────
+    total_pushed = 0
+    ingest_tot = {
+        "inserted": 0,
+        "skipped_prehash": 0,
+        "skipped_conflict": 0,
+        "candidates_with_text": 0,
+    }
+    output_file = Path(__file__).parent / output_filename
+    if output_file.exists():
+        try:
+            with open(output_file, encoding="utf-8") as f:
+                scraped_pages = json.load(f)
+
+            raw_item_count = 0
+            filtered_pages = []
+            for page in scraped_pages:
+                url = page.get("url", "")
+                page_data = page.get("data", {})
+                items = _safe_items(page_data.get("items", []))
+                raw_item_count += len(items)
+                source_name = next(
+                    (k for k, v in {**SOURCE_DOMAIN_MAP, **FREE_SOURCE_DOMAIN_MAP}.items()
+                     if urlparse(url).netloc.replace("www.", "") in v),
+                    urlparse(url).netloc,
+                )
+
+                # Topic relevance was enforced in Mistral (process_html). Optional exclusion pass.
+                relevant_items = []
+                for item in items:
+                    text = ((item.get("text") or "") + " " + (item.get("title") or "")).lower()
+                    if exclusions and any(
+                        (e or "").lower() in text for e in exclusions if (e or "").strip()
+                    ):
+                        continue
+                    relevant_items.append(item)
+
+                if relevant_items:
+                    page["data"]["items"] = relevant_items
+                    filtered_pages.append(page)
+
+                    # Push to Supabase
+                    if product_id and scrape_id:
+                        st = await asyncio.to_thread(
+                            partial(
+                                push_signals_to_supabase,
+                                relevant_items,
+                                product_id,
+                                scrape_id,
+                                source_name,
+                                workspace_schema,
+                                page.get("url", "") or "",
+                                seen_content_hashes,
+                                bool(dedup_exclude_seen),
+                            )
+                        )
+                        if isinstance(st, dict):
+                            total_pushed += int(st.get("inserted") or 0)
+                            ingest_tot["inserted"] += int(st.get("inserted") or 0)
+                            ingest_tot["skipped_prehash"] += int(st.get("skipped_prehash") or 0)
+                            ingest_tot["skipped_conflict"] += int(st.get("skipped_conflict") or 0)
+                            ingest_tot["candidates_with_text"] += int(st.get("candidates_with_text") or 0)
+                        else:
+                            total_pushed += int(st or 0)
+
+            # Save filtered output back
+            with open(output_file, "w", encoding="utf-8") as f:
+                json.dump(filtered_pages, f, indent=2, ensure_ascii=False)
+
+            kept = sum(
+                len(_safe_items(p.get("data", {}).get("items", [])))
+                for p in filtered_pages
+            )
+            dup = ingest_tot["skipped_prehash"] + ingest_tot["skipped_conflict"]
+            pct = round(100.0 * dup / max(1, ingest_tot["candidates_with_text"]), 1)
+            _add_log(
+                f"Post-process: {len(scraped_pages)} page(s), {raw_item_count} extracted item(s), "
+                f"{kept} after exclusion filter → {ingest_tot['candidates_with_text']} pushed as candidates, "
+                f"{ingest_tot['inserted']} new in DB, {dup} duplicate skipped ({pct}% dup)"
+            )
+        except Exception as e:
+            _add_log(f"⚠️  Post-processing failed: {e}")
+
+    # ── Update scrape run status in Supabase ────────────────────────────────
+    if scrape_id:
+        await asyncio.to_thread(
+            update_scrape_run_in_supabase,
+            scrape_id,
+            workspace_schema,
+            result.get("status", "completed"),
+            total_pushed,
+            0.0,  # cost tracking: extend later
+            ingest_tot,
+        )
+
+    result["signals_pushed"] = total_pushed
+    result["ingest_stats"] = ingest_tot
+
+    if progress_callback:
+        await progress_callback({"event": "complete", "result": result})
+
+    return result
+
+
+async def main():
+    import argparse
+    global HEADLESS
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("query", nargs="?", default=DEFAULT_URL)
+    parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--output", default="output.json")
+    parser.add_argument("--max-pages", type=int, default=12)
+    parser.add_argument("--intensity", default="low", choices=["none", "low", "med", "high"])
+    args = parser.parse_args()
+
+    if args.headless:
+        HEADLESS = True
+
+    # Use the new ai_web_scraper function
+    result = await ai_web_scraper(
+        query=args.query,
+        output_filename=args.output,
+        max_pages=args.max_pages,
+        headless=args.headless,
+        use_filters=True,
+        intensity=args.intensity,
+    )
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

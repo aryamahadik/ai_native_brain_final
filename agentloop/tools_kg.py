@@ -189,3 +189,18 @@ def register_all():
                         "since": {"type": "string"}, "until": {"type": "string"}},
                     "required": []},
         handler=_make_handler("kg_multi_search"))
+
+    registry.register(
+        "kg_who_is",
+        description=("Look up a PERSON (or team/company/service) WHO IS IN THE USER'S WORKSPACE and return "
+                     "the REAL work items connected to them in the knowledge graph — the records they're "
+                     "assigned to, reported, own, or are mentioned in — so you can REASON about what they "
+                     "are working on. ALWAYS use this (not kg_search_records / kg_multi_search) for "
+                     "'tell me about <person>', 'what is <person> working on', 'what are <person>'s tickets' "
+                     "— it is ENTITY-SCOPED (their actual graph connections), not a noisy keyword dump. It "
+                     "is NOT a public-web identity search; if the name isn't an entity it says so."),
+        parameters={"type": "object",
+                    "properties": {"name": {"type": "string",
+                                            "description": "The person/entity name, e.g. 'Emma Wilson'."}},
+                    "required": ["name"]},
+        handler=_make_handler("kg_who_is"))

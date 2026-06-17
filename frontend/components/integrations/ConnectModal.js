@@ -56,7 +56,7 @@ export default function ConnectModal({ name, slug, authType, authFields, docsUrl
         <form className="ig-modal-body" onSubmit={submit}>
           {fields.map((f, i) => (
             <label key={f.key} className="ig-field-lbl">
-              <span>{f.label || f.key}{f.secret ? ' 🔒' : ''}</span>
+              <span className="ig-lbl-row">{f.label || f.key}{f.secret && <span className="ig-lock">secret</span>}</span>
               <input
                 ref={i === 0 ? firstRef : null}
                 className="ig-input"
