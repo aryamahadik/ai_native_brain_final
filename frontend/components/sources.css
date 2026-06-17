@@ -1,0 +1,99 @@
+/* Sources & scrapes — AI web scraper UI. Uses the app design tokens so it themes (dark/light). */
+.src-page {
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+  padding: 22px 26px 0; gap: 14px; overflow: hidden;
+  color: var(--ink, #2c2a26);
+}
+.src-head h1 { margin: 0 0 4px; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
+.src-head p { margin: 0; font-size: 13px; color: var(--ink-3, #6a6459); max-width: 760px; line-height: 1.45; }
+
+/* ── controls bar ── */
+.src-controls {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px; border: 1px solid var(--hairline, #e8e4d9); border-radius: 14px;
+  background: var(--canvas, #faf9f5);
+}
+.src-q {
+  flex: 1 1 320px; min-width: 240px; height: 40px; padding: 0 14px;
+  border: 1px solid var(--hairline-strong, #dcd7c8); border-radius: 10px;
+  background: var(--parchment, #fff); color: var(--ink, #2c2a26); font-size: 14px;
+  outline: none; transition: border-color .15s;
+}
+.src-q:focus { border-color: var(--accent, #c96442); }
+.src-q:disabled { opacity: .6; }
+
+.src-field { display: flex; flex-direction: column; gap: 4px; }
+.src-field-l { font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-4, #938c7e); }
+
+.src-seg { display: inline-flex; border: 1px solid var(--hairline-strong, #dcd7c8); border-radius: 9px; overflow: hidden; }
+.src-seg-b {
+  padding: 7px 12px; border: 0; background: transparent; cursor: pointer;
+  font-size: 13px; font-weight: 500; color: var(--ink-3, #6a6459);
+  border-right: 1px solid var(--hairline, #e8e4d9);
+}
+.src-seg-b:last-child { border-right: 0; }
+.src-seg-b.on { background: var(--accent, #c96442); color: #fff; }
+.src-seg-b:disabled { cursor: default; }
+
+.src-step { display: inline-flex; align-items: center; border: 1px solid var(--hairline-strong, #dcd7c8); border-radius: 9px; overflow: hidden; }
+.src-step button {
+  width: 32px; height: 34px; border: 0; background: transparent; cursor: pointer;
+  font-size: 18px; line-height: 1; color: var(--ink-2, #46423b);
+}
+.src-step button:hover:not(:disabled) { background: var(--hairline-soft, rgba(70,55,30,.05)); }
+.src-step button:disabled { opacity: .4; cursor: default; }
+.src-step-v { min-width: 30px; text-align: center; font-size: 14px; font-weight: 600; }
+
+.src-go {
+  height: 40px; padding: 0 20px; border: 0; border-radius: 10px; cursor: pointer;
+  background: var(--accent, #c96442); color: #fff; font-size: 14px; font-weight: 600;
+  transition: filter .15s;
+}
+.src-go:hover:not(:disabled) { filter: brightness(1.05); }
+.src-go:disabled { opacity: .5; cursor: default; }
+.src-go--stop { background: #b23b2e; }
+
+/* ── status bar ── */
+.src-statusbar { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--ink-3, #6a6459); }
+.src-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--ink-4, #938c7e); }
+.src-dot--running { background: var(--accent, #c96442); animation: src-pulse 1.1s ease-in-out infinite; }
+.src-dot--done { background: #1a7f4b; }
+.src-dot--stopped { background: #b5781d; }
+.src-dot--error { background: #c0392b; }
+@keyframes src-pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+.src-counts { margin-left: auto; font-size: 12px; color: var(--ink-4, #938c7e); }
+
+/* ── body: log | results ── */
+.src-body { display: grid; grid-template-columns: minmax(320px, 42%) 1fr; gap: 14px; flex: 1; min-height: 0; padding-bottom: 18px; }
+.src-logcol, .src-rescol { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--hairline, #e8e4d9); border-radius: 14px; overflow: hidden; background: var(--canvas, #faf9f5); }
+.src-col-h { padding: 10px 14px; font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-4, #938c7e); border-bottom: 1px solid var(--hairline, #e8e4d9); display: flex; align-items: center; gap: 8px; }
+.src-col-h-n { background: var(--accent-weak, #f1ece3); color: var(--accent, #c96442); padding: 1px 7px; border-radius: 20px; font-size: 11px; }
+
+/* terminal-style log */
+.src-log {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px;
+  background: #16150f; color: #d6d2c4;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5;
+}
+[data-theme="dark"] .src-log { background: #100f0c; }
+.src-log-line { white-space: pre-wrap; word-break: break-word; padding: 1px 0; }
+.src-log-empty { color: #6f6a5c; font-style: italic; }
+
+/* results */
+.src-results { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.src-res-empty { color: var(--ink-4, #938c7e); font-size: 13px; padding: 18px 6px; }
+.src-card { border: 1px solid var(--hairline, #e8e4d9); border-radius: 11px; padding: 11px 13px; background: var(--parchment, #fff); }
+.src-card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.src-type { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--ink-4, #938c7e); background: var(--sunken, #eceadf); padding: 2px 7px; border-radius: 5px; }
+.src-sent { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 20px; }
+.src-sent--pos { color: #1a7f4b; background: #e6f0e9; }
+.src-sent--neg { color: #c0392b; background: #f6e6e2; }
+.src-sent--neu { color: #6a6459; background: #efece4; }
+.src-rating { font-size: 12px; font-weight: 600; color: var(--warning, #b5781d); }
+.src-date { font-size: 11px; color: var(--ink-4, #938c7e); margin-left: auto; }
+.src-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; line-height: 1.35; }
+.src-card-text { font-size: 13px; color: var(--ink-2, #46423b); line-height: 1.5; max-height: 7.5em; overflow: hidden; }
+.src-card-src { display: inline-block; margin-top: 7px; font-size: 11.5px; color: var(--accent, #c96442); text-decoration: none; }
+.src-card-src:hover { text-decoration: underline; }
+
+@media (max-width: 920px) { .src-body { grid-template-columns: 1fr; } }

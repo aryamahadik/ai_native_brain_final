@@ -7,6 +7,7 @@ import TopBar from '@/components/TopBar';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import GraphPage from '@/components/GraphPage';
 import ChatWorkspace from '@/components/chat/ChatWorkspace';
+import SourcesPage from '@/components/SourcesPage';
 
 // The chat section hosts a plain-frontend chat shell (thread panel + chat view) in
 // components/chat/. It is UI-only for now. The deep-investigation route is preserved
@@ -49,6 +50,7 @@ export default function App() {
   if (activeSection === 'integrations') return shell(<IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />);
   if (activeSection === 'graph') return shell(<GraphPage />);
   if (activeSection === 'chat') return shell(<ChatWorkspace theme={theme} onToggleTheme={toggleTheme} />);
+  if (activeSection === 'sources') return shell(<SourcesPage />);
 
   // ── Everything else — not built yet ──
   return shell(

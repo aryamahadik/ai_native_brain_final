@@ -3377,6 +3377,150 @@ def investigate(req: InvestigateReq):
     )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# AI WEB SCRAPER — the "Sources & scrapes" section. Thin wrapper around
+# ai_web_scraper.py: a query → MULTIPLE DuckDuckGo searches → each result URL is
+# opened ONE-BY-ONE in a stealth Chrome → Mistral extracts structured JSON.
+# Deliberately MINIMAL (no Supabase / products / scheduling — those live in the
+# separate workspace backend): it runs in-process as a background task, writes
+# scrape_<id>.json, and mirrors the scraper's live log to the UI (the same detail
+# you see in the terminal). One run at a time (the scraper uses module globals).
+# ─────────────────────────────────────────────────────────────────────────────
+_WEBSCRAPE = {"id": None, "status": "idle", "query": "", "output": None, "error": None, "task": None}
+
+
+class WebScrapeReq(BaseModel):
+    query: str
+    max_pages: int = 5          # pagination cap PER site (the adjustable control)
+    intensity: str = "low"      # how many DuckDuckGo query variations (none|low|med|high)
+
+
+def _webscrape_headless() -> bool:
+    """Visible Chrome on macOS/Windows (so you can watch it work), headless on Linux/servers.
+    Override with SCRAPER_HEADLESS=1/0."""
+    import platform
+    env = os.environ.get("SCRAPER_HEADLESS", "").strip().lower()
+    if env in ("1", "true", "yes"):
+        return True
+    if env in ("0", "false", "no"):
+        return False
+    return platform.system() not in ("Darwin", "Windows")
+
+
+def _attach_scraper_log_capture(aws):
+    """Mirror the scraper's python logger into its own in-memory _logs ring buffer, so the UI live
+    log shows the SAME per-URL detail that prints in the terminal (Navigating → url, HTML fetched,
+    Extracting with AI…) — not just the milestone lines."""
+    import logging
+    if getattr(aws.log, "_ui_buf", False):
+        return
+    aws_ref = aws
+
+    class _Buf(logging.Handler):
+        def emit(self, record):
+            try:
+                aws_ref._add_log(record.getMessage())
+            except Exception:
+                pass
+
+    h = _Buf()
+    h.setLevel(logging.INFO)
+    aws.log.addHandler(h)
+    aws.log._ui_buf = True
+
+
+@app.post("/api/webscrape/start")
+async def webscrape_start(req: WebScrapeReq):
+    """Kick off a scrape (in-process background task). Returns immediately with the scrape id."""
+    import asyncio
+    import ai_web_scraper as aws
+    if _WEBSCRAPE["status"] == "running":
+        return {"ok": False, "error": "A scrape is already running — stop it first."}
+    q = (req.query or "").strip()
+    if not q:
+        return {"ok": False, "error": "Enter a search query."}
+    aws.clear_stop()
+    _attach_scraper_log_capture(aws)
+    sid = "ws" + datetime.now().strftime("%Y%m%d%H%M%S")
+    out = f"scrape_{sid}.json"
+    _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None})
+
+    async def _run():
+        try:
+            await aws.ai_web_scraper(
+                query=q,
+                output_filename=out,
+                max_pages=int(req.max_pages) if str(req.max_pages).isdigit() else req.max_pages,
+                headless=_webscrape_headless(),
+                use_filters=True,
+                intensity=(req.intensity or "low"),
+                product_id=None, scrape_id=None, dedup_exclude_seen=False,   # no Supabase — file output only
+            )
+            _WEBSCRAPE["status"] = "stopped" if aws.is_stopped() else "done"
+        except asyncio.CancelledError:                            # the user pressed Stop → hard-cancel
+            _WEBSCRAPE["status"] = "stopped"
+            try:
+                await aws._reset_driver()                         # close the Chrome the scrape was using
+            except Exception:
+                pass
+            raise
+        except Exception as e:                                   # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            _WEBSCRAPE["status"] = "error"
+            _WEBSCRAPE["error"] = str(e)[:300]
+        finally:
+            _WEBSCRAPE["task"] = None
+
+    _WEBSCRAPE["task"] = asyncio.create_task(_run())              # keep a handle so Stop can cancel it
+    return {"ok": True, "scrape_id": sid, "headless": _webscrape_headless()}
+
+
+@app.get("/api/webscrape/status")
+def webscrape_status():
+    """Live status + the scraper's log lines (the UI polls this while running)."""
+    import ai_web_scraper as aws
+    return {"ok": True, "status": _WEBSCRAPE["status"], "query": _WEBSCRAPE["query"],
+            "scrape_id": _WEBSCRAPE["id"], "error": _WEBSCRAPE["error"], "logs": aws.get_logs(500)}
+
+
+@app.get("/api/webscrape/result")
+def webscrape_result():
+    """The scraped JSON so far — both the raw per-page structure and a flat item list for the UI."""
+    out = _WEBSCRAPE.get("output")
+    path = (Path(__file__).parent / out) if out else None
+    pages = []
+    if path and path.exists():
+        try:
+            pages = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            pages = []
+    items = []
+    for pg in (pages if isinstance(pages, list) else []):
+        url = pg.get("url", "")
+        data = pg.get("data") or {}
+        for it in (data.get("items") or []):
+            if isinstance(it, dict):
+                items.append({**it, "_url": url})
+    return {"ok": True, "status": _WEBSCRAPE["status"], "page_count": len(pages),
+            "item_count": len(items), "pages": pages, "items": items}
+
+
+@app.post("/api/webscrape/stop")
+def webscrape_stop():
+    """Stop the scrape NOW. Sets the cooperative flag AND hard-cancels the background task so it aborts at
+    the next await (Chrome nav / sleep / Mistral) instead of only between URLs — the old flag-only stop
+    could take 30s+ when a slow page or captcha-bypass was mid-flight."""
+    import ai_web_scraper as aws
+    aws.request_stop()
+    t = _WEBSCRAPE.get("task")
+    if t is not None and not t.done():
+        t.cancel()
+    if _WEBSCRAPE["status"] == "running":
+        _WEBSCRAPE["status"] = "stopped"
+    return {"ok": True}
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=True)

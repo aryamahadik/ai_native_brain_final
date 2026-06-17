@@ -49,9 +49,22 @@ logging.basicConfig(
 log = logging.getLogger("scraper")
 
 MISTRAL_API_KEY     = os.getenv("MISTRAL_API_KEY", "")
-MISTRAL_MODEL       = "mistral-small-2603"
+MISTRAL_MODEL       = "codestral-2508"
 MISTRAL_EMBED_MODEL = "mistral-embed"   # 1024-dim cosine embeddings
 MISTRAL_MAX_TOKENS  = 30000
+
+# SearXNG meta-search — the SAME self-hosted instance the chat web-search uses. It aggregates Google/
+# Bing/DuckDuckGo, so it returns QUALITY, SEO-ranked URLs (ProductHunt, Trustpilot, G2, authoritative
+# sites surface on top) for ANY genre — movies, medicine, products, places. URL + engines come from env;
+# nothing hardcoded. Raw DuckDuckGo (kept as a fallback) ranks far worse.
+SEARXNG_URL     = os.getenv("READ_WEB_SEARXNG_URL", "http://localhost:8080").rstrip("/")
+# Restrict to the REAL web-search engines (the instance also exposes utility engines — wikidata, currency,
+# lingva/dictzone/mymemory translators — that pollute results with non-pages). Override via env.
+SEARXNG_ENGINES = os.getenv("READ_WEB_SEARXNG_ENGINES", "google,duckduckgo,brave,startpage,bing")
+SEARXNG_PAGES   = int(os.getenv("SCRAPER_SEARXNG_PAGES", "1"))   # 1 = only the TOP (highest SEO-ranked) results
+# Stop paginating a domain once a page's content is ≥ this fraction the same as already-seen content for
+# that domain (many sites ignore ?page=N and return the SAME page — this kills that loop). 0.9 = 90% same.
+DEDUP_OVERLAP   = float(os.getenv("SCRAPER_DEDUP_OVERLAP", "0.9"))
 
 # API Keys for Mistral
 API_KEYS = [os.getenv(f"MISTRAL_API_KEY_{i}", os.getenv("MISTRAL_API_KEY", "")) for i in range(1, 6)]
@@ -69,6 +82,27 @@ QUERY_VARIATION_SUFFIXES = [
 # Stop flag
 _stop_requested = False
 _logs = []
+# RAW-CONTENT dedup: domain -> set of seen page-content fingerprints. This is the RELIABLE duplicate
+# detector — comparing the LLM's EXTRACTED items (the old guard) failed because the model returns slightly
+# different items for the same page run-to-run, so identical ?page=N pages never hit the overlap threshold.
+# Fingerprinting the actual page text is deterministic, so a site that ignores ?page= and serves the SAME
+# content is caught on the FIRST repeat and pagination stops. Reset per scrape run.
+_PAGE_CONTENT_HASHES: dict = {}
+
+
+def _seen_duplicate_content(visible_text: str, domain: str) -> bool:
+    """True if this page's (normalized) visible text was already seen for `domain` — i.e. a duplicate page.
+    Records the fingerprint on first sight. Skips pages too short to fingerprint reliably."""
+    norm = re.sub(r"\s+", " ", (visible_text or "")).strip().lower()
+    if len(norm) < 200:                          # too thin to fingerprint — let the block/thin guards handle it
+        return False
+    h = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+    seen = _PAGE_CONTENT_HASHES.setdefault(domain, set())
+    if h in seen:
+        return True
+    seen.add(h)
+    return False
+
 
 def request_stop():
     global _stop_requested
@@ -113,6 +147,92 @@ def search_duckduckgo(query: str, max_results: int = 20) -> list[dict]:
         except Exception:
             pass
         return []
+
+
+def search_searxng(query: str, max_results: int = 20) -> list[dict]:
+    """Query the self-hosted SearXNG meta-search → QUALITY, SEO-ranked URLs across any genre. Returns
+    DDG-SHAPED dicts ({href,title,body}) so the rest of the pipeline is unchanged. Pulls a few pages for
+    a wider candidate pool. Returns [] on any failure (the caller then falls back to DuckDuckGo)."""
+    import httpx
+    out: list[dict] = []
+    seen: set[str] = set()
+    params = {"q": query, "format": "json", "safesearch": 1, "language": "en"}
+    if SEARXNG_ENGINES:
+        params["engines"] = SEARXNG_ENGINES
+    try:
+        with httpx.Client(timeout=20, follow_redirects=True) as c:
+            for pageno in range(1, max(1, SEARXNG_PAGES) + 1):
+                r = c.get(f"{SEARXNG_URL}/search", params={**params, "pageno": pageno},
+                          headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+                if r.status_code != 200:
+                    if pageno == 1:
+                        hint = " (enable `json` in SearXNG settings: search.formats:[html,json])" if r.status_code == 403 else ""
+                        log.warning(f"⚠️  SearXNG HTTP {r.status_code}{hint}")
+                    break
+                rows = (r.json().get("results") or [])
+                if not rows:
+                    break
+                for row in rows:
+                    u = (row.get("url") or "").strip()
+                    if not u or u in seen:
+                        continue
+                    seen.add(u)
+                    out.append({"href": u, "title": row.get("title") or "", "body": row.get("content") or ""})
+                    if len(out) >= max_results:
+                        return out
+    except Exception as e:                                       # noqa: BLE001 — degrade, don't crash the scrape
+        log.warning(f"⚠️  SearXNG search error: {e}")
+    return out[:max_results]
+
+
+def search_web(query: str, max_results: int = 20) -> list[dict]:
+    """Primary search = SearXNG (quality ranking). Falls back to DuckDuckGo if SearXNG is down/empty,
+    so a scrape degrades instead of breaking. Same return shape either way (dicts with an 'href')."""
+    res = search_searxng(query, max_results)
+    if res:
+        return res
+    log.info("  SearXNG returned nothing — falling back to DuckDuckGo")
+    return search_duckduckgo(query, max_results)
+
+
+def _llm_query_variations(base_query: str, n: int = 6) -> list[str]:
+    """GENRE-AGNOSTIC, NON-hardcoded search variations: the LLM expands the topic into the angles that
+    matter for ITS genre — a product → reviews/comparisons/complaints; a medicine/health topic → clinical
+    info/side-effects/research/patient experiences; a movie/show → reviews/audience reactions/analysis; a
+    place → visitor reviews/guides; a company → reputation/news. Falls back to the static suffixes if the
+    LLM is unavailable. (Replaces the old hardcoded review-only suffixes so every genre is covered.)"""
+    try:
+        prompt = (
+            f'Generate {n} diverse web-search queries that find the HIGHEST-QUALITY, most authoritative and '
+            f'opinion-rich content about: "{base_query}".\n'
+            f"Adapt to the SUBJECT'S GENRE — a product: reviews/comparisons/complaints; a medicine or health "
+            f"topic: clinical info/side effects/research/patient experiences; a movie or show: reviews/audience "
+            f"reactions/analysis; a place: visitor reviews/guides; a company: reputation/reviews/news; anything "
+            f"else: the angles a careful researcher would actually search. Favour queries that surface reputable, "
+            f"well-ranked sites. Keep each query short and natural (no operators).\n"
+            f'Return ONLY a JSON array of {n} query strings.'
+        )
+        resp = generate_content_with_intelligent_fallback(MISTRAL_MODEL, prompt, json_mode=True)
+        text = (resp or "").strip()
+        if text.startswith("```"):
+            text = text.split("```")[1]
+            if text.startswith("json"):
+                text = text[4:]
+        arr = json.loads(text.strip())
+        if isinstance(arr, dict):                                # the model sometimes wraps the array in an object
+            arr = next((v for v in arr.values() if isinstance(v, list)), [])
+        variations, seen = [], set()
+        for q in [base_query, *arr]:                             # always include the plain query first
+            q = str(q).strip()
+            if q and q.lower() not in seen:
+                seen.add(q.lower())
+                variations.append(q)
+        if len(variations) > 1:
+            log.info(f"🧠 LLM generated {len(variations)} genre-aware search variations")
+            return variations
+    except Exception as e:                                       # noqa: BLE001
+        log.warning(f"⚠️  LLM variation generation failed ({e}) — using default variations")
+    return build_query_variations(base_query)
 
 
 def generate_content_with_intelligent_fallback(model: str, contents: str, json_mode: bool = False):
@@ -665,15 +785,24 @@ def ai_filter_urls(
         if kw:
             kw_block = f"\n3. SCOPE KEYWORDS: The user also cares that pages relate to: {kw}. Prefer URLs likely to discuss these terms (adds to relevance)."
 
-    prompt = f"""You are a URL filter. Given a search query and a list of URLs, do TWO things in one pass:
+    prompt = f"""You are a URL QUALITY filter. Given a search query and a list of URLs, return only the
+HIGH-QUALITY, authoritative ones — the URLs a careful researcher would actually trust — in three passes:
 
-1. RELEVANCE: Remove URLs that are clearly irrelevant to the query (score < 0.6).
-   IMPORTANT: ALWAYS keep URLs from social media and forums (YouTube, Reddit, TikTok, LinkedIn, Instagram, Facebook, X/Twitter, Threads, Pinterest, Quora, Discord, Medium, Substack, Hacker News, Product Hunt) even if the relevance is uncertain — they often contain real user reviews and discussions.
-2. PAGINATION DEDUP: If multiple URLs share the same domain + path but differ only by a page parameter (e.g. /reviews, /reviews?page=5, /reviews?page=10), keep ONLY the lowest-page one (or the one with no page param). The scraper will follow pagination automatically.{kw_block}
+1. RELEVANCE: Remove URLs clearly irrelevant to the query (score < 0.6).
+2. QUALITY / AUTHORITY: Prefer reputable, well-ranked sources for THIS topic — major review platforms
+   (Trustpilot, G2, Capterra, Product Hunt, app stores), reputable publications/news, official sites,
+   Wikipedia, and real community discussion (Reddit, Hacker News, Quora, Stack Exchange, forums).
+   DROP low-quality, auto-generated "SEO content-farm" pages: thin listicle/affiliate blogs that exist
+   only to rank (generic "best X tools 2024" spam, scraped/AI-spun articles, link-farm domains, coupon/
+   deal aggregators). When two URLs cover the same thing, keep the more authoritative one.
+   ALWAYS keep social/forum/review URLs (Reddit, YouTube, Quora, Trustpilot, G2, Product Hunt, etc.) even
+   if relevance is uncertain — they carry real user opinions.
+3. PAGINATION DEDUP: If several URLs share the same domain + path but differ only by a page parameter
+   (e.g. /reviews, /reviews?page=5), keep ONLY the lowest-page one; the scraper follows pagination itself.{kw_block}
 
 Search query: "{query}"
 
-Return ONLY a JSON array of URLs to keep, no explanation:
+Return ONLY a JSON array of the URLs to keep, BEST-quality first, no explanation:
 ["url1", "url2", ...]
 
 URLs:
@@ -838,6 +967,11 @@ async def scrape_and_extract(
 
         # Step 2: Thin-content guard — count VISIBLE words (raw HTML is always large)
         visible_text = get_visible_text(html)
+        # RAW-CONTENT DEDUP (before the LLM runs): if this exact page text was already scraped for this
+        # domain, the site is serving the SAME content for the next page → it's a duplicate; stop here.
+        if _seen_duplicate_content(visible_text, urlparse(url).netloc):
+            log.info(f"🔁 Duplicate page content for {url} — already scraped identical content; skipping")
+            return "DUPLICATE:identical_content"
         visible_words = len(visible_text.split())
         print(f"  Visible text words: {visible_words}")
         if visible_words == 0:
@@ -997,13 +1131,27 @@ async def _get_driver() -> driverless_webdriver.Chrome:
     options = driverless_webdriver.ChromeOptions()
     options.headless = HEADLESS
 
-    # Point explicitly to the macOS Chrome binary so it's found regardless of PATH
+    # Point explicitly to the Chrome binary so it's found regardless of PATH. Tries SCRAPER_CHROME_BIN
+    # first, then known install locations (the default app bundle is sometimes a broken stub while the
+    # real binary lives in a duplicate like "Google Chrome 2.app" — so we probe several candidates).
     import platform as _platform
+    import os as _os
     if _platform.system() == "Darwin":
-        _chrome_bin = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-        import os as _os
-        if _os.path.exists(_chrome_bin):
-            options.binary_location = _chrome_bin
+        _candidates = [
+            _os.environ.get("SCRAPER_CHROME_BIN", ""),
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Google Chrome 2.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+            _os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        ]
+        for _c in _candidates:
+            if _c and _os.path.exists(_c):
+                options.binary_location = _c
+                log.info(f"   Chrome binary: {_c}")
+                break
+    elif _os.environ.get("SCRAPER_CHROME_BIN"):
+        options.binary_location = _os.environ["SCRAPER_CHROME_BIN"]
 
     # Required args for headless / server environments
     options.add_argument("--no-sandbox")
@@ -1085,6 +1233,9 @@ async def bypass_and_extract(
 
         # Same thin-content + block diagnosis as scrape_and_extract()
         visible_text = get_visible_text(html)
+        if _seen_duplicate_content(visible_text, urlparse(url).netloc):     # raw-content dedup (same as normal path)
+            log.info(f"  🔁 Bypass: duplicate page content for {url} — stopping pagination for this domain")
+            return False, None, "duplicate_content"
         visible_words = len(visible_text.split())
         print(f"  [bypass] Visible text words: {visible_words}")
         if visible_words == 0:
@@ -1326,6 +1477,17 @@ async def scrape_multiple_urls_to_file(
                 _extract_ex,
             )
 
+        # DUPLICATE page content (the site served the SAME page for ?page=N) → stop paginating this domain
+        # and move on to the NEXT site (this is also what fixes coverage — no more burning the run on one site).
+        if isinstance(result, str) and result.startswith("DUPLICATE:"):
+            print(f"🔁 Duplicate content for {root_domain} — stopping pagination, moving to the next site")
+            pending_urls = [
+                entry for i, entry in enumerate(pending_urls)
+                if i <= cursor or urlparse(entry[0]).netloc != root_domain
+            ]
+            cursor += 1
+            continue
+
         # Block/login/CAPTCHA detected — attempt bypass before giving up
         if isinstance(result, str) and result.startswith("BLOCKED:"):
             block_reason = result.split(":", 1)[1]
@@ -1352,6 +1514,16 @@ async def scrape_multiple_urls_to_file(
                 scope_exclusions=_extract_ex,
             )
 
+            # DUPLICATE page content on the bypass (captcha) path → stop paginating this domain, move on
+            if bypass_fail == "duplicate_content":
+                print(f"🔁 Bypass duplicate content for {root_domain} — stopping pagination, moving to the next site")
+                pending_urls = [
+                    entry for i, entry in enumerate(pending_urls)
+                    if i <= cursor or urlparse(entry[0]).netloc != root_domain
+                ]
+                cursor += 1
+                continue
+
             if bypass_ok and bypass_extracted:
                 try:
                     text = bypass_extracted.strip()
@@ -1367,39 +1539,49 @@ async def scrape_multiple_urls_to_file(
                     page_texts = {item.get("text","") for item in items if item.get("text")}
                     if root_domain not in domain_items_seen:
                         domain_items_seen[root_domain] = set()
-                    domain_items_seen[root_domain].update(page_texts)
 
-                    all_results.append({
-                        "url": url,
-                        "index": index,
-                        "parent_url": parent_url,
-                        "bypassed": True,
-                        "data": result_json,
-                    })
-                    with open(output_file, "w", encoding="utf-8") as f:
-                        json.dump(all_results, f, indent=2, ensure_ascii=False)
-                    bypassed_domains.add(urlparse(url).netloc)
-
-                    # root_parent is always the page-1 URL — used as the stable key
-                    # for both parent_page_count and output_status tracking
-                    root_parent = root_url  # root_url = parent_url if parent_url else url
-
-                    pages_so_far = parent_page_count.get(root_parent, 1)
-                    parent_page_count[root_parent] = pages_so_far
-                    mark_captcha_open(root_parent, root_domain, pages=pages_so_far)
-                    print(f"✅ Bypass succeeded for {root_domain} — content saved")
-
+                    # DUPLICATE-CONTENT GUARD (the bypass path lacked this — that is why captcha domains
+                    # like blog.coccoc.com kept paginating ?page=2..7 with IDENTICAL content). If this
+                    # bypassed page is ≥ DEDUP_OVERLAP the same as already-seen content for the domain,
+                    # don't save it and STOP paginating this domain.
+                    _bp_seen = domain_items_seen[root_domain]
                     bypass_next_url = None
-                    pagination = result_json.get("pagination", {})
-                    if pagination.get("has_link") and pagination.get("href"):
-                        next_url = await _to_thread(resolve_next_page_url, url, pagination["href"], domain_pagination_cache)
-                        if next_url and next_url not in scraped_urls:
-                            if page_limit is not None and pages_so_far >= page_limit:
-                                print(f"⏹️  Reached max_pages={page_limit} for {root_domain}, stopping bypass pagination")
-                            else:
-                                parent_page_count[root_parent] = pages_so_far + 1
-                                bypass_next_url = next_url
-                                scraped_urls.add(next_url)
+                    if page_texts and _bp_seen and (len(page_texts & _bp_seen) / len(page_texts)) >= DEDUP_OVERLAP:
+                        _ov = len(page_texts & _bp_seen) / len(page_texts)
+                        print(f"🔁 Bypass page is {_ov:.0%} duplicate of earlier {root_domain} content — "
+                              f"STOPPING pagination for this domain")
+                    else:
+                        domain_items_seen[root_domain].update(page_texts)
+                        all_results.append({
+                            "url": url,
+                            "index": index,
+                            "parent_url": parent_url,
+                            "bypassed": True,
+                            "data": result_json,
+                        })
+                        with open(output_file, "w", encoding="utf-8") as f:
+                            json.dump(all_results, f, indent=2, ensure_ascii=False)
+                        bypassed_domains.add(urlparse(url).netloc)
+
+                        # root_parent is always the page-1 URL — used as the stable key
+                        # for both parent_page_count and output_status tracking
+                        root_parent = root_url  # root_url = parent_url if parent_url else url
+
+                        pages_so_far = parent_page_count.get(root_parent, 1)
+                        parent_page_count[root_parent] = pages_so_far
+                        mark_captcha_open(root_parent, root_domain, pages=pages_so_far)
+                        print(f"✅ Bypass succeeded for {root_domain} — content saved")
+
+                        pagination = result_json.get("pagination", {})
+                        if pagination.get("has_link") and pagination.get("href"):
+                            next_url = await _to_thread(resolve_next_page_url, url, pagination["href"], domain_pagination_cache)
+                            if next_url and next_url not in scraped_urls:
+                                if page_limit is not None and pages_so_far >= page_limit:
+                                    print(f"⏹️  Reached max_pages={page_limit} for {root_domain}, stopping bypass pagination")
+                                else:
+                                    parent_page_count[root_parent] = pages_so_far + 1
+                                    bypass_next_url = next_url
+                                    scraped_urls.add(next_url)
                 except json.JSONDecodeError:
                     mark_blocked(root_url, root_domain, f"bypass_ok_parse_failed")
                     print(f"⚠️  Bypass OK but JSON parse failed for {root_domain}")
@@ -1458,8 +1640,15 @@ async def scrape_multiple_urls_to_file(
             seen = domain_items_seen[root_domain]
             if page_texts and seen:
                 overlap = len(page_texts & seen) / len(page_texts)
-                if overlap >= 0.8:
-                    print(f"🔁 Skipping — {overlap:.0%} of items already seen for {root_domain} (duplicate page)")
+                if overlap >= DEDUP_OVERLAP:
+                    print(f"🔁 {overlap:.0%} of items already seen for {root_domain} (duplicate page) — "
+                          f"STOPPING pagination for this domain")
+                    # the site is serving the SAME content for the next page → drop ALL queued pagination
+                    # for this domain so we don't keep re-fetching identical pages.
+                    pending_urls = [
+                        entry for i, entry in enumerate(pending_urls)
+                        if i <= cursor or urlparse(entry[0]).netloc != root_domain
+                    ]
                     cursor += 1
                     continue
 
@@ -1942,7 +2131,7 @@ async def captcha_preflight_check(
     search_batches: list[tuple[str, str, list[str]]] = []
     # Always run the broad/system DuckDuckGo query first. Selected public source
     # checkboxes are additive site/domain scans; they must never replace this.
-    broad_results = await asyncio.to_thread(search_duckduckgo, effective_query, 25)
+    broad_results = await asyncio.to_thread(search_web, effective_query, 25)
     broad_urls = [r.get("href", "") for r in (broad_results or []) if r.get("href")]
     search_batches.append(("DuckDuckGo system query", "", broad_urls))
 
@@ -1953,7 +2142,7 @@ async def captcha_preflight_check(
                 continue
             plain = _plain_domain(domain_expr)
             search_q = f'"{effective_query}" site:{domain_expr}'
-            results = await asyncio.to_thread(search_duckduckgo, search_q, max_results_per_source)
+            results = await asyncio.to_thread(search_web, search_q, max_results_per_source)
             urls = [r.get("href", "") for r in (results or []) if r.get("href")]
             if not urls:
                 urls = [f"https://{plain}/"]
@@ -2092,7 +2281,7 @@ def build_keyword_aware_variations(
 
     # ── 1. Base system query variations (always run) ──────────────────────────
     _add(_with_exc(base_query))
-    base_variations = build_query_variations(base_query)
+    base_variations = _llm_query_variations(base_query, n=(cap if cap is not None else 12))
     if cap is not None:
         base_variations = base_variations[:cap]
     for v in base_variations:
@@ -2459,6 +2648,7 @@ async def ai_web_scraper(
     global HEADLESS, _stop_requested
     HEADLESS = headless
     _stop_requested = False
+    _PAGE_CONTENT_HASHES.clear()          # fresh content-dedup memory per run
 
     # Fresh browser per job: avoids broken CDP session after timeouts / crashes
     await _reset_driver()
@@ -2510,14 +2700,11 @@ async def ai_web_scraper(
             await progress_callback({"event": "search_complete", "total_urls": len(preflight_urls), "source": "captcha_preflight"})
         all_urls = preflight_urls
     else:
-        variations = build_keyword_aware_variations(
-            base_query=query,
-            keywords=keywords,
-            exclusions=exclusions,
-            free_sources=free_sources,
-            paid_sources=paid_sources,
-            use_official_apis=use_official_apis,
-            intensity=intensity,
+        # build_keyword_aware_variations now makes ONE LLM call (genre-aware variations) — run it in a
+        # thread so it never blocks the event loop (keeps the chat server responsive during a scrape).
+        variations = await asyncio.to_thread(
+            build_keyword_aware_variations,
+            query, keywords, exclusions, free_sources, paid_sources, use_official_apis, intensity,
         )
         _add_log(f"Searching with {len(variations)} query variations...")
 
@@ -2535,7 +2722,7 @@ async def ai_web_scraper(
             async with sem:
                 if _stop_requested:
                     return []
-                results = await asyncio.to_thread(search_duckduckgo, variant)
+                results = await asyncio.to_thread(search_web, variant)
                 if _stop_requested:
                     return []
                 urls = [r.get("href", "") for r in results if r.get("href")]
