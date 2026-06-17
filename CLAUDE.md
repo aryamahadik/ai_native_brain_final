@@ -623,6 +623,123 @@ done — would touch the core compile_filters that investigation/lookup share): 
 filter operators for fuller "adapt-anything" query expression. **Ground truth re-verified after all
 hardening: stripe 200, status 53/17, mixpanel classify 90/62 — unchanged.**
 
+## 0w. AI-CHAT-DRIVEN WEB SCRAPING — confirm-first conversational scrape, in chat (BUILT 2026-06-17, flag-gated)
+
+The standalone "Sources & scrapes" web scraper (`ai_web_scraper.py`: SearXNG search → stealth-Chrome per URL →
+codestral-2508 structured extraction; live in the IntegrationsPage Sources section) is now ALSO drivable
+CONVERSATIONALLY from the AI chat via the agent lane (gated by `CHAT_AGENT_LANE`, default OFF → chat/web/
+lookup/investigation BYTE-IDENTICAL; review confirmed 0 flag-off leaks). The agent REVERSE-PROMPTS the user to
+confirm everything BEFORE scraping, then runs the pipeline with live-status widgets in chat.
+
+**Five agent tools** (`agentloop/tools_scrape.py`, registered in `agentloop/__init__.py`, added to
+`_agent_tool_names`; each httpx self-calls the local `/api/webscrape/*` endpoints — same process, reuses the
+server's scrape state + background task, no logic dup): `web_scrape_search`(query,intensity→SearXNG→quality
+URLs split PUBLIC vs PAID/API-gated, NO scrape) · `web_scrape_start`(query,match_keywords,max_pages('all'=
+infinite),intensity,include_paid→background scrape) · `web_scrape_status`(live progress + emits a premium
+status WIDGET) · `web_scrape_stop` · `external_scrape_search`(query the SCRAPED corpus = `external_scrape_sources`).
+
+**The conversational flow** (taught by the standing `WEB_SCRAPE` prompt block in `agentloop/prompts.py` +
+`skills/web-scrape.md`): (1) on a scrape request the agent reverse-prompts the THREE settings via
+`ask_user_input` tappable cards — pages(2/5/10/All) · intensity(Low/Med/High) · match-keyword — NO scrape yet.
+(2) after settings, it calls web_scrape_search, shows the public count + the SPECIFIC paid source names, and
+asks Include/Skip the paid sources (tappable; default skip). (3) ONLY after the user confirms does it call
+web_scrape_start → "🌐 Web scrape started" widget. (4) later turns: web_scrape_status (status widget) / "stop
+the web search" → web_scrape_stop. (5) questions about the scraped data → external_scrape_search; the user's OWN
+connected data → kg_* tools (the prompt enforces the external-vs-internal split). **Verified E2E in the live
+preview**: the 3 tappable elicit cards + a "Continue →" button render (multi-question elicit now COLLECTS every
+answer and submits ONE combined message — fixed the old "one tap locks all questions" ElicitCard bug:
+per-question local `picks` state + a Continue button enabled only when all answered); turn-by-turn the gate held
+(idle through search, started only after confirm) and the status/started widgets rendered (RUNNING · items ·
+pages · sources + recent-activity table); "from the scraped data what are people saying"→external_scrape_search,
+"how many stripe charges"→kg_count(70=53/17).
+
+**CONFIRM-FIRST gate (deterministic, the safety invariant — `server.py`):** prompt-only enforcement was
+unreliable (gpt-oss non-determinism: sometimes started with public-only by default). So a server-side gate
+makes "never start a scrape in the same turn it searched" deterministic. Implemented as a **PER-THREAD,
+TURN-SCOPED flag** under a `threading.Lock` (`_SCRAPE_GATE`/`_scrape_gate_reset`/`_mark_search`/`_blocked`):
+reset False at each agent turn start (route_agent), set True by /search, checked by /start (only when the tool
+passes `agent_confirm_gate:True` — the SourcesPage UI omits it → NEVER blocked). web_scrape_start's tool relays
+the `CONFIRM_FIRST` rejection into "ask the user about paid first" instead of erroring. Because tool calls aren't
+persisted across chat turns (the agent would re-search/loop every turn), `_scrape_state_context()` injects a
+`[WEB SCRAPE STATE]` note (search done / N public + paid / running / finished) into the agent prompt so it
+remembers a search ran, doesn't re-search, and starts on confirmation → the flow CONVERGES. **3 adversarial-
+review HIGH bugs fixed:** (1) the original sticky `confirmed_query` let a previously-confirmed query bypass the
+gate (search+start same turn) — fixed by the per-turn flag (no lifetime key); (2) unscoped global gate + no lock
+→ a concurrent turn could advance another turn's gate (TOCTOU) — fixed by per-thread scoping + the lock; (3) the
+relevance gate severed pagination (an IRRELEVANT page returned before pagination extraction → next-page link
+never read) — fixed in `ai_web_scraper.py` by gating ONLY top-level SEED URLs, NOT pagination children
+(`scrape_and_extract(..., gate_relevance=(parent_url is None))`; once a site's page-1 is relevant its later pages
+belong to that relevant site, and per-item scope filtering still cleans them). 6/6 gate unit tests PASS.
+
+**L1 RELEVANCE GATE (`ai_web_scraper.is_page_relevant`, the "is this data relevant before scraping" research-
+logic, does NOT slow the algo):** cheap-first, fail-open, threaded (`await _to_thread`). (A) free lexical
+exact-keyword gate (`\bkeyword\b`) → present = accept, no embed. (B) only if inconclusive, ONE cached mistral-
+embed of the query vs a 4000-char page slice, cosine ≥ `SCRAPER_RELEVANCE_COSINE`(0.50) = accept. Embeddings
+unavailable → accept (fail-open). Runs BEFORE the costly LLM extraction so off-topic SEEDS are skipped without
+an extraction call. Knobs: `INGEST_*` (lifecycle), `SCRAPER_RELEVANCE_COSINE`, `SEARXNG_*`. Backend endpoints:
+`POST /api/webscrape/search`, `/start`, `/stop`; `GET /api/webscrape/status`, `/result`, `/lookup`.
+
+**Fixes (2026-06-17b — 3 user-reported issues):** (1) **Too few seed URLs (saw "8 public").** ROOT CAUSE:
+`ai_filter_urls` runs on codestral, which is NON-deterministic — the SAME 65-candidate set collapsed to 8 one
+run, 23 the next. FIX (`ai_web_scraper.gather_urls`): a deterministic **FLOOR** (`SCRAPER_MIN_URLS`=30) tops up
+from the heuristic-vetted list (LLM quality picks first, then remaining ranked URLs) when the LLM over-drops;
+plus the filter prompt is now bias-to-KEEP (prefer recall). Measured: notion/figma/crm/aspirin all return
+**30-53 URLs consistently** (was 8). (2) **Human-questioning UI → Claude-Code-style STEPPER.** `ElicitCard`
+(`ChatView.js`) rebuilt: a MULTI-question elicit now shows ONE question at a time with a step indicator (dots +
+"Step N of M"), pick → **Next → Next → Submit** (Back to revise; Submit enabled only when all answered; sends ONE
+combined message). A SINGLE-question elicit (a yes/no like paid Include/Skip) stays instant one-tap. CSS
+`.cw-elicit--wizard`/`-steps`/`-dot`/`-nav`/`-back`/`-next`. Verified live: 3-step Figma flow walked
+pages→intensity→keyword then Submit; paid card stayed one-tap. (3) **Scrape widgets "messed up" on thread
+switch.** Hardened the iframe (`WidgetFrame`): composite React key `${m.id}:${w.id}` (two threads can hold
+widgets with the SAME deterministic content-hash id → keying on `w.id` alone let React reuse one thread's iframe
+DOM for another's), removed `loading="lazy"` (immediate render on remount), and the inner resize script now
+re-reports height at load + 150/500/1200ms (the bar-chart/table lay out AFTER the first report on a remount →
+the collapsed/clipped widget). DB-restore + thread-switch verified rendering correctly.
+
+**UI polish (2026-06-17c, 3 more):** (1) **Question DOCKED to the chat bar (Claude-Code style)** — the LIVE
+elicit (last assistant turn, unanswered, settled) now renders in `.cw-dock-elicit` INSIDE `.cw-composer`,
+directly above the input, instead of buried in the transcript (`ChatView.js`: `activeElicit` = last msg w/
+unanswered elicit & !busy & !streaming). Answered elicits aren't echoed inline (the user's reply records the
+choice); only an ABANDONED non-last unanswered one shows inline as history. Verified: docked above input, the
+3-step wizard runs there, Skip/Submit start the scrape and the dock clears. (2) **Buttons less round** — elicit
+opt/Next/Back/Submit radius `--r-pill` → **7px**. (3) **Widget compact/minimal/consistent** — `WIDGET_TOKENS_CSS`
+shrunk: body pad 24→12, dash gap 24→12, title 24→17, kpi-num 30→19px, kpi tiles minmax 150→100 + pad 16→12 +
+shadow removed, table pad 10/14→5/9, bar-track 10→6px, one consistent `--font` system sans throughout. The
+"started" widget went 460px→**332px**. Verified live (no console errors).
+
+**Fix (2026-06-17d — "scrape shrinks / never runs").** Symptom: a jiffy-shirts scrape "produced" only 31
+items/3 pages and the status widget said "Linear app reviews". ROOT CAUSE: the agent ran web_scrape_SEARCH
+but then NARRATED "Starting the scrape now" as TEXT **without emitting the web_scrape_start tool call** — so
+NO scrape ran, and a later "status" returned a STALE prior scrape (gpt-oss tool-call drop). The coverage was
+never broken (a direct run navigates reddit/trustpilot/jiffy.com/google-reviews, paginates, and bypasses
+Trustpilot's Cloudflare — it's just slow, ~15-20s/page). FIX (make the start DETERMINISTIC): (1) `/api/webscrape/
+search` now REMEMBERS the intended settings (`_WEBSCRAPE["pending"]` = intensity/match_keywords/max_pages; the
+`web_scrape_search` tool + `WebScrapeSearchReq` pass them). (2) A server-side SAFETY NET in the `route_agent`
+post-loop: if the answer CLAIMS a start (`_SCRAPE_START_CLAIM_RX`, both word orders + "now scraping") AND it's
+NOT a question/offer (`_SCRAPE_ASK_RX` guard) AND web_scrape_start did NOT fire this turn AND a pending search
+exists AND nothing's running AND the last-STARTED query ≠ the pending query (so a status/done report can't
+re-launch) → the server auto-starts the scrape with the remembered settings (resets the gate first, relays the
+"started" widget). (3) Prompt hardened: "'starting the scrape' means you MUST emit a web_scrape_start TOOL CALL
+— never narrate a start without it." Verified: agent reliably starts (4/4 recent runs → status running for the
+right query); claim-regex 11/11 (matches narration incl. "has started"/"now scraping", rejects
+questions/negations); coverage healthy. KNOWN: the scrape itself is SLOW (~15-20s/page) — many seed URLs × pages
+takes minutes, so an early "status" shows few items (that's progress, not shrinkage).
+
+**Fix (2026-06-17e — "it didn't ask config, just started").** A NEW scrape request was skipping the
+counter-questions and starting immediately. ROOT CAUSE: `_scrape_state_context` injected "[WEB SCRAPE STATE] a
+search ALREADY completed → start on confirm" UNCONDITIONALLY whenever a leftover `public_urls`+`search_query`
+existed in the global `_WEBSCRAPE` — so a fresh request inherited a stale prior search and the agent treated it
+as a confirmation. FIX: a PER-THREAD CONFIRM WINDOW (`_SCRAPE_FLOW[tid]`, helpers `_scrape_flow_mark/advance/
+active/clear`) — the "start on confirm" hint is ACTIVE for ONLY the one turn right after a /search (marked by
+/search, aged at each route_agent turn start: fresh→active→dropped, cleared on /start). The state context now
+emits that hint only when `_scrape_flow_active(thread_id)` (the genuine confirm turn) — and even then says "if
+this is a NEW/different ask, run the full flow & search fresh"; a finished/stale scrape emits only a
+"data-is-searchable + a NEW request runs the full flow" note. The safety-net auto-start is also gated on the
+active window. Prompt hardened: "EVERY new scrape request starts the FULL flow — ask config first; NEVER skip
+to web_scrape_start because a leftover search exists; only skip when the user is answering YOUR config/paid
+question in THIS flow." Verified: with a stale pending present, "hi can u scrape jiffy.com shirts" → asks config
+(idle, no start); and a real request→search(gate holds, idle)→confirm→running still works.
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

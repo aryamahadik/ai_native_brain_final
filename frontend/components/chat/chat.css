@@ -1021,6 +1021,12 @@ html[data-theme="dark"] .cw-rec-badge {
   padding: var(--s-2) var(--s-5) var(--s-4);
   position: relative;
 }
+/* Claude-Code-style docked question: the live elicit sits attached just above the input bar */
+.cw-dock-elicit { max-width: 860px; margin: 0 auto var(--s-2); }
+.cw-dock-elicit .cw-elicit {
+  margin: 0; background: var(--pearl); border-color: var(--hairline-strong);
+  box-shadow: var(--shadow-pop); border-radius: var(--r-lg, 14px);
+}
 .cw-composer-inner {
   max-width: 860px;
   margin: 0 auto;
@@ -1387,7 +1393,7 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-elicit-prompt { font-size: var(--t-sm); font-weight: 600; color: var(--ink); margin-bottom: var(--s-2); }
 .cw-elicit-opts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .cw-elicit-opt {
-  padding: var(--s-2) var(--s-4); border-radius: var(--r-pill);
+  padding: var(--s-2) var(--s-4); border-radius: 7px;
   border: 1px solid var(--hairline-strong); background: var(--canvas);
   color: var(--ink-2); font-size: var(--t-xs); font-weight: 500; cursor: pointer;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
@@ -1396,4 +1402,43 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-elicit-opt:focus-visible { outline: none; box-shadow: var(--ring); }
 .cw-elicit-opt--picked { background: var(--accent); color: #fff; border-color: var(--accent); }
 .cw-elicit-opt:disabled { cursor: default; }
+.cw-elicit-go {
+  align-self: flex-start; margin-top: var(--s-1);
+  padding: var(--s-2) var(--s-5); border-radius: 7px;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+  font-size: var(--t-xs); font-weight: 600; cursor: pointer;
+  transition: opacity var(--dur-1) var(--ease), filter var(--dur-1) var(--ease);
+}
+.cw-elicit-go:hover:not(:disabled) { filter: brightness(1.05); }
+.cw-elicit-go:focus-visible { outline: none; box-shadow: var(--ring); }
+.cw-elicit-go:disabled { opacity: 0.45; cursor: default; }
+
+/* Claude-Code-style stepper (multi-question elicit): one question at a time + Back/Next/Submit */
+.cw-elicit--wizard { gap: var(--s-3); }
+.cw-elicit-steps { display: flex; align-items: center; gap: var(--s-2); }
+.cw-elicit-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--hairline-strong); transition: background var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+.cw-elicit-dot.done { background: var(--accent); }
+.cw-elicit-dot.on { background: var(--accent); transform: scale(1.5); }
+.cw-elicit-stepn { margin-left: var(--s-2); font-size: var(--t-2xs, 11px); font-weight: 600; color: var(--ink-3); letter-spacing: .02em; }
+.cw-elicit-nav { display: flex; align-items: center; justify-content: space-between; margin-top: var(--s-1); }
+.cw-elicit-back {
+  padding: var(--s-2) var(--s-4); border-radius: 7px;
+  border: 1px solid var(--hairline-strong); background: transparent; color: var(--ink-2);
+  font-size: var(--t-xs); font-weight: 500; cursor: pointer; transition: background var(--dur-1) var(--ease);
+}
+.cw-elicit-back:hover:not(:disabled) { background: var(--accent-weak); }
+.cw-elicit-back:disabled { opacity: 0.4; cursor: default; }
+.cw-elicit-next {
+  margin-left: auto; padding: var(--s-2) var(--s-5); border-radius: 7px;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+  font-size: var(--t-xs); font-weight: 600; cursor: pointer;
+  transition: opacity var(--dur-1) var(--ease), filter var(--dur-1) var(--ease);
+}
+.cw-elicit-next:hover:not(:disabled) { filter: brightness(1.05); }
+.cw-elicit-next:focus-visible { outline: none; box-shadow: var(--ring); }
+.cw-elicit-next:disabled { opacity: 0.45; cursor: default; }
+.cw-elicit--wizard .cw-elicit-go { margin-left: auto; align-self: auto; margin-top: 0; }
 .cw-w-svg svg { width: 100%; height: auto; }

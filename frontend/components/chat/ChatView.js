@@ -594,9 +594,9 @@ const WIDGET_TOKENS_CSS = `
   --ink:#23211d;--ink-2:#544f46;--ink-3:#7a7367;
   --r-sm:8px;--r-md:12px;--r-lg:16px;--r-pill:9999px;
   --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:24px;--s-6:32px;
-  --t-h1:24px;--t-h2:18px;--t-lg:16px;--t-md:14px;--t-sm:13px;--t-xs:11px;
+  --t-h1:17px;--t-h2:14px;--t-lg:13px;--t-md:12.5px;--t-sm:12px;--t-xs:10.5px;
   --grad:linear-gradient(90deg,var(--accent),var(--accent-bright));
-  --shadow:0 1px 2px rgba(50,40,20,.05),0 6px 20px rgba(50,40,20,.07);
+  --shadow:0 1px 2px rgba(50,40,20,.04);
   --font:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
 }
@@ -611,10 +611,10 @@ const WIDGET_TOKENS_CSS = `
 }
 *{box-sizing:border-box;margin:0;padding:0;}
 html,body{background:var(--canvas);color:var(--ink);font-family:var(--font);font-size:var(--t-md);line-height:1.55;-webkit-font-smoothing:antialiased;}
-body{padding:var(--s-5);}
-.dash{max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:var(--s-5);}
-.dash-head{display:flex;flex-direction:column;gap:3px;}
-.dash-title,h1{font-size:var(--t-h1);font-weight:680;color:var(--ink);letter-spacing:-.02em;}
+body{padding:12px;}
+.dash{max-width:620px;margin:0 auto;display:flex;flex-direction:column;gap:var(--s-3);}
+.dash-head{display:flex;flex-direction:column;gap:2px;}
+.dash-title,h1{font-size:var(--t-h1);font-weight:640;color:var(--ink);letter-spacing:-.015em;}
 .dash-sub{font-size:var(--t-md);color:var(--ink-2);}
 h2{font-size:var(--t-h2);font-weight:660;color:var(--ink);letter-spacing:-.01em;}
 h3{font-size:var(--t-lg);font-weight:640;color:var(--ink);}
@@ -622,26 +622,26 @@ p{color:var(--ink-2);} .muted{color:var(--ink-2);} small,.tiny{color:var(--ink-3
 a{color:var(--accent);text-decoration:none;} b,strong{color:var(--ink);font-weight:660;}
 .section-title{font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);font-weight:720;margin-bottom:var(--s-2);}
 /* KPI tiles */
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--s-3);}
-.kpi{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-md);padding:var(--s-4);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:var(--s-1);}
-.kpi-label{font-size:var(--t-xs);color:var(--ink-2);text-transform:uppercase;letter-spacing:.05em;font-weight:680;}
-.kpi-num{font-size:30px;font-weight:740;color:var(--ink);line-height:1.04;letter-spacing:-.025em;font-variant-numeric:tabular-nums;}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:var(--s-2);}
+.kpi{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);padding:var(--s-3);box-shadow:none;display:flex;flex-direction:column;gap:2px;}
+.kpi-label{font-size:var(--t-xs);color:var(--ink-3);text-transform:uppercase;letter-spacing:.04em;font-weight:660;}
+.kpi-num{font-size:19px;font-weight:680;color:var(--ink);line-height:1.05;letter-spacing:-.02em;font-variant-numeric:tabular-nums;}
 .kpi-sub{font-size:var(--t-xs);color:var(--ink-3);}
 .kpi.accent .kpi-num{color:var(--accent);} .kpi.ok .kpi-num,.pos{color:var(--success);} .kpi.bad .kpi-num,.neg{color:var(--danger);}
 /* Horizontal bars */
-.bars{display:flex;flex-direction:column;gap:var(--s-3);}
-.bar-row{display:grid;grid-template-columns:minmax(80px,140px) 1fr auto;align-items:center;gap:var(--s-3);font-size:var(--t-sm);}
+.bars{display:flex;flex-direction:column;gap:var(--s-2);}
+.bar-row{display:grid;grid-template-columns:minmax(70px,120px) 1fr auto;align-items:center;gap:var(--s-3);font-size:var(--t-sm);}
 .bar-row .lbl{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.bar-track{height:10px;background:var(--sunken);border-radius:var(--r-pill);overflow:hidden;}
+.bar-track{height:6px;background:var(--sunken);border-radius:var(--r-pill);overflow:hidden;}
 .bar-fill{height:100%;background:var(--grad);border-radius:var(--r-pill);min-width:3px;}
 .bar-fill.ok{background:var(--success);} .bar-fill.bad{background:var(--danger);} .bar-fill.warn{background:var(--warning);}
 .bar-row .val{color:var(--ink);font-weight:680;font-variant-numeric:tabular-nums;min-width:36px;text-align:right;}
 /* Card */
-.card{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-md);padding:var(--s-4);box-shadow:var(--shadow);}
+.card{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);padding:var(--s-3);box-shadow:none;}
 /* Table */
-.tbl{width:100%;border-collapse:collapse;font-size:var(--t-sm);background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-md);overflow:hidden;box-shadow:var(--shadow);}
-.tbl th{text-align:left;padding:10px 14px;background:var(--sunken);color:var(--ink-2);font-weight:680;font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--hairline);}
-.tbl td{padding:10px 14px;color:var(--ink);border-bottom:1px solid var(--hairline);vertical-align:top;}
+.tbl{width:100%;border-collapse:collapse;font-size:var(--t-sm);background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);overflow:hidden;box-shadow:none;}
+.tbl th{text-align:left;padding:5px 9px;background:var(--sunken);color:var(--ink-3);font-weight:660;font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.03em;border-bottom:1px solid var(--hairline);}
+.tbl td{padding:5px 9px;color:var(--ink);border-bottom:1px solid var(--hairline);vertical-align:top;}
 .tbl tr:last-child td{border-bottom:0;} .tbl tbody tr:hover td{background:var(--accent-weak);}
 .tbl .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:640;}
 /* Pills / tags */
@@ -748,7 +748,11 @@ function buildWidgetSrcDoc(widget, theme) {
     + `<script>(function(){`
     + `window.sendPrompt=function(t){try{parent.postMessage({__atmosWidget:1,type:'sendPrompt',text:String(t==null?'':t)},'*');}catch(e){}};`
     + `function report(){try{var h=Math.min(document.documentElement.scrollHeight,1400);parent.postMessage({__atmosWidget:1,type:'resize',height:h},'*');}catch(e){}}`
-    + `window.addEventListener('load',report);try{new ResizeObserver(report).observe(document.body);}catch(e){}`
+    // report on load + via ResizeObserver, PLUS a few delayed reports — on a thread switch the iframe
+    // remounts and the bar-chart/table can lay out AFTER the first report, which used to leave the widget
+    // collapsed/clipped ("messed up"). The delayed re-reports settle the height after layout completes.
+    + `window.addEventListener('load',report);report();setTimeout(report,150);setTimeout(report,500);setTimeout(report,1200);`
+    + `try{new ResizeObserver(report).observe(document.body);}catch(e){}`
     + `document.addEventListener('click',function(e){var el=e.target.closest&&e.target.closest('[data-prompt]');if(el){window.sendPrompt(el.getAttribute('data-prompt'));}});`
     + `})();</script></body></html>`;
 }
@@ -785,7 +789,7 @@ function WidgetFrame({ widget, theme, onPrompt }) {
     <div className="cw-widget">
       {widget.title ? <div className="cw-widget-head">{widget.title}</div> : null}
       <iframe ref={ref} className="cw-widget-frame" title={widget.title || 'dashboard'}
-        sandbox="allow-scripts" referrerPolicy="no-referrer" loading="lazy"
+        sandbox="allow-scripts" referrerPolicy="no-referrer"
         srcDoc={srcDoc} style={{ height: `${height}px` }} />
     </div>
   );
@@ -793,26 +797,84 @@ function WidgetFrame({ widget, theme, onPrompt }) {
 
 function ElicitCard({ elicit, busy, spent, onChoose }) {
   const done = spent || !!elicit.answered;
-  return (
-    <div className="cw-elicit" aria-disabled={done || busy}>
-      {(elicit.questions || []).map((q) => (
-        <div className="cw-elicit-q" key={q.id || q.prompt}>
+  const questions = elicit.questions || [];
+  const multi = questions.length > 1;
+  const qkey = (q, i) => q.id || q.prompt || `q${i}`;
+  const [picks, setPicks] = useState({});
+  const [step, setStep] = useState(0);   // wizard cursor (multi-question only)
+
+  // SINGLE question (a yes/no like Include/Skip) → one tap submits immediately, snappy.
+  if (!multi) {
+    const q = questions[0] || {};
+    return (
+      <div className="cw-elicit" aria-disabled={done || busy}>
+        <div className="cw-elicit-q">
           {q.prompt ? <div className="cw-elicit-prompt">{q.prompt}</div> : null}
           <div className="cw-elicit-opts">
             {(q.options || []).map((o) => {
               const val = o.value ?? o.label;
-              const picked = elicit.answered === val;
               return (
                 <button type="button" key={o.label}
-                  className={`cw-elicit-opt${picked ? ' cw-elicit-opt--picked' : ''}`}
-                  disabled={done || busy} onClick={() => onChoose(val)}>
-                  {o.label}
-                </button>
+                  className={`cw-elicit-opt${elicit.answered === val ? ' cw-elicit-opt--picked' : ''}`}
+                  disabled={done || busy} onClick={() => onChoose(val)}>{o.label}</button>
               );
             })}
           </div>
         </div>
-      ))}
+      </div>
+    );
+  }
+
+  // MULTI question → Claude-Code-style STEPPER: one question at a time, pick → Next → Next → Submit.
+  // Picks are collected locally; only the final Submit sends ONE combined message (so every answer is kept
+  // and nothing is locked prematurely). Back lets the user revise. Submit enables once ALL are answered.
+  const cur = Math.min(step, questions.length - 1);
+  const q = questions[cur] || {};
+  const k = qkey(q, cur);
+  const answeredHere = picks[k] != null;
+  const isLast = cur === questions.length - 1;
+  const allAnswered = questions.every((qq, i) => picks[qkey(qq, i)] != null);
+  const submit = () => {
+    if (!allAnswered) return;
+    const combined = questions
+      .map((qq, i) => `${qq.prompt ? qq.prompt.replace(/\s+/g, ' ').trim() + ' → ' : ''}${picks[qkey(qq, i)]}`)
+      .join('\n');
+    onChoose(combined);
+  };
+  return (
+    <div className="cw-elicit cw-elicit--wizard" aria-disabled={done || busy}>
+      <div className="cw-elicit-steps">
+        {questions.map((qq, i) => {
+          const ans = picks[qkey(qq, i)] != null;
+          return <span key={i} className={`cw-elicit-dot${i === cur ? ' on' : ''}${ans ? ' done' : ''}`} />;
+        })}
+        <span className="cw-elicit-stepn">Step {cur + 1} of {questions.length}</span>
+      </div>
+      <div className="cw-elicit-q">
+        {q.prompt ? <div className="cw-elicit-prompt">{q.prompt}</div> : null}
+        <div className="cw-elicit-opts">
+          {(q.options || []).map((o) => {
+            const val = o.value ?? o.label;
+            return (
+              <button type="button" key={o.label}
+                className={`cw-elicit-opt${picks[k] === val ? ' cw-elicit-opt--picked' : ''}`}
+                disabled={done || busy}
+                onClick={() => setPicks((p) => ({ ...p, [k]: val }))}>{o.label}</button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="cw-elicit-nav">
+        {cur > 0
+          ? <button type="button" className="cw-elicit-back" disabled={busy || done}
+              onClick={() => setStep(cur - 1)}>← Back</button>
+          : <span />}
+        {isLast
+          ? <button type="button" className="cw-elicit-go" disabled={!allAnswered || busy || done}
+              onClick={submit}>Submit ✓</button>
+          : <button type="button" className="cw-elicit-next" disabled={!answeredHere || busy || done}
+              onClick={() => setStep(cur + 1)}>Next →</button>}
+      </div>
     </div>
   );
 }
@@ -1026,8 +1088,20 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   // HOME = a brand-new chat (no messages): the composer sits CENTERED with the greeting; once a turn
   // is sent it docks to the bottom. The composer is one element reused in both layouts.
   const home = messages.length === 0 && !loading;
+  // CLAUDE-CODE-STYLE DOCK: the LIVE elicit (last assistant turn, unanswered, settled) attaches to the
+  // chat bar — the question + options sit right above the input instead of buried in the transcript.
+  const lastMsg = messages.length ? messages[messages.length - 1] : null;
+  const activeElicit = (!busy && lastMsg && lastMsg.role === 'assistant' && lastMsg.elicit
+    && (lastMsg.elicit.questions || []).length && !lastMsg.elicit.answered && !lastMsg.streaming)
+    ? lastMsg : null;
   const composerEl = (
     <div className="cw-composer">
+      {activeElicit && (
+        <div className="cw-dock-elicit">
+          <ElicitCard elicit={activeElicit.elicit} busy={busy} spent={false}
+            onChoose={(val) => { onElicitAnswered && onElicitAnswered(activeElicit.id, val); sendFollowUp(val); }} />
+        </div>
+      )}
       {!home && showJump && (
         <button className="cw-jump" onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1240,14 +1314,18 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                   {m.widgets && m.widgets.length ? (
                     <div className="cw-widgets">
                       {m.widgets.map((w) => (
-                        <WidgetFrame key={w.id} widget={w} theme={theme} onPrompt={sendFollowUp} />
+                        // composite key (message id + widget id): two threads can hold widgets with the
+                        // SAME deterministic content-hash id, so keying on w.id alone let React reuse one
+                        // thread's iframe DOM for another's on a thread switch → the "messed up" widget.
+                        <WidgetFrame key={`${m.id}:${w.id}`} widget={w} theme={theme} onPrompt={sendFollowUp} />
                       ))}
                     </div>
                   ) : null}
-                  {m.elicit && (m.elicit.questions || []).length ? (
-                    <ElicitCard elicit={m.elicit} busy={busy}
-                      spent={mi !== messages.length - 1}
-                      onChoose={(val) => { onElicitAnswered && onElicitAnswered(m.id, val); sendFollowUp(val); }} />
+                  {/* the LIVE (last, unanswered) elicit is docked ABOVE the composer (Claude-Code style);
+                      an ANSWERED one is recorded by the user's reply message, so it's not echoed here. Only
+                      an ABANDONED question (a non-last turn that was never answered) shows inline as history. */}
+                  {m.elicit && (m.elicit.questions || []).length && mi !== messages.length - 1 && !m.elicit.answered ? (
+                    <ElicitCard elicit={m.elicit} busy={busy} spent onChoose={() => {}} />
                   ) : null}
                   {!m.streaming && m.text ? (
                     <MessageActions copyText={m.text} sources={turnSources(m)}

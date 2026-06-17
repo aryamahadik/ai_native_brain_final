@@ -1,0 +1,161 @@
+[
+  {
+    "url": "https://www.jiffy.com/",
+    "index": 1,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_page",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [],
+      "pagination": {
+        "type": "none",
+        "href": null,
+        "has_link": false
+      }
+    }
+  },
+  {
+    "url": "https://www.jiffy.com/tshirts",
+    "index": 2,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_listing",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [],
+      "pagination": {
+        "type": "none",
+        "href": null,
+        "has_link": false
+      }
+    }
+  },
+  {
+    "url": "https://www.jiffy.com/custom-printed-shirts",
+    "index": 3,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "positive",
+      "overall_confidence": 0.9,
+      "items": [
+        {
+          "type": "review",
+          "title": null,
+          "text": "I literally ordered on Monday and my order was received on Wednesday! I ordered a few items so I could check the quality etc. They are excellent!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Boy did Jiffy Made deliver. The process was quite simple and quick. The shirts came out perfect, great quality and came very quick.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Only a couple of days after ordering it was in my mailbox. Still waiting for just the image transfer sheet seven days after ordering it from a competitor.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Jiffy made is amazing!! When my package arrived I was so impressed! And jiffy made saved me so much time! Placing my next order today!!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Jiffy never disappoints. I can't say enough about the speed, cost, and quality of the product I received today.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Our team at Rock Steady Boxing couldn't be happier with our experience ordering from Jiffy.com! The colors were vibrant and true to the photos.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I had our school shirt printed by Jiffy and they look great! Super fast shipping and quality is good too!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "The quality on the cool dry shirts is great and the printed designs look awesome.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "They magically erased the background and the product was perfect. Comfortable sweatshirt and amazing quality. 10/10 recommend!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "The quality was great and it was everything we asked for! We ordered the shirts on Monday and received them by Friday! Highly satisfied with our purchase",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": null,
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/custom-printed-shirts?page=2",
+        "has_link": true
+      }
+    }
+  }
+]

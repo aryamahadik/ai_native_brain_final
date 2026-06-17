@@ -235,6 +235,74 @@ def _llm_query_variations(base_query: str, n: int = 6) -> list[str]:
     return build_query_variations(base_query)
 
 
+# ─── RELEVANCE GATE (research-grade, runs BEFORE the expensive extraction LLM) ──────────────────────
+# Problem: the model extracts EVERY page it opens, even off-topic ones — wasting calls + polluting data.
+# Logic (two fused signals, cheapest-first so it never slows the crawl — it SPEEDS it up by skipping the
+# costly extraction on irrelevant pages):
+#   A) LEXICAL gate (free, instant): if the user gave exact match-keywords, a page is relevant the moment
+#      ANY of them appears (word-boundary) in the page text — no model call at all.
+#   B) SEMANTIC gate (one mistral-embed call ≈ 0.3s, ~20× cheaper than the extraction call it gates): cosine
+#      between the QUERY embedding (computed once, cached) and the page-text embedding. Clears a tuned floor.
+# Fusion: RELEVANT iff (a keyword matched) OR (cosine ≥ floor). The embed only runs when the lexical gate
+# is inconclusive (keywords absent, or given-but-unmatched), so the common keyword-hit path is zero-cost.
+# Fail-OPEN (accept) if embeddings are unavailable, so the gate never silently drops everything.
+# mistral-embed cosines run ~0.7-0.8 for on-topic pages vs ~0.4-0.45 for unrelated, so the floor sits
+# between (measured). Higher = stricter relevance (the user wants "only scrape if it matches").
+RELEVANCE_MIN_COSINE = float(os.getenv("SCRAPER_RELEVANCE_COSINE", "0.50"))
+_QUERY_EMBED_CACHE: dict = {}
+
+
+def _embed_one(text: str):
+    if not MISTRAL_API_KEY or not (text or "").strip():
+        return None
+    try:
+        client = Mistral(api_key=MISTRAL_API_KEY)
+        r = client.embeddings.create(model=MISTRAL_EMBED_MODEL, inputs=[text[:8000]])
+        return r.data[0].embedding
+    except Exception as e:                                        # noqa: BLE001
+        log.warning(f"  relevance embed failed: {str(e)[:80]}")
+        return None
+
+
+def _cosine(a, b) -> float:
+    if not a or not b:
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(y * y for y in b) ** 0.5
+    return (dot / (na * nb)) if (na and nb) else 0.0
+
+
+def is_page_relevant(visible_text: str, query: str, match_keywords: list | None) -> tuple[bool, str]:
+    """Research-grade pre-extraction relevance gate. Returns (relevant, reason). Cheap-first, fail-open."""
+    kws = [k.strip().lower() for k in (match_keywords or []) if k and k.strip()]
+    text_l = (visible_text or "").lower()
+    # A) lexical exact-keyword gate (free)
+    if kws:
+        hit = next((k for k in kws if re.search(r"\b" + re.escape(k) + r"\b", text_l)), None)
+        if hit:
+            return True, f"keyword '{hit}' present"
+    # B) semantic gate (one cheap embed) — only reached when the lexical gate didn't already accept
+    q = (query or "").strip()
+    if not q and not kws:
+        return True, "no query/keywords set — accept all"
+    cache_key = q + "||" + ",".join(kws)
+    qv = _QUERY_EMBED_CACHE.get(cache_key)
+    if qv is None:
+        qv = _embed_one((q + " " + " ".join(kws)).strip())
+        _QUERY_EMBED_CACHE[cache_key] = qv if qv is not None else False
+    if not qv:
+        return True, "embeddings unavailable — accept (fail-open)"
+    pv = _embed_one((visible_text or "")[:4000])   # a representative slice is enough + faster
+    if not pv:
+        return True, "page embed unavailable — accept (fail-open)"
+    cos = _cosine(qv, pv)
+    if cos >= RELEVANCE_MIN_COSINE:
+        return True, f"semantic match (cos={cos:.2f})"
+    return False, (f"off-topic: no keyword + low semantic (cos={cos:.2f})" if kws
+                   else f"off-topic: low semantic relevance (cos={cos:.2f})")
+
+
 def generate_content_with_intelligent_fallback(model: str, contents: str, json_mode: bool = False):
     """Generate content using Mistral AI with retry on failure (sync, runs in thread)."""
     client = Mistral(api_key=MISTRAL_API_KEY)
@@ -785,10 +853,13 @@ def ai_filter_urls(
         if kw:
             kw_block = f"\n3. SCOPE KEYWORDS: The user also cares that pages relate to: {kw}. Prefer URLs likely to discuss these terms (adds to relevance)."
 
-    prompt = f"""You are a URL QUALITY filter. Given a search query and a list of URLs, return only the
-HIGH-QUALITY, authoritative ones — the URLs a careful researcher would actually trust — in three passes:
+    prompt = f"""You are a URL QUALITY filter. Given a search query and a list of URLs, return the
+HIGH-QUALITY, relevant ones — the URLs a careful researcher would actually use. Be GENEROUS: prefer RECALL.
+When in doubt about a URL, KEEP it — only drop URLs you are confident are irrelevant or pure spam. Aim to
+keep MOST of a reasonable candidate list (a typical good list keeps 25+ URLs); do not prune down to a tiny
+handful. Three passes:
 
-1. RELEVANCE: Remove URLs clearly irrelevant to the query (score < 0.6).
+1. RELEVANCE: Remove ONLY URLs clearly irrelevant to the query. If it's plausibly about the topic, KEEP it.
 2. QUALITY / AUTHORITY: Prefer reputable, well-ranked sources for THIS topic — major review platforms
    (Trustpilot, G2, Capterra, Product Hunt, app stores), reputable publications/news, official sites,
    Wikipedia, and real community discussion (Reddit, Hacker News, Quora, Stack Exchange, forums).
@@ -941,6 +1012,8 @@ async def scrape_and_extract(
     search_query: str = "",
     scope_keywords: list | None = None,
     scope_exclusions: list | None = None,
+    match_keywords: list | None = None,
+    gate_relevance: bool = True,
 ):
     """
     Scrape URL and extract content using AI.
@@ -986,8 +1059,22 @@ async def scrape_and_extract(
             if is_blocked:
                 return f"BLOCKED:{block_reason}"
 
+        # Step 2.5: RELEVANCE GATE — only extract pages that actually match the query/keywords. Runs the
+        # cheap (free keyword / one-embed) check BEFORE the costly extraction, so off-topic pages are
+        # skipped without an extraction call → keeps the scrape FAST and the data clean.
+        # ONLY gates top-level SEED URLs (gate_relevance=True). Pagination CHILD pages are NOT gated
+        # (gate_relevance=False): once a site's page 1 was relevant, its later pages belong to that same
+        # relevant site, and the next-page link lives in the page's extraction — gating a child would
+        # return early and SEVER the pagination chain (a mid-chain off-topic page would kill page N+1).
+        # Per-item filtering (scope_keywords/exclusions) still keeps each child page's data clean.
+        if gate_relevance:
+            rel, rel_reason = await _to_thread(is_page_relevant, visible_text, search_query, match_keywords)
+            if not rel:
+                log.info(f"🚫 Skipping {url} — {rel_reason}")
+                return "IRRELEVANT:" + rel_reason
+
         # Step 3: Process and extract (run in thread — calls Mistral which is blocking)
-        log.info("🤖 Extracting content with AI...")
+        log.info(f"🤖 Extracting content with AI... (relevant: {rel_reason})")
         output = await _to_thread(
             process_html,
             html,
@@ -1272,6 +1359,7 @@ async def scrape_multiple_urls_to_file(
     search_query: str = "",
     scope_keywords: list | None = None,
     scope_exclusions: list | None = None,
+    match_keywords: list | None = None,
 ):
     """
     Scrape multiple URLs and save results to JSON file.
@@ -1296,6 +1384,7 @@ async def scrape_multiple_urls_to_file(
     _extract_q = (search_query or query or "").strip()
     _extract_kw = list(scope_keywords) if scope_keywords else []
     _extract_ex = list(scope_exclusions) if scope_exclusions else []
+    _match_kw = list(match_keywords) if match_keywords else []   # relevance-gate keywords (skip a page unless matched)
 
     print(f"\n{'='*60}")
     print(f"🔍 URL FILTERING PIPELINE")
@@ -1475,7 +1564,15 @@ async def scrape_multiple_urls_to_file(
                 _extract_q,
                 _extract_kw,
                 _extract_ex,
+                _match_kw,
+                gate_relevance=(parent_url is None),   # gate only top-level seeds, never pagination children
             )
+
+        # IRRELEVANT page (failed the relevance gate) → skip this URL (don't extract), move to the next.
+        # Pagination is NOT killed here — a later page of the same site could still be relevant.
+        if isinstance(result, str) and result.startswith("IRRELEVANT:"):
+            cursor += 1
+            continue
 
         # DUPLICATE page content (the site served the SAME page for ?page=N) → stop paginating this domain
         # and move on to the NEXT site (this is also what fixes coverage — no more burning the run on one site).
@@ -1813,6 +1910,79 @@ FREE_SOURCE_DOMAIN_MAP = {
     "G2 public reviews":         "g2.com",
     "Indie Hackers":             "indiehackers.com",
 }
+
+# Platforms that BLOCK scraping and need their OFFICIAL API (the "paid sources" — skipped from the public
+# scraper by default; the user can opt to include them, and they'd route to that platform's API). Everything
+# else (Trustpilot/G2/Reddit/blogs/news) is public-scrapable.
+PAID_API_DOMAINS = {
+    "twitter.com": "X / Twitter API v2", "x.com": "X / Twitter API v2",
+    "apps.apple.com": "App Store reviews", "play.google.com": "Play Store reviews",
+    "youtube.com": "YouTube comments", "youtu.be": "YouTube comments", "m.youtube.com": "YouTube comments",
+    "linkedin.com": "LinkedIn posts", "instagram.com": "Instagram posts",
+    "facebook.com": "Facebook posts", "tiktok.com": "TikTok",
+    "glassdoor.com": "Glassdoor", "surveymonkey.com": "SurveyMonkey",
+}
+
+
+def classify_urls(urls: list) -> dict:
+    """Split candidate URLs into PUBLIC (scrapable) and PAID (API-gated platforms). Returns
+    {public:[url...], paid:[{url,source}...], paid_sources:[names...]}."""
+    public, paid, paid_sources = [], [], set()
+    for u in (urls or []):
+        try:
+            host = _norm_domain(urlparse(u).netloc)
+        except Exception:
+            host = ""
+        src = next((name for dom, name in PAID_API_DOMAINS.items()
+                    if host == dom or host.endswith("." + dom)), None)
+        if src:
+            paid.append({"url": u, "source": src})
+            paid_sources.add(src)
+        else:
+            public.append(u)
+    return {"public": public, "paid": paid, "paid_sources": sorted(paid_sources)}
+
+
+async def gather_urls(query: str, intensity: str = "low", keywords: list | None = None,
+                      exclusions: list | None = None, use_official_apis: bool = False) -> list:
+    """The SEARCH half only — SearXNG over genre-aware query variations → dedup → quality URL filter →
+    the candidate URLs, WITHOUT scraping. Lets the chat agent preview + classify (paid vs public) and
+    confirm with the user BEFORE committing to the (slow) scrape."""
+    keywords = keywords or []
+    exclusions = exclusions or []
+    variations = await asyncio.to_thread(
+        build_keyword_aware_variations, query, keywords, exclusions, [], [], use_official_apis, intensity)
+    sem = asyncio.Semaphore(3)
+
+    async def _one(v):
+        async with sem:
+            return [r.get("href", "") for r in await asyncio.to_thread(search_web, v) if r.get("href")]
+
+    batches = await asyncio.gather(*[_one(v) for v in variations])
+    seen, uniq = set(), []
+    for u in (u for b in batches for u in b):
+        if u and u not in seen:
+            seen.add(u)
+            uniq.append(u)
+    heur = heuristic_filter(uniq)
+    filtered = await asyncio.to_thread(ai_filter_urls, heur, query, 0.6, keywords or None)
+    # FLOOR (consistency + coverage): ai_filter_urls runs on codestral, which is NON-deterministic — the
+    # SAME candidate set collapses to wildly different counts run-to-run (e.g. 65 → 8 one run, 65 → 23 the
+    # next), so the user sometimes saw only ~8 seed URLs. Guarantee a stable, healthy minimum by topping up
+    # from the heuristic-passed list (the LLM's quality picks stay FIRST, then the remaining vetted URLs in
+    # rank order) until we hit the floor. heuristic_filter already dropped the obvious junk, so the top-ups
+    # are real candidate sites — far better than shipping 8. Knob SCRAPER_MIN_URLS.
+    floor = int(os.getenv("SCRAPER_MIN_URLS", "30"))
+    if len(filtered) < floor and len(heur) > len(filtered):
+        seen = set(filtered)
+        for u in heur:
+            if len(filtered) >= floor:
+                break
+            if u not in seen:
+                seen.add(u)
+                filtered.append(u)
+        log.info(f"📈 URL floor: ai_filter kept few → topped up to {len(filtered)} seed URLs (floor={floor})")
+    return filtered
 
 PUBLIC_SOURCE_DOMAIN_MAP = {
     "HackerNews":                "news.ycombinator.com",
@@ -2613,6 +2783,7 @@ async def ai_web_scraper(
     # ── New parameters wired from frontend wizard ──────────────────────────
     keywords: list[str] | None = None,
     exclusions: list[str] | None = None,
+    match_keywords: list[str] | None = None,   # relevance-gate: skip a page unless it matches these (or is semantically relevant)
     free_sources: list[str] | None = None,
     paid_sources: list[str] | None = None,
     captcha_allowed_domains: list[str] | None = None,
@@ -2649,6 +2820,7 @@ async def ai_web_scraper(
     HEADLESS = headless
     _stop_requested = False
     _PAGE_CONTENT_HASHES.clear()          # fresh content-dedup memory per run
+    _QUERY_EMBED_CACHE.clear()            # fresh relevance-gate query embeddings per run
 
     # Fresh browser per job: avoids broken CDP session after timeouts / crashes
     await _reset_driver()
@@ -2801,6 +2973,7 @@ async def ai_web_scraper(
         search_query=query,
         scope_keywords=keywords,
         scope_exclusions=exclusions,
+        match_keywords=match_keywords,
     )
 
     # ── Post-process: keyword filter + push to Supabase ────────────────────

@@ -1,0 +1,50 @@
+{
+  "total": 4,
+  "open": 1,
+  "partial": 1,
+  "blocked": 1,
+  "failed": 1,
+  "urls": {
+    "https://www.reddit.com/r/ProductManagement/comments/1pwtbd9/looking_for_honest_experiences_about_linear_app/": {
+      "status": "failed",
+      "domain": "www.reddit.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible",
+      "reason": "fetch_failed"
+    },
+    "https://linear.app/": {
+      "status": "open",
+      "domain": "linear.app",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.producthunt.com/products/linear/reviews": {
+      "status": "blocked",
+      "domain": "www.producthunt.com",
+      "pages_scraped": 0,
+      "captcha": true,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": "cloudflare",
+      "note": "Blocked by captcha from the start — no data extracted"
+    },
+    "https://www.trustpilot.com/review/linear.app": {
+      "status": "partial",
+      "domain": "www.trustpilot.com",
+      "pages_scraped": 1,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": 1,
+      "block_reason": "blocked",
+      "note": "1 page(s) publicly available — blocked after page 1 (blocked)"
+    }
+  }
+}

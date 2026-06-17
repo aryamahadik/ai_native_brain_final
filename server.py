@@ -1330,7 +1330,15 @@ def _route_chat_turn(msgs, last_user, thread_id):
             "charges' = lookup | 'show me a dashboard of stripe charges by status' = agent; 'compare our "
             "sentry errors to our jira bugs' = agent; 'list jira checkout tickets' = lookup | 'what is "
             "Emma Wilson working on' = agent (resolve her entity, reason over her work) | 'who is some "
-            "external founder' = web.")
+            "external founder' = web. "
+            "AI WEB SCRAPING also = `agent`: a request to SCRAPE / CRAWL / COLLECT the live web for many "
+            "pages of reviews/opinions/data ('scrape the web for X reviews', 'collect what people say about "
+            "X online', 'research the web and gather X', 'crawl these sites for X') -> agent (it runs the "
+            "conversational scrape flow: counter-questions, search->classify paid/public, scrape, live "
+            "status). A FOLLOW-UP that controls or queries that scrape -> agent too ('stop the web "
+            "search/scrape', 'status of the scrape', 'what did the scrape find about X', 'search the scraped "
+            "data for X'). This is DIFFERENT from `web`: `web` answers ONE current external fact from a quick "
+            "search; `agent` SCRAPES many pages into a stored corpus the chat can then query.")
     user = (f"Conversation so far:\n{transcript}\n\nThe LAST user message is:\n\"{t}\"\n\n"
             "Decontextualize it against the conversation, then route it. JSON:")
     # DECISION CACHE: same turn + same conversation context → replay the identical route (hosted
@@ -1720,7 +1728,10 @@ def _agent_tool_names():
         names += ["web_search", "read_page"]
     names += ["conversation_search", "recent_chats",
               "show_widget", "ask_user_input", "write_artifact", "read_artifact",
-              "search_integration_registry", "read_skill", "memory_search", "memory_write"]
+              "search_integration_registry", "read_skill", "memory_search", "memory_write",
+              # AI WEB SCRAPING (chat-driven): search→classify, start, status, stop, query the scraped corpus
+              "web_scrape_search", "web_scrape_start", "web_scrape_status", "web_scrape_stop",
+              "external_scrape_search"]
     if AGENT_DEEP_INVESTIGATE:
         names += ["deep_investigate"]
     return [n for n in names if reg.has(n)]
@@ -1811,6 +1822,40 @@ def _table_to_widget_spec(text):
     return spec
 
 
+def _scrape_state_context(thread_id=None):
+    """A note about the current web-scrape state, injected into the agent prompt so the agent REMEMBERS a
+    search/scrape already happened (tool calls aren't persisted across chat turns, so without this the agent
+    re-runs web_scrape_search every turn and never starts). Returns '' when there's nothing to report."""
+    ws = _WEBSCRAPE
+    status = ws.get("status")
+    public_urls = ws.get("public_urls") or []
+    paid_sources = ws.get("paid_sources") or []
+    if status == "running":
+        return ("[WEB SCRAPE STATE] A scrape is RUNNING right now for "
+                f"\"{ws.get('query','')}\". If the user asks how it's going, call web_scrape_status; if they "
+                "say stop, call web_scrape_stop. Do NOT start another scrape. To answer questions about the "
+                "data collected, use external_scrape_search.")
+    # The "a search just completed, the user is deciding" hint is ACTIVE for ONLY the one confirm turn right
+    # after a /search (per-thread `_scrape_flow_active`). This is what stops a FRESH scrape request from
+    # inheriting a stale prior search and skipping the config questions.
+    active_q = _scrape_flow_active(thread_id)
+    if active_q and public_urls:
+        paid_txt = (f"{len(paid_sources)} PAID/API-gated source(s) ({', '.join(paid_sources)})"
+                    if paid_sources else "no paid sources")
+        return (f"[WEB SCRAPE STATE] You just searched for \"{active_q}\" — found {len(public_urls)} public "
+                f"URL(s) and {paid_txt}, and asked the user to decide. IF their latest message CONFIRMS this "
+                "scrape (they tapped Start/Skip/Include or said go/yes/start/skip/include), call "
+                "web_scrape_start NOW with the agreed settings (don't re-search). BUT if they're asking to "
+                "scrape something NEW or different, treat it as a NEW request — run the FULL flow from the "
+                "start (ask the config questions, then search fresh); never reuse this search for a different ask.")
+    if status in ("done", "stopped") and (_webscrape_items()):
+        return ("[WEB SCRAPE STATE] A prior scrape has FINISHED; its data is searchable via "
+                "external_scrape_search (use it for scraped-web questions, NOT the kg_* tools). A NEW scrape "
+                "request must run the FULL flow from the start — ask the config questions first; do NOT reuse "
+                "the finished scrape.")
+    return ""
+
+
 def _build_agent_msgs(msgs, last_user, thread_id, forced_pref=None):
     """System prompt (agentloop discipline blocks) + the same thread context the lookup path uses
     (prior investigation + recalled memory) + the conversation, for the agent loop. `forced_pref`
@@ -1826,6 +1871,9 @@ def _build_agent_msgs(msgs, last_user, thread_id, forced_pref=None):
     inv_ctx = _thread_investigation_context(thread_id)
     if inv_ctx:
         extra_parts.append(inv_ctx)
+    scrape_ctx = _scrape_state_context(thread_id)   # the "confirm to start" hint is scoped to the one turn
+    if scrape_ctx:                                  # after a search (per-thread) → a fresh request re-asks config
+        extra_parts.append(scrape_ctx)
     try:
         mem = memory.recall_context(thread_id, last_user)
         if mem:
@@ -2055,6 +2103,9 @@ def chat_complete(req: CompleteReq):
             if _thought_sse:
                 yield _thought_sse
             _AGENT_TURN["thread_id"] = req.thread_id        # scope deep_investigate to this turn's thread
+            _scrape_gate_reset(req.thread_id)               # new agent turn → the user has responded; a
+            # /start is allowed again this turn, but a /search THIS turn re-arms the gate (no same-turn start).
+            _scrape_flow_advance(req.thread_id)             # age the confirm window (active for 1 turn only)
             _ensure_agent_bound()
             threading.Thread(target=_kg_worker_url, daemon=True).start()  # pre-warm worker while the model reasons
             cancel_ev = webtool.cancel.register(req.thread_id)
@@ -2112,6 +2163,42 @@ def chat_complete(req: CompleteReq):
                         if errored else
                         "I couldn't complete that just now — please try again, or ask it as a single "
                         "specific lookup.")})
+            # SCRAPE-START SAFETY NET — gpt-oss sometimes NARRATES "starting the scrape" without emitting the
+            # web_scrape_start tool call, so no scrape runs and a later "status" shows a STALE one. If the answer
+            # CLAIMS a start, no web_scrape_start fired this turn, a search is pending, and nothing's running →
+            # start it deterministically with the remembered settings so the scrape ALWAYS actually runs.
+            _agent_text = "".join(a_acc)
+            if (not stopped and not _rate_limited
+                    and _scrape_flow_active(req.thread_id)       # ONLY during the genuine confirm turn (not a fresh ask)
+                    and not any(isinstance(t, tuple) and t and t[0] == "web_scrape_start" for t in a_trace)
+                    and _SCRAPE_START_CLAIM_RX.search(_agent_text)
+                    and not _SCRAPE_ASK_RX.search(_agent_text)   # not a question/offer → the user confirmed
+                    and _WEBSCRAPE.get("search_query") and _WEBSCRAPE.get("public_urls")
+                    and _WEBSCRAPE.get("status") != "running"
+                    # only if THIS pending search was never started (the last STARTED query differs) — so a
+                    # status/done-report turn that mentions "scraping" can't re-launch a finished scrape.
+                    and (_WEBSCRAPE.get("query") or "").strip().lower() != (_WEBSCRAPE.get("search_query") or "").strip().lower()):
+                try:
+                    import agentloop
+                    _pend = _WEBSCRAPE.get("pending") or {}
+                    _inc_paid = bool(re.search(r"\binclude\b", last_user, re.I)) and not re.search(r"\bskip\b", last_user, re.I)
+                    _scrape_gate_reset(req.thread_id)         # this is a confirmed deterministic start — never gate it
+                    _h = agentloop.registry.handler("web_scrape_start")
+                    if _h:
+                        print("[scrape] safety-net auto-start (model claimed a start but didn't call the tool)")
+                        for _ev in _h({"query": _WEBSCRAPE.get("search_query"),
+                                       "max_pages": _pend.get("max_pages", 3),
+                                       "intensity": _pend.get("intensity") or "low",
+                                       "match_keywords": _pend.get("match_keywords") or [],
+                                       "include_paid": _inc_paid}, a_trace):
+                            if isinstance(_ev, dict):
+                                yield sse(_ev)                # relay the "started" widget + step
+                        if not got:
+                            yield sse({"type": "content", "delta": "✅ The scrape is now running — ask for "
+                                       "**status** anytime, or say **stop the web search** to halt."})
+                            got = True
+                except Exception as _e:
+                    print("scrape auto-start safety net failed:", _e)
             # DETERMINISTIC DASHBOARD FALLBACK — a visual request with NO show_widget call still renders a
             # dashboard, so the user ALWAYS gets the visual they asked for (gpt-oss often answers with a
             # table, or even refuses). Two sources, in order: (1) a markdown table in the model's answer;
@@ -3386,13 +3473,118 @@ def investigate(req: InvestigateReq):
 # scrape_<id>.json, and mirrors the scraper's live log to the UI (the same detail
 # you see in the terminal). One run at a time (the scraper uses module globals).
 # ─────────────────────────────────────────────────────────────────────────────
-_WEBSCRAPE = {"id": None, "status": "idle", "query": "", "output": None, "error": None, "task": None}
+_WEBSCRAPE = {"id": None, "status": "idle", "query": "", "output": None, "error": None, "task": None,
+              "search_query": "", "public_urls": [], "paid": [], "paid_sources": []}
+
+# CONFIRM-FIRST gate (agent lane only): the chat agent must STOP after a /search and let the user decide on
+# paid sources — it may NOT /start a scrape in the SAME turn it searched. Implemented as a PER-THREAD,
+# TURN-SCOPED flag (not a sticky global): `searched_this_turn` is reset to False at the START of each agent
+# turn, set True by /search, and checked by /start. So a same-turn search→start ALWAYS blocks (even for a
+# repeat query — no lifetime bypass), and a start on a LATER turn (after the reset) is allowed. Per-thread +
+# a lock so concurrent turns can't corrupt each other's gate. The SourcesPage UI passes no gate flag → never
+# blocked. NOTE: thread_id is read from the per-turn _AGENT_TURN; under truly simultaneous agent turns the
+# attribution is best-effort, but the lock prevents corruption and the failure direction is to BLOCK (safe).
+_SCRAPE_GATE: dict = {}                # thread_id -> {"searched_this_turn": bool, "query": str}
+_SCRAPE_GATE_LOCK = threading.Lock()
+# the model sometimes NARRATES "starting the scrape" without emitting the web_scrape_start tool call → no
+# scrape runs. This detects that claim (in EITHER word order) so the server can start it deterministically.
+_SCRAPE_START_CLAIM_RX = re.compile(
+    r"\b(start(ed|ing)?|kick(ed|ing)?\s*off|begin(ning|s)?|begun|launch(ed|ing)?|initiat(ed|ing)?)\b"
+    r"[^.\n]{0,45}\b(scrap|crawl|web\s*search|collect)"
+    r"|\b(scrap(e|ing)?|crawl(ing)?|web\s*search)\b[^.\n]{0,45}"
+    r"\b(start(ed|ing)?|has\s+(started|begun)|begun|under\s*way|in\s+progress|now\s+running|kicked\s*off|launched)\b"
+    r"|\bnow\s+(scrap|crawl)\w*",   # "I'm now scraping …"
+    re.I)
+# but DON'T auto-start on a QUESTION/OFFER (e.g. "should I start scraping?") — the user hasn't confirmed.
+_SCRAPE_ASK_RX = re.compile(
+    r"\?|\b(should|shall|would you|do you want|want me to|can i|may i|let me know|confirm|ready to|"
+    r"can'?t|cannot|unable|won'?t|need (you|to))\b", re.I)
+
+
+def _scrape_gate_reset(tid):
+    """Reset the gate for a thread at the start of its agent turn (a new turn = the user has responded)."""
+    if not tid:
+        return
+    with _SCRAPE_GATE_LOCK:
+        _SCRAPE_GATE[tid] = {"searched_this_turn": False, "query": ""}
+
+
+def _scrape_gate_mark_search(tid, q):
+    """Record that /search fired THIS turn for this thread."""
+    if not tid:
+        return
+    with _SCRAPE_GATE_LOCK:
+        g = _SCRAPE_GATE.setdefault(tid, {})
+        g["searched_this_turn"] = True
+        g["query"] = q
+
+
+def _scrape_gate_blocked(tid, q):
+    """True if a /start should be blocked — a /search fired this same turn for this thread (and matches q)."""
+    with _SCRAPE_GATE_LOCK:
+        g = _SCRAPE_GATE.get(tid) or {}
+        return bool(g.get("searched_this_turn")) and (q or "").lower() == (g.get("query") or "").lower()
+
+
+# SCRAPE FLOW (per-thread): the "a search just completed → the user is deciding whether to start" window is
+# ACTIVE for only ONE turn after a /search (the genuine confirm turn). So a FRESH scrape request ("scrape X")
+# never inherits a stale prior search and skips the config questions — it runs the full ask-config flow again.
+_SCRAPE_FLOW: dict = {}    # thread_id -> {"q": query, "fresh": bool}
+
+
+def _scrape_flow_mark(tid, q):
+    """A /search ran for this thread → arm the confirm window."""
+    if not tid:
+        return
+    with _SCRAPE_GATE_LOCK:
+        _SCRAPE_FLOW[tid] = {"q": q, "fresh": True}
+
+
+def _scrape_flow_advance(tid):
+    """At each agent turn start: a freshly-armed window becomes the active confirm turn; an already-active
+    one (its turn elapsed) is dropped so later turns start fresh."""
+    if not tid:
+        return
+    with _SCRAPE_GATE_LOCK:
+        f = _SCRAPE_FLOW.get(tid)
+        if not f:
+            return
+        if f.get("fresh"):
+            f["fresh"] = False            # this turn IS the confirm turn
+        else:
+            _SCRAPE_FLOW.pop(tid, None)    # confirm window already passed → stale, drop it
+
+
+def _scrape_flow_active(tid):
+    """The query the user is currently being asked to confirm (only during the one confirm turn), else None."""
+    with _SCRAPE_GATE_LOCK:
+        f = _SCRAPE_FLOW.get(tid)
+        return f.get("q") if f else None
+
+
+def _scrape_flow_clear(tid):
+    """A scrape started (window consumed) → drop it."""
+    if not tid:
+        return
+    with _SCRAPE_GATE_LOCK:
+        _SCRAPE_FLOW.pop(tid, None)
+
+
+class WebScrapeSearchReq(BaseModel):
+    query: str
+    intensity: str = "low"
+    keywords: list[str] = []
+    max_pages: int | str = 5    # the agent passes the already-gathered pages setting so it's remembered for start
 
 
 class WebScrapeReq(BaseModel):
     query: str
-    max_pages: int = 5          # pagination cap PER site (the adjustable control)
-    intensity: str = "low"      # how many DuckDuckGo query variations (none|low|med|high)
+    max_pages: int | str = 5    # pagination cap PER site; "all" = infinite (follow next-page until exhausted)
+    intensity: str = "low"      # how many query variations (none|low|med|high)
+    match_keywords: list[str] = []   # RELEVANCE GATE — only scrape a page if it matches these (or is semantically relevant)
+    public_urls: list[str] = []      # preset URLs from /search (skip re-searching); empty = the scraper searches itself
+    include_paid: bool = False       # also include the API-gated "paid source" URLs (default: skip them)
+    agent_confirm_gate: bool = False # set by the chat agent → enforce the CONFIRM-FIRST gate (can't start in the same turn as the search)
 
 
 def _webscrape_headless() -> bool:
@@ -3429,6 +3621,34 @@ def _attach_scraper_log_capture(aws):
     aws.log._ui_buf = True
 
 
+@app.post("/api/webscrape/search")
+async def webscrape_search(req: WebScrapeSearchReq):
+    """SEARCH ONLY — SearXNG over genre-aware variations → quality URL filter → classify into PUBLIC
+    (scrapable) vs PAID (API-gated platforms). Does NOT scrape. The chat agent calls this first so it can
+    show the user the paid sources and ask whether to include them before committing to the scrape."""
+    import ai_web_scraper as aws
+    q = (req.query or "").strip()
+    if not q:
+        return {"ok": False, "error": "Enter a search query."}
+    try:
+        urls = await aws.gather_urls(q, intensity=(req.intensity or "low"), keywords=list(req.keywords or []))
+        cl = aws.classify_urls(urls)
+        _WEBSCRAPE.update({"search_query": q, "public_urls": cl["public"], "paid": cl["paid"],
+                           "paid_sources": cl["paid_sources"],
+                           # remember the intended settings so the scrape can be started deterministically
+                           # even if the model later narrates "starting" without emitting the start tool call.
+                           "pending": {"intensity": req.intensity or "low",
+                                       "match_keywords": list(req.keywords or []),
+                                       "max_pages": req.max_pages}})
+        _scrape_gate_mark_search(_AGENT_TURN.get("thread_id"), q)   # arm the CONFIRM-FIRST gate for this turn
+        _scrape_flow_mark(_AGENT_TURN.get("thread_id"), q)          # open the one-turn confirm window
+        return {"ok": True, "query": q, "total": len(urls),
+                "public_count": len(cl["public"]), "public_urls": cl["public"],
+                "paid": cl["paid"], "paid_sources": cl["paid_sources"]}
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "error": str(e)[:300]}
+
+
 @app.post("/api/webscrape/start")
 async def webscrape_start(req: WebScrapeReq):
     """Kick off a scrape (in-process background task). Returns immediately with the scrape id."""
@@ -3439,21 +3659,46 @@ async def webscrape_start(req: WebScrapeReq):
     q = (req.query or "").strip()
     if not q:
         return {"ok": False, "error": "Enter a search query."}
+    # CONFIRM-FIRST gate (agent lane only): block a /start that fires in the SAME turn as the /search — the
+    # agent must first show the user the paid sources and let them decide. The per-thread turn flag is reset
+    # at the next agent turn (route_agent), so a start on a LATER turn goes through. The SourcesPage UI never
+    # sets the gate flag, so it's never blocked.
+    if req.agent_confirm_gate and _scrape_gate_blocked(_AGENT_TURN.get("thread_id"), q):
+        return {"ok": False, "error": "CONFIRM_FIRST",
+                "paid_sources": _WEBSCRAPE.get("paid_sources") or [],
+                "public_count": len(_WEBSCRAPE.get("public_urls") or [])}
     aws.clear_stop()
     _attach_scraper_log_capture(aws)
     sid = "ws" + datetime.now().strftime("%Y%m%d%H%M%S")
     out = f"scrape_{sid}.json"
+    # "all" (or "infinite") → unlimited pagination; an int → page cap per site.
+    _mp = req.max_pages
+    if isinstance(_mp, str):
+        _mp = "all" if _mp.strip().lower() in ("all", "infinite", "unlimited", "∞", "0") else (int(_mp) if _mp.strip().isdigit() else 5)
+    # Preset URLs from /search (public + optionally the paid ones the user opted in) → scrape EXACTLY those
+    # (skip re-searching). Empty → fall back to the URLs the prior /search classified for THIS SAME query
+    # (the agent's search→start flow doesn't re-pass them); a different/empty query → the scraper searches.
+    preset = list(req.public_urls or [])
+    if not preset and (_WEBSCRAPE.get("search_query") or "").strip().lower() == q.lower():
+        preset = list(_WEBSCRAPE.get("public_urls") or [])
+    if req.include_paid:
+        preset += [p["url"] for p in (_WEBSCRAPE.get("paid") or []) if p.get("url")]
+    preset = list(dict.fromkeys([u for u in preset if u]))
     _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None})
+    _scrape_gate_reset(_AGENT_TURN.get("thread_id"))      # start committed → clear this turn's gate
+    _scrape_flow_clear(_AGENT_TURN.get("thread_id"))      # confirm window consumed
 
     async def _run():
         try:
             await aws.ai_web_scraper(
                 query=q,
                 output_filename=out,
-                max_pages=int(req.max_pages) if str(req.max_pages).isdigit() else req.max_pages,
+                max_pages=_mp,
                 headless=_webscrape_headless(),
                 use_filters=True,
                 intensity=(req.intensity or "low"),
+                match_keywords=list(req.match_keywords or []),      # RELEVANCE GATE
+                preflight_urls=preset or None,                      # scrape these exact URLs when provided
                 product_id=None, scrape_id=None, dedup_exclude_seen=False,   # no Supabase — file output only
             )
             _WEBSCRAPE["status"] = "stopped" if aws.is_stopped() else "done"
@@ -3473,7 +3718,8 @@ async def webscrape_start(req: WebScrapeReq):
             _WEBSCRAPE["task"] = None
 
     _WEBSCRAPE["task"] = asyncio.create_task(_run())              # keep a handle so Stop can cancel it
-    return {"ok": True, "scrape_id": sid, "headless": _webscrape_headless()}
+    return {"ok": True, "scrape_id": sid, "headless": _webscrape_headless(),
+            "public_count": len(preset) if preset else 0}
 
 
 @app.get("/api/webscrape/status")
@@ -3495,15 +3741,50 @@ def webscrape_result():
             pages = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             pages = []
+    items = _webscrape_items()
+    return {"ok": True, "status": _WEBSCRAPE["status"], "page_count": len(pages),
+            "item_count": len(items), "pages": pages, "items": items}
+
+
+def _webscrape_items() -> list:
+    """Flat list of every scraped item (the external_scrape_sources corpus) from the latest scrape file,
+    each tagged with its source _url. This is what the chat agent searches for external (web-scraped) data."""
+    out = _WEBSCRAPE.get("output")
+    path = (Path(__file__).parent / out) if out else None
+    if not path or not path.exists():
+        return []
+    try:
+        pages = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
     items = []
     for pg in (pages if isinstance(pages, list) else []):
         url = pg.get("url", "")
-        data = pg.get("data") or {}
-        for it in (data.get("items") or []):
+        for it in ((pg.get("data") or {}).get("items") or []):
             if isinstance(it, dict):
                 items.append({**it, "_url": url})
-    return {"ok": True, "status": _WEBSCRAPE["status"], "page_count": len(pages),
-            "item_count": len(items), "pages": pages, "items": items}
+    return items
+
+
+@app.get("/api/webscrape/lookup")
+def webscrape_lookup(q: str = "", limit: int = 25):
+    """EXTERNAL_SCRAPE_SOURCES lookup — search the scraped web data by keyword(s) over each item's title +
+    text + source, ranked by match count. This is how the chat agent answers questions about the scraped
+    web data (vs the KG tools, which answer about the user's own connected/internal data)."""
+    items = _webscrape_items()
+    terms = [t for t in re.split(r"\s+", (q or "").lower().strip()) if len(t) > 1]
+    if not terms:
+        hits = items[:limit]
+    else:
+        scored = []
+        for it in items:
+            blob = f"{it.get('title','')} {it.get('text','')} {it.get('_url','')}".lower()
+            score = sum(blob.count(t) for t in terms)
+            if score:
+                scored.append((score, it))
+        scored.sort(key=lambda x: -x[0])
+        hits = [it for _s, it in scored[:limit]]
+    return {"ok": True, "query": q, "total_corpus": len(items), "match_count": len(hits), "items": hits}
 
 
 @app.post("/api/webscrape/stop")

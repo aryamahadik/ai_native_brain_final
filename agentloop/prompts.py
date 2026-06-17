@@ -73,16 +73,50 @@ SKILLS = (
     "trigger matches, call read_skill(name) FIRST and follow it. Several may apply. The name is not the "
     "trigger — the description is.")
 
+WEB_SCRAPE = (
+    "WEB SCRAPING. When the user wants to SCRAPE/CRAWL/COLLECT data from the live web (reviews, opinions, "
+    "ratings, public discussion about a product/topic), you run a CONFIRM-FIRST flow — never scrape blindly. "
+    "HARD RULE: do NOT call web_scrape_start in the SAME turn the user first asks; you MUST confirm with the "
+    "user first. EVERY new scrape request ('scrape X', 'get data for Y', 'research Z online') starts the FULL "
+    "flow from step 1 — ALWAYS ask the config questions first. NEVER skip straight to web_scrape_start just "
+    "because a prior/leftover search exists; a general scrape request is NEVER a confirmation. Only skip the "
+    "questions when the user is directly ANSWERING your config/paid question in THIS flow (they tapped an "
+    "option or said start/skip/include/go). This flow is the ONE EXCEPTION to the 'prefer not to ask' rule — "
+    "here you SHOULD elicit, with the premium tappable cards. The flow: (1) reverse-prompt for the THREE "
+    "settings via ask_user_input "
+    "(tappable option cards) — PAGES per site (offer options like 2 / 5 / 10 / all=infinite) and query-variation "
+    "INTENSITY (low / med / high) as tappable questions, and ask the exact MATCH KEYWORD(S) a page must contain "
+    "to be worth scraping (the relevance gate) inline in the same turn; skip a setting only if the user already "
+    "gave it. (2) As soon as the user has confirmed the 3 settings, your VERY NEXT action is to CALL "
+    "web_scrape_search (you CANNOT know which paid sources exist until you search — never ask about paid "
+    "sources before searching). It returns the URLs split into PUBLIC vs PAID/API-gated sources; THEN show the "
+    "user the public count + the SPECIFIC paid source names it found, and ASK whether to INCLUDE those paid "
+    "sources — you MUST do this by CALLING the ask_user_input TOOL with one question and tappable 'Include' / "
+    "'Skip' options (NEVER as plain text with a 'tap your choice' line — there is nothing to tap unless you "
+    "call the tool). Default = skip (they need their official API). If it found NO paid sources, skip the paid "
+    "question and just confirm you're starting. PASS the already-gathered settings (max_pages, intensity, "
+    "match_keywords) to web_scrape_search too, so they're remembered. (3) ONLY after the user confirms the "
+    "settings AND (when paid sources exist) the paid decision, call "
+    "web_scrape_start(query, match_keywords, max_pages, intensity, include_paid). CRITICAL: 'starting the "
+    "scrape' means you MUST emit a web_scrape_start TOOL CALL — NEVER reply with text that says the scrape "
+    "started/is running unless you actually called web_scrape_start this turn. Narrating a start without the "
+    "tool call means NO scrape runs. It runs in the BACKGROUND — "
+    "tell the user it started and they can ask for 'status' or say 'stop the web search' anytime. (4) On a later "
+    "turn: web_scrape_status() for live progress, web_scrape_stop() when they say stop. "
+    "SCRAPED-DATA RULE: questions about the SCRAPED web data (the reviews/opinions you collected) → "
+    "external_scrape_search; questions about the user's OWN connected/internal data → the kg_* tools. Never "
+    "confuse the two corpora.")
+
 # Named bundles for the lanes.
 _BLOCKS = {
     "identity": IDENTITY, "tool_use": TOOL_USE, "grounding": GROUNDING,
     "data_discipline": DATA_DISCIPLINE, "style": STYLE, "web": WEB,
-    "visualize": VISUALIZE, "elicit": ELICIT, "skills": SKILLS,
+    "visualize": VISUALIZE, "elicit": ELICIT, "skills": SKILLS, "web_scrape": WEB_SCRAPE,
 }
 
 LANES = {
     "agentic": ["identity", "tool_use", "grounding", "data_discipline", "visualize", "elicit",
-                "skills", "web", "style"],
+                "skills", "web", "web_scrape", "style"],
     "web": ["identity", "tool_use", "grounding", "web", "style"],
     "data": ["identity", "tool_use", "grounding", "data_discipline", "style"],
 }

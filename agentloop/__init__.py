@@ -23,8 +23,8 @@ def register_builtin_tools():
     if _REGISTERED:
         return
     _REGISTERED = True
-    from . import tools_web, tools_chat, tools_kg, tools_artifacts, tools_knowledge
-    for mod in (tools_web, tools_chat, tools_kg, tools_artifacts, tools_knowledge):
+    from . import tools_web, tools_chat, tools_kg, tools_artifacts, tools_knowledge, tools_scrape
+    for mod in (tools_web, tools_chat, tools_kg, tools_artifacts, tools_knowledge, tools_scrape):
         try:
             mod.register_all()
         except Exception as e:              # noqa: BLE001 — never let a tool-registration error break import

@@ -1,0 +1,334 @@
+[
+  {
+    "url": "https://www.reddit.com/r/ProductManagement/comments/1pwtbd9/looking_for_honest_experiences_about_linear_app/",
+    "index": 1,
+    "parent_url": null,
+    "data": {
+      "page_type": "forum_post",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.75,
+      "items": [
+        {
+          "type": "forum_post",
+          "title": "Looking for Honest experiences about Linear App",
+          "text": "I am interested about integrating with Github and with an external documentation database. Also interested if you have managed to setup good AI workflows with Linear App or know good resources. I feel like it all has a big learning curve. Just 2 weeks ago I got to really exploring the possibilities of the Linear App and the integrations it has, but I have had hard time finding guides on good workflows that really show in detail how I should get started and then use it.",
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Linear is the gold standard for UI, but you hit on the exact friction point: the sync. Even with their integration, you effectively end up with two sources of truth. Devs work in GitHub, PMs work in Linear, and the \"handshake\" between them (status updates, comments) often lags or breaks. Regarding AI, Linear’s features are currently mostly \"text polishers\" (rewriting descriptions) rather than actual workflow agents.",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "If you are already heavy on GitHub, have you considered just sticking to GitHub Projects? It has zero learning curve for devs. We actually moved away from Linear back to GitHub for this reason, and are building a custom layer (Draftlog) just to handle the \"AI/Docs\" part on top of it. Sometimes the best integration is just not having a separate tool at all.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Can I ask how does the Draftlog work?",
+          "sentiment": "neutral",
+          "confidence": 0.6,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Since you are getting started here are some quick tips that you can enable in a day: They got a Gong Integration automatically capturing customer feedback, unfortunately it’s barely customizable at this point but I am sure they will get there soon. You can set up Triage for other customer requests & feedback. Can at least be integrated with Salesforce to enrich with context about customers. Integrated to create tickets directly from slack conversations. IMO Slack is the best place to pick up missing customer feedback. They also got Slack integrations for status updates, cutting out work for you.",
+          "sentiment": "positive",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "IMO AI workflows are more of a nice to have if you have fragmented sources and access to your data. I think they will be more useful for engineering that is doing the implementation, rather than getting engineering the relevant info at this point.",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I am more on the engineer side. So really trying to connect the coding tools with Linear to have transparent team work and task management.",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Those integrations to intercom and Gong seem really cool, but not just in my playing field at least yet.",
+          "sentiment": "neutral",
+          "confidence": 0.6,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I've heard good things but haven't gotten my hands on it yet, following this thread to see how others found it too.",
+          "sentiment": "positive",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I like that the UX feels very smooth and the app is very responsive (super low latency).",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "It’s perfect.",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Why do you say so?",
+          "sentiment": "neutral",
+          "confidence": 0.6,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "If you’re used to jira you’ll hate it but that might depend on what you’re doing with it. From my perspective it was missing obvious features like fix versioning. The UI was nice looking but I’d choose features and flexibility over a nice design.",
+          "sentiment": "negative",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I switched from Jira to Linear. Would never ever want to go back.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Yes, there are fewer features. But all the important ones are there.",
+          "sentiment": "positive",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "The UX of Linear is exceptionally good while the UX of Jira is bad.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Also Jira is slow and Linear js lightning fast.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "This is my perception of the two services too.",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I am not used to any more specialized issue management software. Linear now became my first.",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I had used Trello and just simple Google Docs before.",
+          "sentiment": "neutral",
+          "confidence": 0.6,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Replaced Jira with Linear and Confluence with Notion. So far it's been so refreshing, it's clean and it's opinionated in how to use it so you just get on with the project itself instead of messing around with configuring the tool.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Whats your use case? I have some integrations that pull from chat(Slack, Teams, Discord, or Chrome ext) to Jira/Github/Linear. Summarizes, cleans, and creates the ticket.",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I felt like you the first 2 days that it has a big learning curve, but when you get into it's awesome.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "With that said Im working alone, and using mostly the MCP together with Codex that has change everything for me. It can write the issues, prioritize, get them. update the overview with mermaid schemas etc. Gives me a another level of understanding my code.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Linear is a big learning curve. I’ve been ideating on a tool similar to linear but very simple UI, that lets you work and with a tight integration with github. If you are interested let me know!",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Yes please.",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Can you dm me?",
+          "sentiment": "neutral",
+          "confidence": 0.6,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Interested!!",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Can you dm me?",
+          "sentiment": "neutral",
+          "confidence": 0.6,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Hi I tried https://lightsprint.ai which does a direct integration into Github. I can now create a ticket and it looks at my codebase, figures out the spec, send to a coding agent to execute, and then makes a PR. I have a vercel environment set up so I can preview the changes in one ticket. Quite a game changing flow I'll say.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2026-04-18",
+          "time": "2mo ago"
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/r/ProductManagement/comments/1pwtbd9/looking_for_honest_experiences_about_linear_app/?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://linear.app/",
+    "index": 2,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.5,
+      "items": [],
+      "pagination": {
+        "type": "none",
+        "href": null,
+        "has_link": false
+      }
+    }
+  },
+  {
+    "url": "https://www.trustpilot.com/review/linear.app",
+    "index": 4,
+    "parent_url": null,
+    "bypassed": true,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.85,
+      "items": [
+        {
+          "type": "review",
+          "title": null,
+          "text": "Total UX fail and a complete dark pattern. Linear brags about 'god-tier design,' but they literally trap your data. I deleted my workspace and now I'm stuck in a permanent redirect loop. The app won't let me access my own profile settings to delete my account unless I'm 'in' a workspace. So my email just stays in their database forever unless I beg support to delete me? Total bullshit. 1 star for making it impossible to leave.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2024-03-15",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/review/linear.app?page=2",
+        "has_link": true
+      }
+    }
+  }
+]
