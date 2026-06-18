@@ -61,9 +61,15 @@ export const authApi = {
   confirmEmailChange(token) {
     return call('/api/auth/confirm-email-change', { method: 'POST', body: { token } });
   },
-  // Update the display name. Returns the refreshed session payload {user, workspaces, active_workspace_id}.
-  updateProfile(name) {
-    return call('/api/auth/profile', { method: 'POST', body: { name } });
+  // Update the display name and/or avatar. Pass a string (name) or an object {name?, avatar?}.
+  // Returns the refreshed session payload {user, workspaces, active_workspace_id}.
+  updateProfile(fields) {
+    const body = typeof fields === 'string' ? { name: fields } : (fields || {});
+    return call('/api/auth/profile', { method: 'POST', body });
+  },
+  // Convenience: set just the cartoon-avatar id (e.g. 'a42'). '' clears it.
+  updateAvatar(avatar) {
+    return call('/api/auth/profile', { method: 'POST', body: { avatar } });
   },
   // Active sessions for the 'login & security' panel → { sessions: [{id,label,ip,created_at,current}] }.
   listSessions() {

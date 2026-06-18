@@ -73,6 +73,12 @@ export default function AuthFlow({ onAuthed }) {
     forgot: 'Reset your password',
     reset: 'Choose a new password',
   };
+  const eyebrows = {
+    login: 'Sign in',
+    signup: 'Get started',
+    forgot: 'Account recovery',
+    reset: 'Account recovery',
+  };
   const subtitles = {
     login: 'Sign in to your Atmos workspace.',
     signup: 'Start investigating your product data.',
@@ -82,80 +88,137 @@ export default function AuthFlow({ onAuthed }) {
 
   return (
     <div className="auth-shell">
-      <form className="auth-card" onSubmit={submit}>
-        <div className="auth-brand"><AtmosphorLogo height={30} /></div>
-        <h1 className="auth-title">{titles[mode]}</h1>
-        <p className="auth-sub">{subtitles[mode]}</p>
 
-        {(mode === 'login' || mode === 'signup' || mode === 'forgot') && (
-          <label className="auth-field">
-            <span>Email</span>
-            <input type="email" autoComplete="email" required value={email}
-                   onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" autoFocus />
-          </label>
-        )}
-
-        {mode === 'signup' && (
-          <label className="auth-field">
-            <span>Name <em>(optional)</em></span>
-            <input type="text" autoComplete="name" value={name}
-                   onChange={(e) => setName(e.target.value)} placeholder="Your name" />
-          </label>
-        )}
-
-        {(mode === 'login' || mode === 'signup' || mode === 'reset') && (
-          <label className="auth-field">
-            <span>Password</span>
-            <input type="password" required minLength={8}
-                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                   value={password} onChange={(e) => setPassword(e.target.value)}
-                   placeholder={mode === 'login' ? 'Your password' : 'At least 8 characters'} />
-          </label>
-        )}
-
-        {(mode === 'signup' || mode === 'reset') && (
-          <label className="auth-field">
-            <span>Confirm password</span>
-            <input type="password" required minLength={8} autoComplete="new-password"
-                   value={confirm} onChange={(e) => setConfirm(e.target.value)}
-                   placeholder="Re-enter password" />
-          </label>
-        )}
-
-        {mode === 'login' && (
-          <button type="button" className="auth-link auth-link--right" onClick={() => go('forgot')}>
-            Forgot password?
-          </button>
-        )}
-
-        {error && <div className="auth-msg auth-msg--err">{error}</div>}
-        {info && <div className="auth-msg auth-msg--ok">{info}</div>}
-        {devLink && (
-          <div className="auth-msg auth-msg--dev">
-            Dev (no email configured): <a href={devLink}>open reset link</a>
-          </div>
-        )}
-
-        <button type="submit" className="auth-submit" disabled={busy}>
-          {busy ? 'Please wait…'
-            : mode === 'login' ? 'Sign in'
-            : mode === 'signup' ? 'Create account'
-            : mode === 'forgot' ? 'Send reset link'
-            : 'Update password'}
-        </button>
-
-        <div className="auth-foot">
-          {mode === 'login' && (
-            <span>New here? <button type="button" className="auth-link" onClick={() => go('signup')}>Create an account</button></span>
-          )}
-          {mode === 'signup' && (
-            <span>Already have an account? <button type="button" className="auth-link" onClick={() => go('login')}>Sign in</button></span>
-          )}
-          {(mode === 'forgot' || mode === 'reset') && (
-            <button type="button" className="auth-link" onClick={() => go('login')}>← Back to sign in</button>
-          )}
+      {/* ── LEFT: full-bleed dark brand panel ─────────────────────────────── */}
+      <aside className="auth-brandpanel" aria-hidden="true">
+        <div className="auth-bp-grid" />
+        <div className="auth-bp-top">
+          <span className="auth-bp-wordmark">Atmosphor</span>
+          <span className="auth-bp-tag">PM intelligence console</span>
         </div>
-      </form>
+
+        <div className="auth-bp-body">
+          <p className="auth-bp-kicker">[ ai investigator ]</p>
+          <h2 className="auth-bp-head">
+            Ask why,<br />not just what.
+          </h2>
+          <p className="auth-bp-lede">
+            One brain over 18 product tools. It traces a question across your data
+            and returns the root cause — cited, never guessed.
+          </p>
+        </div>
+
+        {/* quiet thin-line console / agent motif */}
+        <div className="auth-bp-console">
+          <div className="auth-bp-console-bar">
+            <span className="auth-bp-console-dot" />
+            <span className="auth-bp-console-label">investigation · live</span>
+          </div>
+          <ul className="auth-bp-trace">
+            <li><span className="auth-bp-trace-node" />Scope topics</li>
+            <li><span className="auth-bp-trace-node" />Traverse the graph</li>
+            <li><span className="auth-bp-trace-node" />Weigh the evidence</li>
+            <li className="is-final"><span className="auth-bp-trace-node" />Cite the answer</li>
+          </ul>
+        </div>
+
+        <div className="auth-bp-foot">
+          <span>Grounded</span><span className="auth-bp-foot-sep" />
+          <span>Isolated workspaces</span><span className="auth-bp-foot-sep" />
+          <span>No hallucination</span>
+        </div>
+      </aside>
+
+      {/* ── RIGHT: stark white form column ────────────────────────────────── */}
+      <main className="auth-formcol">
+        <form className="auth-card" onSubmit={submit}>
+          <div className="auth-brand"><AtmosphorLogo height={30} /></div>
+
+          <header className="auth-head">
+            <span className="auth-eyebrow">{eyebrows[mode]}</span>
+            <h1 className="auth-title">{titles[mode]}</h1>
+            <p className="auth-sub">{subtitles[mode]}</p>
+          </header>
+
+          <div className="auth-fields">
+            {(mode === 'login' || mode === 'signup' || mode === 'forgot') && (
+              <label className="auth-field">
+                <span>Email</span>
+                <input type="email" autoComplete="email" required value={email}
+                       onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" autoFocus />
+              </label>
+            )}
+
+            {mode === 'signup' && (
+              <label className="auth-field">
+                <span>Name <em>(optional)</em></span>
+                <input type="text" autoComplete="name" value={name}
+                       onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+              </label>
+            )}
+
+            {(mode === 'login' || mode === 'signup' || mode === 'reset') && (
+              <label className="auth-field">
+                <span>Password</span>
+                <input type="password" required minLength={8}
+                       autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                       value={password} onChange={(e) => setPassword(e.target.value)}
+                       placeholder={mode === 'login' ? 'Your password' : 'At least 8 characters'} />
+              </label>
+            )}
+
+            {(mode === 'signup' || mode === 'reset') && (
+              <label className="auth-field">
+                <span>Confirm password</span>
+                <input type="password" required minLength={8} autoComplete="new-password"
+                       value={confirm} onChange={(e) => setConfirm(e.target.value)}
+                       placeholder="Re-enter password" />
+              </label>
+            )}
+
+            {mode === 'login' && (
+              <button type="button" className="auth-link auth-link--right" onClick={() => go('forgot')}>
+                Forgot password?
+              </button>
+            )}
+          </div>
+
+          {error && <div className="auth-msg auth-msg--err">{error}</div>}
+          {info && <div className="auth-msg auth-msg--ok">{info}</div>}
+          {devLink && (
+            <div className="auth-msg auth-msg--dev">
+              Dev (no email configured): <a href={devLink}>open reset link</a>
+            </div>
+          )}
+
+          <button type="submit" className="auth-submit" disabled={busy}>
+            <span className="auth-submit-label">
+              {busy ? 'Please wait…'
+                : mode === 'login' ? 'Sign in'
+                : mode === 'signup' ? 'Create account'
+                : mode === 'forgot' ? 'Send reset link'
+                : 'Update password'}
+            </span>
+            {!busy && (
+              <svg className="auth-submit-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <use href="#i-arrow-right" />
+              </svg>
+            )}
+          </button>
+
+          <div className="auth-foot">
+            {mode === 'login' && (
+              <span>New here? <button type="button" className="auth-link" onClick={() => go('signup')}>Create an account</button></span>
+            )}
+            {mode === 'signup' && (
+              <span>Already have an account? <button type="button" className="auth-link" onClick={() => go('login')}>Sign in</button></span>
+            )}
+            {(mode === 'forgot' || mode === 'reset') && (
+              <button type="button" className="auth-link" onClick={() => go('login')}>← Back to sign in</button>
+            )}
+          </div>
+        </form>
+      </main>
     </div>
   );
 }

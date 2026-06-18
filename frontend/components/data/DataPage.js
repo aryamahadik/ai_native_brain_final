@@ -29,7 +29,7 @@ const INTEGRATION_NAMES = {
 const ENTITY_COLORS = {
   person: '#e8835a', customer: '#e0a740', company: '#bd7d4c', product: '#5b9bd5', feature: '#52b86e',
   service: '#23b0a0', version: '#9d7fd6', bug: '#e8593f', incident: '#cf3b32', metric: '#36bccf',
-  event: '#7d6cf2', file: '#9aa0a8', commit: '#8fa850', topic: '#f5a623', umbrella: '#f6c46a',
+  event: '#1863dc', file: '#9aa0a8', commit: '#8fa850', topic: '#f5a623', umbrella: '#f6c46a',
 };
 const NODE_TYPE_LABEL = { signal: 'Signal', entity: 'Entity', topic: 'Topic', umbrella: 'Umbrella' };
 function hashHue(s) { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
@@ -150,28 +150,48 @@ export default function DataPage() {
   const endN = Math.min(page * PAGE_SIZE, total);
   const wsTotal = facets?.totals?.nodes;
 
+  // dark-band stat strip — the Cohere signature: tabular totals on a navy field
+  const STATS = [
+    { key: 'nodes', label: 'Records' },
+    { key: 'signals', label: 'Signals' },
+    { key: 'entities', label: 'Entities' },
+    { key: 'topics', label: 'Topics' },
+  ];
+
   return (
     <div className="data-page">
-      {/* ── header ── */}
-      <header className="data-head">
-        <div className="data-head-titles">
-          <h1 className="data-title">Data</h1>
-          <p className="data-sub">
-            {wsTotal != null
-              ? <><b>{fmtNum(wsTotal)}</b> records across {fmtNum(facets?.totals?.signals)} signals · {fmtNum(facets?.totals?.entities)} entities · {fmtNum(facets?.totals?.topics)} topics</>
-              : 'Everything in your knowledge graph, in one place.'}
-          </p>
-        </div>
-        <div className="data-search">
-          <Icon id="i-search" />
-          <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search by name…" aria-label="Search data" />
-          {searchInput && <button className="data-search-x" onClick={() => setSearchInput('')} aria-label="Clear search"><Icon id="i-x" /></button>}
+      {/* ── dark command band: title + tabular stat strip (Cohere signature) ── */}
+      <header className="data-band">
+        <div className="data-band-inner">
+          <div className="data-band-titles">
+            <span className="eyebrow data-eyebrow">Knowledge graph · explorer</span>
+            <h1 className="data-title">Data <span className="data-title-2">browser</span></h1>
+            <p className="data-band-lead">
+              Every signal, entity and topic in this workspace’s knowledge graph — search, filter and inspect the source-grounded record behind each node.
+            </p>
+          </div>
+          <dl className="data-stats">
+            {STATS.map((s) => (
+              <div key={s.key} className={`data-stat${s.key === 'nodes' ? ' data-stat--lead' : ''}`}>
+                <dt className="data-stat-label">{s.label}</dt>
+                <dd className="data-stat-num">{facets ? fmtNum(facets?.totals?.[s.key]) : '—'}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </header>
 
-      {/* ── toolbar: node-type tabs + sort ── */}
-      <div className="data-toolbar">
+      {/* ── command bar: search + node-type tabs + sort ── */}
+      <div className="data-commandbar">
+        <div className="data-search">
+          <Icon id="i-search" />
+          <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search records by name…" aria-label="Search data" />
+          {searchInput
+            ? <button className="data-search-x" onClick={() => setSearchInput('')} aria-label="Clear search"><Icon id="i-x" /></button>
+            : <kbd className="data-search-kbd">/</kbd>}
+        </div>
+
         <div className="data-tabs" role="tablist">
           {TABS.map((t) => (
             <button key={t.id || 'all'} role="tab" aria-selected={tab === t.id}
@@ -181,22 +201,21 @@ export default function DataPage() {
             </button>
           ))}
         </div>
-        <div className="data-toolbar-right">
-          <label className="data-sort">
-            <span>Sort</span>
-            <select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}>
-              {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
-            <Icon id="i-chev-down" className="ic data-sort-chev" />
-          </label>
-        </div>
+
+        <label className="data-sort">
+          <span className="data-sort-lbl">Sort</span>
+          <select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}>
+            {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+          <Icon id="i-chev-down" className="ic data-sort-chev" />
+        </label>
       </div>
 
       {/* ── body: filter rail + table ── */}
       <div className="data-body">
         <aside className="data-rail">
           <div className="data-rail-top">
-            <span className="data-rail-title">Filters</span>
+            <span className="data-rail-eyebrow"><Icon id="i-filter" className="ic data-rail-ico" />Refine</span>
             {activeFilterCount > 0 && <button className="data-rail-clear" onClick={clearFilters}>Clear ({activeFilterCount})</button>}
           </div>
 
@@ -221,6 +240,15 @@ export default function DataPage() {
         </aside>
 
         <section className="data-content">
+          {/* result-context strip — the dense table's mono caption line */}
+          <div className="data-resultbar">
+            <span className="data-resultbar-count">
+              {total === 0 ? 'No records' : <><b>{fmtNum(total)}</b> {tab ? (TABS.find((t) => t.id === tab)?.label.toLowerCase() || 'records') : 'records'}</>}
+              {(activeFilterCount > 0 || searchQ) && <span className="data-resultbar-filtered"> · filtered</span>}
+            </span>
+            {searchQ && <span className="data-resultbar-q">“{searchQ}”</span>}
+          </div>
+
           <div className="data-table-wrap">
             <DataTable tab={tab} rows={rows} loading={loading} selected={selected} onOpen={openRow}
               empty={!loading && rows.length === 0} hasFilters={activeFilterCount > 0 || !!searchQ} />
@@ -235,7 +263,7 @@ export default function DataPage() {
               <button className="data-pgbtn" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}>
                 <Icon id="i-chev-left" /> Prev
               </button>
-              <span className="data-pgnum">Page {fmtNum(page)} <i>of {fmtNum(totalPages)}</i></span>
+              <span className="data-pgnum">Page {fmtNum(page)} <i>/ {fmtNum(totalPages)}</i></span>
               <button className="data-pgbtn" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)}>
                 Next <Icon id="i-chev-right" />
               </button>
@@ -258,9 +286,13 @@ function FilterGroup({ title, items, selected, onToggle, dot, label, max = 20 })
   const [expanded, setExpanded] = useState(false);
   if (!items || items.length === 0) return null;
   const shown = expanded ? items : items.slice(0, max);
+  const sel = items.filter((it) => selected.includes(it.value)).length;
   return (
     <div className="data-fgroup">
-      <div className="data-fgroup-title">{title}</div>
+      <div className="data-fgroup-head">
+        <span className="data-fgroup-title">{title}</span>
+        <span className="data-fgroup-tally">{sel ? `${sel}/${items.length}` : items.length}</span>
+      </div>
       <div className="data-fgroup-items">
         {shown.map((it) => {
           const on = selected.includes(it.value);

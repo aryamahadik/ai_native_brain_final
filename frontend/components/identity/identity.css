@@ -1,0 +1,64 @@
+/* ============================================================================
+   IDENTITY GRID — selectable art picker (avatars / workspace logos). Token-driven,
+   dark+light. Lives inside auth/onboarding cards and the Settings panes.
+   ============================================================================ */
+.idg { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+
+.idg-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.idg-label {
+  font-size: var(--t-sm, 14px); font-weight: 500; letter-spacing: -0.005em; color: var(--ink-2, var(--ink));
+}
+.idg-bar-actions { display: flex; align-items: center; gap: 6px; }
+.idg-mini {
+  display: inline-flex; align-items: center; gap: 5px;
+  font: inherit; font-size: var(--t-xs, 12px); font-weight: 600; letter-spacing: -0.005em;
+  color: var(--ink-3); background: var(--pearl, transparent); border: 1px solid var(--hairline);
+  border-radius: 7px; padding: 5px 9px; cursor: pointer;
+  transition: color var(--dur-2, .16s) var(--ease), border-color var(--dur-2, .16s) var(--ease),
+              background var(--dur-2, .16s) var(--ease);
+}
+.idg-mini:hover { color: var(--ink); border-color: var(--ink-4); }
+.idg-mini--accent { color: var(--accent); }
+.idg-mini--accent:hover { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+.idg-scroll {
+  max-height: var(--idg-max-h, 232px);
+  overflow-y: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md, 12px);
+  background: var(--pearl, color-mix(in srgb, var(--ink) 3%, transparent));
+  padding: 10px;
+  scrollbar-width: thin;
+}
+.idg-scroll::-webkit-scrollbar { width: 9px; }
+.idg-scroll::-webkit-scrollbar-thumb { background: var(--hairline-strong, var(--hairline)); border-radius: 9px; border: 2px solid transparent; background-clip: padding-box; }
+
+.idg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--idg-tile, 60px), 1fr));
+  gap: 8px;
+  justify-items: center;
+}
+.idg-tile {
+  display: grid; place-items: center;
+  padding: 3px;
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  cursor: pointer;
+  line-height: 0;
+  transition: transform var(--dur-1, .1s) var(--ease), border-color var(--dur-2, .16s) var(--ease),
+              box-shadow var(--dur-2, .16s) var(--ease), background var(--dur-2, .16s) var(--ease);
+}
+.idg-tile svg { display: block; border-radius: 12px; }
+.idg-tile:hover { transform: translateY(-2px); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.idg-tile:focus-visible { outline: none; box-shadow: var(--ring, 0 0 0 3px rgba(42,64,208,.25)); }
+.idg-tile--auto { border-color: var(--hairline-strong, var(--hairline)); border-style: dashed; }
+.idg-tile--on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: 0 0 0 1px var(--accent) inset, 0 6px 16px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.idg-tile--on:hover { transform: translateY(-2px); }

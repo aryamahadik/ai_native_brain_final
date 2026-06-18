@@ -133,65 +133,83 @@ export default function SourcesPage() {
     if (el) stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
 
+  const statusLabel =
+    status === 'idle' ? 'Ready' :
+    status === 'running' ? 'Scraping — opening each result in Chrome and extracting' :
+    status === 'done' ? 'Done' :
+    status === 'stopped' ? 'Stopped' :
+    status === 'error' ? `Error — ${error || 'see logs'}` : '';
+
   return (
     <div className="src-page">
-      <header className="src-head">
-        <h1>Sources &amp; scrapes</h1>
-        <p>Give a query — the AI web scraper searches the web (multiple DuckDuckGo queries), opens each
-          result one-by-one in a real browser, and extracts structured data with AI.</p>
+      {/* ── DARK FEATURE BAND — the Cohere hero moment: eyebrow + monumental display title +
+            lead, with the boxy query + run control docked right inside the band. ───────────── */}
+      <header className="src-hero">
+        <div className="src-hero-grid">
+          <div className="src-hero-text">
+            <span className="src-eyebrow">Web intelligence</span>
+            <h1 className="src-hero-title">Sources &amp; scrapes</h1>
+            <p className="src-hero-lead">
+              Give a query — the AI web scraper searches the web, opens each result one-by-one in a
+              real browser, and extracts structured data with AI.
+            </p>
+          </div>
+
+          <div className="src-hero-search">
+            <div className="src-q-wrap">
+              <svg className="src-q-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" strokeLinecap="round" />
+              </svg>
+              <input
+                className="src-q"
+                placeholder="What to research on the web — e.g. “jiffy shirts reviews”, “DTF transfer print quality”…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') start(); }}
+                disabled={running}
+              />
+              {running ? (
+                <button className="src-go src-go--stop" onClick={stop}>Stop</button>
+              ) : (
+                <button className="src-go" onClick={start} disabled={!query.trim()}>Start scrape</button>
+              )}
+            </div>
+
+            <div className="src-hero-controls">
+              <div className="src-field">
+                <span className="src-field-l">Search depth</span>
+                <div className="src-seg">
+                  {DEPTHS.map((d) => (
+                    <button key={d.id} type="button"
+                      className={`src-seg-b${depth === d.id ? ' on' : ''}`}
+                      onClick={() => !running && setDepth(d.id)} disabled={running}>{d.label}</button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="src-field">
+                <span className="src-field-l">Pages per site</span>
+                <div className="src-step">
+                  <button type="button" onClick={() => setMaxPages((n) => Math.max(1, n - 1))} disabled={running} aria-label="Fewer pages">−</button>
+                  <span className="src-step-v">{maxPages}</span>
+                  <button type="button" onClick={() => setMaxPages((n) => Math.min(30, n + 1))} disabled={running} aria-label="More pages">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </header>
 
-      <div className="src-controls">
-        <input
-          className="src-q"
-          placeholder="What to research on the web — e.g. “jiffy shirts reviews”, “DTF transfer print quality”…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') start(); }}
-          disabled={running}
-        />
-
-        <div className="src-field">
-          <span className="src-field-l">Search depth</span>
-          <div className="src-seg">
-            {DEPTHS.map((d) => (
-              <button key={d.id} type="button"
-                className={`src-seg-b${depth === d.id ? ' on' : ''}`}
-                onClick={() => !running && setDepth(d.id)} disabled={running}>{d.label}</button>
-            ))}
-          </div>
-        </div>
-
-        <div className="src-field">
-          <span className="src-field-l">Pages per site</span>
-          <div className="src-step">
-            <button type="button" onClick={() => setMaxPages((n) => Math.max(1, n - 1))} disabled={running} aria-label="Fewer pages">−</button>
-            <span className="src-step-v">{maxPages}</span>
-            <button type="button" onClick={() => setMaxPages((n) => Math.min(30, n + 1))} disabled={running} aria-label="More pages">+</button>
-          </div>
-        </div>
-
-        {running ? (
-          <button className="src-go src-go--stop" onClick={stop}>Stop</button>
-        ) : (
-          <button className="src-go" onClick={start} disabled={!query.trim()}>Start scrape</button>
-        )}
-      </div>
-
+      {/* ── status / counts strip ── */}
       <div className="src-statusbar">
         <span className={`src-dot src-dot--${status}`} />
-        <span className="src-status-txt">
-          {status === 'idle' && 'Ready'}
-          {status === 'running' && 'Scraping… opening each result in Chrome and extracting'}
-          {status === 'done' && 'Done'}
-          {status === 'stopped' && 'Stopped'}
-          {status === 'error' && `Error — ${error || 'see logs'}`}
-        </span>
+        <span className="src-status-txt">{statusLabel}</span>
         {(items.length > 0 || pageCount > 0) && (
           <span className="src-counts">{items.length} item{items.length === 1 ? '' : 's'} · {pageCount} page{pageCount === 1 ? '' : 's'}</span>
         )}
       </div>
 
+      {/* ── editorial body: live log (left) | extracted data (right) ── */}
       <div className="src-body">
         <div className="src-logcol">
           <div className="src-col-h">Live log</div>

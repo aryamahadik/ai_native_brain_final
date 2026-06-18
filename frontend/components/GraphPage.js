@@ -57,18 +57,24 @@ function nodeColor(n) {
 // Canvas palette resolved to concrete values (the <canvas> can't read CSS vars). bg matches
 // --canvas so the graph blends into the page; edges stay quiet neutral with the single blue
 // accent reserved for the cross-integration backbone + the focused neighborhood.
+// Canvas chrome colors. The focus/shared-entity (cross-integration backbone) edges
+// are SIGNAL chrome, not categorical data — so they carry the single editorial accent
+// (Cohere action-blue var(--accent) #1863dc) per theme, matching the active/focused
+// convention used across the app. Categorical edge meaning (REL_ = green) stays semantic.
+// bg/label match the Cohere canvas (near-black #0e1014 dark / stark white #ffffff light)
+// + ink so the graph blends into the page; edges stay quiet neutral grey.
 const THEME = {
   dark: {
-    bg: '#262624', label: '#ece9e2', dimNode: 'rgba(111,106,96,0.16)',
-    edgeMentions: 'rgba(111,106,96,0.18)', edgeShared: 'rgba(217,119,87,0.17)',
-    edgeRel: 'rgba(86,184,110,0.30)', edgeBase: 'rgba(111,106,96,0.15)',
-    edgeFocus: 'rgba(217,119,87,0.92)', edgeFade: 'rgba(111,106,96,0.045)',
+    bg: '#0e1014', label: '#e7e9ed', dimNode: 'rgba(140,142,150,0.16)',
+    edgeMentions: 'rgba(140,142,150,0.18)', edgeShared: 'rgba(111,147,238,0.22)',
+    edgeRel: 'rgba(86,184,110,0.30)', edgeBase: 'rgba(140,142,150,0.15)',
+    edgeFocus: 'rgba(111,147,238,0.95)', edgeFade: 'rgba(140,142,150,0.045)',
   },
   light: {
-    bg: '#faf9f5', label: '#2c2a26', dimNode: 'rgba(106,100,89,0.18)',
-    edgeMentions: 'rgba(106,100,89,0.26)', edgeShared: 'rgba(217,119,87,0.20)',
-    edgeRel: 'rgba(29,138,78,0.42)', edgeBase: 'rgba(106,100,89,0.22)',
-    edgeFocus: 'rgba(217,119,87,0.92)', edgeFade: 'rgba(106,100,89,0.10)',
+    bg: '#ffffff', label: '#212121', dimNode: 'rgba(120,120,130,0.18)',
+    edgeMentions: 'rgba(120,120,130,0.26)', edgeShared: 'rgba(24,99,220,0.22)',
+    edgeRel: 'rgba(29,138,78,0.42)', edgeBase: 'rgba(120,120,130,0.22)',
+    edgeFocus: 'rgba(24,99,220,0.92)', edgeFade: 'rgba(120,120,130,0.10)',
   },
 };
 function edgeColor(e, t) {
@@ -237,8 +243,9 @@ export default function GraphPage() {
       {/* ── filter rail ── */}
       <aside className="graph-filters">
         <div className="gf-head">
-          <h2>Knowledge Graph</h2>
-          <p>Explore your company brain — every node, edge & source.</p>
+          <span className="gf-eyebrow">Graph explorer</span>
+          <h2>Knowledge<br /><span className="gf-head-2">graph</span></h2>
+          <p>Explore your company brain — every node, edge &amp; source.</p>
         </div>
 
         <div className="gf-stats">
@@ -246,6 +253,8 @@ export default function GraphPage() {
           <div><span className="gf-stat-v">{fmt(meta?.totals?.edges)}</span><span className="gf-stat-l">edges</span></div>
           <div><span className="gf-stat-v">{fmt(meta?.totals?.facts)}</span><span className="gf-stat-l">facts</span></div>
         </div>
+
+        <div className="gf-rail-marker"><span className="eyebrow">Filters</span></div>
 
         <div className="gf-search">
           <svg className="ic gf-search-ic"><use href="#i-search" /></svg>
@@ -334,19 +343,34 @@ export default function GraphPage() {
 
       {/* ── canvas ── */}
       <div className="graph-canvas" ref={wrapRef}>
+        {/* near-black Cohere toolbar band — display-face count + live status + actions */}
         <div className="graph-canvas-bar">
-          <span className="gcb-count">
-            {loading ? <span className="spin spin--sm gcb-spin" aria-hidden="true" /> : null}
-            {loading ? 'Loading' : `${data.nodes.length} nodes · ${data.links.length} edges`}{data.truncated ? ' · top by connectivity' : ''}
-          </span>
+          <div className="gcb-lead">
+            <span className="gcb-eyebrow">{loading ? 'Loading' : 'Live view'}</span>
+            <span className="gcb-count">
+              {loading ? <span className="spin spin--sm gcb-spin" aria-hidden="true" /> : null}
+              {loading ? (
+                <span className="gcb-loading">Building graph…</span>
+              ) : (
+                <>
+                  <b className="gcb-num">{data.nodes.length.toLocaleString()}</b>
+                  <span className="gcb-unit">nodes</span>
+                  <span className="gcb-sep" />
+                  <b className="gcb-num">{data.links.length.toLocaleString()}</b>
+                  <span className="gcb-unit">edges</span>
+                </>
+              )}
+            </span>
+            {data.truncated ? <span className="gcb-trunc">Top by connectivity</span> : null}
+          </div>
           <div className="gcb-actions">
             <button onClick={toggleTheme} title="Toggle theme">
               <svg className="ic"><use href={themeName === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
-              {themeName === 'dark' ? 'Light' : 'Dark'}
+              <span>{themeName === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
             <button onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit to view">
               <svg className="ic"><use href="#i-target" /></svg>
-              Fit
+              <span>Fit</span>
             </button>
           </div>
         </div>
@@ -407,6 +431,10 @@ export default function GraphPage() {
         )}
         {/* legend — three classes: topics, entity types, integrations (signals) */}
         <div className="graph-legend">
+          <div className="gl-head">
+            <span className="eyebrow eyebrow--dot">Legend</span>
+            <span className="gl-head-meta">color = type · size = degree</span>
+          </div>
           <div className="gl-title">Topics</div>
           <div className="gl-items">
             <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.umbrella }} />umbrella</span>
@@ -513,19 +541,33 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
   return (
     <aside className="node-detail">
       <div className="nd-head">
-        <div>
-          <div className="nd-type" style={{ color: nodeColor(node) }}>
-            {isEntity ? node.entity_type : (node.integration || 'signal')} · {node.node_type}
-          </div>
-          <div className="nd-title">{cleanLabel(node.label)}</div>
+        <div className="nd-head-top">
+          <span className="eyebrow">Node detail</span>
+          <button className="nd-close" onClick={onClose} aria-label="Close panel"><svg className="ic"><use href="#i-x" /></svg></button>
         </div>
-        <button className="nd-close" onClick={onClose} aria-label="Close panel"><svg className="ic"><use href="#i-x" /></svg></button>
+        <div className="nd-type" style={{ color: nodeColor(node) }}>
+          {isEntity ? node.entity_type : (node.integration || 'signal')} · {node.node_type}
+        </div>
+        <div className="nd-title">{cleanLabel(node.label)}</div>
       </div>
 
       <div className="nd-meta">
-        <span>{node.degree} connections</span>
-        {node.source_count != null && <span>· seen {node.source_count}×</span>}
-        {node.stream && <span>· {node.stream}</span>}
+        <div className="nd-metric">
+          <span className="nd-metric-v">{fmt(node.degree)}</span>
+          <span className="nd-metric-l">connections</span>
+        </div>
+        {node.source_count != null && (
+          <div className="nd-metric">
+            <span className="nd-metric-v">{fmt(node.source_count)}</span>
+            <span className="nd-metric-l">sources</span>
+          </div>
+        )}
+        {node.stream && (
+          <div className="nd-metric nd-metric--text">
+            <span className="nd-metric-v nd-metric-v--text">{node.stream}</span>
+            <span className="nd-metric-l">stream</span>
+          </div>
+        )}
       </div>
 
       {!detail && <div className="nd-loading">Loading detail…</div>}

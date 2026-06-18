@@ -12,65 +12,86 @@
    ============================================================ */
 
 :root {
-  /* ---- Brand / Accent (Claude terracotta — the single interactive color) ---- */
-  --accent: #c96442;          /* action — Claude coral */
-  --accent-bright: #d97757;   /* focus ring / hover lift */
-  --accent-on-dark: #e08a6c;  /* links on dark surfaces */
-  --accent-weak: #f1ece3;     /* tinted fill (selected rows, soft chips) */
-  --accent-weak-line: #e4dccc;
-  --user-bubble: #f7e8e2;     /* chat: the USER's message bubble — clearly distinct from --canvas */
-  --user-bubble-line: #ebccbe;
+  /* ============================================================
+     COHERE 2026 SYSTEM — controlled enterprise AI interface.
+     Stark white editorial canvas · near-black primary · deep green/navy
+     product bands · mineral stone surfaces · action-blue + coral accents.
+     Boxy + minimal (radii kept tight, enterprise). Depth via surface
+     alternation + hairlines, NOT shadows.
+     ============================================================ */
 
-  /* ---- Semantic status (warm-balanced to sit on cream) ---- */
+  /* ---- Brand anchors ---- */
+  --primary: #17171c;         /* near-black — PRIMARY buttons, dark UI, footer */
+  --on-primary: #ffffff;      /* text on the primary button (inverts in dark) */
+  --cohere-black: #000000;    /* announcement bar / highest contrast */
+  --deep-green: #003c33;      /* product feature bands (Command/North) */
+  --navy: #071829;            /* financial / security solution bands */
+  --coral: #ff7759;           /* editorial taxonomy chips, warm markers (NOT the main CTA) */
+  --coral-soft: #ffad9b;      /* pale chip borders */
+
+  /* ---- Accent (action-blue — the single interactive signal: links, active, focus, selected) ---- */
+  --accent: #1863dc;          /* action blue */
+  --accent-bright: #4c6ee6;   /* focus ring / hover */
+  --accent-on-dark: #6f93ee;  /* links on dark surfaces */
+  --accent-weak: #f1f5ff;     /* pale-blue wash (selected rows, soft chips) */
+  --accent-weak-line: #d8e2fb;
+  --user-bubble: #f1f5ff;     /* chat: USER message — faint pale-blue wash, distinct from --canvas */
+  --user-bubble-line: #dde7fb;
+
+  /* ---- Semantic status ---- */
   --success: #1d7a48;
-  --success-weak: #e7f1e9;
+  --success-weak: #edfce9;    /* pale-green wash */
   --warning: #b5781d;
   --warning-weak: #f6ecd9;
-  --danger: #c0392b;
-  --danger-weak: #f6e6e2;
+  --danger: #b30000;          /* Cohere error red */
+  --danger-weak: #fbe9e9;
   --info: var(--accent);
   --info-weak: var(--accent-weak);
 
-  /* ---- Ink (text) — warm charcoal ---- */
-  --ink: #2c2a26;             /* headlines + primary text */
-  --ink-2: #46423b;           /* secondary text */
-  --ink-3: #6a6459;           /* tertiary / captions */
-  --ink-4: #938c7e;           /* muted / placeholder */
-  --ink-disabled: #b6b0a2;
+  /* ---- Ink (text) — neutral, measured ---- */
+  --ink: #212121;             /* headlines + primary text (Cohere ink) */
+  --ink-2: #3d3d42;           /* secondary text */
+  --ink-3: #616161;           /* body-muted / captions */
+  --ink-4: #93939f;           /* muted / metadata / placeholder */
+  --slate: #75758a;           /* tertiary separators */
+  --ink-disabled: #b8b8c0;
 
-  /* ---- Surfaces — warm cream rhythm ---- */
-  --canvas: #faf9f5;          /* base page */
-  --parchment: #f0eee6;       /* alt surface / app background */
-  --pearl: #f5f3ec;           /* ghost-button fill, subtle panels */
-  --sunken: #eceadf;          /* wells, code blocks */
+  /* ---- Surfaces — stark white + mineral stone ---- */
+  --canvas: #ffffff;          /* dominant page + card surface */
+  --parchment: #fafafa;       /* app chrome / alt surface (barely-off-white) */
+  --pearl: #f4f4f2;           /* ghost-button fill, subtle panels */
+  --stone: #eeece7;           /* soft-stone product cards, warm neutral blocks */
+  --pale-green: #edfce9;
+  --pale-blue: #f1f5ff;
+  --sunken: #eeece7;          /* wells, code blocks → soft stone */
 
-  /* ---- Lines ---- */
-  --hairline: #e8e4d9;        /* default 1px border */
-  --hairline-strong: #dcd7c8; /* emphasized divider / input border */
-  --hairline-soft: rgba(70,55,30,.05);
+  /* ---- Lines (border-driven depth) ---- */
+  --hairline: #e5e7eb;        /* default 1px border (border-light) */
+  --hairline-strong: #d9d9dd; /* emphasized divider / input border */
+  --hairline-soft: rgba(0,0,0,.04);
+  --card-border: #f2f2f2;     /* softest card containment line */
 
-  /* ---- Dark surfaces (for dark tiles within light pages) ---- */
-  --tile-1: #2b2a27;
-  --tile-2: #36342f;
-  --tile-3: #1f1e1c;
+  /* ---- Dark surfaces / product bands ---- */
+  --tile-1: #17171c;          /* near-black panel */
+  --tile-2: #003c33;          /* deep green band */
+  --tile-3: #071829;          /* navy band */
   --void: #000000;
-  --on-dark: #f5f3ec;
-  --on-dark-muted: #b0a99b;
+  --on-dark: #ffffff;
+  --on-dark-muted: #a9b0b8;
 
-  /* ---- Elevation ---- *
-     One signature product shadow + functional menu/modal lifts (B2B needs them). */
-  --shadow-product: 0 3px 30px 5px rgba(0,0,0,.22);
-  --shadow-pop: 0 4px 16px -2px rgba(20,20,30,.12), 0 2px 6px -2px rgba(20,20,30,.08);
-  --shadow-modal: 0 24px 60px -12px rgba(15,15,25,.28), 0 8px 22px -10px rgba(15,15,25,.18);
-  --shadow-sticky: 0 -1px 0 0 var(--hairline), 0 -8px 24px -16px rgba(0,0,0,.12);
-  --ring: 0 0 0 4px rgba(201,100,66,.18);
+  /* ---- Elevation — Cohere is mostly FLAT; hairlines + surface contrast do the work ---- */
+  --shadow-product: 0 1px 2px rgba(0,0,0,.04), 0 10px 30px rgba(0,0,0,.06);
+  --shadow-pop: 0 2px 10px -2px rgba(15,18,25,.10), 0 1px 4px -2px rgba(15,18,25,.06);
+  --shadow-modal: 0 24px 60px -12px rgba(10,14,22,.22), 0 8px 22px -10px rgba(10,14,22,.14);
+  --shadow-sticky: 0 -1px 0 0 var(--hairline), 0 -8px 24px -16px rgba(0,0,0,.08);
+  --ring: 0 0 0 3px rgba(76,110,230,.30);
 
-  /* ---- Radius ---- */
-  --r-xs: 5px;
-  --r-sm: 8px;
-  --r-md: 11px;
-  --r-lg: 16px;
-  --r-xl: 22px;
+  /* ---- Radius (BOXY / minimal / enterprise — tight everywhere; pills only for true round bits) ---- */
+  --r-xs: 3px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 12px;
   --r-pill: 9999px;
 
   /* ---- Spacing (8px base, sub-base for type) ---- */
@@ -84,9 +105,12 @@
   --s-8: 64px;
   --s-9: 80px;
 
-  /* ---- Type ---- */
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  /* ---- Type — Cohere split: carved display + precise UI sans + technical mono ----
+     CohereText (display, monospaced-feeling) → Space Grotesk · Unica77 (UI/body) → Inter
+     · CohereMono (uppercase technical labels) → Space Mono. */
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "Space Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 
   /* fluid-ish display sizes */
   --t-hero: 56px;
@@ -121,36 +145,43 @@
 }
 
 [data-theme="dark"] {
-  --accent: #d97757;
-  --accent-bright: #e08a6c;
-  --accent-on-dark: #d97757;
-  --accent-weak: #2c2521;
-  --accent-weak-line: #3b3029;
-  --user-bubble: #3a2d27;     /* chat: USER bubble — warm, visibly elevated above --canvas #262624 */
-  --user-bubble-line: #503c31;
+  /* Cohere dark = near-black / navy field, light primary, blue accent */
+  --primary: #f2f4f7;         /* on dark, the primary button inverts to light */
+  --on-primary: #14161b;
+  --coral: #ff8a70;
+  --accent: #6f93ee;          /* brighter action-blue for dark surfaces */
+  --accent-bright: #8aa6f5;
+  --accent-on-dark: #8aa6f5;
+  --accent-weak: #15203a;
+  --accent-weak-line: #243153;
+  --user-bubble: #15203a;     /* chat: USER bubble — pale-blue wash, elevated above the dark canvas */
+  --user-bubble-line: #243153;
 
-  --success-weak: #18271c;
+  --success-weak: #11261b;
   --warning-weak: #2a2310;
-  --danger-weak: #2c1714;
+  --danger-weak: #2e1414;
 
-  --ink: #ece9e2;
-  --ink-2: #c8c4ba;
-  --ink-3: #9a9488;
-  --ink-4: #6f6a60;
-  --ink-disabled: #565249;
+  --ink: #f2f3f5;
+  --ink-2: #cdced4;
+  --ink-3: #9a9ba6;
+  --ink-4: #71727e;
+  --slate: #8a8b97;
+  --ink-disabled: #565862;
 
-  --canvas: #262624;
-  --parchment: #1f1e1d;
-  --pearl: #2c2b28;
-  --sunken: #1a1917;
+  --canvas: #0e1014;          /* near-black canvas */
+  --parchment: #14161b;       /* sidebar / app chrome */
+  --pearl: #1a1d23;
+  --stone: #1a1d23;
+  --sunken: #181a1f;
 
-  --hairline: #393734;
-  --hairline-strong: #4a4843;
-  --hairline-soft: rgba(255,250,240,.06);
+  --hairline: #282b33;
+  --hairline-strong: #3a3e48;
+  --hairline-soft: rgba(255,255,255,.05);
+  --card-border: #22252c;
 
   --shadow-pop: 0 4px 16px -2px rgba(0,0,0,.5), 0 2px 6px -2px rgba(0,0,0,.4);
   --shadow-modal: 0 24px 60px -12px rgba(0,0,0,.6), 0 8px 22px -10px rgba(0,0,0,.5);
-  --ring: 0 0 0 4px rgba(217,119,87,.28);
+  --ring: 0 0 0 3px rgba(111,147,238,.35);
 
   color-scheme: dark;
 }
@@ -170,21 +201,30 @@
 img, svg, video { display: block; max-width: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent); text-decoration: none; }
-::selection { background: rgba(201,100,66,.18); }
+::selection { background: rgba(24,99,220,.14); }
 :focus-visible { outline: none; }
 
-/* ---- Typographic utilities ---- */
-.t-hero { font-size: var(--t-hero); font-weight: 600; line-height: 1.05; letter-spacing: -0.028em; }
-.t-display { font-size: var(--t-display); font-weight: 600; line-height: 1.1; letter-spacing: -0.022em; }
-.t-title { font-size: var(--t-title); font-weight: 600; line-height: 1.14; letter-spacing: -0.02em; }
-.t-subtitle { font-size: var(--t-subtitle); font-weight: 600; line-height: 1.2; letter-spacing: -0.012em; }
-.t-lead { font-size: var(--t-lead); font-weight: 400; line-height: 1.42; letter-spacing: -0.012em; color: var(--ink-2); }
-.t-body { font-size: var(--t-body); font-weight: 400; line-height: 1.47; }
+/* ---- Typographic utilities ----
+   COHERE split: the two largest tiers are the carved DISPLAY face (Space Grotesk,
+   monospaced-feeling) for page titles / hero moments — tight, compact, negative
+   tracking. Everything below is the precise UI sans (Inter). Mono for tech labels. */
+.t-hero { font-family: var(--font-display); font-weight: 500; font-size: var(--t-hero); line-height: 1.0; letter-spacing: -0.03em; }
+.t-display { font-family: var(--font-display); font-weight: 500; font-size: var(--t-display); line-height: 1.02; letter-spacing: -0.028em; }
+.t-title { font-family: var(--font-display); font-weight: 500; font-size: var(--t-title); line-height: 1.1; letter-spacing: -0.022em; }
+.t-subtitle { font-size: var(--t-subtitle); font-weight: 600; line-height: 1.18; letter-spacing: -0.018em; }
+.t-lead { font-size: var(--t-lead); font-weight: 400; line-height: 1.42; letter-spacing: -0.006em; color: var(--ink-2); }
+.t-body { font-size: var(--t-body); font-weight: 400; line-height: 1.5; }
 .t-sm { font-size: var(--t-sm); line-height: 1.43; }
 .t-xs { font-size: var(--t-xs); line-height: 1.4; }
-.mono { font-family: var(--font-mono); font-feature-settings: "ss01"; }
+/* .t-serif kept as a backwards-compatible alias → now the carved display face (no serif in Cohere) */
+.t-serif, .t-display-face { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.022em; }
+.mono { font-family: var(--font-mono); }
 .muted { color: var(--ink-3); }
-.eyebrow { font-size: var(--t-2xs); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+/* eyebrow — COHERE uppercase MONO label (the system marker voice) */
+.eyebrow { font-family: var(--font-mono); font-size: var(--t-xs); font-weight: 400; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-4); }
+/* opt-in dotted variant: <span class="eyebrow eyebrow--dot"> */
+.eyebrow--dot { display: inline-flex; align-items: center; gap: 8px; }
+.eyebrow--dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
 
 
 /* ============================================================
@@ -353,24 +393,29 @@ a { color: var(--accent); text-decoration: none; }
 /* ============================================================
    BUTTONS
    ============================================================ */
+/* COHERE primary = near-black, BOXY (enterprise) — not a colored pill. */
 .btn {
-  --bg: var(--accent); --fg: #fff; --bd: transparent;
+  --bg: var(--primary); --fg: var(--on-primary); --bd: transparent;
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  height: 40px; padding: 0 20px; border-radius: var(--r-pill);
+  height: 40px; padding: 0 22px; border-radius: var(--r-md);
   background: var(--bg); color: var(--fg); border: 1px solid var(--bd);
-  font-size: var(--t-sm); font-weight: 500; letter-spacing: -0.01em;
+  font-size: var(--t-sm); font-weight: 500; letter-spacing: 0;
   cursor: pointer; white-space: nowrap; user-select: none;
   transition: transform var(--dur-1) var(--ease), filter var(--dur-2) var(--ease),
               background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 .btn svg { width: 16px; height: 16px; }
-.btn:hover { filter: brightness(0.96); }
-.btn:active { transform: scale(.97); }
+.btn:hover { filter: brightness(1.18); }
+.btn:active { transform: scale(.98); }
 .btn:focus-visible { box-shadow: var(--ring); }
 .btn:disabled, .btn.is-disabled { background: var(--sunken); color: var(--ink-disabled); cursor: not-allowed; filter: none; transform: none; border-color: transparent; }
 
-.btn--secondary { --bg: transparent; --fg: var(--accent); --bd: var(--accent); }
-.btn--secondary:hover { background: var(--accent-weak); filter: none; }
+/* secondary = quiet ink outline (Cohere uses text-links / outlines, never a second loud fill) */
+.btn--secondary { --bg: transparent; --fg: var(--ink); --bd: var(--hairline-strong); }
+.btn--secondary:hover { background: var(--pearl); filter: none; }
+/* accent variant when a blue action is explicitly wanted */
+.btn--accent { --bg: var(--accent); --fg: #fff; --bd: transparent; }
+.btn--accent:hover { filter: brightness(1.06); }
 .btn--neutral { --bg: var(--canvas); --fg: var(--ink); --bd: var(--hairline-strong); }
 .btn--neutral:hover { background: var(--pearl); filter: none; }
 .btn--ghost { --bg: transparent; --fg: var(--ink-2); --bd: transparent; }

@@ -1,32 +1,59 @@
-/* Fixed top navbar — sits at the top of the content/section pages (right of the master panel).
-   Stays put (flex-shrink:0) while the page body scrolls below it. */
+/* ============================================================================
+   TOPBAR — the COHERE command bar. Sits at the top of the content/section pages,
+   right of the master rail. A precise hairline chrome that completes the frame the
+   stone rail begins: stark canvas, a single hairline base, a boxy command search led
+   by an uppercase-mono marker, a quiet model status pill, and near-black-quiet controls
+   on a tight grid. Flat — no shadows; depth from surface contrast + hairlines.
+   ============================================================================ */
 .topbar {
   flex-shrink: 0;
   height: 60px;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 0 20px;
+  padding: 0 24px;
   background: var(--canvas);
   border-bottom: 1px solid var(--hairline);
 }
 
-/* Global search bar */
+/* Lead cluster — an uppercase-mono COMMAND marker + the boxy search field */
+.topbar-lead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+}
+.topbar-eyebrow {
+  flex-shrink: 0;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--ink-4);
+  padding-right: 14px;
+  border-right: 1px solid var(--hairline);
+}
+
+/* Global command search — a BOXY hairline field; the action-blue focus ring is the only
+   signal color. */
 .topbar-search {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: 1;
-  max-width: 640px;
-  height: 38px;
-  padding: 0 12px;
+  max-width: 560px;
+  height: 40px;
+  padding: 0 14px;
   background: var(--parchment);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--hairline-strong);
   border-radius: var(--r-md);
   color: var(--ink-4);
-  transition: border-color var(--dur-2) var(--ease);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
 }
-.topbar-search:focus-within { border-color: var(--ink-4); }
+.topbar-search:focus-within {
+  border-color: var(--accent-bright);
+  background: var(--canvas);
+  box-shadow: var(--ring);
+}
 .topbar-search .ic { width: 16px; height: 16px; flex: none; }
 .topbar-search input {
   flex: 1;
@@ -39,62 +66,117 @@
 .topbar-search input::placeholder { color: var(--ink-4); }
 .topbar-kbd {
   flex: none;
-  font-size: 11px;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   color: var(--ink-4);
-  padding: 2px 6px;
-  border: 1px solid var(--hairline);
-  border-radius: 5px;
+  padding: 3px 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-xs);
   background: var(--canvas);
+  line-height: 1;
 }
 
 /* Right-side controls */
-.topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.topbar-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+
+/* Model status pill — a quiet boxy badge, not an action. Uppercase-mono model name + a
+   pulsing live dot. */
+.topbar-model-badge {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  background: var(--parchment);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-4);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.topbar-model-badge b { color: var(--ink-2); font-weight: 700; letter-spacing: 0.01em; }
+.topbar-model-sep { color: var(--ink-4); }
+.topbar-model-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+  box-shadow: 0 0 0 3px var(--success-weak);
+  animation: pulseDot 2.4s ease-in-out infinite;
+}
+
+/* Quick-add — the one near-black primary action in the bar */
 .topbar-quickadd {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-pill);
-  background: var(--canvas);
-  color: var(--ink-2);
+  gap: 7px;
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: var(--primary);
+  color: var(--on-primary);
   font-size: var(--t-sm);
   font-weight: 500;
+  letter-spacing: 0;
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+  transition: filter var(--dur-2) var(--ease), transform var(--dur-1) var(--ease);
 }
-.topbar-quickadd:hover { background: var(--hairline-soft); color: var(--ink); }
+.topbar-quickadd:hover { filter: brightness(1.18); }
+.topbar-quickadd:active { transform: scale(0.98); }
+.topbar-quickadd:focus-visible { outline: none; box-shadow: var(--ring); }
 .topbar-quickadd .ic { width: 15px; height: 15px; }
+
+/* Icon button — quiet ghost control */
 .topbar-iconbtn {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   display: grid;
   place-items: center;
-  border: none;
-  background: transparent;
-  border-radius: 50%;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  border-radius: var(--r-md);
   color: var(--ink-3);
   cursor: pointer;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
 }
-.topbar-iconbtn:hover { background: var(--hairline-soft); color: var(--ink); }
+.topbar-iconbtn:hover { background: var(--pearl); color: var(--ink); border-color: var(--hairline-strong); }
+.topbar-iconbtn:focus-visible { outline: none; box-shadow: var(--ring); }
 .topbar-iconbtn .ic { width: 18px; height: 18px; }
+
+/* Account avatar — the round identity mark, carved DISPLAY-face initial (Space Grotesk).
+   Kept for any place the topbar still surfaces it. */
 .topbar-avatar {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   flex: none;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--hairline-strong);
   background: var(--parchment);
   color: var(--ink);
-  font-size: 11px;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
   cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease);
+  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
 .topbar-avatar:hover { border-color: var(--ink-4); }
+.topbar-avatar:focus-visible { outline: none; box-shadow: var(--ring); }
+
+@media (max-width: 720px) {
+  .topbar-eyebrow { display: none; }
+  .topbar-quickadd span { display: none; }
+  .topbar-quickadd { padding: 0; width: 38px; justify-content: center; }
+}

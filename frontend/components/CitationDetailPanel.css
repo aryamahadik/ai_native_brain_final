@@ -1,6 +1,7 @@
 /* ============================================================
-   Citation detail panel — Apple-grade slide-in drawer.
-   Hairline separation · 8px rhythm · single accent for action.
+   Citation detail panel — COHERE slide-in drawer.
+   Stark white canvas · hairline separation · boxy radii ·
+   uppercase-MONO section markers · one action-blue accent.
    ============================================================ */
 
 .cdp-backdrop {
@@ -100,23 +101,31 @@
   border-bottom: 1px solid var(--hairline);
 }
 .cdp-section:last-child { border-bottom: 0; }
+/* section label — COHERE uppercase MONO system marker (the category voice). */
 .cdp-section-title {
+  font-family: var(--font-mono);
   font-size: var(--t-2xs);
-  font-weight: 600;
-  letter-spacing: 0.07em;
+  font-weight: 400;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--ink-3);
+  color: var(--ink-4);
   margin-bottom: var(--s-3);
 }
 
-/* Claim — the focal point (a touch more air than the rest) */
-.cdp-section--lead { background: var(--pearl); padding-top: var(--s-5); padding-bottom: var(--s-5); }
+/* Claim — the focal point. Set in the carved DISPLAY face (Space Grotesk):
+   the cited sentence reads like a pulled quote in a controlled enterprise
+   report (the Cohere dual-type signature), with a touch more air. The lead
+   section sits on a stone-mineral well to frame it. */
+.cdp-section--lead { background: var(--stone); padding-top: var(--s-5); padding-bottom: var(--s-5); }
 .cdp-quote {
   margin: 0;
-  font-size: var(--t-body);
-  line-height: 1.5;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--t-lead);
+  line-height: 1.3;
+  letter-spacing: -0.022em;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- Details — key/value rows (hairline-separated) ------- */
@@ -146,6 +155,7 @@
   line-height: 1.4;
   color: var(--ink);
   word-break: break-word;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- Source record (readable, not a nested padded box) --- */
@@ -185,9 +195,10 @@
 .cdp-facts { margin: 0; display: flex; flex-direction: column; gap: var(--s-3); }
 .cdp-fact { display: flex; flex-direction: column; gap: 3px; }
 .cdp-fact-pred {
+  font-family: var(--font-mono);
   font-size: var(--t-2xs);
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-weight: 400;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--accent);
 }

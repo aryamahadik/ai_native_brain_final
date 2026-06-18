@@ -91,6 +91,7 @@ class ConfirmEmailReq(BaseModel):
 
 class CreateWsReq(BaseModel):
     name: str
+    logo: str | None = None
 
 
 class JoinWsReq(BaseModel):
@@ -111,7 +112,8 @@ class PermsReq(BaseModel):
 
 
 class ProfileReq(BaseModel):
-    name: str
+    name: str | None = None
+    avatar: str | None = None
 
 
 class DeleteAccountReq(BaseModel):
@@ -121,6 +123,7 @@ class DeleteAccountReq(BaseModel):
 class WsUpdateReq(BaseModel):
     name: str | None = None
     description: str | None = None
+    logo: str | None = None
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -311,14 +314,30 @@ def confirm_email_change(req: ConfirmEmailReq):
     return JSONResponse({"ok": True, "message": "Email updated."})
 
 
+import re as _re
+_AVATAR_RX = _re.compile(r"^a\d{1,3}$")     # avatar ids are 'a1'…'a100'
+
+
 @router.post("/api/auth/profile")
 def update_profile(req: ProfileReq, ctx=Depends(deps.require_user)):
-    name = (req.name or "").strip()
-    if not name:
-        return _err(400, "Name can't be empty.")
-    if len(name) > 80:
-        return _err(400, "Name is too long (80 characters max).")
-    store.set_name(ctx["user_id"], name)
+    # Either field may be sent; update only what's present.
+    changed = False
+    if req.name is not None:
+        name = req.name.strip()
+        if not name:
+            return _err(400, "Name can't be empty.")
+        if len(name) > 80:
+            return _err(400, "Name is too long (80 characters max).")
+        store.set_name(ctx["user_id"], name)
+        changed = True
+    if req.avatar is not None:
+        avatar = req.avatar.strip()
+        if avatar and not _AVATAR_RX.match(avatar):
+            return _err(400, "Invalid avatar.")
+        store.set_avatar(ctx["user_id"], avatar or None)
+        changed = True
+    if not changed:
+        return _err(400, "Nothing to update.")
     return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
 
 
@@ -407,10 +426,16 @@ def list_workspaces(ctx=Depends(deps.require_user)):
     return _session_payload(ctx["user_id"], ctx.get("workspace_id"))
 
 
+_LOGO_RX = _re.compile(r"^w\d{1,3}$")       # workspace-logo ids are 'w1'…'w100'
+
+
 @router.post("/api/workspaces")
 def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
+    logo = (req.logo or "").strip()
+    if logo and not _LOGO_RX.match(logo):
+        return _err(400, "Invalid workspace logo.")
     try:
-        workspace = ws.create_workspace(ctx["user_id"], req.name)
+        workspace = ws.create_workspace(ctx["user_id"], req.name, logo=(logo or None))
     except ValueError as e:
         return _err(400, str(e))
     except Exception as e:
@@ -499,6 +524,7 @@ def workspace_detail(workspace_id: str, ctx=Depends(deps.require_user)):
         "id": ws_row.get("id"),
         "name": ws_row.get("name"),
         "slug": ws_row.get("slug"),
+        "logo": ws_row.get("logo"),
         "description": ws_row.get("description") or "",
         "created_at": ws_row.get("created_at"),
         "owner": {"id": owner_user.get("id"), "name": owner_user.get("name"),
@@ -526,7 +552,12 @@ def update_workspace(workspace_id: str, req: WsUpdateReq, ctx=Depends(deps.requi
     if name is not None and len(name) > 60:
         return _err(400, "Workspace name is too long (60 characters max).")
     desc = req.description.strip()[:500] if isinstance(req.description, str) else None
-    store.update_workspace_meta(workspace_id, name=name, description=desc)
+    logo = None
+    if isinstance(req.logo, str):
+        logo = req.logo.strip()
+        if logo and not _LOGO_RX.match(logo):
+            return _err(400, "Invalid workspace logo.")
+    store.update_workspace_meta(workspace_id, name=name, description=desc, logo=logo)
     _act("workspace.updated", title="Updated workspace settings", category="workspace",
          detail=(name or None), actor=ctx.get("user"), workspace_id=workspace_id,
          target_type="workspace", target_id=workspace_id, target_label=(name or ws_row.get("name")))

@@ -2,8 +2,10 @@
 
 /* ============================================================================
    The Investigator — live plan-card timeline + cited case file.
-   Apple-grade: hairline separation, 8px rhythm, accent reserved for action/active,
-   hierarchy via ink tone + weight (not borders). Tokens only.
+   COHERE 2026: stark white canvas, hairline separation, carved DISPLAY-face
+   (Space Grotesk) headlines + KPI numbers, uppercase-MONO system markers,
+   one action-blue accent (links/active/cite). Boxy radii, depth via surface
+   alternation + 1px hairlines, almost no shadow. Tokens only.
    ========================================================================== */
 .investigation {
   width: 100%; max-width: 728px; margin: var(--s-2) auto var(--s-3);
@@ -246,7 +248,10 @@
   animation: inv-drop var(--dur-2) var(--ease-out); }
 @keyframes inv-drop { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 .inv-list { margin: 2px 0; padding-left: var(--s-4); } .inv-list li { margin: 3px 0; }
-.inv-sub { font-weight: 600; font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: .05em;
+/* eyebrow label inside a detail well — COHERE uppercase MONO system marker
+   (the category/system voice). */
+.inv-sub { font-family: var(--font-mono); font-weight: 400; font-size: var(--t-2xs);
+  text-transform: uppercase; letter-spacing: 0.04em;
   color: var(--ink-4); margin: var(--s-2) 0 var(--s-1); }
 .inv-sub:first-child { margin-top: 0; }
 .inv-dim { color: var(--ink-4); font-size: var(--t-xs); }
@@ -280,8 +285,10 @@
 .inv-quote { font-style: italic; color: var(--ink-3); font-size: var(--t-xs); flex-basis: 100%; }
 .inv-hyp { margin: var(--s-1) 0; font-size: var(--t-xs); line-height: 1.5; color: var(--ink-2); }
 .inv-hyp b { color: var(--ink); }
-.inv-assess { font-size: var(--t-2xs); padding: 1px 7px; border-radius: var(--r-pill); margin-right: var(--s-1);
-  text-transform: uppercase; letter-spacing: .03em; font-weight: 600; }
+/* assessment pill — a boxy Cohere status tag (uppercase mono marker voice). */
+.inv-assess { font-family: var(--font-mono); font-size: var(--t-2xs); padding: 2px 8px;
+  border-radius: var(--r-xs); margin-right: var(--s-1);
+  text-transform: uppercase; letter-spacing: 0.03em; font-weight: 400; }
 .inv-assess.likely { background: var(--success-weak); color: var(--success); }
 .inv-assess.possible { background: var(--warning-weak); color: var(--warning); }
 .inv-assess.ruled_out { background: var(--danger-weak); color: var(--danger); text-decoration: line-through; }
@@ -303,9 +310,10 @@
 .inv-ev-stat.bad { border-color: var(--danger-weak); } .inv-ev-stat.bad b { color: var(--danger); }
 .inv-table { width: 100%; border-collapse: collapse; font-size: var(--t-xs); margin: 2px 0 var(--s-1);
   font-feature-settings: 'tnum'; }
-.inv-table th { text-align: left; font-weight: 600; font-size: var(--t-2xs); text-transform: uppercase;
-  letter-spacing: .04em; color: var(--ink-4); padding: 3px var(--s-2) 3px 0; }
-.inv-table td { padding: 4px var(--s-2) 4px 0; border-top: 1px solid var(--hairline); color: var(--ink-2); }
+.inv-table th { text-align: left; font-family: var(--font-mono); font-weight: 400; font-size: var(--t-2xs);
+  text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-4); padding: 4px var(--s-3) 5px 0;
+  border-bottom: 1px solid var(--hairline-strong); }
+.inv-table td { padding: 5px var(--s-3) 5px 0; border-top: 1px solid var(--hairline); color: var(--ink-2); }
 .inv-table td.ok { color: var(--success); } .inv-table td.bad { color: var(--danger); }
 .inv-mono { font-family: var(--font-mono); font-size: var(--t-xs); }
 .inv-pct { font-family: var(--font-mono); font-size: var(--t-2xs); color: var(--ink-3); }
@@ -320,27 +328,36 @@
 
 /* ── details (flat, under the plain-text answer — no card chrome) ── */
 .inv-details { margin-top: var(--s-3); }
-.inv-details .inv-conf { display: inline-block; margin-bottom: var(--s-1); }
+/* the standalone confidence stamp opens the grounded sections — a boxy Cohere
+   status stamp with a quiet "confidence" eyebrow feel, set off by a hairline. */
+.inv-details .inv-conf { display: inline-block; margin-bottom: var(--s-2); }
 
 /* ── case file (legacy / live chat-reply) ── */
 .inv-case { margin-top: var(--s-2); padding: var(--s-4) var(--s-5); background: var(--pearl);
   border: 1px solid var(--hairline); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); }
 .inv-think { font-style: italic; color: var(--ink-3); font-size: var(--t-xs); margin-bottom: var(--s-3); }
 .inv-rootcause { display: flex; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-2); }
-.inv-rootcause h3 { margin: 0; font-size: var(--t-body); line-height: 1.45; font-weight: 600;
-  letter-spacing: -0.01em; }
-.inv-conf { align-self: flex-start; font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: .05em;
-  padding: 3px 10px; border-radius: var(--r-pill); font-weight: 600; }
+/* the root-cause headline — the verdict the eye lands on. Set in the carved
+   DISPLAY face (Space Grotesk — the Cohere dual-type signature), subtitle-size
+   with tight negative tracking so it reads like the headline of a case file.
+   Tabular figures. */
+.inv-rootcause h3 { margin: 0; font-family: var(--font-display); font-weight: 500;
+  font-size: var(--t-subtitle); line-height: 1.16;
+  letter-spacing: -0.026em; color: var(--ink); font-variant-numeric: tabular-nums; }
+/* confidence pill — a boxy Cohere status stamp (uppercase mono marker). */
+.inv-conf { align-self: flex-start; font-family: var(--font-mono); font-size: var(--t-2xs);
+  text-transform: uppercase; letter-spacing: .04em;
+  padding: 3px 9px; border-radius: var(--r-xs); font-weight: 400; }
 .inv-conf.ok { background: var(--success-weak); color: var(--success); }
 .inv-conf.warn { background: var(--warning-weak); color: var(--warning); }
 .inv-conf.bad { background: var(--danger-weak); color: var(--danger); }
 .inv-answer { font-size: var(--t-sm); line-height: 1.6; color: var(--ink); } .inv-p { margin: 0 0 var(--s-2); }
 .inv-chatreply { font-size: var(--t-sm); line-height: 1.65; color: var(--ink); }
 
-.inv-section { border-top: 1px solid var(--hairline); margin-top: var(--s-3); padding-top: var(--s-2); }
-.inv-section-h { display: flex; align-items: center; gap: var(--s-1); width: 100%; background: none; border: none;
-  cursor: pointer; color: var(--ink); font-weight: 600; font-size: var(--t-sm); padding: 3px 0;
-  letter-spacing: -0.01em; }
+.inv-section { border-top: 1px solid var(--hairline); margin-top: var(--s-4); padding-top: var(--s-3); }
+.inv-section-h { display: flex; align-items: center; gap: var(--s-2); width: 100%; background: none; border: none;
+  cursor: pointer; color: var(--ink); font-family: var(--font-display); font-weight: 500;
+  font-size: var(--t-lead); padding: 3px 0; letter-spacing: -0.02em; }
 .inv-section-h .inv-chev { color: var(--ink-4); }
 .inv-section-h:hover .inv-chev { color: var(--ink-3); }
 .inv-count { margin-left: auto; font-size: var(--t-2xs); color: var(--ink-4); font-weight: 400;
@@ -377,7 +394,7 @@
 .inv-cite { font-size: var(--t-2xs); font-family: var(--font-mono); padding: 1px 7px; border-radius: var(--r-xs);
   background: var(--accent-weak); color: var(--accent); border: 1px solid transparent; cursor: pointer;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
-.inv-cite:hover { background: var(--accent); color: #fff; }
+.inv-cite:hover { background: var(--accent); color: var(--on-dark); }
 .inv-grounding { margin-top: var(--s-3); padding-top: var(--s-2); border-top: 1px solid var(--hairline);
   font-size: var(--t-xs); color: var(--ink-3); }
 .inv-caveat { color: var(--warning); }
@@ -390,7 +407,8 @@
 .inv-peek-x { position: absolute; top: var(--s-2); right: var(--s-3); background: none; border: none; font-size: 20px;
   cursor: pointer; color: var(--ink-4); }
 .inv-peek-x:hover { color: var(--ink-2); }
-.inv-peek-h { font-weight: 600; font-size: var(--t-lead); margin-bottom: var(--s-1); letter-spacing: -0.01em; }
+.inv-peek-h { font-family: var(--font-display); font-weight: 500;
+  font-size: var(--t-subtitle); margin-bottom: var(--s-1); letter-spacing: -0.026em; line-height: 1.14; }
 .inv-peek-text { margin-top: var(--s-2); font-size: var(--t-sm); line-height: 1.6; color: var(--ink-2);
   white-space: pre-wrap; }
 .inv-row-label.link, button.inv-row-label { background: none; border: none; color: var(--ink-2); text-align: left;

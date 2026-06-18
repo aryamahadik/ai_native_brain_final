@@ -7,6 +7,12 @@ import workspaceApi from '@/lib/workspaceApi';
 import { getCatalog } from '@/lib/integrationsApi';
 import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
 import TeamPage from '@/components/team/TeamPage';
+import IdentityGrid from '@/components/identity/IdentityGrid';
+import { Avatar } from '@/lib/avatars';
+import { WorkspaceLogo } from '@/lib/workspaceLogos';
+
+// Render the generated art inside an existing avatar box: drop the color fallback + clip to its radius.
+const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0, borderColor: 'transparent' };
 
 /* ─────────────────────────────────────────────────────────────────────────────
    Settings — the comprehensive control center: account, workspace, team & roles,
@@ -34,7 +40,7 @@ const NAV = [
 ];
 const ALL_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
 
-const AVATAR_COLORS = ['#c96442', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
+const AVATAR_COLORS = ['#1863dc', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
 const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
 const avatarColor = (key) => AVATAR_COLORS[hashOf(key || '') % AVATAR_COLORS.length];
 const initials = (name, email) => {
@@ -50,7 +56,7 @@ const fmtDate = (iso) => {
 };
 const fmtNum = (n) => (n == null ? '—' : Number(n).toLocaleString());
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', manager: 'Manager', engineer: 'Engineer', viewer: 'Viewer', member: 'Member' };
-const ROLE_COLOR = { owner: '#c96442', admin: '#5b6ee1', manager: '#0e8a9b', engineer: '#2f9e6b', viewer: '#8a8478', member: '#8a8478' };
+const ROLE_COLOR = { owner: '#1863dc', admin: '#5b6ee1', manager: '#0e8a9b', engineer: '#2f9e6b', viewer: '#8a8478', member: '#8a8478' };
 
 function Icon({ id, className = 'ic' }) {
   return <svg className={className} aria-hidden="true"><use href={`#${id}`} /></svg>;
@@ -138,12 +144,15 @@ export default function SettingsPage({
   }, []);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
+  const activeNav = NAV.flatMap((g) => g.items).find((i) => i.id === cat) || null;
+  const activeGroup = NAV.find((g) => g.items.some((i) => i.id === cat))?.group || '';
+
   return (
     <div className="set-page">
       <aside className="set-rail">
         <div className="set-rail-head">
-          <span className="set-rail-eyebrow">Settings</span>
-          <h1 className="set-rail-title">Manage</h1>
+          <span className="set-rail-eyebrow">Control center</span>
+          <h1 className="set-rail-title">Settings</h1>
         </div>
         <nav className="set-rail-nav">
           {NAV.map((g) => (
@@ -154,8 +163,9 @@ export default function SettingsPage({
                   className={`set-rail-item${cat === it.id ? ' set-rail-item--active' : ''}`}
                   aria-current={cat === it.id ? 'page' : undefined}
                   onClick={() => setCat(it.id)}>
-                  <Icon id={it.icon} />
-                  <span>{it.label}</span>
+                  <span className="set-rail-ico"><Icon id={it.icon} /></span>
+                  <span className="set-rail-label">{it.label}</span>
+                  <span className="set-rail-chev"><Icon id="i-chev" /></span>
                 </button>
               ))}
             </div>
@@ -169,18 +179,28 @@ export default function SettingsPage({
       </aside>
 
       <main className="set-main">
-        {/* context strip — which workspace + identity is being edited */}
-        <div className="set-context">
-          <span className="set-context-avatar" style={{ background: `${avatarColor(activeWorkspace?.slug || activeWorkspace?.name)}22`, color: avatarColor(activeWorkspace?.slug || activeWorkspace?.name), borderColor: `${avatarColor(activeWorkspace?.slug || activeWorkspace?.name)}55` }}>
-            {initials(activeWorkspace?.name)}
-          </span>
-          <div className="set-context-meta">
-            <span className="set-context-name">{activeWorkspace?.name || 'Workspace'}</span>
-            <span className="set-context-sub">
-              {ROLE_LABEL[activeWorkspace?.role] || 'Member'} · signed in as {user.email}
-            </span>
+        {/* dark control-center band — the Cohere signature header strip */}
+        <header className="set-band">
+          <div className="set-band-inner">
+            <div className="set-band-top">
+              <span className="set-band-eyebrow">{activeGroup || 'Settings'}</span>
+              <span className="set-band-crumb">{activeNav?.label || ''}</span>
+            </div>
+            <div className="set-band-id">
+              <span className="set-band-avatar" style={ART_BOX}>
+                <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeWorkspace?.name} size={48} rounded={false} />
+              </span>
+              <div className="set-band-meta">
+                <span className="set-band-name">{activeWorkspace?.name || 'Workspace'}</span>
+                <span className="set-band-sub">
+                  <span className="set-band-role">{ROLE_LABEL[activeWorkspace?.role] || 'Member'}</span>
+                  <span className="set-band-dot" />
+                  signed in as {user.email}
+                </span>
+              </div>
+            </div>
           </div>
-        </div>
+        </header>
 
         <div className="set-pane">
           {cat === 'profile' && (
@@ -246,7 +266,16 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
   const [devLink, setDevLink] = useState('');
 
   const [delOpen, setDelOpen] = useState(false);
-  const c = avatarColor(user.email || user.name);
+  const [avOpen, setAvOpen] = useState(false);
+  const [avBusy, setAvBusy] = useState(false);
+
+  async function pickAvatar(id) {
+    if (avBusy) return;
+    setAvBusy(true);
+    try { applyPayload(await authApi.updateAvatar(id)); notify('Avatar updated.'); }
+    catch (e) { notify(e.message || 'Could not update your avatar.', 'err'); }
+    finally { setAvBusy(false); }
+  }
 
   async function saveName() {
     if (!nameDirty) return;
@@ -272,8 +301,8 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
 
       <Card>
         <div className="set-identity">
-          <span className="set-identity-avatar" style={{ background: `${c}22`, color: c, borderColor: `${c}55` }}>
-            {initials(user.name, user.email)}
+          <span className="set-identity-avatar" style={ART_BOX}>
+            <Avatar id={user.avatar} seed={user.email || user.name} size={60} rounded={false} />
           </span>
           <div className="set-identity-meta">
             <div className="set-identity-name">{user.name || user.email}</div>
@@ -291,6 +320,25 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
             </div>
           </div>
         </div>
+      </Card>
+
+      <Card title="Avatar" desc="Your cartoon character — shown on the sidebar, members, and anything you create.">
+        <Row label="Your avatar" help={user.avatar ? 'A character you picked.' : 'Automatically chosen for you — pick your own below.'}>
+          <div className="set-avatar-edit">
+            <span className="set-avatar-preview" style={ART_BOX}>
+              <Avatar id={user.avatar} seed={user.email || user.name} size={56} rounded={false} />
+            </span>
+            <button className="set-btn set-btn--ghost" onClick={() => setAvOpen((o) => !o)} aria-expanded={avOpen}>
+              <Icon id="i-spark" />{avOpen ? 'Close' : 'Change avatar'}
+            </button>
+          </div>
+        </Row>
+        {avOpen && (
+          <div className="set-picker">
+            <IdentityGrid kind="avatar" value={user.avatar || ''} seed={user.email || user.name}
+              onSelect={pickAvatar} tile={56} />
+          </div>
+        )}
       </Card>
 
       <Card title="Display name" desc="Shown on activity, members, and anything you create.">
@@ -549,6 +597,8 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
   const [desc, setDesc] = useState('');
   const [saving, setSaving] = useState(false);
   const [leaveBusy, setLeaveBusy] = useState(false);
+  const [logoOpen, setLogoOpen] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!activeId) { setLoading(false); return; }
@@ -575,6 +625,17 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
       notify('Workspace updated.');
     } catch (e) { notify(e.message || 'Could not update the workspace.', 'err'); }
     finally { setSaving(false); }
+  }
+  async function pickLogo(id) {
+    if (logoBusy) return;
+    setLogoBusy(true);
+    try {
+      const payload = await workspaceApi.update(activeId, { logo: id });
+      applyPayload(payload);
+      setDetail((d) => ({ ...d, logo: id }));
+      notify('Workspace logo updated.');
+    } catch (e) { notify(e.message || 'Could not update the logo.', 'err'); }
+    finally { setLogoBusy(false); }
   }
   async function leave() {
     if (!window.confirm(`Leave “${detail?.name}”? You'll lose access until you're invited again.`)) return;
@@ -611,6 +672,29 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
         )}
       </Card>
 
+      <Card title="Workspace logo"
+        desc={canEdit ? 'The pixel mark for this workspace, shown in the switcher and across the app.'
+                      : 'Only owners and admins can change the workspace logo.'}>
+        <Row label="Logo" help={detail?.logo ? 'A custom pixel mark.' : 'Automatically derived from the workspace name.'}>
+          <div className="set-avatar-edit">
+            <span className="set-wslogo-preview" style={ART_BOX}>
+              <WorkspaceLogo id={detail?.logo} seed={detail?.slug || detail?.name} size={56} rounded={false} />
+            </span>
+            {canEdit && (
+              <button className="set-btn set-btn--ghost" onClick={() => setLogoOpen((o) => !o)} aria-expanded={logoOpen}>
+                <Icon id="i-grid" />{logoOpen ? 'Close' : 'Change logo'}
+              </button>
+            )}
+          </div>
+        </Row>
+        {canEdit && logoOpen && (
+          <div className="set-picker">
+            <IdentityGrid kind="workspace" value={detail?.logo || ''} seed={detail?.slug || detail?.name}
+              onSelect={pickLogo} tile={56} />
+          </div>
+        )}
+      </Card>
+
       <Card title="About">
         <Row label="Owner"><span className="set-static">{detail?.owner?.name || detail?.owner?.email || '—'}{detail?.owner?.is_me && <span className="set-tag set-tag--quiet" style={{ marginLeft: 8 }}>You</span>}</span></Row>
         <Row label="Members"><span className="set-static">{fmtNum(detail?.member_count)} {detail?.member_count === 1 ? 'person' : 'people'}</span></Row>
@@ -620,11 +704,12 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
       <Card title="Your workspaces" desc="Switch between workspaces, or create and join more.">
         <ul className="set-wslist">
           {workspaces.map((w) => {
-            const c = avatarColor(w.slug || w.name);
             const active = w.id === activeId;
             return (
               <li className={`set-wsitem${active ? ' set-wsitem--active' : ''}`} key={w.id}>
-                <span className="set-wsitem-avatar" style={{ background: `${c}22`, color: c, borderColor: `${c}55` }}>{initials(w.name)}</span>
+                <span className="set-wsitem-avatar" style={ART_BOX}>
+                  <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={34} rounded={false} />
+                </span>
                 <div className="set-wsitem-meta">
                   <span className="set-wsitem-name">{w.name}
                     <span className={`set-wsbadge set-wsbadge--${w.tag || 'created'}`}>{w.tag === 'joined' ? 'Joined' : 'Created'}</span>

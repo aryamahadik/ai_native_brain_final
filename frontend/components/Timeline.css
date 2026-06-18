@@ -1,8 +1,9 @@
 /* ============================================================================
    Timeline — chain-of-thought + route step rail.
-   A quiet vertical timeline: a hairline rail down the gutter, a single node per
-   step (idle ring → running spinner → resolved accent), body on the right.
-   Tokens only; 8px rhythm; one accent color, used for "resolved / active" only.
+   COHERE 2026: a quiet vertical timeline — a hairline rail down the gutter, a
+   single minimal node per step (idle ring → running spinner → resolved accent),
+   body on the right. One action-blue accent, used for "resolved / active" only.
+   Boxy radii, tokens only, 8px rhythm.
    ============================================================================ */
 .tl-container {
   max-width: 720px;
@@ -130,8 +131,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* the live "Thinking…" / streaming row reads as in-progress, not final */
-.tl-row--running .tl-label { color: var(--ink-2); }
+/* the live "Thinking…" / streaming row reads as in-progress, not final — the one
+   ACTIVE step carries the action-blue label, the single accent on the rail */
+.tl-row--running .tl-label { color: var(--accent); }
 
 /* ── Chain-of-thought reasoning lines ─────────────────────────────────── */
 .tl-cot-body {
@@ -169,7 +171,7 @@
 .tl-tag {
   font-size: var(--t-2xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   border-radius: var(--r-xs);
   padding: 2px 6px;

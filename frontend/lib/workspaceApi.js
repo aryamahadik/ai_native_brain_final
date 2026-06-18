@@ -31,8 +31,8 @@ export const workspaceApi = {
   list() {
     return call('/api/workspaces');
   },
-  create(name) {
-    return call('/api/workspaces', { method: 'POST', body: { name } });
+  create(name, logo) {
+    return call('/api/workspaces', { method: 'POST', body: { name, logo } });
   },
   join(invite_code) {
     return call('/api/workspaces/join', { method: 'POST', body: { invite_code } });

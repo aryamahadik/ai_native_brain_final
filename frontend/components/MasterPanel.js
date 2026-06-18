@@ -3,6 +3,12 @@
 import { useState, useEffect, useRef } from 'react';
 import './MasterPanel.css';
 import { AtmosphorLogo, AtmosphorMark } from './AtmosphorLogo';
+import { WorkspaceLogo } from '@/lib/workspaceLogos';
+import { Avatar } from '@/lib/avatars';
+
+// Render the generated art inside a fixed avatar box: the container clips to the app's radius,
+// so the square SVG fills it edge-to-edge with no colored fallback peeking at the corners.
+const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0 };
 
 // Grouped primary navigation (Pinned · Work · Knowledge · Setup). Items whose id maps to a
 // built page (chat · graph → "Validation graph" · integrations) route there; every other
@@ -86,14 +92,19 @@ export default function MasterPanel({
     };
   }, [wsOpen]);
 
+  const roleLabel = activeRole === 'owner' ? 'Owner' : activeRole === 'admin' ? 'Admin' : 'Member';
+
   return (
     <nav className={`master-panel${collapsed ? ' master-panel--collapsed' : ''}`} aria-label="Primary">
-      {/* Brand — full wordmark expanded, the "A" mark when collapsed */}
+      {/* Brand lockup — display-face wordmark + a small uppercase-mono system marker.
+          Collapses to the "A" mark. */}
       <div className="master-panel-brand" title="Atmosphor">
-        {collapsed ? <AtmosphorMark size={32} /> : <AtmosphorLogo height={30} />}
+        <div className="master-brand-lockup">
+          {collapsed ? <AtmosphorMark size={28} /> : <AtmosphorLogo height={24} />}
+        </div>
       </div>
 
-      {/* Workspace switcher — the chevron opens a dropdown (join / delete workspace) */}
+      {/* Workspace switcher — a boxy bordered card; the chevron opens the dropdown */}
       <div className="master-workspace" ref={wsRef}>
         <button
           className="master-ws-trigger"
@@ -102,12 +113,13 @@ export default function MasterPanel({
           aria-expanded={wsOpen}
           title={collapsed ? 'Expand sidebar' : `${activeName} — workspace`}
         >
-          <span className="master-ws-avatar" aria-hidden="true">{avatarOf(activeName)}</span>
+          <span className="master-ws-avatar" aria-hidden="true" style={ART_BOX}>
+            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={34} rounded={false} />
+          </span>
           <span className="master-ws-meta">
+            <span className="master-ws-eyebrow eyebrow">Workspace</span>
             <span className="master-ws-name">{activeName}</span>
-            <span className="master-ws-role">
-              {activeRole === 'owner' ? 'Owner' : activeRole === 'admin' ? 'Admin' : 'Member'}
-            </span>
+            <span className="master-ws-role">{roleLabel}</span>
           </span>
           <svg className="ic master-ws-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
         </button>
@@ -128,7 +140,9 @@ export default function MasterPanel({
                     aria-checked={isActive}
                     onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
                   >
-                    <span className="master-ws-item-avatar" aria-hidden="true">{avatarOf(w.name)}</span>
+                    <span className="master-ws-item-avatar" aria-hidden="true" style={ART_BOX}>
+                      <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={32} rounded={false} />
+                    </span>
                     <span className="master-ws-item-body">
                       <span className="master-ws-item-top">
                         <span className="master-ws-item-name">{w.name}</span>
@@ -207,15 +221,19 @@ export default function MasterPanel({
       {/* Footer — account row + collapse control, pinned to the base */}
       <div className="master-panel-foot">
         <button
-          className="master-nav-item master-nav-account"
+          className="master-nav-account"
           type="button"
           title={user?.email ? `Account — ${user.email}` : 'Account'}
           onClick={() => onOpenAccount?.()}
         >
-          <span className="master-nav-icon">
-            <svg className="ic" aria-hidden="true"><use href="#i-user" /></svg>
+          <span className="master-account-avatar" aria-hidden="true" style={ART_BOX}>
+            <Avatar id={user?.avatar} seed={user?.email || user?.name} size={32} rounded={false} />
           </span>
-          <span className="master-nav-label">{user?.name || user?.email || 'Account'}</span>
+          <span className="master-account-meta">
+            <span className="master-account-name">{user?.name || user?.email || 'Account'}</span>
+            <span className="master-account-sub">{user?.email && user?.name ? user.email : 'Manage account'}</span>
+          </span>
+          <svg className="ic master-account-chev" aria-hidden="true"><use href="#i-chev-right" /></svg>
         </button>
         <button
           className="master-collapse-btn"

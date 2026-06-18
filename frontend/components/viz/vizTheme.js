@@ -23,19 +23,19 @@ export const INT_COLORS = Object.fromEntries(
 // Mirror the design-system :root[data-theme="dark"] block so the first paint
 // already matches; getComputedStyle then locks them to the live theme.
 const FALLBACK = {
-  accent: '#d97757',
-  accentLine: '#3b3029',
-  ink: '#ece9e2',
-  ink2: '#c8c4ba',
-  ink3: '#9a9488',
-  ink4: '#6f6a60',
+  accent: '#6f93ee',
+  accentLine: '#243153',
+  ink: '#f2f3f5',
+  ink2: '#cdced4',
+  ink3: '#9a9ba6',
+  ink4: '#71727e',
   success: '#1d7a48',
   warning: '#b5781d',
-  danger: '#c0392b',
-  canvas: '#262624',
-  pearl: '#2c2b28',
-  hairline: '#393734',
-  hairlineStrong: '#4a4843',
+  danger: '#b30000',
+  canvas: '#0e1014',
+  pearl: '#1a1d23',
+  hairline: '#282b33',
+  hairlineStrong: '#3a3e48',
 };
 
 const TOKEN_VARS = {

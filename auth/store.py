@@ -55,6 +55,12 @@ def set_name(uid, name):
           {"name": name, "ts": now_iso(), "id": uid})
 
 
+def set_avatar(uid, avatar):
+    """Set the user's cartoon-avatar id (a short string like 'a42'). Schemaless column."""
+    db.ac("UPDATE users SET avatar=:av, updated_at=:ts WHERE id=:id",
+          {"av": avatar, "ts": now_iso(), "id": uid})
+
+
 def delete_user(uid):
     """Hard-delete a user and everything keyed to them (sessions, memberships, tokens). Owned
     workspaces are handled by the caller BEFORE this (their DBs must be dropped)."""
@@ -214,14 +220,14 @@ def consume_email_change_token(token):
 
 
 # ── workspaces ───────────────────────────────────────────────────────────────
-def create_workspace_row(name, slug, owner_id, db_name, kg_db_name):
+def create_workspace_row(name, slug, owner_id, db_name, kg_db_name, logo=None):
     wid = _uuid()
     code = sec.invite_code()
     db.ac(
         "INSERT INTO workspaces SET id=:id, name=:name, slug=:slug, owner_id=:owner, "
-        "db_name=:db, kg_db_name=:kg, invite_code=:code, created_at=:ts",
+        "db_name=:db, kg_db_name=:kg, invite_code=:code, logo=:logo, created_at=:ts",
         {"id": wid, "name": name, "slug": slug, "owner": owner_id, "db": db_name,
-         "kg": kg_db_name, "code": code, "ts": now_iso()},
+         "kg": kg_db_name, "code": code, "logo": logo, "ts": now_iso()},
     )
     return get_workspace_by_id(wid)
 
@@ -246,9 +252,9 @@ def delete_workspace_row(wid):
     db.ac("DELETE FROM workspace_members WHERE workspace_id = :id", {"id": wid})
 
 
-def update_workspace_meta(workspace_id, name=None, description=None):
+def update_workspace_meta(workspace_id, name=None, description=None, logo=None):
     """Update a workspace's editable metadata. The slug / db_name are IMMUTABLE (the data routes
-    bind to them at creation), so only the display name + description can change."""
+    bind to them at creation), so only the display name + description + logo can change."""
     # NB: the placeholder names matter. ArcadeDB's SQL parser misreads a param literally named
     # `:name` when it's immediately followed by a comma in a multi-column SET (`SET name=:name, …`
     # → "mismatched input ','"), and `:desc` collides with the DESC keyword. Use neutral names.
@@ -257,6 +263,8 @@ def update_workspace_meta(workspace_id, name=None, description=None):
         sets.append("name = :wsname"); params["wsname"] = name
     if description is not None:
         sets.append("description = :wsdesc"); params["wsdesc"] = description
+    if logo is not None:
+        sets.append("logo = :wslogo"); params["wslogo"] = logo
     if not sets:
         return
     db.ac(f"UPDATE workspaces SET {', '.join(sets)} WHERE id = :wid", params)

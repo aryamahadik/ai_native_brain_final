@@ -1,7 +1,6 @@
 'use client';
 
 import { useRef, useEffect, useState, useMemo, useCallback } from 'react';
-import { AtmosphorLogo } from '../AtmosphorLogo';
 import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
 import ContextMeter from './ContextMeter';
@@ -586,27 +585,28 @@ function AnswerWithCharts({ text, result, theme }) {
 // dashboard — no hand-rolled inline colors, no washed-out text.
 const WIDGET_TOKENS_CSS = `
 :root{
-  --accent:#c96442;--accent-bright:#d97757;--accent-weak:#f3ece5;--accent-line:#e4d5cb;
-  --success:#1a7f4b;--success-weak:#e6f0e9;--warning:#b5781d;--warning-weak:#f6ecd9;
-  --danger:#c0392b;--danger-weak:#f6e6e2;--info:#3b6ea5;--info-weak:#e7eef6;
-  --canvas:#faf9f5;--pearl:#ffffff;--sunken:#efece4;--raised:#fbfaf7;
-  --hairline:#e7e2d6;--hairline-2:#d9d3c4;
-  --ink:#23211d;--ink-2:#544f46;--ink-3:#7a7367;
-  --r-sm:8px;--r-md:12px;--r-lg:16px;--r-pill:9999px;
+  /* COHERE palette — stark white canvas · near-black ink · action-blue accent · mineral stone */
+  --accent:#1863dc;--accent-bright:#4c6ee6;--accent-weak:#f1f5ff;--accent-line:#d8e2fb;
+  --success:#1d7a48;--success-weak:#edfce9;--warning:#b5781d;--warning-weak:#f6ecd9;
+  --danger:#b30000;--danger-weak:#fbe9e9;--info:#1863dc;--info-weak:#f1f5ff;
+  --canvas:#ffffff;--pearl:#fafafa;--sunken:#eeece7;--raised:#ffffff;
+  --hairline:#e5e7eb;--hairline-2:#d9d9dd;
+  --ink:#212121;--ink-2:#3d3d42;--ink-3:#616161;
+  --r-sm:6px;--r-md:8px;--r-lg:10px;--r-pill:9999px;
   --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:24px;--s-6:32px;
   --t-h1:17px;--t-h2:14px;--t-lg:13px;--t-md:12.5px;--t-sm:12px;--t-xs:10.5px;
   --grad:linear-gradient(90deg,var(--accent),var(--accent-bright));
-  --shadow:0 1px 2px rgba(50,40,20,.04);
-  --font:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
-  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --shadow:0 1px 2px rgba(0,0,0,.04);
+  --font:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:"Space Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
 }
 [data-theme="dark"]{
-  --accent:#e08a6c;--accent-bright:#ec9a7d;--accent-weak:#33291f;--accent-line:#473529;
-  --success:#5cc187;--success-weak:#16271c;--warning:#dbab57;--warning-weak:#2c2410;
-  --danger:#ec8270;--danger-weak:#2e1813;--info:#7ba9da;--info-weak:#16202c;
-  --canvas:#1f1e1d;--pearl:#2a2927;--sunken:#191817;--raised:#302f2c;
-  --hairline:#3a3835;--hairline-2:#4a4843;
-  --ink:#f1eee7;--ink-2:#c4bfb4;--ink-3:#948e82;
+  --accent:#6f93ee;--accent-bright:#8aa6f5;--accent-weak:#15203a;--accent-line:#243153;
+  --success:#5cc187;--success-weak:#11261b;--warning:#dbab57;--warning-weak:#2a2310;
+  --danger:#ec8270;--danger-weak:#2e1414;--info:#6f93ee;--info-weak:#15203a;
+  --canvas:#0e1014;--pearl:#14161b;--sunken:#1a1d23;--raised:#181a1f;
+  --hairline:#282b33;--hairline-2:#3a3e48;
+  --ink:#f2f3f5;--ink-2:#cdced4;--ink-3:#9a9ba6;
   --shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.4);
 }
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -620,7 +620,7 @@ h2{font-size:var(--t-h2);font-weight:660;color:var(--ink);letter-spacing:-.01em;
 h3{font-size:var(--t-lg);font-weight:640;color:var(--ink);}
 p{color:var(--ink-2);} .muted{color:var(--ink-2);} small,.tiny{color:var(--ink-3);font-size:var(--t-xs);}
 a{color:var(--accent);text-decoration:none;} b,strong{color:var(--ink);font-weight:660;}
-.section-title{font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);font-weight:720;margin-bottom:var(--s-2);}
+.section-title{font-family:var(--mono);font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);font-weight:400;margin-bottom:var(--s-2);}
 /* KPI tiles */
 .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:var(--s-2);}
 .kpi{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);padding:var(--s-3);box-shadow:none;display:flex;flex-direction:column;gap:2px;}
@@ -632,8 +632,8 @@ a{color:var(--accent);text-decoration:none;} b,strong{color:var(--ink);font-weig
 .bars{display:flex;flex-direction:column;gap:var(--s-2);}
 .bar-row{display:grid;grid-template-columns:minmax(70px,120px) 1fr auto;align-items:center;gap:var(--s-3);font-size:var(--t-sm);}
 .bar-row .lbl{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.bar-track{height:6px;background:var(--sunken);border-radius:var(--r-pill);overflow:hidden;}
-.bar-fill{height:100%;background:var(--grad);border-radius:var(--r-pill);min-width:3px;}
+.bar-track{height:6px;background:var(--sunken);border-radius:var(--r-sm);overflow:hidden;}
+.bar-fill{height:100%;background:var(--grad);border-radius:var(--r-sm);min-width:3px;}
 .bar-fill.ok{background:var(--success);} .bar-fill.bad{background:var(--danger);} .bar-fill.warn{background:var(--warning);}
 .bar-row .val{color:var(--ink);font-weight:680;font-variant-numeric:tabular-nums;min-width:36px;text-align:right;}
 /* Card */
@@ -677,11 +677,11 @@ hr{border:0;border-top:1px solid var(--hairline);margin:var(--s-3) 0;}
 .delta{font-size:var(--t-xs);font-weight:720;display:inline-flex;align-items:center;gap:2px;}
 .delta.up{color:var(--success);} .delta.down{color:var(--danger);}
 /* full-width PROGRESS bar */
-.prog{height:8px;background:var(--sunken);border-radius:var(--r-pill);overflow:hidden;}
-.prog>span{display:block;height:100%;background:var(--grad);border-radius:var(--r-pill);}
+.prog{height:8px;background:var(--sunken);border-radius:var(--r-sm);overflow:hidden;}
+.prog>span{display:block;height:100%;background:var(--grad);border-radius:var(--r-sm);}
 .prog>span.ok{background:var(--success);} .prog>span.bad{background:var(--danger);}
 /* STACKED bar (a single 100%-width row split into segments): style="width:..;background:.." per seg */
-.stack{display:flex;height:14px;border-radius:var(--r-pill);overflow:hidden;background:var(--sunken);}
+.stack{display:flex;height:14px;border-radius:var(--r-sm);overflow:hidden;background:var(--sunken);}
 .stack>i{display:block;height:100%;}
 `;
 
@@ -879,8 +879,8 @@ function ElicitCard({ elicit, busy, spent, onChoose }) {
   );
 }
 
-// The home/new-chat greeting (Claude-style): a time-of-day greeting + the user's name, with a
-// terracotta sparkle. The name comes from the signed-in user (passed as the userName prop); this
+// The home/new-chat greeting (Claude-style): a time-of-day greeting + the user's name in the carved
+// display face. The name comes from the signed-in user (passed as the userName prop); this
 // constant is only the fallback when it's unavailable.
 const USER_NAME = 'there';
 // Starter-prompt chips (Claude-style) — click to prefill the composer with a representative query.
@@ -891,10 +891,10 @@ const CHIP_ICONS = {
   web: <><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" /></>,
 };
 const STARTERS = [
-  { label: 'Investigate', icon: 'investigate', prompt: 'Why are checkouts dropping?' },
-  { label: 'Look up data', icon: 'lookup', prompt: 'How many open Jira tickets are there?' },
-  { label: 'Summarize', icon: 'summarize', prompt: 'Summarize what changed in my data recently.' },
-  { label: 'Web search', icon: 'web', prompt: 'Search the web for ' },
+  { label: 'Investigate', tag: 'Root cause', icon: 'investigate', desc: 'Trace why a metric moved across the knowledge graph.', prompt: 'Why are checkouts dropping?' },
+  { label: 'Look up data', tag: 'Retrieve', icon: 'lookup', desc: 'Pull an exact count or slice from connected tools.', prompt: 'How many open Jira tickets are there?' },
+  { label: 'Summarize', tag: 'Synthesize', icon: 'summarize', desc: 'Brief yourself on what changed in your data recently.', prompt: 'Summarize what changed in my data recently.' },
+  { label: 'Web search', tag: 'External', icon: 'web', desc: 'Bring live facts from the web into the workspace.', prompt: 'Search the web for ' },
 ];
 
 // Claude-style file attachment CARD — filename + a coloured file-type badge (JSON · PDF · DOCX · …).
@@ -1219,22 +1219,37 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         <div className="cw-home">
           <div className="cw-home-stack">
             <div className="cw-home-head">
-              <AtmosphorLogo className="cw-home-logo" height={36} />
-              <h1 className="cw-greeting" suppressHydrationWarning>{greeting}, <span className="cw-greeting-name">{userName || USER_NAME}</span></h1>
+              <h1 className="cw-greeting" suppressHydrationWarning>
+                {greeting}, <span className="cw-greeting-name">{userName || USER_NAME}</span>
+              </h1>
             </div>
             {composerEl}
-            {/* starter chips slide+fade away while the user is typing, and animate back when the
-                composer is cleared (Claude-style). Hidden ones are non-interactive + out of layout. */}
-            <div className={`cw-starters${(draft.trim() || sent) ? ' cw-starters--hidden' : ''}`} aria-hidden={!!(draft.trim() || sent)}>
-              {STARTERS.map((s, i) => (
-                <button key={s.label} type="button" className="cw-starter" style={{ transitionDelay: `${i * 35}ms` }}
-                  tabIndex={draft.trim() ? -1 : 0}
-                  onClick={() => { setDraft(s.prompt); taRef.current?.focus(); }}>
-                  <svg className="cw-starter-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                    strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{CHIP_ICONS[s.icon]}</svg>
-                  {s.label}
-                </button>
-              ))}
+            {/* capability CARDS — a premium, intentional grid (icon tile · label · mono tag · description)
+                built from STARTERS. They slide+fade away while typing and animate back when cleared;
+                hidden ones are non-interactive. Click prefills the composer. */}
+            <div className={`cw-suggest${(draft.trim() || sent) ? ' cw-suggest--hidden' : ''}`} aria-hidden={!!(draft.trim() || sent)}>
+              <div className="cw-suggest-eyebrow">Start with</div>
+              <div className="cw-suggest-grid">
+                {STARTERS.map((s, i) => (
+                  <button key={s.label} type="button" className="cw-starter" style={{ transitionDelay: `${i * 45}ms` }}
+                    tabIndex={draft.trim() ? -1 : 0}
+                    onClick={() => { setDraft(s.prompt); taRef.current?.focus(); }}>
+                    <span className="cw-starter-ic" aria-hidden="true">
+                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                        strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">{CHIP_ICONS[s.icon]}</svg>
+                    </span>
+                    <span className="cw-starter-body">
+                      <span className="cw-starter-top">
+                        <span className="cw-starter-label">{s.label}</span>
+                        <span className="cw-starter-tag">{s.tag}</span>
+                      </span>
+                      <span className="cw-starter-desc">{s.desc}</span>
+                    </span>
+                    <svg className="cw-starter-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                      strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8h8.5M8 4.5 11.5 8 8 11.5" /></svg>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>

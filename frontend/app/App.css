@@ -32,16 +32,19 @@
   background: var(--canvas);
 }
 
-/* ─── Top Bar ─── */
-/* A precise Apple toolbar: chrome surface, hairline base, controls on a 30px grid. */
-.topbar {
+/* ─── Top Bar (chat-view internal bar) ─── */
+/* A precise COHERE toolbar: stark chrome surface, single hairline base, boxy controls on a
+   30px grid. Flat — depth from surface contrast, not shadows. This is the chat view's own
+   toolbar (thread/model controls); the section TopBar component owns the global command bar,
+   styled in TopBar.css. Scoped to .main so it never collides with the global .app-content > .topbar. */
+.main .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--s-4);
   height: 48px;
   border-bottom: 1px solid var(--hairline);
-  background: var(--parchment);
+  background: var(--canvas);
   flex-shrink: 0;
   animation: fadeInDown var(--dur-2) var(--ease-out) both;
 }
@@ -80,18 +83,20 @@
 .topbar-model-badge {
   display: flex;
   align-items: center;
-  gap: var(--s-1);
-  height: 24px;
-  padding: 0 10px;
+  gap: 7px;
+  height: 26px;
+  padding: 0 11px;
   border-radius: var(--r-pill);
   background: var(--pearl);
   border: 1px solid var(--hairline);
   font-size: var(--t-2xs);
   font-weight: 500;
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
   color: var(--ink-3);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
+.topbar-model-badge b { color: var(--ink-2); font-weight: 600; }
 .topbar-model-dot {
   width: 5px;
   height: 5px;
@@ -207,15 +212,18 @@
   animation: fadeUp var(--dur-3) var(--ease-out) both;
 }
 .placeholder-page h2 {
-  font-size: var(--t-subtitle);
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-family: var(--font-display);
+  font-size: var(--t-display);
+  font-weight: 500;
+  font-optical-sizing: auto;
+  letter-spacing: -0.028em;
+  line-height: 1.02;
   color: var(--ink);
 }
 .placeholder-page p {
-  margin-top: var(--s-1);
+  margin-top: var(--s-2);
   font-size: var(--t-sm);
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--ink-3);
   max-width: 34ch;
 }

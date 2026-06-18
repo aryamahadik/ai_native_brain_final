@@ -75,10 +75,15 @@
   flex-wrap: wrap;
   gap: var(--s-2) var(--s-3);
 }
+/* Section headers are serif — this is a printed institutional report; the
+   editorial display face (Fraunces) carries the document's header voice. */
 .report-section-title {
-  font-size: var(--t-subtitle);
-  font-weight: 600;
-  letter-spacing: -0.014em;
+  font-family: var(--font-display);
+  font-size: var(--t-title);
+  font-weight: 400;
+  font-optical-sizing: auto;
+  letter-spacing: -0.018em;
+  line-height: 1.12;
   color: var(--ink);
   margin: 0;
   transition: color var(--dur-1) var(--ease);
@@ -228,8 +233,8 @@
    weight crammed into the narrow row. It rises back to the full subtitle size
    the moment the section opens, restating it as a real heading. */
 .report-section--collapsible:not(.report-section--open) .report-section-title {
-  font-size: var(--t-body);
-  letter-spacing: -0.012em;
+  font-size: var(--t-subtitle);
+  letter-spacing: -0.014em;
 }
 .report-accordion-toggle {
   display: inline-flex;
@@ -387,7 +392,14 @@
   line-height: 1.3;
   color: var(--ink);
 }
-.rb-title--hero { font-size: var(--t-subtitle); line-height: 1.22; }
+.rb-title--hero {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-optical-sizing: auto;
+  font-size: var(--t-title);
+  letter-spacing: -0.018em;
+  line-height: 1.16;
+}
 /* a SUB heading — a titled view/movement INSIDE a block (chart title, a causal
    view name, an evidence-table caption). One systematic demotion to --ink-2 so
    sibling sub-headings never disagree on darkness. */
@@ -403,13 +415,16 @@
   max-width: 72ch;
 }
 
-/* the big number. tabular so columns of figures align to the pixel */
+/* the big number — the report's one editorial stat moment, set in the serif
+   display face. tabular so columns of figures align to the pixel. */
 .rb-metric {
-  font-size: var(--t-title);
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: var(--t-display);
+  font-weight: 400;
+  font-optical-sizing: auto;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
-  line-height: 1.1;
+  line-height: 1.04;
   color: var(--ink);
 }
 

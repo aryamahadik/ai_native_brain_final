@@ -4,8 +4,8 @@ import { useState, useEffect, useCallback } from 'react';
 import './team.css';
 import teamApi from '@/lib/teamApi';
 
-// Avatar palette — deterministic per person, gives the roster a warm, designed feel.
-const AVATAR_COLORS = ['#c96442', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
+// Avatar palette — deterministic per person, gives the roster a designed feel (action-blue led, Cohere editorial).
+const AVATAR_COLORS = ['#1863dc', '#0e8a9b', '#2f9e6b', '#7a59c0', '#b8862f', '#3b7dd8', '#0d7a6a', '#9b5bb0'];
 const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
 const avatarColor = (key) => AVATAR_COLORS[hashOf(key) % AVATAR_COLORS.length];
 const initials = (name, email) => {
@@ -91,15 +91,19 @@ export default function TeamPage({ embedded = false }) {
   const memberCount = members.length;
   const countByRole = members.reduce((acc, m) => { acc[m.role] = (acc[m.role] || 0) + 1; return acc; }, {});
 
+  const roleCount = (data.roles || []).length;
+
   return (
     <div className={pageCls}>
       {/* Header (hidden when embedded inside Settings, which provides its own) */}
       {!embedded && (
+      <>
       <div className="tm-head">
         <div>
+          <span className="tm-eyebrow">Workspace</span>
           <h1 className="tm-title">Team</h1>
           <p className="tm-sub">
-            {memberCount} {memberCount === 1 ? 'person' : 'people'} in <b>{data.workspace?.name}</b> · manage roles &amp; what each can do.
+            Manage who has access to <b>{data.workspace?.name}</b> — roles, permissions, and what each person can do.
           </p>
         </div>
         {data.invite_code && (
@@ -120,6 +124,25 @@ export default function TeamPage({ embedded = false }) {
           </div>
         )}
       </div>
+
+      {/* Dark product band — Cohere signature, carries display-face workspace stats */}
+      <div className="tm-band">
+        <div className="tm-band-lead">
+          <div className="tm-band-eyebrow">Workspace</div>
+          <div className="tm-band-name">{data.workspace?.name || 'This workspace'}</div>
+        </div>
+        <div className="tm-band-stats">
+          <div className="tm-band-stat">
+            <div className="tm-band-num">{memberCount}</div>
+            <div className="tm-band-lbl">{memberCount === 1 ? 'Member' : 'Members'}</div>
+          </div>
+          <div className="tm-band-stat">
+            <div className="tm-band-num">{roleCount}</div>
+            <div className="tm-band-lbl">Roles</div>
+          </div>
+        </div>
+      </div>
+      </>
       )}
 
       {/* Tabs */}
@@ -188,6 +211,7 @@ export default function TeamPage({ embedded = false }) {
       {/* Roles & permissions */}
       {tab === 'roles' && (
         <>
+          <div className="tm-section-eyebrow">The five roles</div>
           <div className="tm-rolecards">
             {(data.roles || []).map((r) => (
               <div className="tm-rolecard" key={r.key}>

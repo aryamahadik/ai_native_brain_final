@@ -1,0 +1,252 @@
+<!DOCTYPE html><html lang="en" data-theme="light"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/frontend/app/globals.css">
+<link rel="stylesheet" href="/frontend/components/MasterPanel.css">
+<link rel="stylesheet" href="/frontend/components/TopBar.css">
+<link rel="stylesheet" href="/frontend/app/App.css">
+<style>
+  html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
+  /* showcase-only: the live shell uses 100vh; give the static frame a real height so it reads
+     like the running product. NOT part of the component CSS. */
+  .app{height:820px!important;min-height:820px}
+  .app-content{height:820px!important}
+  .master-panel{height:820px!important}
+  /* the real wordmark is a PNG asset the static server can't resolve; render the brand in the
+     carved Space Grotesk display face so the frame still reads true. Matches the COHERE voice. */
+  .sc-wordmark{font-family:var(--font-display);font-size:21px;font-weight:600;letter-spacing:-0.03em;color:var(--ink);line-height:1}
+</style>
+</head><body>
+
+<!-- icon sprite (copied from frontend/app/IconSprite.js so <use href="#i-*"> resolves) -->
+<svg aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M5 21c0-3.9 3.1-7 7-7s7 3.1 7 7"></path></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"></circle><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"></path><path d="M16 5.5a3.5 3.5 0 0 1 0 6.8M17 14.2c2.3.6 4 2.6 4 5.8"></path></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></symbol>
+  <symbol id="i-chev-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"></path></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"></path></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"></path></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"></path><path d="M10.5 20a2 2 0 0 0 3 0"></path></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 12 4l8 7"></path><path d="M6 10v10h12V10"></path></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13l2-8h12l2 8v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"></path><path d="M4 13h5a3 3 0 0 0 6 0h5"></path></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 14.5 9.2 20 10l-4 4 1 5.5L12 17l-5 2.5 1-5.5-4-4 5.5-.8z"></path></symbol>
+  <symbol id="i-rocket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15c-1 1-1.5 4-1.5 4s3-.5 4-1.5"></path><path d="M9 14c5-9 9-9 11-9 0 2 0 6-9 11l-2-2z"></path><circle cx="14" cy="10" r="1.3"></circle></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"></path><path d="m3 13 9 5 9-5"></path></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"></ellipse><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"></circle><circle cx="18" cy="6" r="2.5"></circle><circle cx="18" cy="18" r="2.5"></circle><path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6"></path></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4M4 20h16"></path><rect x="8" y="11" width="3" height="6"></rect><rect x="14" y="7" width="3" height="10"></rect></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 4 14h7l-1 7 9-11h-7z"></path></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"></path><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"></path></symbol>
+  <symbol id="i-card" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"></rect><path d="M3 10h18"></path></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21v-7M5 10V3M12 21v-9M12 8V3M19 21v-5M19 12V3"></path><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="6" r="2"></circle><circle cx="19" cy="14" r="2"></circle></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.8.4-1 .8-1 1.7M12 17h.01"></path></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"></path></symbol>
+</svg>
+
+<!-- ============ THE APP SHELL — real wrapper from page.js: .app > .master-panel + .app-content ============ -->
+<div class="app">
+
+  <!-- LEFT RAIL — .master-panel (brand lockup · workspace card · nav groups · account footer) -->
+  <nav class="master-panel" aria-label="Primary">
+
+    <!-- brand lockup — display-face wordmark + uppercase-mono system marker, hairline-set masthead -->
+    <div class="master-panel-brand" title="Atmosphor">
+      <div class="master-brand-lockup">
+        <span class="sc-wordmark">Atmosphor</span>
+      </div>
+    </div>
+
+    <!-- workspace switcher — a boxy bordered card (closed trigger; the dropdown is shown
+         separately at the bottom of this file so both states are visible) -->
+    <div class="master-workspace">
+      <button class="master-ws-trigger" aria-haspopup="menu" aria-expanded="false" title="Northwind — workspace">
+        <span class="master-ws-avatar" aria-hidden="true">N</span>
+        <span class="master-ws-meta">
+          <span class="master-ws-eyebrow eyebrow">Workspace</span>
+          <span class="master-ws-name">Northwind</span>
+          <span class="master-ws-role">Owner</span>
+        </span>
+        <svg class="ic master-ws-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
+      </button>
+    </div>
+
+    <!-- nav stack — the real NAV_GROUPS: Pinned · Work · Knowledge · Setup -->
+    <div class="master-panel-nav">
+
+      <div class="master-nav-group">
+        <div class="master-nav-grouptitle">Pinned</div>
+        <button class="master-nav-item master-nav-item--active" aria-current="page" title="Chat">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-spark" /></svg></span>
+          <span class="master-nav-label">Chat</span>
+        </button>
+        <button class="master-nav-item" title="Dashboard">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-home" /></svg></span>
+          <span class="master-nav-label">Dashboard</span>
+        </button>
+        <button class="master-nav-item" title="Inbox">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-inbox" /></svg></span>
+          <span class="master-nav-label">Inbox</span>
+          <span class="master-nav-num">3</span>
+        </button>
+      </div>
+
+      <div class="master-nav-group">
+        <div class="master-nav-grouptitle">Work</div>
+        <button class="master-nav-item" title="Products">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-grid" /></svg></span>
+          <span class="master-nav-label">Products</span>
+        </button>
+        <button class="master-nav-item" title="Initiatives">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-star" /></svg></span>
+          <span class="master-nav-label">Initiatives</span>
+        </button>
+        <button class="master-nav-item" title="Launches">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-rocket" /></svg></span>
+          <span class="master-nav-label">Launches</span>
+        </button>
+        <button class="master-nav-item" title="Live chat">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-users" /></svg></span>
+          <span class="master-nav-label">Live chat</span>
+        </button>
+      </div>
+
+      <div class="master-nav-group">
+        <div class="master-nav-grouptitle">Knowledge</div>
+        <button class="master-nav-item" title="Sources &amp; scrapes">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-layers" /></svg></span>
+          <span class="master-nav-label">Sources &amp; scrapes</span>
+        </button>
+        <button class="master-nav-item" title="Data">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-db" /></svg></span>
+          <span class="master-nav-label">Data</span>
+        </button>
+        <button class="master-nav-item" title="Validation graph">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-share" /></svg></span>
+          <span class="master-nav-label">Validation graph</span>
+        </button>
+        <button class="master-nav-item" title="Reports">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-chart" /></svg></span>
+          <span class="master-nav-label">Reports</span>
+        </button>
+      </div>
+
+      <div class="master-nav-group">
+        <div class="master-nav-grouptitle">Setup</div>
+        <button class="master-nav-item" title="Team">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-users" /></svg></span>
+          <span class="master-nav-label">Team</span>
+        </button>
+        <button class="master-nav-item" title="Activity log">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-bolt" /></svg></span>
+          <span class="master-nav-label">Activity log</span>
+        </button>
+        <button class="master-nav-item" title="Integrations">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-link" /></svg></span>
+          <span class="master-nav-label">Integrations</span>
+        </button>
+        <button class="master-nav-item" title="Settings">
+          <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-sliders" /></svg></span>
+          <span class="master-nav-label">Settings</span>
+        </button>
+      </div>
+
+    </div>
+
+    <!-- footer — account CARD + collapse, set off by a full-width hairline -->
+    <div class="master-panel-foot">
+      <button class="master-nav-account" type="button" title="Account — james@northwind.co">
+        <span class="master-account-avatar" aria-hidden="true">J</span>
+        <span class="master-account-meta">
+          <span class="master-account-name">James Whitfield</span>
+          <span class="master-account-sub">james@northwind.co</span>
+        </span>
+        <svg class="ic master-account-chev" aria-hidden="true"><use href="#i-chev-right" /></svg>
+      </button>
+      <button class="master-collapse-btn" aria-label="Collapse navigation" aria-expanded="true" title="Collapse sidebar">
+        <span class="master-nav-icon"><svg class="ic" aria-hidden="true"><use href="#i-chev-left" /></svg></span>
+        <span class="master-nav-label">Collapse</span>
+      </button>
+    </div>
+
+  </nav>
+
+  <!-- CONTENT COLUMN — .app-content > TopBar + a thin slice of section content -->
+  <div class="app-content">
+
+    <!-- TOPBAR — real TopBar markup: command marker · boxy search · model badge · near-black quick-add · icon -->
+    <header class="topbar">
+      <div class="topbar-lead">
+        <span class="topbar-eyebrow eyebrow">Command</span>
+        <div class="topbar-search">
+          <svg class="ic" aria-hidden="true"><use href="#i-search" /></svg>
+          <input type="text" placeholder="Search initiatives, signals, internal data…" aria-label="Search" value="">
+          <span class="topbar-kbd">⌘K</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="topbar-quickadd" type="button">
+          <svg class="ic" aria-hidden="true"><use href="#i-plus" /></svg>
+          <span>Quick add</span>
+        </button>
+        <button class="topbar-iconbtn" type="button" aria-label="Notifications">
+          <svg class="ic" aria-hidden="true"><use href="#i-bell" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- a thin slice of content so the frame reads premium (the real .placeholder-page) -->
+    <div class="placeholder-page">
+      <h2>Chat</h2>
+      <p>Ask a question about your connected data — the investigator traces it across the knowledge graph and cites every claim.</p>
+
+      <!-- the workspace switcher DROPDOWN surface, shown statically so the menu state is also
+           visible (in the live app it overlays the rail; here it floats in-flow for the shot) -->
+      <div class="master-workspace" style="position:relative;margin-top:40px;width:264px;padding:0">
+        <div class="master-ws-menu" style="position:static;left:0;top:0;animation:none" role="menu">
+          <div class="master-ws-menu-label">Switch workspace</div>
+          <div class="master-ws-list">
+            <button class="master-ws-item master-ws-item--active" role="menuitemradio" aria-checked="true">
+              <span class="master-ws-item-avatar" aria-hidden="true">N</span>
+              <span class="master-ws-item-body">
+                <span class="master-ws-item-top">
+                  <span class="master-ws-item-name">Northwind</span>
+                  <span class="master-ws-badge master-ws-badge--created">created</span>
+                </span>
+                <span class="master-ws-item-slug">northwind</span>
+              </span>
+              <svg class="master-ws-item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 6-11 11-5-5" /></svg>
+            </button>
+            <button class="master-ws-item" role="menuitemradio" aria-checked="false">
+              <span class="master-ws-item-avatar" aria-hidden="true">A</span>
+              <span class="master-ws-item-body">
+                <span class="master-ws-item-top">
+                  <span class="master-ws-item-name">Acme Robotics</span>
+                  <span class="master-ws-badge master-ws-badge--joined">joined</span>
+                </span>
+                <span class="master-ws-item-slug">acme_robotics</span>
+              </span>
+            </button>
+          </div>
+          <div class="master-ws-menusep"></div>
+          <button class="master-ws-menuitem" role="menuitem">
+            <svg class="ic" aria-hidden="true"><use href="#i-plus" /></svg>
+            <span>Create or join workspace</span>
+          </button>
+          <button class="master-ws-menuitem master-ws-menuitem--danger" role="menuitem">
+            <svg class="ic" aria-hidden="true"><use href="#i-trash" /></svg>
+            <span>Delete this workspace</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+
+</body></html>

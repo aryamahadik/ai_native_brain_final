@@ -56,8 +56,9 @@
   --color-error:           var(--danger);
   --color-success:         var(--success);
 
-  /* App-specific serif (design system ships sans + mono only) */
-  --font-serif: ui-serif, 'Charter', 'Iowan Old Style', Georgia, serif;
+  /* App-specific serif alias → the carved Cohere display face (Space Grotesk; no serif in Cohere) */
+  --font-serif: var(--font-display);
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 
   /* Radii → design-system scale */
   --radius-sm:   var(--r-sm);
@@ -124,8 +125,9 @@ textarea, input, select { font-family: var(--font-sans); outline: none; border: 
     transition-duration: 0.01ms !important;
   }
   /* Functional loading indicators must stay visible */
-  .inv-spinner-ring, .tl-spinner, .intg-spinner, .intg-spinner--sm, .spin {
-    animation-duration: 0.75s !important;
+  .inv-spinner-ring, .tl-spinner, .intg-spinner, .intg-spinner--sm, .spin,
+  .cw-step-spin, .cw-qcard-spin, .cw-fcard-spin {
+    animation-duration: 0.7s !important;
     animation-iteration-count: infinite !important;
   }
 }

@@ -1,0 +1,354 @@
+<!DOCTYPE html><html lang="en" data-theme="light"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/frontend/app/globals.css">
+<link rel="stylesheet" href="/frontend/components/integrations/integrations.css">
+<link rel="stylesheet" href="/frontend/components/IntegrationsPage.css">
+<link rel="stylesheet" href="/frontend/components/sources.css">
+<style>html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
+  /* showcase-only framing */
+  .sc-wrap{max-width:1180px;margin:0 auto;padding:48px 32px 40px}
+  .sc-band > .sc-eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:11px;font-weight:400;letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-4);margin-bottom:14px}
+  .sc-band > .sc-eyebrow::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent)}
+  .sc-band > h1{font-family:var(--font-display);font-weight:500;font-size:clamp(40px,5vw,56px);letter-spacing:-0.032em;line-height:0.98;margin:0}
+  .sc-band > p{font-size:13.5px;color:var(--ink-2);line-height:1.6;max-width:70ch;margin:10px 0 0}
+  .sc-rule{height:1px;background:var(--hairline);margin:0}
+  .sc-lbl{font-family:var(--font-mono);font-size:10.5px;font-weight:400;letter-spacing:0.05em;color:var(--ink-4);margin:0 0 14px;text-transform:uppercase}
+  .ig-root{display:block}
+  /* logo tile fills for the showcase initials (no network brand fetch) */
+  .lg-amplitude{background:#1f6bff!important;color:#fff!important}
+  .lg-stripe{background:#635bff!important;color:#fff!important}
+  .lg-github{background:#1b1f24!important;color:#fff!important}
+  .lg-sentry{background:#362d59!important;color:#fff!important}
+  .lg-jira{background:#0c66e4!important;color:#fff!important}
+  .lg-notion{background:#101010!important;color:#fff!important}
+  .lg-linear{background:#5e6ad2!important;color:#fff!important}
+  .lg-zendesk{background:#03363d!important;color:#fff!important}
+  .lg-slack{background:#4a154b!important;color:#fff!important}
+  .lg-mixpanel{background:#7856ff!important;color:#fff!important}
+</style>
+</head><body>
+<div class="ig-root">
+
+  <!-- ============ CONNECT & SYNC — catalog directory ============ -->
+  <div class="sc-wrap">
+    <div class="sc-band">
+      <span class="sc-eyebrow">Connect &amp; sync</span>
+      <h1>Integrations</h1>
+      <p>A grounded connector directory over your 18 source tools — connect, select fields, and sync into the company brain. Stark white canvas, near-black actions, coral editorial tags; the action-blue accent appears only as signal — the active state, a link, one highlighted number.</p>
+    </div>
+
+    <!-- landing head: slim metrics (left) + Add integration (right) -->
+    <div class="ig-landhead" style="margin-top:30px">
+      <div class="ig-statline" aria-hidden="true">
+        <span class="ig-sm"><b>15</b><i>/18</i> connected</span>
+        <span class="ig-sm-dot">·</span>
+        <span class="ig-sm"><b>3,555</b> records</span>
+        <span class="ig-sm-dot">·</span>
+        <span class="ig-sm"><b>113</b> streams</span>
+      </div>
+      <button class="ig-btn ig-btn--primary ig-addbtn">
+        <svg class="ig-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+        Add integration
+      </button>
+    </div>
+
+    <!-- category section: Analytics -->
+    <section class="ig-catsec">
+      <div class="ig-cathead">
+        <span class="ig-cathead-name">Analytics</span>
+        <span class="ig-cathead-n">3</span>
+      </div>
+      <div class="ig-grid">
+
+        <div class="ig-card ig-card--on" role="button" tabindex="0" aria-label="Manage Amplitude">
+          <div class="ig-card-top">
+            <div class="ig-logo ig-logo--init lg-amplitude">AM</div>
+            <div class="ig-card-id">
+              <div class="ig-card-name">Amplitude</div>
+              <div class="ig-card-cat">Analytics</div>
+            </div>
+            <span class="ig-card-tick" title="Connected">
+              <svg class="ig-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12.5l4.2 4.2L19 6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </div>
+          <div class="ig-card-desc">Product analytics events — page views, conversions, and funnel behaviour across web and mobile sessions.</div>
+          <div class="ig-card-foot">
+            <div class="ig-card-meta"><span>5 streams</span><span class="ig-card-dotsep">·</span><span>1,204 records</span></div>
+            <span class="ig-card-cta ig-card-cta--manage">Manage
+              <svg class="ig-ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </div>
+        </div>
+
+        <div class="ig-card ig-card--on" role="button" tabindex="0" aria-label="Manage Mixpanel">
+          <div class="ig-card-top">
+            <div class="ig-logo ig-logo--init lg-mixpanel">MI</div>
+            <div class="ig-card-id">
+              <div class="ig-card-name">Mixpanel</div>
+              <div class="ig-card-cat">Analytics</div>
+            </div>
+            <span class="ig-card-tick" title="Connected">
+              <svg class="ig-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12.5l4.2 4.2L19 6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </div>
+          <div class="ig-card-desc">Behavioural event streams — purchases, sign-ups and add-to-cart, classified by outcome at query time.</div>
+          <div class="ig-card-foot">
+            <div class="ig-card-meta"><span>4 streams</span><span class="ig-card-dotsep">·</span><span>180 records</span></div>
+            <span class="ig-card-cta ig-card-cta--manage">Manage
+              <svg class="ig-ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </div>
+        </div>
+
+        <div class="ig-card" role="button" tabindex="0" aria-label="Connect PostHog">
+          <div class="ig-card-top">
+            <div class="ig-logo ig-logo--init" style="background:#1d4aff">PO</div>
+            <div class="ig-card-id">
+              <div class="ig-card-name">PostHog</div>
+              <div class="ig-card-cat">Analytics</div>
+            </div>
+            <span class="ig-card-add" title="Not connected">+</span>
+          </div>
+          <div class="ig-card-desc">Open-source product analytics — events, session replays and feature flags. 6 streams available.</div>
+          <div class="ig-card-foot">
+            <div class="ig-card-meta"><span>6 streams</span><span class="ig-card-dotsep">·</span><span>—</span></div>
+            <span class="ig-card-cta">Connect
+              <svg class="ig-ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- category section: Dev & Issue tracking -->
+    <section class="ig-catsec">
+      <div class="ig-cathead">
+        <span class="ig-cathead-name">Dev &amp; issue tracking</span>
+        <span class="ig-cathead-n">3</span>
+      </div>
+      <div class="ig-grid">
+
+        <div class="ig-card ig-card--on" role="button" tabindex="0" aria-label="Manage GitHub">
+          <div class="ig-card-top">
+            <div class="ig-logo ig-logo--init lg-github">GI</div>
+            <div class="ig-card-id"><div class="ig-card-name">GitHub</div><div class="ig-card-cat">Dev</div></div>
+            <span class="ig-card-tick" title="Connected"><svg class="ig-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12.5l4.2 4.2L19 6.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+          <div class="ig-card-desc">Commits, pull requests and issues — the code-side of every incident, linked by shared version entities.</div>
+          <div class="ig-card-foot">
+            <div class="ig-card-meta"><span>5 streams</span><span class="ig-card-dotsep">·</span><span>892 records</span></div>
+            <span class="ig-card-cta ig-card-cta--manage">Manage<svg class="ig-ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+        </div>
+
+        <div class="ig-card ig-card--on" role="button" tabindex="0" aria-label="Manage Jira">
+          <div class="ig-card-top">
+            <div class="ig-logo ig-logo--init lg-jira">JI</div>
+            <div class="ig-card-id"><div class="ig-card-name">Jira</div><div class="ig-card-cat">Issue tracking</div></div>
+            <span class="ig-card-tick" title="Connected"><svg class="ig-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12.5l4.2 4.2L19 6.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+          <div class="ig-card-desc">Work items, statuses and assignees — the header split to lane S, the body reasoned over in lane T.</div>
+          <div class="ig-card-foot">
+            <div class="ig-card-meta"><span>3 streams</span><span class="ig-card-dotsep">·</span><span>151 records</span></div>
+            <span class="ig-card-cta ig-card-cta--manage">Manage<svg class="ig-ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+        </div>
+
+        <div class="ig-card ig-card--on" role="button" tabindex="0" aria-label="Manage Sentry">
+          <div class="ig-card-top">
+            <div class="ig-logo ig-logo--init lg-sentry">SE</div>
+            <div class="ig-card-id"><div class="ig-card-name">Sentry</div><div class="ig-card-cat">Observability</div></div>
+            <span class="ig-card-tick" title="Connected"><svg class="ig-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12.5l4.2 4.2L19 6.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+          <div class="ig-card-desc">Error issues and events — spikes that sit temporally near a deploy without ever asserting causality.</div>
+          <div class="ig-card-foot">
+            <div class="ig-card-meta"><span>2 streams</span><span class="ig-card-dotsep">·</span><span>60 records</span></div>
+            <span class="ig-card-cta ig-card-cta--manage">Manage<svg class="ig-ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- status pill specimens -->
+    <p class="sc-lbl">Status pills</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <span class="ig-pill ig-pill--connected">Connected</span>
+      <span class="ig-pill ig-pill--configured">Configured</span>
+      <span class="ig-pill ig-pill--not_connected">Not connected</span>
+    </div>
+  </div>
+
+  <div class="sc-rule"></div>
+
+  <!-- ============ RUN AI BRAIN — FULL-BLEED deep-green hero + lifted stat band + pipeline ===== -->
+  <div class="intg-content" style="gap:48px">
+
+    <!-- full-bleed deep-green feature band -->
+    <div class="intg-hero">
+      <div class="intg-hero-text">
+        <span class="intg-hero-eyebrow">Write path · knowledge graph</span>
+        <h2 class="intg-hero-title">Run the AI&nbsp;Brain</h2>
+        <p class="intg-hero-desc">
+          The complete write path over <strong>3,555</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
+        </p>
+      </div>
+      <div class="intg-hero-action">
+        <button class="intg-run-btn">
+          <svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M13 3L4 14h6l-1 7 9-11h-6l1-7z" stroke-linejoin="round"/></svg>
+          Run AI Brain
+        </button>
+        <span class="intg-hero-meta">15 stages · a few minutes</span>
+      </div>
+    </div>
+
+    <!-- monumental display-face stat band — lifts up over the hero seam -->
+    <div class="intg-stats">
+      <div class="intg-stat intg-stat--accent"><div class="intg-stat-value">3,555</div><div class="intg-stat-label">Raw records</div></div>
+      <div class="intg-stat"><div class="intg-stat-value">2,182</div><div class="intg-stat-label">Signals (clean)</div></div>
+      <div class="intg-stat"><div class="intg-stat-value">1,373</div><div class="intg-stat-label">Duplicates</div></div>
+      <div class="intg-stat"><div class="intg-stat-value">3,555</div><div class="intg-stat-label">Dedup index</div></div>
+    </div>
+
+    <!-- pipeline stage sequence (live run) -->
+    <div class="intg-result">
+      <div class="intg-result-msg">
+        Pipeline running… · raw <strong>3,555</strong> → dedup index <strong>3,555</strong> → clean <strong>2,182</strong> (1,373 dups)
+      </div>
+      <div class="intg-stages">
+        <div class="intg-stage intg-stage--done">
+          <span class="intg-stage-num"><svg class="ic" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4"><path d="M5 12.5l4.2 4.2L19 6.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="intg-stage-label">Dedup cascade — exact · tight · loose · semantic</span>
+          <span class="intg-stage-status">2,182 survivors</span>
+        </div>
+        <div class="intg-stage intg-stage--done">
+          <span class="intg-stage-num"><svg class="ic" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4"><path d="M5 12.5l4.2 4.2L19 6.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="intg-stage-label">Embed — EmbeddingGemma 768-d, shared vector space</span>
+          <span class="intg-stage-status">2,182 vectors</span>
+        </div>
+        <div class="intg-stage intg-stage--done">
+          <span class="intg-stage-num"><svg class="ic" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4"><path d="M5 12.5l4.2 4.2L19 6.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="intg-stage-label">Route — gateway into the S / H / T lanes</span>
+          <span class="intg-stage-status">S 1,512 · H 488 · T 182</span>
+        </div>
+        <div class="intg-stage intg-stage--running">
+          <span class="intg-stage-num"><span class="intg-spinner intg-spinner--sm"></span></span>
+          <span class="intg-stage-label">Lane T — NER → schema-guided relation extraction</span>
+          <span class="intg-stage-status">extracting…</span>
+        </div>
+        <div class="intg-stage intg-stage--pending">
+          <span class="intg-stage-num">12</span>
+          <span class="intg-stage-label">Entity resolution — collapse mentions to one entity</span>
+          <span class="intg-stage-status">pending</span>
+        </div>
+        <div class="intg-stage intg-stage--pending">
+          <span class="intg-stage-num">15</span>
+          <span class="intg-stage-label">Topics — discover, name, populate (grounded)</span>
+          <span class="intg-stage-status">pending</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- sources grid (raw payloads) -->
+    <div class="intg-section-head">
+      <span class="intg-section-label">Sources</span>
+      <span class="intg-section-meta">18 integrations · raw payloads</span>
+    </div>
+    <div class="intg-grid">
+      <div class="intg-card"><span class="intg-card-logo">A</span><span class="intg-card-body"><span class="intg-card-name">amplitude</span><span class="intg-card-count">1,204 records</span></span><span class="intg-card-dot"></span></div>
+      <div class="intg-card"><span class="intg-card-logo">S</span><span class="intg-card-body"><span class="intg-card-name">stripe</span><span class="intg-card-count">200 records</span></span><span class="intg-card-dot"></span></div>
+      <div class="intg-card"><span class="intg-card-logo">G</span><span class="intg-card-body"><span class="intg-card-name">github</span><span class="intg-card-count">892 records</span></span><span class="intg-card-dot"></span></div>
+      <div class="intg-card"><span class="intg-card-logo">J</span><span class="intg-card-body"><span class="intg-card-name">jira</span><span class="intg-card-count">151 records</span></span><span class="intg-card-dot"></span></div>
+      <div class="intg-card"><span class="intg-card-logo">M</span><span class="intg-card-body"><span class="intg-card-name">mixpanel</span><span class="intg-card-count">180 records</span></span><span class="intg-card-dot"></span></div>
+      <div class="intg-card"><span class="intg-card-logo">S</span><span class="intg-card-body"><span class="intg-card-name">sentry</span><span class="intg-card-count">60 records</span></span><span class="intg-card-dot"></span></div>
+    </div>
+  </div>
+
+  <div class="sc-rule"></div>
+
+  <!-- ============ SOURCES & SCRAPES — navy hero band + docked search + editorial body ===== -->
+  <div class="src-page" style="height:auto;overflow:visible">
+    <header class="src-hero">
+      <div class="src-hero-grid">
+        <div class="src-hero-text">
+          <span class="src-eyebrow">Web intelligence</span>
+          <h1 class="src-hero-title">Sources &amp; scrapes</h1>
+          <p class="src-hero-lead">Give a query — the AI web scraper searches the web, opens each result one-by-one in a real browser, and extracts structured data with AI.</p>
+        </div>
+        <div class="src-hero-search">
+          <div class="src-q-wrap">
+            <svg class="src-q-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3" stroke-linecap="round"/></svg>
+            <input class="src-q" placeholder="What to research on the web…" value="DTF transfer print quality" readonly>
+            <button class="src-go">Start scrape</button>
+          </div>
+          <div class="src-hero-controls">
+            <div class="src-field">
+              <span class="src-field-l">Search depth</span>
+              <div class="src-seg">
+                <button type="button" class="src-seg-b">Quick</button>
+                <button type="button" class="src-seg-b on">Standard</button>
+                <button type="button" class="src-seg-b">Deep</button>
+              </div>
+            </div>
+            <div class="src-field">
+              <span class="src-field-l">Pages per site</span>
+              <div class="src-step">
+                <button type="button" aria-label="Fewer pages">−</button>
+                <span class="src-step-v">5</span>
+                <button type="button" aria-label="More pages">+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="src-statusbar">
+      <span class="src-dot src-dot--running"></span>
+      <span class="src-status-txt">Scraping — opening each result in Chrome and extracting</span>
+      <span class="src-counts">23 items · 7 pages</span>
+    </div>
+
+    <div class="src-body">
+      <div class="src-logcol">
+        <div class="src-col-h">Live log</div>
+        <div class="src-log">
+          <div class="src-log-line">→ search: "DTF transfer print quality" (3 queries)</div>
+          <div class="src-log-line">→ 41 result URLs · opening reddit.com…</div>
+          <div class="src-log-line">✓ extracted 6 items from reddit.com (page 1)</div>
+          <div class="src-log-line">→ opening trustpilot.com…</div>
+          <div class="src-log-line">✓ extracted 4 items from trustpilot.com</div>
+          <div class="src-log-line">→ opening t-shirtforums.com…</div>
+        </div>
+      </div>
+      <div class="src-rescol">
+        <div class="src-col-h">Extracted data <span class="src-col-h-n">23</span></div>
+        <div class="src-results" style="overflow:visible">
+          <div class="src-card">
+            <div class="src-card-top"><span class="src-type">review</span><span class="src-sent src-sent--pos">positive</span><span class="src-rating">★ 4.6 / 5</span><span class="src-date">Jun 12, 2026</span></div>
+            <div class="src-card-title">Colours held up after 40 washes</div>
+            <div class="src-card-text">The DTF transfers came out vivid and the hand-feel is soft. After repeated washes the print showed no cracking — exactly the durability we were comparing against screen print.</div>
+            <a class="src-card-src" href="#">reddit.com</a>
+          </div>
+          <div class="src-card">
+            <div class="src-card-top"><span class="src-type">review</span><span class="src-sent src-sent--neg">negative</span><span class="src-rating">★ 2.1 / 5</span><span class="src-date">Jun 9, 2026</span></div>
+            <div class="src-card-title">Edges peeled on dark fabric</div>
+            <div class="src-card-text">On a black tee the transfer edges lifted within two washes. Pressing temperature seems to be the variable — the lighter garments were fine.</div>
+            <a class="src-card-src" href="#">trustpilot.com</a>
+          </div>
+          <div class="src-card">
+            <div class="src-card-top"><span class="src-type">forum post</span><span class="src-sent src-sent--neu">neutral</span><span class="src-date">Jun 4, 2026</span></div>
+            <div class="src-card-title">DTF vs sublimation for cotton</div>
+            <div class="src-card-text">Thread comparing the two methods for 100% cotton blanks — consensus is DTF for cotton, sublimation reserved for polyester.</div>
+            <a class="src-card-src" href="#">t-shirtforums.com</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body></html>

@@ -72,7 +72,7 @@ def _assert_no_signal_clean_index(db_name):
         print(f"[workspaces] signal_clean index check skipped: {e}")
 
 
-def create_workspace(user_id, name):
+def create_workspace(user_id, name, logo=None):
     """Provision a brand-new, isolated, blank workspace owned by user_id."""
     name = (name or "").strip()
     if not name:
@@ -81,7 +81,8 @@ def create_workspace(user_id, name):
     db_name = f"ws_{slug}"
     kg_db_name = f"ws_{slug}_kg"
     _provision_blank_dbs(db_name, kg_db_name)
-    ws = store.create_workspace_row(name, slug, user_id, db_name, kg_db_name)
+    ws = store.create_workspace_row(name, slug, user_id, db_name, kg_db_name,
+                                    logo=(logo or None))
     store.add_member(user_id, ws["id"], role="owner", tag="created")
     return ws
 
@@ -134,6 +135,7 @@ def serialize(ws, membership, active_workspace_id=None, include_invite=False):
         "name": ws.get("name"),
         "slug": ws.get("slug"),
         "db_name": ws.get("db_name"),
+        "logo": ws.get("logo"),                          # pixel-logo id (e.g. 'w17') or None
         "role": (membership or {}).get("role"),
         "tag": (membership or {}).get("tag"),          # 'created' | 'joined'
         "active": ws.get("id") == active_workspace_id,

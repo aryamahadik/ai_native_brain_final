@@ -1,95 +1,117 @@
-/* Leftmost section-nav — matches the design system's App Shell sidebar (.side-link
-   in the UI stack): horizontal icon+label rows on parchment with a hairline divider,
-   and the Apple active state (canvas lift + inset hairline ring + accent icon). */
+/* ============================================================================
+   MASTER PANEL — the COHERE 2026 command rail.
+   A refined enterprise frame: a warm MINERAL-STONE rail set against the stark white
+   canvas (depth via surface alternation, not shadow), a display-face brand lockup, a
+   boxy bordered workspace card, UPPERCASE-MONO group markers, a crisp deep-green active
+   state (a boxy left-marker + faint wash), and a polished account/collapse footer.
+   Flat · boxy · hairline-driven · restraint over decoration.
+   ============================================================================ */
 .master-panel {
-  width: 200px;
-  min-width: 200px;
+  width: 248px;
+  min-width: 248px;
   height: 100vh;
   position: relative;
   z-index: 30;               /* lifts the workspace dropdown above the chat panel beside it */
   flex-shrink: 0;
-  background: var(--parchment);
+  background: var(--stone);
   border-right: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  padding: 14px 10px;
-  gap: var(--s-1);
+  padding: 0;
   overflow: visible;         /* let the workspace dropdown escape; labels self-clip */
   transition: width var(--dur-3) var(--ease-out),
-              min-width var(--dur-3) var(--ease-out),
-              padding var(--dur-3) var(--ease-out);
+              min-width var(--dur-3) var(--ease-out);
   animation: fadeIn var(--dur-3) var(--ease-out) both;
 }
 
-/* Collapsed → a slim icon-only rail. Horizontal padding is UNCHANGED so the icons stay
-   put (≈centered in the narrow rail); only the labels/titles/meta fade + clip away. */
+/* Collapsed → a slim icon-only rail. */
 .master-panel--collapsed {
-  width: 56px;
-  min-width: 56px;
+  width: 64px;
+  min-width: 64px;
+  max-width: 64px;          /* hard-cap so nothing can stretch the rail wider */
+  overflow-x: clip;         /* clip any horizontal spill (the ws dropdown is always closed when collapsed) */
 }
 
-/* Brand — wordmark anchored at the top; the "A" mark when collapsed */
+/* ── Brand lockup ───────────────────────────────────────────────────────────
+   A display-face wordmark + a quiet uppercase-mono system marker beneath it,
+   set off by a full-width hairline. The header reads as a deliberate masthead. */
 .master-panel-brand {
   display: flex;
   align-items: center;
-  padding: 0 8px 12px;
+  height: 60px;
+  padding: 0 18px;
   flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
   overflow: hidden;
 }
-.master-brand-mark { display: flex; align-items: center; min-width: 0; }
-.master-panel--collapsed .master-panel-brand { padding-left: 0; padding-right: 0; justify-content: center; }
-/* Center the avatar in the collapsed rail so it lines up with the nav icons (no jump:
-   it's just a small left-padding shift, not a justify-content flip). */
-.master-panel--collapsed .master-ws-trigger { padding-left: 2px; padding-right: 2px; }
+.master-brand-lockup { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.master-brand-tag {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--ink-4);
+  white-space: nowrap;
+  transition: opacity var(--dur-1) var(--ease);
+}
+.master-panel--collapsed .master-panel-brand { padding: 0; justify-content: center; }
+.master-panel--collapsed .master-brand-lockup { align-items: center; }
+.master-panel--collapsed .master-brand-tag { display: none; }
 
-/* Workspace switcher — a clickable row that opens the workspace dropdown */
+/* ── Workspace switcher ──────────────────────────────────────────────────────
+   A boxy bordered CARD on the canvas surface — a deliberate object, not a bare row.
+   Eyebrow · name · role, with a chevron that flips when the menu opens. */
 .master-workspace {
   position: relative;
-  padding: 0 0 12px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 10px 12px 0;
   flex-shrink: 0;
 }
 .master-ws-trigger {
-  display: flex; align-items: center; gap: 9px; width: 100%;
-  padding: 5px 8px; border: none; background: transparent;
-  border-radius: var(--r-sm); cursor: pointer; text-align: left;
-  transition: background var(--dur-1) var(--ease);
+  display: flex; align-items: center; gap: 11px; width: 100%;
+  padding: 10px 11px; border: 1px solid var(--hairline-strong); background: var(--canvas);
+  border-radius: var(--r-md); cursor: pointer; text-align: left;
+  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
-.master-ws-trigger:hover { background: var(--hairline-soft); }
+.master-ws-trigger:hover { border-color: var(--ink-4); }
 .master-ws-trigger:focus-visible { outline: none; box-shadow: var(--ring); }
+.master-ws-trigger[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .master-ws-avatar {
-  width: 30px; height: 30px; flex-shrink: 0;
+  width: 34px; height: 34px; flex-shrink: 0;
   display: grid; place-items: center;
-  border-radius: 9px;
-  background: var(--ink);
-  color: var(--canvas);
-  font-size: 13px; font-weight: 700; line-height: 1;
+  border-radius: var(--r-sm);
+  background: var(--deep-green);
+  color: var(--on-dark);
+  font-family: var(--font-display);
+  font-size: 16px; font-weight: 500; line-height: 1;
+  letter-spacing: -0.02em;
 }
-.master-ws-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+.master-ws-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; line-height: 1.15; }
+.master-ws-eyebrow {
+  font-size: 8.5px; letter-spacing: 0.14em; color: var(--ink-4);
+}
 .master-ws-name {
-  font-size: var(--t-sm); font-weight: 600; color: var(--ink);
+  font-family: var(--font-display);
+  font-size: var(--t-body); font-weight: 500; color: var(--ink);
+  letter-spacing: -0.018em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.master-ws-role { font-size: 11px; color: var(--ink-4); }
+.master-ws-role { font-size: 11px; color: var(--ink-4); letter-spacing: 0; line-height: 1.3; }
 .master-ws-chev {
   width: 15px; height: 15px; flex-shrink: 0; color: var(--ink-4);
   transition: transform var(--dur-2) var(--ease), opacity var(--dur-1) var(--ease);
 }
-.master-ws-trigger[aria-expanded="true"] .master-ws-chev { transform: rotate(180deg); }
+.master-ws-trigger[aria-expanded="true"] .master-ws-chev { transform: rotate(180deg); color: var(--accent); }
 
-/* Workspace switcher dropdown — list of workspaces + actions (UI only for now). Wider than
-   the 200px panel; the panel's z-index lets it overlay the chat panel beside it. */
+/* Workspace switcher dropdown — list of workspaces + actions. Wider than the rail; the
+   panel's z-index lets it overlay the chat panel beside it. */
 .master-ws-menu {
   position: absolute;
-  top: calc(100% - 4px);
-  left: 6px;
+  top: calc(100% + 6px);
+  left: 14px;
   z-index: 50;
-  width: 250px;
-  max-height: calc(100vh - 110px);
+  width: 264px;
+  max-height: calc(100vh - 120px);
   overflow-y: auto;
   background: var(--canvas);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--hairline-strong);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
   padding: 6px;
@@ -97,10 +119,11 @@
   animation: fadeIn var(--dur-2) var(--ease-out) both;
 }
 
-/* Section header inside the menu */
+/* Section header inside the menu — COHERE uppercase-mono system marker */
 .master-ws-menu-label {
-  padding: 6px 8px 5px;
-  font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 9px 8px 6px;
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs); font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase;
   color: var(--ink-4);
 }
 .master-ws-list { display: flex; flex-direction: column; gap: 1px; }
@@ -108,19 +131,22 @@
 /* A workspace row — avatar · name + badge / slug · check */
 .master-ws-item {
   display: flex; align-items: center; gap: 10px; width: 100%;
-  padding: 7px 8px; border: none; background: transparent;
+  padding: 8px; border: none; background: transparent;
   border-radius: var(--r-sm); cursor: pointer; text-align: left;
   transition: background var(--dur-1) var(--ease);
 }
-.master-ws-item:hover { background: var(--hairline-soft); }
-.master-ws-item--active { background: var(--hairline-soft); }
+.master-ws-item:hover { background: var(--pearl); }
+.master-ws-item--active { background: var(--accent-weak); }
 .master-ws-item-avatar {
   width: 32px; height: 32px; flex-shrink: 0;
   display: grid; place-items: center;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--ink); color: var(--canvas);
-  font-size: 14px; font-weight: 700; line-height: 1;
+  font-family: var(--font-display);
+  font-size: 15px; font-weight: 500; line-height: 1;
+  letter-spacing: -0.02em;
 }
+.master-ws-item--active .master-ws-item-avatar { background: var(--deep-green); }
 .master-ws-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .master-ws-item-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .master-ws-item-name {
@@ -129,56 +155,37 @@
 }
 .master-ws-item-slug {
   font-size: 11px; color: var(--ink-4);
-  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-family: var(--font-mono);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .master-ws-item-check { width: 16px; height: 16px; flex-shrink: 0; color: var(--accent); }
 
-/* Status badges */
+/* Status badges — quiet hairline chips; the action-blue accent for the user's own created
+   workspace, joined ones stay neutral ink. Restraint over color-coding. */
 .master-ws-badge {
   flex-shrink: 0;
-  font-size: 8.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
-  padding: 2px 5px; border-radius: 5px; line-height: 1.1;
+  font-family: var(--font-mono);
+  font-size: 9px; font-weight: 400; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 2px 6px; border-radius: var(--r-xs); line-height: 1.2;
+  border: 1px solid var(--hairline-strong); color: var(--ink-4); background: transparent;
 }
-.master-ws-badge--joined  { color: #7c83ff; background: rgba(124, 131, 255, 0.16); }
-.master-ws-badge--created { color: #2faa6a; background: rgba(47, 170, 106, 0.16); }
+.master-ws-badge--joined  { color: var(--ink-4); border-color: var(--hairline-strong); }
+.master-ws-badge--created { color: var(--accent); border-color: var(--accent-weak-line); background: var(--accent-weak); }
 .master-ws-menuitem {
   display: flex; align-items: center; gap: 9px; width: 100%;
-  padding: 7px 8px; border: none; background: transparent;
+  padding: 8px; border: none; background: transparent;
   border-radius: var(--r-sm); font-size: var(--t-sm); color: var(--ink-2);
   cursor: pointer; text-align: left;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.master-ws-menuitem:hover { background: var(--hairline-soft); color: var(--ink); }
+.master-ws-menuitem:hover { background: var(--pearl); color: var(--ink); }
 .master-ws-menuitem .ic { width: 15px; height: 15px; color: var(--ink-4); flex-shrink: 0; }
 .master-ws-menuitem--danger { color: var(--danger); }
 .master-ws-menuitem--danger .ic { color: var(--danger); }
-.master-ws-menuitem--danger:hover { background: rgba(192, 57, 43, .1); color: var(--danger); }
-.master-ws-menusep { height: 1px; background: var(--hairline); margin: 3px 4px; }
+.master-ws-menuitem--danger:hover { background: var(--danger-weak); color: var(--danger); }
+.master-ws-menusep { height: 1px; background: var(--hairline); margin: 4px 4px; }
 
-/* Collapse control — a quiet row pinned to the BOTTOM of the panel (below Account). */
-.master-collapse-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 8px;
-  margin-top: 2px;
-  border: none;
-  background: transparent;
-  border-radius: var(--r-sm);
-  color: var(--ink-4);
-  font-size: var(--t-sm);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
-}
-.master-collapse-btn:hover { background: var(--hairline-soft); color: var(--ink-2); }
-.master-collapse-btn:focus-visible { outline: none; box-shadow: var(--ring); }
-.master-collapse-btn .master-nav-icon .ic { color: var(--ink-4); }
-.master-collapse-btn:hover .master-nav-icon .ic { color: var(--ink-2); }
-
-/* Nav stack — grows to fill, scrolls internally when the groups overflow */
+/* ── Nav stack — grows to fill, scrolls internally when the groups overflow ── */
 .master-panel-nav {
   display: flex;
   flex-direction: column;
@@ -188,18 +195,22 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: 2px;
+  padding: 8px 12px 8px;
 }
 
 /* Grouped sections (PINNED · WORK · KNOWLEDGE · SETUP) */
 .master-nav-group { display: flex; flex-direction: column; gap: 1px; }
-.master-nav-group + .master-nav-group { margin-top: var(--s-3); }
+.master-nav-group + .master-nav-group { margin-top: 6px; }
+/* UPPERCASE-MONO group label — the COHERE system-marker voice (Space Mono, tracked, uppercase,
+   muted) with a thin trailing rule so each group reads as a labelled register. */
 .master-nav-grouptitle {
   box-sizing: border-box;
-  height: 22px;
-  padding: 5px 8px;
-  font-size: 10px;
-  font-weight: 600;
+  display: flex; align-items: center;
+  height: 20px;
+  padding: 7px 9px 3px;
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  font-weight: 400;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -215,9 +226,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   width: 100%;
-  padding: 7px 8px;
+  padding: 6px 9px;
   border: none;
   background: transparent;
   border-radius: var(--r-sm);
@@ -228,16 +239,28 @@
   animation: fadeInLeft var(--dur-3) var(--ease-out) both;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.master-nav-item:hover { background: var(--hairline-soft); color: var(--ink); }
+.master-nav-item:hover { background: var(--pearl); color: var(--ink); }
 .master-nav-item:focus-visible { outline: none; box-shadow: var(--ring); }
 
-/* Active = canvas lift + inset hairline ring + accent icon (the design system cue) */
+/* Active = a faint pale-blue wash on the white-card surface + a single boxy DEEP-GREEN
+   left-marker (the COHERE product-band signal). Flat — no shadow, boxy marker. */
 .master-nav-item--active {
   background: var(--canvas);
   color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--hairline);
   font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
+.master-nav-item--active::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 50%;
+  width: 3px; height: 18px;
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: var(--deep-green);
+  transform: translateY(-50%);
+}
+/* In the collapsed rail the marker hugs the rail edge instead of the row edge */
+.master-panel--collapsed .master-nav-item--active::before { left: -2px; }
 
 .master-nav-icon {
   position: relative;
@@ -248,7 +271,7 @@
 }
 .master-nav-icon .ic { width: 17px; height: 17px; color: var(--ink-4); }
 .master-nav-item:hover .master-nav-icon .ic { color: var(--ink-2); }
-.master-nav-item--active .master-nav-icon .ic { color: var(--accent); }
+.master-nav-item--active .master-nav-icon .ic { color: var(--deep-green); }
 
 .master-nav-label {
   flex: 1;
@@ -277,34 +300,119 @@
   font-feature-settings: "tnum";
 }
 
-/* Plain muted count on the right of a row (Inbox) — a faint number, not the red pill */
+/* Plain muted count on the right of a row (Inbox) — a faint mono number, not the red pill */
 .master-nav-num {
   flex-shrink: 0;
   margin-left: auto;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-4);
   font-feature-settings: "tnum";
   letter-spacing: 0;
 }
 
-/* Footer — account row pinned to the base (like the shell's bottom link). flex-shrink:0 so
-   it's ALWAYS visible: on a short screen the nav scrolls internally, the footer never moves. */
+/* ── Footer ──────────────────────────────────────────────────────────────────
+   An account CARD (avatar · name · email/sub · chevron) over a quiet collapse row,
+   set off by a full-width hairline. flex-shrink:0 so it's ALWAYS visible. */
 .master-panel-foot {
   margin-top: auto;
-  padding-top: var(--s-3);
-  width: 100%;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--hairline);
+  width: auto;
   flex-shrink: 0;
 }
-.master-nav-account { color: var(--ink-3); }
-.master-nav-account:hover { color: var(--ink); }
+.master-account-avatar {
+  width: 32px; height: 32px; flex-shrink: 0;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: var(--accent-weak); color: var(--accent);
+  font-family: var(--font-display);
+  font-size: 14px; font-weight: 500; line-height: 1; letter-spacing: -0.02em;
+}
+.master-account-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; line-height: 1.2; }
+.master-account-name {
+  font-size: var(--t-sm); font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.master-account-sub {
+  font-size: 11px; color: var(--ink-4);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.master-account-chev { width: 14px; height: 14px; flex-shrink: 0; color: var(--ink-4); }
+.master-nav-account {
+  display: flex; align-items: center; gap: 11px; width: 100%;
+  padding: 8px 9px; border: none; background: transparent;
+  border-radius: var(--r-sm); cursor: pointer; text-align: left;
+  transition: background var(--dur-1) var(--ease);
+}
+.master-nav-account:hover { background: var(--pearl); }
+.master-nav-account:hover .master-account-name { color: var(--ink); }
+.master-nav-account:focus-visible { outline: none; box-shadow: var(--ring); }
+
+/* Collapse control — a quiet row pinned to the BOTTOM of the panel (below Account). */
+.master-collapse-btn {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 7px 9px;
+  margin-top: 2px;
+  border: none;
+  background: transparent;
+  border-radius: var(--r-sm);
+  color: var(--ink-4);
+  font-size: var(--t-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.master-collapse-btn:hover { background: var(--pearl); color: var(--ink-2); }
+.master-collapse-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+.master-collapse-btn .master-nav-icon .ic { color: var(--ink-4); }
+.master-collapse-btn:hover .master-nav-icon .ic { color: var(--ink-2); }
 
 /* ── Collapsed rail: icons stay put; everything textual fades + clips away (seamless) ── */
+.master-panel--collapsed .master-panel-nav,
+.master-panel--collapsed .master-workspace { padding-left: 10px; padding-right: 10px; }
+.master-panel--collapsed .master-ws-trigger { padding: 4px; gap: 0; justify-content: center; border-color: transparent; background: transparent; }
+.master-panel--collapsed .master-ws-trigger:hover { border-color: transparent; background: var(--pearl); }
+/* footer: tighten its side padding too (it kept 14px), else the 32px avatar + 40px collapse icon
+   overflow the 64px rail and spill out / force a scroll. Center everything in the slim rail. */
+.master-panel--collapsed .master-panel-foot { padding-left: 10px; padding-right: 10px; }
+.master-panel--collapsed .master-nav-account { padding-left: 0; padding-right: 0; gap: 0; justify-content: center; }
+.master-panel--collapsed .master-nav-item,
+.master-panel--collapsed .master-collapse-btn { padding: 3px 0; gap: 0; justify-content: center; }
+/* tighter vertical rhythm in the slim rail (icons were too far apart) + a STABLE scrollbar
+   gutter on BOTH sides so the centered icons line up with the workspace logo whether or not
+   the nav scrolls (a one-sided scrollbar was nudging every icon left of centre). */
+.master-panel--collapsed .master-panel-nav {
+  gap: 1px;
+  scrollbar-gutter: stable both-edges;
+}
+.master-panel--collapsed .master-nav-group + .master-nav-group { margin-top: 4px; }
+/* collapsed: every icon sits in a centered boxy hit-area; the ACTIVE one gets ONE clean
+   centered box (no offset full-width fill, no protruding marker) so the rail reads aligned. */
+.master-panel--collapsed .master-nav-icon { width: 36px; height: 32px; border-radius: var(--r-sm); }
+.master-panel--collapsed .master-nav-item--active { background: transparent; box-shadow: none; }
+.master-panel--collapsed .master-nav-item--active::before { display: none; }
+.master-panel--collapsed .master-nav-item--active .master-nav-icon {
+  background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
 .master-panel--collapsed .master-nav-label,
 .master-panel--collapsed .master-nav-num,
 .master-panel--collapsed .master-ws-meta,
-.master-panel--collapsed .master-ws-chev {
+.master-panel--collapsed .master-ws-chev,
+.master-panel--collapsed .master-account-meta,
+.master-panel--collapsed .master-account-chev {
   opacity: 0;
+  width: 0;
+  min-width: 0;
+  /* these are flex:1 when expanded — if they still GROW into free space when collapsed they shove
+     the avatar/icon off-centre (the footer avatar was 6px left). flex:none → they truly vanish so
+     the avatars/icons all centre on the rail axis. */
+  flex: none;
   pointer-events: none;
+  overflow: hidden;
 }
 .master-panel--collapsed .master-nav-grouptitle {
   height: 0;
@@ -313,29 +421,23 @@
   opacity: 0;
 }
 
-/* ── Adaptive to short viewports: tighten the rail so more fits before the nav scrolls.
-   The nav always scrolls internally (footer pinned), but on a laptop/short screen this
-   keeps everything in view without scrolling. Comfortable spacing stays on tall screens. ── */
+/* ── Adaptive to short viewports: tighten the rail so more fits before the nav scrolls. ── */
 @media (max-height: 820px) {
-  .master-panel { padding-top: 10px; padding-bottom: 10px; }
-  .master-panel-brand { padding-bottom: 8px; }
-  .master-workspace { padding-bottom: 8px; margin-bottom: 2px; }
-  .master-ws-trigger { padding-top: 4px; padding-bottom: 4px; }
+  .master-panel-brand { height: 54px; }
+  .master-panel-nav { padding-top: 10px; }
   .master-nav-item,
-  .master-nav-account,
-  .master-collapse-btn { padding-top: 4px; padding-bottom: 4px; }
-  .master-nav-group + .master-nav-group { margin-top: 7px; }
-  .master-nav-grouptitle { height: 18px; padding-top: 3px; padding-bottom: 3px; }
+  .master-collapse-btn { padding-top: 5px; padding-bottom: 5px; }
+  .master-nav-account { padding-top: 6px; padding-bottom: 6px; }
+  .master-nav-group + .master-nav-group { margin-top: 10px; }
+  .master-nav-grouptitle { height: 22px; padding-top: 5px; padding-bottom: 3px; }
 }
 @media (max-height: 680px) {
-  .master-panel { padding-top: 9px; padding-bottom: 9px; }
+  .master-panel-brand { height: 50px; }
   .master-nav-item,
-  .master-nav-account,
-  .master-collapse-btn { padding-top: 3px; padding-bottom: 3px; }
-  .master-nav-group + .master-nav-group { margin-top: 5px; }
-  .master-nav-grouptitle { height: 16px; padding-top: 2px; padding-bottom: 2px; }
-  .master-panel-brand { padding-bottom: 7px; }
-  .master-workspace { padding-bottom: 7px; }
+  .master-collapse-btn { padding-top: 4px; padding-bottom: 4px; }
+  .master-nav-group + .master-nav-group { margin-top: 7px; }
+  .master-nav-grouptitle { height: 18px; padding-top: 3px; padding-bottom: 2px; }
+  .master-workspace { padding-top: 10px; }
 }
 /* Collapsed group titles stay fully removed regardless of the height media queries above. */
 .master-panel--collapsed .master-nav-grouptitle { height: 0; padding-top: 0; padding-bottom: 0; }

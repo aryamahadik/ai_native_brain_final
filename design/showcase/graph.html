@@ -1,0 +1,316 @@
+<!DOCTYPE html><html lang="en" data-theme="light"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/frontend/app/globals.css">
+<link rel="stylesheet" href="/frontend/components/GraphPage.css">
+<style>html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
+/* showcase-only: give the page a fixed viewport so the absolutely-positioned chrome lays out */
+.graph-page{height:760px}
+/* neutral placeholder for the react-force-graph canvas (owned by JS in the live app) */
+.gp-canvas-ph{position:absolute;inset:54px 0 0 0;background:
+  radial-gradient(circle at 30% 38%, color-mix(in srgb,var(--accent) 7%, transparent), transparent 42%),
+  radial-gradient(circle at 68% 64%, color-mix(in srgb,var(--ink-4) 10%, transparent), transparent 46%),
+  var(--canvas);
+}
+.gp-canvas-ph svg{position:absolute;inset:0;width:100%;height:100%}
+</style>
+</head><body>
+<!-- icon sprite (subset used by GraphPage) -->
+<svg aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"></path></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.5"></circle><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"></path></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13A8 8 0 1 1 11 4a6 6 0 0 0 9 9"></path></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1"></circle></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></symbol>
+</svg>
+
+<div class="graph-page">
+
+  <!-- ── filter rail ── -->
+  <aside class="graph-filters">
+    <div class="gf-head">
+      <span class="gf-eyebrow">Graph explorer</span>
+      <h2>Knowledge<br><span class="gf-head-2">graph</span></h2>
+      <p>Explore your company brain — every node, edge &amp; source.</p>
+    </div>
+
+    <div class="gf-stats">
+      <div><span class="gf-stat-v">3,663</span><span class="gf-stat-l">nodes</span></div>
+      <div><span class="gf-stat-v">9,481</span><span class="gf-stat-l">edges</span></div>
+      <div><span class="gf-stat-v">2,204</span><span class="gf-stat-l">facts</span></div>
+    </div>
+
+    <div class="gf-rail-marker"><span class="eyebrow">Filters</span></div>
+
+    <div class="gf-search">
+      <svg class="ic gf-search-ic"><use href="#i-search"></use></svg>
+      <input value="promo" placeholder="Search nodes…">
+      <button class="gf-search-clear" title="Clear search" aria-label="Clear search">
+        <svg class="ic"><use href="#i-x"></use></svg>
+      </button>
+    </div>
+
+    <div class="gf-group">
+      <div class="gf-group-title">Node type</div>
+      <label class="gf-check">
+        <input type="checkbox">
+        <span class="gf-dot" style="background:#6e9fd8"></span>
+        <span class="gf-check-label">signal</span>
+        <span class="gf-count">2,148</span>
+      </label>
+      <label class="gf-check">
+        <input type="checkbox" checked>
+        <span class="gf-dot" style="background:#e8835a"></span>
+        <span class="gf-check-label">entity</span>
+        <span class="gf-count">658</span>
+      </label>
+      <label class="gf-check">
+        <input type="checkbox">
+        <span class="gf-dot" style="background:#f5a623"></span>
+        <span class="gf-check-label">topic</span>
+        <span class="gf-count">79</span>
+      </label>
+      <label class="gf-check">
+        <input type="checkbox">
+        <span class="gf-dot" style="background:#f6c46a"></span>
+        <span class="gf-check-label">umbrella</span>
+        <span class="gf-count">5</span>
+      </label>
+    </div>
+
+    <div class="gf-group">
+      <div class="gf-group-title">Integrations</div>
+      <div class="gf-scrollable">
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(0 47% 62%)"></span><span class="gf-check-label">jira</span><span class="gf-count">151</span></label>
+        <label class="gf-check"><input type="checkbox" checked><span class="gf-dot" style="background:hsl(138 47% 62%)"></span><span class="gf-check-label">stripe</span><span class="gf-count">200</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(275 47% 62%)"></span><span class="gf-check-label">github</span><span class="gf-count">112</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(53 47% 62%)"></span><span class="gf-check-label">sentry</span><span class="gf-count">60</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(190 47% 62%)"></span><span class="gf-check-label">mixpanel</span><span class="gf-count">180</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(330 47% 62%)"></span><span class="gf-check-label">zendesk</span><span class="gf-count">100</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(82 47% 62%)"></span><span class="gf-check-label">amplitude</span><span class="gf-count">180</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(220 47% 62%)"></span><span class="gf-check-label">slack</span><span class="gf-count">86</span></label>
+      </div>
+    </div>
+
+    <div class="gf-group">
+      <div class="gf-group-title">Entity type</div>
+      <div class="gf-scrollable">
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#e8593f"></span><span class="gf-check-label">bug</span><span class="gf-count">94</span></label>
+        <label class="gf-check"><input type="checkbox" checked><span class="gf-dot" style="background:#9d7fd6"></span><span class="gf-check-label">version</span><span class="gf-count">31</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#23b0a0"></span><span class="gf-check-label">service</span><span class="gf-count">48</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#cf3b32"></span><span class="gf-check-label">incident</span><span class="gf-count">12</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#bd7d4c"></span><span class="gf-check-label">company</span><span class="gf-count">63</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#5b9bd5"></span><span class="gf-check-label">product</span><span class="gf-count">27</span></label>
+      </div>
+    </div>
+
+    <div class="gf-group">
+      <div class="gf-group-title">Edge type</div>
+      <div class="gf-scrollable">
+        <label class="gf-check"><input type="checkbox"><span class="gf-check-label gf-edge-label">MENTIONS</span><span class="gf-count">3,140</span></label>
+        <label class="gf-check"><input type="checkbox" checked><span class="gf-check-label gf-edge-label">SHARED_ENTITY</span><span class="gf-count">1,872</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-check-label gf-edge-label">REL_CAUSES</span><span class="gf-count">214</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-check-label gf-edge-label">HAS_TOPIC</span><span class="gf-count">631</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-check-label gf-edge-label">TEMPORAL_NEAR</span><span class="gf-count">408</span></label>
+      </div>
+    </div>
+
+    <div class="gf-group">
+      <div class="gf-group-title">Max nodes · 350</div>
+      <input type="range" min="50" max="3663" step="50" value="350" class="gf-range">
+      <div class="gf-range-hint">Drag full-right to load the entire graph (3,663 nodes). Large views may render slower.</div>
+    </div>
+
+    <button class="gf-clear">
+      <svg class="ic"><use href="#i-x"></use></svg>
+      Clear filters
+    </button>
+  </aside>
+
+  <!-- ── canvas ── -->
+  <div class="graph-canvas">
+    <!-- near-black Cohere toolbar band -->
+    <div class="graph-canvas-bar">
+      <div class="gcb-lead">
+        <span class="gcb-eyebrow">Live view</span>
+        <span class="gcb-count">
+          <b class="gcb-num">350</b><span class="gcb-unit">nodes</span>
+          <span class="gcb-sep"></span>
+          <b class="gcb-num">1,204</b><span class="gcb-unit">edges</span>
+        </span>
+        <span class="gcb-trunc">Top by connectivity</span>
+      </div>
+      <div class="gcb-actions">
+        <button title="Toggle theme">
+          <svg class="ic"><use href="#i-moon"></use></svg>
+          <span>Dark</span>
+        </button>
+        <button title="Fit to view">
+          <svg class="ic"><use href="#i-target"></use></svg>
+          <span>Fit</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- placeholder for the react-force-graph canvas (owned by JS in the live app) -->
+    <div class="gp-canvas-ph" aria-hidden="true">
+      <svg viewBox="0 0 800 760" preserveAspectRatio="xMidYMid slice">
+        <g stroke="rgba(120,120,130,.22)" stroke-width="1" fill="none">
+          <path d="M250 300 L410 250 M410 250 L560 330 M410 250 L380 420 M380 420 L520 480 M250 300 L180 440 M560 330 L640 250 M380 420 L260 540"></path>
+        </g>
+        <g stroke="rgba(24,99,220,.30)" stroke-width="1.4" fill="none">
+          <path d="M410 250 L300 180 M410 250 L540 200"></path>
+        </g>
+        <g>
+          <circle cx="410" cy="250" r="13" fill="#f5a623"></circle>
+          <circle cx="250" cy="300" r="8" fill="hsl(138 47% 62%)"></circle>
+          <circle cx="560" cy="330" r="9" fill="#9d7fd6"></circle>
+          <circle cx="380" cy="420" r="10" fill="#e8593f"></circle>
+          <circle cx="520" cy="480" r="7" fill="hsl(0 47% 62%)"></circle>
+          <circle cx="180" cy="440" r="6" fill="hsl(190 47% 62%)"></circle>
+          <circle cx="640" cy="250" r="7" fill="hsl(275 47% 62%)"></circle>
+          <circle cx="300" cy="180" r="6" fill="hsl(220 47% 62%)"></circle>
+          <circle cx="540" cy="200" r="6" fill="hsl(53 47% 62%)"></circle>
+          <circle cx="260" cy="540" r="6" fill="hsl(330 47% 62%)"></circle>
+        </g>
+      </svg>
+    </div>
+
+    <!-- legend — three classes: topics, entity types, integrations (signals) -->
+    <div class="graph-legend">
+      <div class="gl-head">
+        <span class="eyebrow eyebrow--dot">Legend</span>
+        <span class="gl-head-meta">color = type · size = degree</span>
+      </div>
+      <div class="gl-title">Topics</div>
+      <div class="gl-items">
+        <span class="gl-item"><span class="gl-dot" style="background:#f6c46a"></span>umbrella</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#f5a623"></span>topic</span>
+      </div>
+      <div class="gl-title">Entities</div>
+      <div class="gl-items">
+        <span class="gl-item"><span class="gl-dot" style="background:#e8835a"></span>person</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#e0a740"></span>customer</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#bd7d4c"></span>company</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#5b9bd5"></span>product</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#52b86e"></span>feature</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#23b0a0"></span>service</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#9d7fd6"></span>version</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#e8593f"></span>bug</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#cf3b32"></span>incident</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#36bccf"></span>metric</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#7d6cf2"></span>event</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#9aa0a8"></span>file</span>
+        <span class="gl-item"><span class="gl-dot" style="background:#8fa850"></span>commit</span>
+      </div>
+      <div class="gl-title">Signals · by integration</div>
+      <div class="gl-items gl-items--scroll">
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(0 47% 62%)"></span>jira</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(138 47% 62%)"></span>linear</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(275 47% 62%)"></span>github</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(53 47% 62%)"></span>gitlab</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(190 47% 62%)"></span>zendesk</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(330 47% 62%)"></span>intercom</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(82 47% 62%)"></span>slack</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(220 47% 62%)"></span>teams</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(358 47% 62%)"></span>notion</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(135 47% 62%)"></span>stripe</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(272 47% 62%)"></span>amplitude</span>
+        <span class="gl-item"><span class="gl-dot" style="background:hsl(50 47% 62%)"></span>mixpanel</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── node detail side sheet ── -->
+  <aside class="node-detail">
+    <div class="nd-head">
+      <div class="nd-head-top">
+        <span class="eyebrow">Node detail</span>
+        <button class="nd-close" aria-label="Close panel"><svg class="ic"><use href="#i-x"></use></svg></button>
+      </div>
+      <div class="nd-type" style="color:#9d7fd6">version · entity</div>
+      <div class="nd-title">v2.2.1</div>
+    </div>
+
+    <div class="nd-meta">
+      <div class="nd-metric"><span class="nd-metric-v">34</span><span class="nd-metric-l">connections</span></div>
+      <div class="nd-metric"><span class="nd-metric-v">18</span><span class="nd-metric-l">sources</span></div>
+      <div class="nd-metric nd-metric--text"><span class="nd-metric-v nd-metric-v--text">checkout-service</span><span class="nd-metric-l">stream</span></div>
+    </div>
+
+    <div class="nd-body">
+      <div class="nd-section">
+        <div class="nd-section-title">Resolved from 6 mention(s)</div>
+        <div class="nd-chips">
+          <span class="nd-chip">v2.2.1</span>
+          <span class="nd-chip">v2.2.1V</span>
+          <span class="nd-chip">version 2.2.1</span>
+          <span class="nd-chip">release/2.2.1</span>
+          <span class="nd-chip">2.2.1-rc</span>
+          <span class="nd-chip">build 2.2.1</span>
+        </div>
+      </div>
+
+      <div class="nd-section">
+        <div class="nd-section-title">Facts (4)</div>
+        <div class="nd-kv">
+          <div class="nd-kv-row"><span class="nd-k">has_status</span><span class="nd-v">deployed</span></div>
+          <div class="nd-kv-row"><span class="nd-k">affects</span><span class="nd-v">checkout-service, promo-validation</span></div>
+          <div class="nd-kv-row"><span class="nd-k">reported_by</span><span class="nd-v">Priya Nair</span></div>
+          <div class="nd-kv-row"><span class="nd-k">occurs_at</span><span class="nd-v">2026-04-02T11:18:00Z</span></div>
+        </div>
+      </div>
+
+      <div class="nd-section">
+        <div class="nd-section-title">Outbound (5)</div>
+        <div class="nd-edges">
+          <button class="nd-edge">
+            <span class="nd-edge-pred">affects</span>
+            <svg class="ic nd-edge-arrow"><use href="#i-arrow-right"></use></svg>
+            <span class="nd-edge-target">checkout-service</span>
+          </button>
+          <button class="nd-edge">
+            <span class="nd-edge-pred">causes</span>
+            <svg class="ic nd-edge-arrow"><use href="#i-arrow-right"></use></svg>
+            <span class="nd-edge-target">PromoValidationError spike</span>
+          </button>
+          <button class="nd-edge">
+            <span class="nd-edge-pred">fixed_in</span>
+            <svg class="ic nd-edge-arrow"><use href="#i-arrow-right"></use></svg>
+            <span class="nd-edge-target">github commit · cart bug fix</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="nd-section">
+        <div class="nd-section-title">Inbound (3)</div>
+        <div class="nd-edges">
+          <button class="nd-edge">
+            <span class="nd-edge-target">AT-355 · checkout drop</span>
+            <svg class="ic nd-edge-arrow"><use href="#i-arrow-right"></use></svg>
+            <span class="nd-edge-pred">has_version</span>
+          </button>
+          <button class="nd-edge">
+            <span class="nd-edge-target">Stripe failed charges</span>
+            <svg class="ic nd-edge-arrow"><use href="#i-arrow-right"></use></svg>
+            <span class="nd-edge-pred">references</span>
+          </button>
+        </div>
+      </div>
+
+      <details class="nd-raw">
+        <summary>Raw payload</summary>
+        <pre>{
+  "node_id": "ent_version_v221",
+  "entity_type": "version",
+  "canonical_key": "v2.2.1",
+  "source_count": 18
+}</pre>
+      </details>
+    </div>
+  </aside>
+
+</div>
+</body></html>

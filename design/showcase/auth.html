@@ -1,0 +1,217 @@
+<!DOCTYPE html><html lang="en" data-theme="light"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/frontend/app/globals.css">
+<link rel="stylesheet" href="/frontend/components/auth/AuthFlow.css">
+<link rel="stylesheet" href="/frontend/components/auth/Onboarding.css">
+<link rel="stylesheet" href="/frontend/components/auth/AccountModal.css">
+<style>
+  html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}
+  body{margin:0}
+  /* the real brand wordmark is a PNG asset the app server resolves; the showcase
+     renders it as styled text so the design reads correctly stand-alone */
+  .sc-wordmark{
+    font-family:var(--font-display);font-weight:500;font-size:24px;letter-spacing:-0.03em;
+    color:var(--ink);line-height:1;display:inline-block;
+  }
+  /* each front-door surface is shown as a STATIC stacked pane for screenshotting,
+     re-statically positioning the otherwise position:fixed shells */
+  .sc-pane{position:relative;height:760px;border-bottom:1px solid var(--hairline);overflow:hidden;}
+  .sc-pane .auth-shell, .sc-pane .onb-shell{position:absolute;inset:0;}
+  .sc-label{
+    position:absolute;top:var(--s-5);left:var(--s-5);z-index:30;
+    font-family:var(--font-mono);font-size:var(--t-2xs);letter-spacing:0.06em;text-transform:uppercase;
+    color:var(--ink-4);display:inline-flex;align-items:center;gap:7px;
+    background:color-mix(in srgb,var(--canvas) 78%,transparent);padding:4px 8px;border-radius:var(--r-xs);
+  }
+  .sc-label::before{content:"";width:6px;height:6px;border-radius:2px;background:var(--accent);}
+  /* a static AccountModal stage */
+  .sc-modalstage{position:relative;padding:var(--s-8) var(--s-5);background:var(--parchment);display:grid;place-items:center;}
+</style>
+</head><body>
+
+<!-- inline icon sprite (the app mounts this globally; here it makes <use href="#i-…"> resolve) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+</svg>
+
+<!-- ============ FRONT DOOR · sign in (AuthFlow, mode=login) — SPLIT SCREEN ============ -->
+<div class="sc-pane">
+  <span class="sc-label">Front door · sign in</span>
+  <div class="auth-shell">
+
+    <aside class="auth-brandpanel" aria-hidden="true">
+      <div class="auth-bp-grid"></div>
+      <div class="auth-bp-top">
+        <span class="auth-bp-wordmark">Atmosphor</span>
+        <span class="auth-bp-tag">PM intelligence console</span>
+      </div>
+      <div class="auth-bp-body">
+        <p class="auth-bp-kicker">[ ai investigator ]</p>
+        <h2 class="auth-bp-head">Ask why,<br>not just what.</h2>
+        <p class="auth-bp-lede">One brain over 18 product tools. It traces a question across your data and returns the root cause — cited, never guessed.</p>
+      </div>
+      <div class="auth-bp-console">
+        <div class="auth-bp-console-bar">
+          <span class="auth-bp-console-dot"></span>
+          <span class="auth-bp-console-label">investigation · live</span>
+        </div>
+        <ul class="auth-bp-trace">
+          <li><span class="auth-bp-trace-node"></span>Scope topics</li>
+          <li><span class="auth-bp-trace-node"></span>Traverse the graph</li>
+          <li><span class="auth-bp-trace-node"></span>Weigh the evidence</li>
+          <li class="is-final"><span class="auth-bp-trace-node"></span>Cite the answer</li>
+        </ul>
+      </div>
+      <div class="auth-bp-foot">
+        <span>Grounded</span><span class="auth-bp-foot-sep"></span>
+        <span>Isolated workspaces</span><span class="auth-bp-foot-sep"></span>
+        <span>No hallucination</span>
+      </div>
+    </aside>
+
+    <main class="auth-formcol">
+      <form class="auth-card" onsubmit="return false">
+        <div class="auth-brand"><span class="sc-wordmark">Atmosphor</span></div>
+        <header class="auth-head">
+          <span class="auth-eyebrow">Sign in</span>
+          <h1 class="auth-title">Welcome back</h1>
+          <p class="auth-sub">Sign in to your Atmos workspace.</p>
+        </header>
+        <div class="auth-fields">
+          <label class="auth-field">
+            <span>Email</span>
+            <input type="email" value="you@company.com" placeholder="you@company.com">
+          </label>
+          <label class="auth-field">
+            <span>Password</span>
+            <input type="password" value="passwordvalue" placeholder="Your password">
+          </label>
+          <button type="button" class="auth-link auth-link--right">Forgot password?</button>
+        </div>
+        <button type="submit" class="auth-submit">
+          <span class="auth-submit-label">Sign in</span>
+          <svg class="auth-submit-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-arrow-right"/></svg>
+        </button>
+        <div class="auth-foot">
+          <span>New here? <button type="button" class="auth-link">Create an account</button></span>
+        </div>
+      </form>
+    </main>
+  </div>
+</div>
+
+<!-- ============ ONBOARDING · set up your workspace — SPLIT + stepper + stone choice cards ============ -->
+<div class="sc-pane">
+  <span class="sc-label">First run · onboarding</span>
+  <div class="onb-shell">
+
+    <aside class="onb-rail" aria-hidden="true">
+      <div class="onb-rail-grid"></div>
+      <div class="onb-rail-top">
+        <span class="onb-rail-wordmark">Atmosphor</span>
+        <span class="onb-rail-tag">Setup</span>
+      </div>
+      <div class="onb-rail-body">
+        <p class="onb-rail-kicker">[ first run ]</p>
+        <h2 class="onb-rail-head">One workspace,<br>fully isolated.</h2>
+        <ol class="onb-steps">
+          <li class="onb-step is-done">
+            <span class="onb-step-dot"><svg viewBox="0 0 24 24" width="13" height="13"><use href="#i-check"/></svg></span>
+            <span class="onb-step-text"><b>Account</b><em>Signed in</em></span>
+          </li>
+          <li class="onb-step is-active">
+            <span class="onb-step-dot">2</span>
+            <span class="onb-step-text"><b>Workspace</b><em>Create or join</em></span>
+          </li>
+          <li class="onb-step">
+            <span class="onb-step-dot">3</span>
+            <span class="onb-step-text"><b>Connect data</b><em>18 tools, shared</em></span>
+          </li>
+        </ol>
+      </div>
+      <div class="onb-rail-foot">
+        <span>Blank &amp; private</span><span class="onb-rail-foot-sep"></span>
+        <span>Switch anytime</span>
+      </div>
+    </aside>
+
+    <main class="onb-formcol">
+      <div class="onb-card">
+        <div class="onb-brand"><span class="sc-wordmark">Atmosphor</span></div>
+        <header class="onb-head">
+          <span class="onb-eyebrow">New workspace</span>
+          <h1 class="onb-title">Set up your workspace</h1>
+          <p class="onb-sub">Welcome, Arya. A workspace keeps its own data, isolated from every other. Integrations are shared across all of them.</p>
+        </header>
+
+        <div class="onb-choices" role="tablist">
+          <button type="button" role="tab" class="onb-choice onb-choice--active">
+            <span class="onb-choice-ico"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#i-plus"/></svg></span>
+            <span class="onb-choice-text"><b>Create a workspace</b><em>Start fresh and empty</em></span>
+            <span class="onb-choice-tick"><svg viewBox="0 0 24 24" width="14" height="14"><use href="#i-check"/></svg></span>
+          </button>
+          <button type="button" role="tab" class="onb-choice">
+            <span class="onb-choice-ico"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#i-link"/></svg></span>
+            <span class="onb-choice-text"><b>Join with a code</b><em>Use an invite code</em></span>
+            <span class="onb-choice-tick"><svg viewBox="0 0 24 24" width="14" height="14"><use href="#i-check"/></svg></span>
+          </button>
+        </div>
+
+        <form class="onb-body" onsubmit="return false">
+          <label class="onb-field">
+            <span>Workspace name</span>
+            <input type="text" value="Jiffy Shirts" placeholder="e.g. Jiffy Shirts">
+            <em class="onb-hint">We&rsquo;ll create a fresh, empty workspace and tag it <b>created</b>.</em>
+          </label>
+          <button type="submit" class="onb-submit">
+            <span class="onb-submit-label">Create workspace</span>
+            <svg class="onb-submit-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-arrow-right"/></svg>
+          </button>
+        </form>
+
+        <div class="onb-foot">
+          <button type="button" class="onb-link">Sign out</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- ============ ACCOUNT MODAL · settings overlay (AccountModal) ============ -->
+<div class="sc-modalstage">
+  <span class="sc-label" style="position:static;margin:0 0 var(--s-5);align-self:start">Account settings · overlay</span>
+  <div class="acct-modal" role="dialog" aria-modal="true" aria-label="Account settings">
+    <div class="acct-head">
+      <div>
+        <h2 class="acct-title">Account</h2>
+        <p class="acct-email">arya@jiffyshirts.com</p>
+      </div>
+      <button class="acct-x" aria-label="Close">&times;</button>
+    </div>
+
+    <div class="acct-tabs" role="tablist">
+      <button role="tab" class="acct-tab acct-tab--active">Change email</button>
+      <button role="tab" class="acct-tab">Change password</button>
+    </div>
+
+    <form class="acct-body" onsubmit="return false">
+      <label class="acct-field"><span>New email</span>
+        <input type="email" value="" placeholder="new@company.com"></label>
+      <label class="acct-field"><span>Current password</span>
+        <input type="password" value="" placeholder="Confirm it&rsquo;s you"></label>
+      <div class="acct-msg acct-msg--ok">If that address is available, a confirmation link has been sent.</div>
+      <button type="submit" class="acct-submit">Send confirmation link</button>
+    </form>
+
+    <div class="acct-foot">
+      <button class="acct-link acct-link--danger">Sign out</button>
+    </div>
+  </div>
+</div>
+
+</body></html>

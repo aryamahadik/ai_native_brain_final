@@ -72,6 +72,7 @@ def _public_user(user):
         "id": user.get("id"),
         "email": user.get("email"),
         "name": user.get("name"),
+        "avatar": user.get("avatar"),            # cartoon-avatar id (e.g. 'a42') or None
         "email_verified": bool(user.get("email_verified")),
         "created_at": user.get("created_at"),
         "last_login_at": user.get("last_login_at"),

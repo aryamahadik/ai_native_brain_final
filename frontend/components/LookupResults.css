@@ -1,4 +1,6 @@
-/* Data-lookup route: grouped, clickable record list — Apple list idiom. */
+/* Data-lookup route: grouped, clickable record list — COHERE hairline list.
+   Stark white surface, hairline-ruled groups, uppercase-MONO integration
+   markers, mono identifiers, one action-blue affordance. Tokens only. */
 .lookup-results {
   margin: var(--s-3) 0 var(--s-1);
   border: 1px solid var(--hairline);
@@ -7,24 +9,33 @@
   background: var(--canvas);
 }
 
-/* Header — a quiet caption, not a heavy bar. */
+/* Header — a deliberate band: the record count set in the carved DISPLAY face
+   (the institutional "key figure"), the "shown" count a quiet mono marker. */
 .lr-head {
   display: flex;
   align-items: baseline;
-  gap: var(--s-2);
-  padding: var(--s-3) var(--s-4) var(--s-2);
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-4) var(--s-3);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--pearl);
 }
 .lr-head-label {
-  font-size: var(--t-xs);
-  font-weight: 600;
-  letter-spacing: -0.005em;
-  color: var(--ink-2);
+  font-family: var(--font-display);
+  font-size: var(--t-subtitle);
+  font-weight: 500;
+  letter-spacing: -0.022em;
+  line-height: 1.1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .lr-head-shown {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
+  font-family: var(--font-mono);
   font-size: var(--t-2xs);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
   color: var(--ink-4);
 }
 .lr-head-shown::before {
@@ -37,7 +48,7 @@
 }
 
 .lr-body {
-  border-top: 1px solid var(--hairline);
+  /* the header band already carries the divider rule */
 }
 
 /* Each integration group. */
@@ -52,11 +63,12 @@
   background: var(--pearl);
 }
 .lr-int {
+  font-family: var(--font-mono);
   font-size: var(--t-2xs);
-  font-weight: 700;
+  font-weight: 400;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--ink-3);
+  letter-spacing: 0.04em;
+  color: var(--ink-4);
 }
 .lr-count {
   font-size: var(--t-2xs);

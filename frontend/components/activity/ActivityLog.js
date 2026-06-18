@@ -55,8 +55,8 @@ const BRAND_ICON = {
 };
 const brandOf = (e) => (e.category === 'integration' ? BRAND_ICON[e.target?.id] : null);
 
-// ── avatars (match TeamPage palette) ─────────────────────────────────────────
-const AVATAR_COLORS = ['#c96442', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
+// ── avatars (match TeamPage palette — action-blue led, Cohere editorial) ─────
+const AVATAR_COLORS = ['#1863dc', '#0e8a9b', '#2f9e6b', '#7a59c0', '#b8862f', '#3b7dd8', '#0d7a6a', '#9b5bb0'];
 const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
 const avatarColor = (key) => AVATAR_COLORS[hashOf(key || '') % AVATAR_COLORS.length];
 const initials = (name, email) => {
@@ -194,6 +194,7 @@ export default function ActivityLog() {
       {/* Header */}
       <div className="act-head">
         <div>
+          <span className="act-eyebrow">Workspace</span>
           <h1 className="act-title">Activity log</h1>
           <p className="act-sub">
             A complete, time-stamped trail of everything happening in this workspace.
@@ -276,7 +277,7 @@ export default function ActivityLog() {
 
         {/* Right rail: summary + filter-by-type */}
         <aside className="act-aside">
-          <div className="act-card">
+          <div className="act-card act-card--dark">
             <div className="act-card-title">Overview</div>
             <div className="act-stats">
               <div className="act-stat">

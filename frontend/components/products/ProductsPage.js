@@ -39,7 +39,7 @@ const BRAND_ICON = {
   gdrive: 'google-drive', teams: 'microsoft-teams',
 };
 
-const SWATCHES = ['#c96442', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
+const SWATCHES = ['#1863dc', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
 const PRODUCT_STATUS = {
   active:   { label: 'Active',   color: '#2f9e6b' },
   planning: { label: 'Planning', color: '#b8862f' },
@@ -82,7 +82,7 @@ function Avatar({ name, size = 24 }) {
 function seedProducts() {
   return [
     {
-      id: uid(), name: 'Checkout & Payments', area: 'Commerce', color: '#c96442', status: 'active',
+      id: uid(), name: 'Checkout & Payments', area: 'Commerce', color: '#1863dc', status: 'active',
       owner: 'Arya Mahadik',
       description: 'The end-to-end purchase flow — cart, promo codes, payment and post-purchase.',
       coverage: ['stripe', 'mixpanel', 'amplitude', 'sentry', 'zendesk', 'jira', 'posthog'],
@@ -210,13 +210,16 @@ export default function ProductsPage({ workspaceId }) {
       {/* ── Left rail: product navigator ── */}
       <aside className="pr-rail">
         <div className="pr-rail-head">
-          <div className="pr-rail-titlewrap">
-            <h1 className="pr-rail-title">Products</h1>
-            <span className="pr-rail-count">{products.length}</span>
+          <span className="eyebrow eyebrow--dot pr-rail-eyebrow">Catalog</span>
+          <div className="pr-rail-titlerow">
+            <div className="pr-rail-titlewrap">
+              <h1 className="pr-rail-title">Products</h1>
+              <span className="pr-rail-count">{products.length}</span>
+            </div>
+            <button className="pr-iconbtn pr-iconbtn--accent" title="Add product" onClick={() => setModal({ mode: 'create' })}>
+              <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
+            </button>
           </div>
-          <button className="pr-iconbtn pr-iconbtn--accent" title="Add product" onClick={() => setModal({ mode: 'create' })}>
-            <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
-          </button>
         </div>
         <div className="pr-rail-search">
           <svg className="ic pr-rail-search-ic" aria-hidden="true"><use href="#i-search" /></svg>
@@ -226,12 +229,16 @@ export default function ProductsPage({ workspaceId }) {
           {filtered.map((p) => {
             const cov = p.coverage?.length || 0;
             const inits = p.initiatives?.length || 0;
+            const st = PRODUCT_STATUS[p.status] || PRODUCT_STATUS.planning;
             const active = p.id === selectedId;
             return (
               <button key={p.id} className={`pr-rail-item${active ? ' pr-rail-item--active' : ''}`} onClick={() => { setSelectedId(p.id); setTab('overview'); }}>
-                <span className="pr-rail-dot" style={{ background: p.color }} />
+                <span className="pr-rail-swatch" style={{ background: p.color }} />
                 <span className="pr-rail-item-body">
-                  <span className="pr-rail-item-name">{p.name}</span>
+                  <span className="pr-rail-item-namerow">
+                    <span className="pr-rail-item-name">{p.name}</span>
+                    <span className="pr-rail-item-statusdot" style={{ background: st.color }} title={st.label} />
+                  </span>
                   <span className="pr-rail-item-meta">{p.area} · {cov} integrations · {inits} initiatives</span>
                 </span>
               </button>
@@ -282,30 +289,46 @@ function ProductDetail({ product, tab, onTab, onUpdate, onEdit, onDelete }) {
   return (
     <>
       <header className="pr-head">
-        <div className="pr-head-id">
-          <span className="pr-head-badge" style={{ background: `${product.color}1f`, color: product.color, borderColor: `${product.color}55` }}>
-            {initials(product.name)}
-          </span>
-          <div className="pr-head-text">
-            <div className="pr-head-titlerow">
+        <div className="pr-head-row">
+          <div className="pr-head-id">
+            <span className="pr-head-badge" style={{ background: `${product.color}1f`, color: product.color, borderColor: `${product.color}55` }}>
+              {initials(product.name)}
+            </span>
+            <div className="pr-head-text">
+              <div className="pr-head-eyebrowrow">
+                <span className="eyebrow">{product.area || 'Uncategorized'}</span>
+                <span className="pr-status" style={{ background: `${st.color}1a`, color: st.color }}>
+                  <span className="pr-status-dot" style={{ background: st.color }} />{st.label}
+                </span>
+              </div>
               <h2 className="pr-head-title">{product.name}</h2>
-              <span className="pr-status" style={{ background: `${st.color}1a`, color: st.color }}>
-                <span className="pr-status-dot" style={{ background: st.color }} />{st.label}
-              </span>
-            </div>
-            <p className="pr-head-desc">{product.description || 'No description yet.'}</p>
-            <div className="pr-head-meta">
-              <span className="pr-head-area">{product.area || 'Uncategorized'}</span>
-              <span className="pr-head-sep">·</span>
-              <span className="pr-head-owner"><Avatar name={product.owner} size={18} /> {product.owner || 'Unassigned'}</span>
+              <p className="pr-head-desc">{product.description || 'No description yet.'}</p>
             </div>
           </div>
+          <div className="pr-head-actions">
+            <button className="pr-btn" onClick={onEdit}><svg className="ic" aria-hidden="true"><use href="#i-edit" /></svg> Edit</button>
+            <button className="pr-iconbtn pr-iconbtn--danger" title="Delete product" onClick={onDelete}>
+              <svg className="ic" aria-hidden="true"><use href="#i-trash" /></svg>
+            </button>
+          </div>
         </div>
-        <div className="pr-head-actions">
-          <button className="pr-btn" onClick={onEdit}><svg className="ic" aria-hidden="true"><use href="#i-edit" /></svg> Edit</button>
-          <button className="pr-iconbtn pr-iconbtn--danger" title="Delete product" onClick={onDelete}>
-            <svg className="ic" aria-hidden="true"><use href="#i-trash" /></svg>
-          </button>
+        <div className="pr-head-meta">
+          <span className="pr-head-metaitem">
+            <span className="pr-head-metalabel">Owner</span>
+            <span className="pr-head-owner"><Avatar name={product.owner} size={18} /> {product.owner || 'Unassigned'}</span>
+          </span>
+          <span className="pr-head-metaitem">
+            <span className="pr-head-metalabel">Coverage</span>
+            <span className="pr-head-metaval">{product.coverage?.length || 0}<span className="pr-head-metasub">/{INTEGRATIONS.length}</span></span>
+          </span>
+          <span className="pr-head-metaitem">
+            <span className="pr-head-metalabel">Signals</span>
+            <span className="pr-head-metaval">{product.signals?.length || 0}</span>
+          </span>
+          <span className="pr-head-metaitem">
+            <span className="pr-head-metalabel">Initiatives</span>
+            <span className="pr-head-metaval">{product.initiatives?.length || 0}</span>
+          </span>
         </div>
       </header>
 
@@ -343,15 +366,22 @@ function OverviewTab({ product, onTab }) {
   ];
   return (
     <div className="pr-pad">
-      <div className="pr-kpis">
-        {kpis.map((k) => (
-          <button key={k.label} className="pr-kpi" onClick={() => onTab(k.tab)}>
-            <span className="pr-kpi-ic"><svg className="ic" aria-hidden="true"><use href={`#${k.icon}`} /></svg></span>
-            <span className="pr-kpi-value">{k.value}</span>
-            <span className="pr-kpi-label">{k.label}</span>
-            <span className="pr-kpi-hint">{k.hint}</span>
-          </button>
-        ))}
+      <div className="pr-statband">
+        <div className="pr-statband-rail">
+          <span className="eyebrow eyebrow--dot pr-statband-eyebrow">Snapshot</span>
+        </div>
+        <div className="pr-kpis">
+          {kpis.map((k) => (
+            <button key={k.label} className="pr-kpi" onClick={() => onTab(k.tab)}>
+              <span className="pr-kpi-top">
+                <span className="pr-kpi-ic"><svg className="ic" aria-hidden="true"><use href={`#${k.icon}`} /></svg></span>
+                <span className="pr-kpi-label">{k.label}</span>
+              </span>
+              <span className="pr-kpi-value">{k.value}</span>
+              <span className="pr-kpi-hint">{k.hint}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="pr-cols">
