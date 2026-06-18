@@ -1,0 +1,894 @@
+'use client';
+
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import './settings.css';
+import authApi from '@/lib/authApi';
+import workspaceApi from '@/lib/workspaceApi';
+import { getCatalog } from '@/lib/integrationsApi';
+import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
+import TeamPage from '@/components/team/TeamPage';
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Settings — the comprehensive control center: account, workspace, team & roles,
+   invitations, plan & usage, and personal preferences. A left rail navigates
+   panes; each pane is grounded in the live session + backend (auth/workspaces/team)
+   so every control actually does something.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+const NAV = [
+  { group: 'Account', items: [
+    { id: 'profile',       label: 'Profile',           icon: 'i-user' },
+    { id: 'security',      label: 'Login & security',  icon: 'i-lock' },
+    { id: 'notifications', label: 'Notifications',     icon: 'i-bell' },
+  ] },
+  { group: 'Workspace', items: [
+    { id: 'workspace',     label: 'General',           icon: 'i-grid' },
+    { id: 'members',       label: 'Members & roles',   icon: 'i-users' },
+    { id: 'invitations',   label: 'Invitations',       icon: 'i-link' },
+    { id: 'billing',       label: 'Plan & usage',      icon: 'i-card' },
+  ] },
+  { group: 'Preferences', items: [
+    { id: 'appearance',    label: 'Appearance',        icon: 'i-moon' },
+    { id: 'chat',          label: 'Chat & AI',         icon: 'i-spark' },
+  ] },
+];
+const ALL_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
+
+const AVATAR_COLORS = ['#c96442', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
+const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
+const avatarColor = (key) => AVATAR_COLORS[hashOf(key || '') % AVATAR_COLORS.length];
+const initials = (name, email) => {
+  const base = (name || email || '?').trim();
+  const parts = base.split(/[\s@.]+/).filter(Boolean);
+  return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || base[0]?.toUpperCase() || '?';
+};
+const fmtDate = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(iso.includes?.('T') ? iso : String(iso).replace(' ', 'T'));
+  if (isNaN(d)) return '—';
+  return d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+};
+const fmtNum = (n) => (n == null ? '—' : Number(n).toLocaleString());
+const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', manager: 'Manager', engineer: 'Engineer', viewer: 'Viewer', member: 'Member' };
+const ROLE_COLOR = { owner: '#c96442', admin: '#5b6ee1', manager: '#0e8a9b', engineer: '#2f9e6b', viewer: '#8a8478', member: '#8a8478' };
+
+function Icon({ id, className = 'ic' }) {
+  return <svg className={className} aria-hidden="true"><use href={`#${id}`} /></svg>;
+}
+
+/* A premium on/off switch (role=switch). */
+function Switch({ on, onChange, disabled, label }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled}
+      className={`set-switch${on ? ' set-switch--on' : ''}`} onClick={() => !disabled && onChange(!on)}>
+      <span className="set-switch-knob" />
+    </button>
+  );
+}
+
+/* Two-column field row: label/help on the left, control on the right. */
+function Row({ label, help, children, htmlFor, stack }) {
+  return (
+    <div className={`set-row${stack ? ' set-row--stack' : ''}`}>
+      <div className="set-row-label">
+        <label htmlFor={htmlFor}>{label}</label>
+        {help && <p className="set-row-help">{help}</p>}
+      </div>
+      <div className="set-row-ctrl">{children}</div>
+    </div>
+  );
+}
+
+function Card({ title, desc, children, footer, tone }) {
+  return (
+    <section className={`set-card${tone ? ` set-card--${tone}` : ''}`}>
+      {(title || desc) && (
+        <header className="set-card-head">
+          {title && <h3 className="set-card-title">{title}</h3>}
+          {desc && <p className="set-card-desc">{desc}</p>}
+        </header>
+      )}
+      <div className="set-card-body">{children}</div>
+      {footer && <div className="set-card-foot">{footer}</div>}
+    </section>
+  );
+}
+
+function Segmented({ value, options, onChange }) {
+  return (
+    <div className="set-seg" role="tablist">
+      {options.map((o) => (
+        <button key={o.value} role="tab" aria-selected={value === o.value}
+          className={`set-seg-opt${value === o.value ? ' set-seg-opt--on' : ''}`}
+          onClick={() => onChange(o.value)}>
+          {o.icon && <Icon id={o.icon} />}{o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function SettingsPage({
+  session,
+  applyPayload,
+  theme = 'dark',
+  setTheme,
+  onLogout,
+  onSwitchWorkspace,
+  onAddWorkspace,
+  onDeleteWorkspace,
+  onNavigate,
+  initialCategory = 'profile',
+}) {
+  const user = session?.user || {};
+  const workspaces = session?.workspaces || [];
+  const activeWorkspaceId = session?.active_workspace_id || null;
+  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || null;
+
+  const [cat, setCat] = useState(ALL_IDS.includes(initialCategory) ? initialCategory : 'profile');
+  useEffect(() => { if (ALL_IDS.includes(initialCategory)) setCat(initialCategory); }, [initialCategory]);
+
+  // ── toast ──
+  const [toast, setToast] = useState(null);   // {kind, msg}
+  const toastTimer = useRef(null);
+  const notify = useCallback((msg, kind = 'ok') => {
+    setToast({ msg, kind });
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 3200);
+  }, []);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+
+  return (
+    <div className="set-page">
+      <aside className="set-rail">
+        <div className="set-rail-head">
+          <span className="set-rail-eyebrow">Settings</span>
+          <h1 className="set-rail-title">Manage</h1>
+        </div>
+        <nav className="set-rail-nav">
+          {NAV.map((g) => (
+            <div className="set-rail-group" key={g.group}>
+              <div className="set-rail-grouplabel">{g.group}</div>
+              {g.items.map((it) => (
+                <button key={it.id}
+                  className={`set-rail-item${cat === it.id ? ' set-rail-item--active' : ''}`}
+                  aria-current={cat === it.id ? 'page' : undefined}
+                  onClick={() => setCat(it.id)}>
+                  <Icon id={it.icon} />
+                  <span>{it.label}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div className="set-rail-foot">
+          <button className="set-rail-signout" onClick={onLogout}>
+            <Icon id="i-logout" /><span>Sign out</span>
+          </button>
+        </div>
+      </aside>
+
+      <main className="set-main">
+        {/* context strip — which workspace + identity is being edited */}
+        <div className="set-context">
+          <span className="set-context-avatar" style={{ background: `${avatarColor(activeWorkspace?.slug || activeWorkspace?.name)}22`, color: avatarColor(activeWorkspace?.slug || activeWorkspace?.name), borderColor: `${avatarColor(activeWorkspace?.slug || activeWorkspace?.name)}55` }}>
+            {initials(activeWorkspace?.name)}
+          </span>
+          <div className="set-context-meta">
+            <span className="set-context-name">{activeWorkspace?.name || 'Workspace'}</span>
+            <span className="set-context-sub">
+              {ROLE_LABEL[activeWorkspace?.role] || 'Member'} · signed in as {user.email}
+            </span>
+          </div>
+        </div>
+
+        <div className="set-pane">
+          {cat === 'profile' && (
+            <ProfilePane user={user} activeWorkspace={activeWorkspace} applyPayload={applyPayload} notify={notify} onLogout={onLogout} />
+          )}
+          {cat === 'security' && <SecurityPane notify={notify} onLogout={onLogout} />}
+          {cat === 'notifications' && <NotificationsPane notify={notify} />}
+          {cat === 'workspace' && (
+            <WorkspacePane session={session} applyPayload={applyPayload} notify={notify}
+              onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace}
+              onDeleteWorkspace={onDeleteWorkspace} />
+          )}
+          {cat === 'members' && (
+            <div className="set-section">
+              <PaneHeader eyebrow="Workspace" title="Members & roles"
+                desc="Who's in this workspace and what each role can do. Owners can change roles and tune permissions." />
+              <TeamPage embedded />
+            </div>
+          )}
+          {cat === 'invitations' && (
+            <InvitationsPane activeWorkspaceId={activeWorkspaceId} notify={notify} onNavigate={onNavigate} />
+          )}
+          {cat === 'billing' && (
+            <BillingPane session={session} activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} />
+          )}
+          {cat === 'appearance' && <AppearancePane theme={theme} setTheme={setTheme} notify={notify} />}
+          {cat === 'chat' && <ChatPane notify={notify} />}
+        </div>
+      </main>
+
+      {toast && (
+        <div className={`set-toast set-toast--${toast.kind}`} role="status">
+          <Icon id={toast.kind === 'err' ? 'i-warn' : 'i-check'} />
+          <span>{toast.msg}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PaneHeader({ eyebrow, title, desc }) {
+  return (
+    <div className="set-head">
+      {eyebrow && <span className="set-head-eyebrow">{eyebrow}</span>}
+      <h2 className="set-head-title">{title}</h2>
+      {desc && <p className="set-head-desc">{desc}</p>}
+    </div>
+  );
+}
+
+/* ── Profile ───────────────────────────────────────────────────────────────── */
+function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) {
+  const [name, setName] = useState(user.name || '');
+  const [savingName, setSavingName] = useState(false);
+  useEffect(() => { setName(user.name || ''); }, [user.name]);
+  const nameDirty = name.trim() && name.trim() !== (user.name || '');
+
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [emailPw, setEmailPw] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailMsg, setEmailMsg] = useState('');
+  const [devLink, setDevLink] = useState('');
+
+  const [delOpen, setDelOpen] = useState(false);
+  const c = avatarColor(user.email || user.name);
+
+  async function saveName() {
+    if (!nameDirty) return;
+    setSavingName(true);
+    try { applyPayload(await authApi.updateProfile(name.trim())); notify('Name updated.'); }
+    catch (e) { notify(e.message || 'Could not update your name.', 'err'); }
+    finally { setSavingName(false); }
+  }
+  async function submitEmail(e) {
+    e.preventDefault(); setEmailMsg(''); setDevLink(''); setEmailBusy(true);
+    try {
+      const r = await authApi.requestEmailChange(newEmail.trim(), emailPw);
+      setEmailMsg(r.message || 'If that address is available, a confirmation link has been sent.');
+      if (r.dev_email_change_link) setDevLink(r.dev_email_change_link);
+      setNewEmail(''); setEmailPw('');
+    } catch (err) { setEmailMsg(err.message || 'Could not request the change.'); }
+    finally { setEmailBusy(false); }
+  }
+
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Account" title="Profile" desc="Your personal details across every workspace you belong to." />
+
+      <Card>
+        <div className="set-identity">
+          <span className="set-identity-avatar" style={{ background: `${c}22`, color: c, borderColor: `${c}55` }}>
+            {initials(user.name, user.email)}
+          </span>
+          <div className="set-identity-meta">
+            <div className="set-identity-name">{user.name || user.email}</div>
+            <div className="set-identity-email">
+              {user.email}
+              {user.email_verified
+                ? <span className="set-pill set-pill--ok"><Icon id="i-check" />Verified</span>
+                : <span className="set-pill set-pill--warn">Unverified</span>}
+            </div>
+            <div className="set-identity-tags">
+              <span className="set-tag" style={{ color: ROLE_COLOR[activeWorkspace?.role] || '#8a8478', background: `${ROLE_COLOR[activeWorkspace?.role] || '#8a8478'}1a` }}>
+                {ROLE_LABEL[activeWorkspace?.role] || 'Member'}
+              </span>
+              <span className="set-tag set-tag--quiet">Member since {fmtDate(user.created_at)}</span>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Display name" desc="Shown on activity, members, and anything you create.">
+        <Row label="Name" htmlFor="set-name" help="Up to 80 characters.">
+          <div className="set-inline">
+            <input id="set-name" className="set-input" value={name} maxLength={80}
+              onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+            <button className="set-btn set-btn--primary" disabled={!nameDirty || savingName} onClick={saveName}>
+              {savingName ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </Row>
+      </Card>
+
+      <Card title="Email address" desc="Changing your email requires confirming from the new address.">
+        <Row label="Current email" help="This is how you sign in.">
+          <span className="set-static">{user.email}</span>
+        </Row>
+        {!emailOpen ? (
+          <div className="set-card-action">
+            <button className="set-btn set-btn--ghost" onClick={() => { setEmailOpen(true); setEmailMsg(''); }}>
+              <Icon id="i-mail" />Change email
+            </button>
+          </div>
+        ) : (
+          <form className="set-subform" onSubmit={submitEmail}>
+            <Row label="New email" htmlFor="set-new-email" stack>
+              <input id="set-new-email" type="email" required className="set-input" value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)} placeholder="new@company.com" autoFocus />
+            </Row>
+            <Row label="Current password" htmlFor="set-email-pw" help="Confirm it's you." stack>
+              <input id="set-email-pw" type="password" required className="set-input" value={emailPw}
+                onChange={(e) => setEmailPw(e.target.value)} autoComplete="current-password" />
+            </Row>
+            {emailMsg && <div className="set-note">{emailMsg}</div>}
+            {devLink && <div className="set-note set-note--dev">Dev: <a href={devLink}>open confirmation link</a></div>}
+            <div className="set-subform-actions">
+              <button type="button" className="set-btn set-btn--ghost" onClick={() => setEmailOpen(false)}>Cancel</button>
+              <button type="submit" className="set-btn set-btn--primary" disabled={emailBusy}>
+                {emailBusy ? 'Sending…' : 'Send confirmation link'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Card>
+
+      <Card title="Delete account" desc="Permanently remove your account and personal data." tone="danger">
+        <Row label="Delete this account" help="Workspaces you own are deleted for everyone. This can't be undone.">
+          <button className="set-btn set-btn--danger" onClick={() => setDelOpen(true)}>
+            <Icon id="i-trash" />Delete account
+          </button>
+        </Row>
+      </Card>
+
+      {delOpen && <DeleteAccountModal user={user} onClose={() => setDelOpen(false)} onDeleted={onLogout} notify={notify} />}
+    </div>
+  );
+}
+
+function DeleteAccountModal({ user, onClose, onDeleted, notify }) {
+  const [pw, setPw] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const ready = pw && confirm.trim().toUpperCase() === 'DELETE';
+
+  async function go() {
+    if (!ready) return;
+    setBusy(true); setErr('');
+    try {
+      await authApi.deleteAccount(pw);
+      notify('Account deleted.');
+      onClose();
+      onDeleted?.();
+    } catch (e) { setErr(e.message || 'Could not delete the account.'); setBusy(false); }
+  }
+  return (
+    <div className="set-modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="set-modal" role="dialog" aria-modal="true" aria-label="Delete account">
+        <div className="set-modal-icon set-modal-icon--danger"><Icon id="i-warn" /></div>
+        <h3 className="set-modal-title">Delete your account?</h3>
+        <p className="set-modal-text">
+          This permanently deletes <b>{user.email}</b>. Workspaces you own — and all of their
+          data — are removed for everyone in them. This cannot be undone.
+        </p>
+        <label className="set-modal-field"><span>Confirm your password</span>
+          <input type="password" className="set-input" value={pw} onChange={(e) => setPw(e.target.value)}
+            autoComplete="current-password" autoFocus />
+        </label>
+        <label className="set-modal-field"><span>Type <code>DELETE</code> to confirm</span>
+          <input className="set-input" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="DELETE" />
+        </label>
+        {err && <div className="set-note set-note--err">{err}</div>}
+        <div className="set-modal-actions">
+          <button className="set-btn set-btn--ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="set-btn set-btn--danger" disabled={!ready || busy} onClick={go}>
+            {busy ? 'Deleting…' : 'Delete account'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Security ──────────────────────────────────────────────────────────────── */
+function SecurityPane({ notify, onLogout }) {
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confPw, setConfPw] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+
+  const [sessions, setSessions] = useState(null);
+  const [sessLoading, setSessLoading] = useState(true);
+  const [busyId, setBusyId] = useState(null);
+
+  const loadSessions = useCallback(async () => {
+    try { const r = await authApi.listSessions(); setSessions(r.sessions || []); }
+    catch { setSessions([]); }
+    finally { setSessLoading(false); }
+  }, []);
+  useEffect(() => { loadSessions(); }, [loadSessions]);
+
+  async function changePw(e) {
+    e.preventDefault();
+    if (newPw !== confPw) { notify('New passwords do not match.', 'err'); return; }
+    if (newPw.length < 8) { notify('Password must be at least 8 characters.', 'err'); return; }
+    setPwBusy(true);
+    try {
+      await authApi.changePassword(curPw, newPw);
+      setCurPw(''); setNewPw(''); setConfPw('');
+      notify('Password changed. Other sessions were signed out.');
+      loadSessions();
+    } catch (err) { notify(err.message || 'Could not change the password.', 'err'); }
+    finally { setPwBusy(false); }
+  }
+  async function revoke(s) {
+    setBusyId(s.id);
+    try {
+      await authApi.revokeSession(s.id);
+      if (s.current) { onLogout?.(); return; }
+      notify('Session revoked.');
+      loadSessions();
+    } catch (e) { notify(e.message || 'Could not revoke the session.', 'err'); setBusyId(null); }
+  }
+  async function revokeOthers() {
+    try { await authApi.revokeOtherSessions(); notify('Signed out of all other devices.'); loadSessions(); }
+    catch (e) { notify(e.message || 'Could not sign out other sessions.', 'err'); }
+  }
+
+  const others = (sessions || []).filter((s) => !s.current).length;
+
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Account" title="Login & security" desc="Manage your password and the devices signed in to your account." />
+
+      <Card title="Change password" desc="Changing your password signs out every other device.">
+        <form className="set-subform set-subform--flat" onSubmit={changePw}>
+          <Row label="Current password" htmlFor="set-cur-pw" stack>
+            <input id="set-cur-pw" type="password" required className="set-input" value={curPw}
+              onChange={(e) => setCurPw(e.target.value)} autoComplete="current-password" />
+          </Row>
+          <Row label="New password" htmlFor="set-new-pw" help="At least 8 characters." stack>
+            <input id="set-new-pw" type="password" required minLength={8} className="set-input" value={newPw}
+              onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" />
+          </Row>
+          <Row label="Confirm new password" htmlFor="set-conf-pw" stack>
+            <input id="set-conf-pw" type="password" required minLength={8} className="set-input" value={confPw}
+              onChange={(e) => setConfPw(e.target.value)} autoComplete="new-password" />
+          </Row>
+          <div className="set-subform-actions">
+            <button type="submit" className="set-btn set-btn--primary" disabled={pwBusy || !curPw || !newPw}>
+              {pwBusy ? 'Saving…' : 'Update password'}
+            </button>
+          </div>
+        </form>
+      </Card>
+
+      <Card title="Active sessions"
+        desc="Devices currently signed in to your account."
+        footer={others > 0 && (
+          <button className="set-btn set-btn--ghost" onClick={revokeOthers}>
+            <Icon id="i-logout" />Sign out of all other devices
+          </button>
+        )}>
+        {sessLoading ? (
+          <div className="set-skel" />
+        ) : (sessions || []).length === 0 ? (
+          <div className="set-empty">No active sessions found.</div>
+        ) : (
+          <ul className="set-sessions">
+            {sessions.map((s) => (
+              <li className="set-session" key={s.id}>
+                <span className="set-session-ico"><Icon id="i-globe" /></span>
+                <div className="set-session-meta">
+                  <div className="set-session-top">
+                    <span className="set-session-label">{s.label}</span>
+                    {s.current && <span className="set-pill set-pill--ok">This device</span>}
+                  </div>
+                  <div className="set-session-sub">{s.ip} · signed in {fmtDate(s.created_at)}</div>
+                </div>
+                <button className="set-iconbtn set-iconbtn--danger" title={s.current ? 'Sign out' : 'Revoke session'}
+                  disabled={busyId === s.id} onClick={() => revoke(s)}>
+                  <Icon id="i-logout" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ── Notifications (device preferences) ──────────────────────────────────────── */
+const NOTIF_KEY = 'atmos_notif_prefs';
+const NOTIF_OPTS = [
+  { id: 'investigation_done', label: 'Investigation finished', help: 'When a deep root-cause investigation completes.' },
+  { id: 'scrape_done',        label: 'Web scrape finished',    help: 'When a conversational web scrape wraps up.' },
+  { id: 'sync_status',        label: 'Integration syncs',      help: 'When an integration finishes syncing — or fails.' },
+  { id: 'mentions',           label: 'New product mentions',   help: 'When the web turns up fresh mentions of your products.' },
+  { id: 'weekly_digest',      label: 'Weekly digest',          help: 'A Monday summary of the week across your workspace.' },
+];
+function NotificationsPane({ notify }) {
+  const [prefs, setPrefs] = useState(() => {
+    const base = Object.fromEntries(NOTIF_OPTS.map((o) => [o.id, true]));
+    try { return { ...base, ...JSON.parse(localStorage.getItem(NOTIF_KEY) || '{}') }; } catch { return base; }
+  });
+  const set = (id, v) => {
+    const next = { ...prefs, [id]: v };
+    setPrefs(next);
+    try { localStorage.setItem(NOTIF_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    notify('Notification preferences saved.');
+  };
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Account" title="Notifications" desc="Choose what Atmos surfaces to you. Saved on this device." />
+      <Card>
+        {NOTIF_OPTS.map((o) => (
+          <Row key={o.id} label={o.label} help={o.help}>
+            <Switch on={!!prefs[o.id]} onChange={(v) => set(o.id, v)} label={o.label} />
+          </Row>
+        ))}
+      </Card>
+    </div>
+  );
+}
+
+/* ── Workspace general ───────────────────────────────────────────────────────── */
+function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAddWorkspace, onDeleteWorkspace }) {
+  const workspaces = session?.workspaces || [];
+  const activeId = session?.active_workspace_id || null;
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const [name, setName] = useState('');
+  const [desc, setDesc] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [leaveBusy, setLeaveBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!activeId) { setLoading(false); return; }
+    setLoading(true);
+    try {
+      const d = await workspaceApi.detail(activeId);
+      setDetail(d); setName(d.name || ''); setDesc(d.description || '');
+    } catch { setDetail(null); }
+    finally { setLoading(false); }
+  }, [activeId]);
+  useEffect(() => { load(); }, [load]);
+
+  const canEdit = !!detail?.can_manage_workspace;
+  const isOwner = !!detail?.is_owner;
+  const dirty = (name.trim() && name.trim() !== (detail?.name || '')) || (desc !== (detail?.description || ''));
+
+  async function save() {
+    if (!dirty) return;
+    setSaving(true);
+    try {
+      const payload = await workspaceApi.update(activeId, { name: name.trim(), description: desc });
+      applyPayload(payload);
+      setDetail((d) => ({ ...d, name: name.trim(), description: desc }));
+      notify('Workspace updated.');
+    } catch (e) { notify(e.message || 'Could not update the workspace.', 'err'); }
+    finally { setSaving(false); }
+  }
+  async function leave() {
+    if (!window.confirm(`Leave “${detail?.name}”? You'll lose access until you're invited again.`)) return;
+    setLeaveBusy(true);
+    try { applyPayload(await workspaceApi.leave(activeId)); notify('You left the workspace.'); }
+    catch (e) { notify(e.message || 'Could not leave the workspace.', 'err'); setLeaveBusy(false); }
+  }
+
+  if (loading) return <div className="set-section"><PaneHeader eyebrow="Workspace" title="General" /><div className="set-skel" /></div>;
+
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Workspace" title="General" desc="The identity and settings of the workspace you're in." />
+
+      <Card title="Workspace details"
+        desc={canEdit ? 'Rename or describe this workspace.' : 'Only owners and admins can change these.'}>
+        <Row label="Name" htmlFor="set-ws-name" help="The display name across the app.">
+          <input id="set-ws-name" className="set-input" value={name} maxLength={60} disabled={!canEdit}
+            onChange={(e) => setName(e.target.value)} placeholder="Workspace name" />
+        </Row>
+        <Row label="Description" htmlFor="set-ws-desc" help="A short line about what this workspace is for." stack>
+          <textarea id="set-ws-desc" className="set-input set-textarea" rows={2} maxLength={500} disabled={!canEdit}
+            value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="What this workspace tracks…" />
+        </Row>
+        <Row label="Workspace ID (slug)" help="A permanent identifier — it can't be changed.">
+          <code className="set-code">{detail?.slug}</code>
+        </Row>
+        {canEdit && (
+          <div className="set-card-action">
+            <button className="set-btn set-btn--primary" disabled={!dirty || saving} onClick={save}>
+              {saving ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        )}
+      </Card>
+
+      <Card title="About">
+        <Row label="Owner"><span className="set-static">{detail?.owner?.name || detail?.owner?.email || '—'}{detail?.owner?.is_me && <span className="set-tag set-tag--quiet" style={{ marginLeft: 8 }}>You</span>}</span></Row>
+        <Row label="Members"><span className="set-static">{fmtNum(detail?.member_count)} {detail?.member_count === 1 ? 'person' : 'people'}</span></Row>
+        <Row label="Created"><span className="set-static">{fmtDate(detail?.created_at)}</span></Row>
+      </Card>
+
+      <Card title="Your workspaces" desc="Switch between workspaces, or create and join more.">
+        <ul className="set-wslist">
+          {workspaces.map((w) => {
+            const c = avatarColor(w.slug || w.name);
+            const active = w.id === activeId;
+            return (
+              <li className={`set-wsitem${active ? ' set-wsitem--active' : ''}`} key={w.id}>
+                <span className="set-wsitem-avatar" style={{ background: `${c}22`, color: c, borderColor: `${c}55` }}>{initials(w.name)}</span>
+                <div className="set-wsitem-meta">
+                  <span className="set-wsitem-name">{w.name}
+                    <span className={`set-wsbadge set-wsbadge--${w.tag || 'created'}`}>{w.tag === 'joined' ? 'Joined' : 'Created'}</span>
+                  </span>
+                  <span className="set-wsitem-sub">{w.slug} · {ROLE_LABEL[w.role] || 'Member'}</span>
+                </div>
+                {active
+                  ? <span className="set-wsitem-current">Current</span>
+                  : <button className="set-btn set-btn--ghost set-btn--sm" onClick={() => onSwitchWorkspace?.(w.id)}>Switch</button>}
+              </li>
+            );
+          })}
+        </ul>
+        <div className="set-card-action">
+          <button className="set-btn set-btn--ghost" onClick={onAddWorkspace}><Icon id="i-plus" />Create or join workspace</button>
+        </div>
+      </Card>
+
+      <Card title="Danger zone" tone="danger"
+        desc={isOwner ? 'Deleting a workspace erases all of its data for everyone.' : 'Leave this workspace if you no longer need access.'}>
+        {isOwner ? (
+          <Row label="Delete this workspace" help="Permanently erases its data. Integrations stay connected.">
+            <button className="set-btn set-btn--danger" onClick={() => {
+              if (window.confirm(`Delete workspace “${detail?.name}”? This permanently erases all of its data.`)) onDeleteWorkspace?.(activeId);
+            }}><Icon id="i-trash" />Delete workspace</button>
+          </Row>
+        ) : (
+          <Row label="Leave this workspace" help="You'll need a new invite to return.">
+            <button className="set-btn set-btn--danger" disabled={leaveBusy} onClick={leave}>
+              <Icon id="i-logout" />{leaveBusy ? 'Leaving…' : 'Leave workspace'}
+            </button>
+          </Row>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ── Invitations ───────────────────────────────────────────────────────────── */
+function InvitationsPane({ activeWorkspaceId, notify, onNavigate }) {
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const [regenBusy, setRegenBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!activeWorkspaceId) { setLoading(false); return; }
+    try { setDetail(await workspaceApi.detail(activeWorkspaceId)); } catch { setDetail(null); }
+    finally { setLoading(false); }
+  }, [activeWorkspaceId]);
+  useEffect(() => { load(); }, [load]);
+
+  const code = detail?.invite_code;
+  function copy() {
+    try { navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* ignore */ }
+  }
+  async function regen() {
+    if (!window.confirm('Generate a new invite code? The current one will stop working.')) return;
+    setRegenBusy(true);
+    try { const r = await workspaceApi.regenerateInvite(activeWorkspaceId); setDetail((d) => ({ ...d, invite_code: r.invite_code })); notify('New invite code generated.'); }
+    catch (e) { notify(e.message || 'Could not regenerate the code.', 'err'); }
+    finally { setRegenBusy(false); }
+  }
+
+  if (loading) return <div className="set-section"><PaneHeader eyebrow="Workspace" title="Invitations" /><div className="set-skel" /></div>;
+
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Workspace" title="Invitations" desc="Bring teammates into this workspace." />
+      {code ? (
+        <>
+          <Card title="Invite code" desc="Share this code. Anyone who joins with it becomes an Engineer — change their role anytime in Members & roles.">
+            <div className="set-invite">
+              <code className="set-invite-code">{code}</code>
+              <button className="set-btn set-btn--ghost" onClick={copy}>
+                <Icon id={copied ? 'i-check' : 'i-copy'} />{copied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <div className="set-card-action">
+              <button className="set-btn set-btn--ghost" disabled={regenBusy} onClick={regen}>
+                <Icon id="i-refresh" />{regenBusy ? 'Generating…' : 'Regenerate code'}
+              </button>
+              <button className="set-btn set-btn--ghost" onClick={() => onNavigate?.('team')}>
+                <Icon id="i-users" />Manage members
+              </button>
+            </div>
+          </Card>
+          <Card title="How joining works">
+            <ol className="set-steps">
+              <li>Send the invite code to your teammate.</li>
+              <li>They sign up (or sign in) and choose <b>Join a workspace</b>.</li>
+              <li>They paste the code and land in this workspace as an Engineer.</li>
+            </ol>
+          </Card>
+        </>
+      ) : (
+        <Card>
+          <div className="set-empty">
+            <Icon id="i-lock" className="set-empty-ico" />
+            <div className="set-empty-title">You can't manage invitations</div>
+            <p className="set-empty-sub">Only owners and admins can invite people. Ask a workspace admin to add you.</p>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ── Plan & usage ──────────────────────────────────────────────────────────── */
+function BillingPane({ session, activeWorkspaceId, onNavigate }) {
+  const workspaces = session?.workspaces || [];
+  const [detail, setDetail] = useState(null);
+  const [catalog, setCatalog] = useState(null);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try { if (activeWorkspaceId) { const d = await workspaceApi.detail(activeWorkspaceId); if (live) setDetail(d); } } catch { /* ignore */ }
+      try { const c = await getCatalog(); if (live) setCatalog(c); } catch { /* ignore */ }
+    })();
+    return () => { live = false; };
+  }, [activeWorkspaceId]);
+
+  const integrations = catalog?.integrations || [];
+  const connected = integrations.filter((i) => i.has_credentials || i.status === 'connected').length;
+  const totalIntegrations = catalog?.total || integrations.length || 18;
+
+  const usage = [
+    { label: 'Workspaces', value: workspaces.length, icon: 'i-grid' },
+    { label: 'Team members', value: detail?.member_count, icon: 'i-users', sub: detail?.member_count == null ? null : undefined },
+    { label: 'Connected integrations', value: connected, of: totalIntegrations, icon: 'i-link' },
+  ];
+
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Atmos you're using." />
+
+      <Card>
+        <div className="set-plan">
+          <div className="set-plan-left">
+            <span className="set-plan-badge">Current plan</span>
+            <div className="set-plan-name">Atmos · Self-hosted</div>
+            <p className="set-plan-desc">You're running Atmos on your own infrastructure. All 18 integrations, the knowledge graph, investigations, and the agent are included — no seat limits, no metering.</p>
+          </div>
+          <div className="set-plan-price"><span className="set-plan-amount">$0</span><span className="set-plan-cycle">/ month</span></div>
+        </div>
+      </Card>
+
+      <div className="set-usage-grid">
+        {usage.map((u) => (
+          <div className="set-usage" key={u.label}>
+            <span className="set-usage-ico"><Icon id={u.icon} /></span>
+            <div className="set-usage-num">
+              {u.value == null ? '—' : fmtNum(u.value)}
+              {u.of != null && <span className="set-usage-of"> / {u.of}</span>}
+            </div>
+            <div className="set-usage-label">{u.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <Card title="Billing" desc="Billing isn't enabled on this deployment.">
+        <Row label="Payment method" help="Add a billing provider to enable paid plans.">
+          <span className="set-static set-static--muted">Not configured</span>
+        </Row>
+        <div className="set-card-action">
+          <button className="set-btn set-btn--ghost" onClick={() => onNavigate?.('integrations')}>
+            <Icon id="i-link" />Manage integrations
+          </button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ── Appearance ────────────────────────────────────────────────────────────── */
+function AppearancePane({ theme, setTheme, notify }) {
+  const [collapsedDefault, setCollapsedDefault] = useState(false);
+  useEffect(() => { try { setCollapsedDefault(localStorage.getItem('masterCollapsed') === '1'); } catch { /* ignore */ } }, []);
+  const setCollapse = (v) => {
+    setCollapsedDefault(v);
+    try { localStorage.setItem('masterCollapsed', v ? '1' : '0'); } catch { /* ignore */ }
+    notify('Preference saved — applies on next reload.');
+  };
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Preferences" title="Appearance" desc="How Atmos looks on this device." />
+      <Card title="Theme" desc="Switch between the warm light and dark palettes.">
+        <div className="set-theme-grid">
+          {[
+            { value: 'light', label: 'Light', icon: 'i-sun' },
+            { value: 'dark', label: 'Dark', icon: 'i-moon' },
+          ].map((t) => (
+            <button key={t.value} className={`set-theme-card set-theme-card--${t.value}${theme === t.value ? ' set-theme-card--on' : ''}`}
+              onClick={() => setTheme?.(t.value)}>
+              <span className="set-theme-preview" data-theme-preview={t.value}>
+                <span className="set-theme-bar" /><span className="set-theme-line" /><span className="set-theme-line set-theme-line--short" />
+              </span>
+              <span className="set-theme-foot"><Icon id={t.icon} />{t.label}
+                {theme === t.value && <span className="set-theme-check"><Icon id="i-check" /></span>}
+              </span>
+            </button>
+          ))}
+        </div>
+      </Card>
+      <Card title="Layout">
+        <Row label="Collapse the sidebar by default" help="Start with a compact navigation rail. Applies on the next reload.">
+          <Switch on={collapsedDefault} onChange={setCollapse} label="Collapse sidebar by default" />
+        </Row>
+      </Card>
+    </div>
+  );
+}
+
+/* ── Chat & AI ─────────────────────────────────────────────────────────────── */
+function ChatPane({ notify }) {
+  const [model, setModel] = useState(DEFAULT_MODEL);
+  const [thinking, setThinking] = useState(null);   // null | true | false
+  const [effort, setEffort] = useState(null);        // null | low | medium | high
+
+  useEffect(() => {
+    try {
+      const m = localStorage.getItem('atmos_chat_model'); if (m) setModel(m);
+      const t = localStorage.getItem('atmos_chat_thinking'); if (t === 'true' || t === 'false') setThinking(t === 'true');
+      const e = localStorage.getItem('atmos_chat_effort'); if (e) setEffort(e);
+    } catch { /* ignore */ }
+  }, []);
+
+  const saveModel = (id) => { setModel(id); try { localStorage.setItem('atmos_chat_model', id); } catch { /* ignore */ } notify('Default model saved.'); };
+  const saveThinking = (v) => { setThinking(v); try { localStorage.setItem('atmos_chat_thinking', String(v)); } catch { /* ignore */ } notify('Preference saved.'); };
+  const saveEffort = (v) => {
+    setEffort(v);
+    try { if (v == null) localStorage.removeItem('atmos_chat_effort'); else localStorage.setItem('atmos_chat_effort', v); } catch { /* ignore */ }
+    notify('Preference saved.');
+  };
+
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Preferences" title="Chat & AI" desc="Defaults for new chats. Applies on this device." />
+
+      <Card title="Default model" desc="The model new chats open with. You can still switch per chat.">
+        <div className="set-modellist">
+          {CHAT_MODELS.map((m) => (
+            <button key={m.id} className={`set-model${model === m.id ? ' set-model--on' : ''}`} onClick={() => saveModel(m.id)}>
+              <span className="set-model-radio" />
+              <span className="set-model-meta">
+                <span className="set-model-name">{m.label}{m.primary && <span className="set-tag set-tag--quiet">Recommended</span>}</span>
+                <span className="set-model-desc">{m.desc}</span>
+              </span>
+              {model === m.id && <span className="set-model-check"><Icon id="i-check" /></span>}
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Reasoning">
+        <Row label="Show the model's thinking" help="Reveal the live reasoning timeline as answers stream in.">
+          <Switch on={thinking !== false} onChange={(v) => saveThinking(v)} label="Show thinking" />
+        </Row>
+        <Row label="Reasoning effort" help="Higher effort means deeper reasoning and slower answers (for models that support it).">
+          <Segmented value={effort || 'default'} onChange={(v) => saveEffort(v === 'default' ? null : v)}
+            options={[{ value: 'default', label: 'Auto' }, ...EFFORT_LEVELS.filter((e) => e.id !== 'max').map((e) => ({ value: e.id, label: e.label }))]} />
+        </Row>
+      </Card>
+    </div>
+  );
+}

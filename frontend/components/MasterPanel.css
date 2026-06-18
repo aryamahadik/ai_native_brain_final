@@ -339,3 +339,10 @@
 }
 /* Collapsed group titles stay fully removed regardless of the height media queries above. */
 .master-panel--collapsed .master-nav-grouptitle { height: 0; padding-top: 0; padding-bottom: 0; }
+
+/* Empty workspace list (brand-new account with no workspaces). */
+.master-ws-empty {
+  padding: 10px 12px;
+  font-size: var(--t-xs, 12px);
+  color: var(--ink-3);
+}

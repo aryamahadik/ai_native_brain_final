@@ -47,7 +47,7 @@ function applyEvent(stages, evt) {
   return arr;
 }
 
-export default function ChatWorkspace({ theme, onToggleTheme }) {
+export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
   const [threads, setThreads] = useState([]); // [{ id, title, messages: [{id, role, text, reasoning?, streaming?, error?}] }]
   const [activeId, setActiveId] = useState(null);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
@@ -224,7 +224,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
     // decide. deep web research / an attached file still force the chat path (the model must read the file).
     const investigate = forceLane === 'investigation'
       ? true
-      : (forceLane === 'lookup' || forceLane === 'web')
+      : (forceLane === 'lookup' || forceLane === 'web' || forceLane === 'scrape')
         ? false
         : (!deep && atts.length === 0 && looksLikeInvestigation(bodyText));
 
@@ -333,7 +333,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
       deep,
       thinking,            // chat-bar thinking choice (null = model default) — chat/lookup/web/agent only
       effort,              // chat-bar reasoning level for graded models
-      forceLane: (forceLane === 'lookup' || forceLane === 'web') ? forceLane : null,  // chat-bar lane button (server forces it)
+      forceLane: (forceLane === 'lookup' || forceLane === 'web' || forceLane === 'scrape') ? forceLane : null,  // chat-bar lane button (server forces it)
       signal,
       onRoute: (r) => { routedTo = r; },
       onRouteThought: (d) => {   // router's routing decision — its own block, BEFORE the timeline
@@ -494,6 +494,7 @@ export default function ChatWorkspace({ theme, onToggleTheme }) {
         models={modelMeta?.models}
         theme={theme}
         onToggleTheme={onToggleTheme}
+        userName={user?.name || user?.email}
         onElicitAnswered={(mid, value) => patchMsg(activeId, mid, (m) => (
           m.elicit ? { ...m, elicit: { ...m.elicit, answered: value } } : m))}
       />

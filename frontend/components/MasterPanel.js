@@ -40,14 +40,24 @@ export const NAV_LABELS = Object.fromEntries(
   NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label]))
 );
 
-// Placeholder workspaces for the switcher dropdown — UI only (wired to a backend later).
-const WORKSPACES = [
-  { id: 'jiffy', name: 'jiffy shirts', slug: 'atmos_jiffy_shirts', avatar: 'J', state: 'joined', active: true },
-  { id: 'atoms', name: 'atoms',        slug: 'atmos_atoms',        avatar: 'A', state: 'created' },
-  { id: 'apple', name: 'apple',        slug: 'atmos_apple',        avatar: 'A', state: 'created' },
-];
+const avatarOf = (name) => (name || '?').trim().charAt(0).toUpperCase() || '?';
 
-export default function MasterPanel({ activeSection, onSectionChange, reviewCount = 0 }) {
+export default function MasterPanel({
+  activeSection,
+  onSectionChange,
+  reviewCount = 0,
+  workspaces = [],
+  activeWorkspaceId = null,
+  user = null,
+  onSwitchWorkspace,
+  onAddWorkspace,
+  onDeleteWorkspace,
+  onLogout,
+  onOpenAccount,
+}) {
+  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null;
+  const activeName = activeWorkspace?.name || 'Workspace';
+  const activeRole = activeWorkspace?.role || 'member';
   const [collapsed, setCollapsed] = useState(false);
   const [wsOpen, setWsOpen] = useState(false);
   const wsRef = useRef(null);
@@ -90,12 +100,14 @@ export default function MasterPanel({ activeSection, onSectionChange, reviewCoun
           onClick={() => { if (collapsed) { toggle(); } else { setWsOpen((o) => !o); } }}
           aria-haspopup="menu"
           aria-expanded={wsOpen}
-          title={collapsed ? 'Expand sidebar' : 'jiffy shirts — workspace'}
+          title={collapsed ? 'Expand sidebar' : `${activeName} — workspace`}
         >
-          <span className="master-ws-avatar" aria-hidden="true">J</span>
+          <span className="master-ws-avatar" aria-hidden="true">{avatarOf(activeName)}</span>
           <span className="master-ws-meta">
-            <span className="master-ws-name">jiffy shirts</span>
-            <span className="master-ws-role">Admin</span>
+            <span className="master-ws-name">{activeName}</span>
+            <span className="master-ws-role">
+              {activeRole === 'owner' ? 'Owner' : activeRole === 'admin' ? 'Admin' : 'Member'}
+            </span>
           </span>
           <svg className="ic master-ws-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
         </button>
@@ -103,54 +115,61 @@ export default function MasterPanel({ activeSection, onSectionChange, reviewCoun
           <div className="master-ws-menu" role="menu">
             <div className="master-ws-menu-label">Switch workspace</div>
             <div className="master-ws-list">
-              {WORKSPACES.map((w) => (
-                <button
-                  key={w.id}
-                  className={`master-ws-item${w.active ? ' master-ws-item--active' : ''}`}
-                  role="menuitemradio"
-                  aria-checked={w.active}
-                  onClick={() => setWsOpen(false)}
-                >
-                  <span className="master-ws-item-avatar" aria-hidden="true">{w.avatar}</span>
-                  <span className="master-ws-item-body">
-                    <span className="master-ws-item-top">
-                      <span className="master-ws-item-name">{w.name}</span>
-                      <span className={`master-ws-badge master-ws-badge--${w.state}`}>{w.state}</span>
+              {workspaces.length === 0 && (
+                <div className="master-ws-empty">No workspaces yet.</div>
+              )}
+              {workspaces.map((w) => {
+                const isActive = w.id === activeWorkspaceId;
+                return (
+                  <button
+                    key={w.id}
+                    className={`master-ws-item${isActive ? ' master-ws-item--active' : ''}`}
+                    role="menuitemradio"
+                    aria-checked={isActive}
+                    onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
+                  >
+                    <span className="master-ws-item-avatar" aria-hidden="true">{avatarOf(w.name)}</span>
+                    <span className="master-ws-item-body">
+                      <span className="master-ws-item-top">
+                        <span className="master-ws-item-name">{w.name}</span>
+                        <span className={`master-ws-badge master-ws-badge--${w.tag || 'created'}`}>{w.tag || 'created'}</span>
+                      </span>
+                      <span className="master-ws-item-slug">{w.slug}</span>
                     </span>
-                    <span className="master-ws-item-slug">{w.slug}</span>
-                  </span>
-                  {w.active && (
-                    <svg className="master-ws-item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                         strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="m20 6-11 11-5-5" />
-                    </svg>
-                  )}
-                </button>
-              ))}
+                    {isActive && (
+                      <svg className="master-ws-item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                           strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m20 6-11 11-5-5" />
+                      </svg>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="master-ws-menusep" />
 
-            <button className="master-ws-menuitem" role="menuitem" onClick={() => setWsOpen(false)}>
+            <button className="master-ws-menuitem" role="menuitem"
+                    onClick={() => { setWsOpen(false); onAddWorkspace?.(); }}>
               <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
-              <span>Create workspace</span>
+              <span>Create or join workspace</span>
             </button>
-            <button className="master-ws-menuitem" role="menuitem" onClick={() => setWsOpen(false)}>
-              <svg className="ic" aria-hidden="true"><use href="#i-link" /></svg>
-              <span>Join workspace</span>
-            </button>
-            <button className="master-ws-menuitem" role="menuitem" onClick={() => setWsOpen(false)}>
-              <svg className="ic" aria-hidden="true"><use href="#i-sliders" /></svg>
-              <span>Workspace settings</span>
-            </button>
-            <button
-              className="master-ws-menuitem master-ws-menuitem--danger"
-              role="menuitem"
-              onClick={() => setWsOpen(false)}
-            >
-              <svg className="ic" aria-hidden="true"><use href="#i-trash" /></svg>
-              <span>Delete workspace</span>
-            </button>
+            {activeWorkspace?.role === 'owner' && (
+              <button
+                className="master-ws-menuitem master-ws-menuitem--danger"
+                role="menuitem"
+                onClick={() => {
+                  setWsOpen(false);
+                  if (activeWorkspaceId && window.confirm(
+                    `Delete workspace “${activeName}”? This permanently erases all of its data. Integrations stay connected.`)) {
+                    onDeleteWorkspace?.(activeWorkspaceId);
+                  }
+                }}
+              >
+                <svg className="ic" aria-hidden="true"><use href="#i-trash" /></svg>
+                <span>Delete this workspace</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -187,11 +206,16 @@ export default function MasterPanel({ activeSection, onSectionChange, reviewCoun
 
       {/* Footer — account row + collapse control, pinned to the base */}
       <div className="master-panel-foot">
-        <button className="master-nav-item master-nav-account" type="button" title="Account">
+        <button
+          className="master-nav-item master-nav-account"
+          type="button"
+          title={user?.email ? `Account — ${user.email}` : 'Account'}
+          onClick={() => onOpenAccount?.()}
+        >
           <span className="master-nav-icon">
             <svg className="ic" aria-hidden="true"><use href="#i-user" /></svg>
           </span>
-          <span className="master-nav-label">Account</span>
+          <span className="master-nav-label">{user?.name || user?.email || 'Account'}</span>
         </button>
         <button
           className="master-collapse-btn"

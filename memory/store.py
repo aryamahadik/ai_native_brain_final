@@ -25,6 +25,29 @@ ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
 ARCADE_KG_DB = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")  # read-only, for freshness
 ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
 
+# Per-workspace isolation: every memory tier (facts, profile, casefiles, episodic, …) lives in the
+# ACTIVE workspace's DB, so a new workspace starts with NO memory of any other. The auth middleware
+# sets this contextvar per request; memory reads it at call time and falls back to the global atmos
+# when unscoped (unauthenticated paths / AUTH_REQUIRED=0 / a process with no request context).
+try:
+    from auth import context as _ws_context
+except Exception:
+    _ws_context = None
+
+
+def _active_db():
+    try:
+        return _ws_context.active_db() if _ws_context else None
+    except Exception:
+        return None
+
+
+def _active_kg_db():
+    try:
+        return _ws_context.active_kg_db() if _ws_context else None
+    except Exception:
+        return None
+
 # Single-user app (no auth yet) — scope facts/profile/episodic by a stable id so the
 # schema is multi-tenant-ready without forcing auth today.
 USER_ID = os.environ.get("MEMORY_USER_ID", "default")
@@ -72,15 +95,15 @@ def arcade(sql, params=None, kind="query", db=None):
     if params:
         body["params"] = params
     verb = "command" if kind == "command" else "query"
-    target = db or ARCADE_DB
+    target = db or _active_db() or ARCADE_DB   # the active workspace's DB, else global atmos
     r = httpx.post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body, auth=ARCADE_AUTH, timeout=30)
     r.raise_for_status()
     return r.json().get("result", [])
 
 
 def arcade_kg(sql, params=None):
-    """Read the knowledge-graph DB (atmos_kg) — used only by the freshness bridge."""
-    return arcade(sql, params, kind="query", db=ARCADE_KG_DB)
+    """Read the knowledge-graph DB — the active workspace's KG, else global atmos_kg (freshness)."""
+    return arcade(sql, params, kind="query", db=_active_kg_db() or ARCADE_KG_DB)
 
 
 # ── Schema bootstrap (idempotent; all tiers) ─────────────────────────────────
@@ -94,15 +117,22 @@ _TYPES = [
     "episodic_investigations", # P2-safe cross-session investigation digests (refs only)
     "agent_artifacts",         # generic agent artifacts (dashboards, drafts, reports) — versioned by handle
 ]
-_schema_ready = threading.Event()
+# Tracked PER target DB — each workspace's DB needs its own memory types ensured the first time
+# memory is used there (the schema clone usually provisions them, but this is the safety net).
+_schema_ready_dbs = set()
+_schema_lock = threading.Lock()
 
 
 def ensure_schema():
-    if _schema_ready.is_set():
+    target = _active_db() or ARCADE_DB
+    if target in _schema_ready_dbs:
         return
-    try:
-        for t in _TYPES:
-            arcade(f"CREATE DOCUMENT TYPE {t} IF NOT EXISTS", kind="command")
-        _schema_ready.set()
-    except Exception as e:
-        print("[memory] ensure_schema failed:", e)
+    with _schema_lock:
+        if target in _schema_ready_dbs:
+            return
+        try:
+            for t in _TYPES:
+                arcade(f"CREATE DOCUMENT TYPE {t} IF NOT EXISTS", kind="command")
+            _schema_ready_dbs.add(target)
+        except Exception as e:
+            print("[memory] ensure_schema failed:", e)

@@ -1,0 +1,143 @@
+"""Workspace lifecycle — the heart of per-workspace isolation.
+
+create  → CREATE DATABASE ws_<slug> + ws_<slug>_kg, provision a BLANK schema clone of the global
+          atmos / atmos_kg (schema only, no data, no edges), record the workspace + an owner
+          membership tagged `created`. Integrations are NOT copied — they're read globally
+          (auth.context routing), so a fresh workspace has the connections available but zero data.
+join    → add a membership tagged `joined` (the DB already exists).
+switch  → re-point the caller's session at another workspace they belong to.
+delete  → owner-only; drop both workspace DBs and the membership/workspace rows.
+
+Reuses brain/clone_db.py::clone_schema (the existing blank-schema cloner) and the ArcadeDB
+server-admin helpers in auth/db.py.
+"""
+import re
+
+from brain import clone_db
+
+from . import db
+from . import store
+
+GLOBAL_DB = db.GLOBAL_DB         # atmos
+GLOBAL_KG_DB = db.GLOBAL_KG_DB   # atmos_kg
+
+# Integration CONFIG types are shared across every workspace (read from the global atmos), so the
+# workspace DB keeps these blank. Listed here for documentation + the post-clone index assertion.
+GLOBAL_CONFIG_TYPES = {"integrations", "integration_streams", "connections", "connection_streams"}
+
+
+def slugify(name):
+    s = re.sub(r"[^a-z0-9]+", "_", (name or "").strip().lower()).strip("_")
+    s = re.sub(r"_+", "_", s)
+    return s or "workspace"
+
+
+def _unique_slug(name):
+    base = slugify(name)[:40]
+    slug = base
+    i = 2
+    while store.get_workspace_by_slug(slug) is not None:
+        slug = f"{base}_{i}"
+        i += 1
+    return slug
+
+
+def _provision_blank_dbs(db_name, kg_db_name):
+    """Create both DBs (if absent) and clone the global schema into them, blank (no data)."""
+    db.create_database(db_name)
+    db.create_database(kg_db_name)
+    clone_db.clone_schema(GLOBAL_DB, db_name)
+    clone_db.clone_schema(GLOBAL_KG_DB, kg_db_name)
+    # CLAUDE.md §0h hard rule: signal_clean must have NO index. atmos has none, so the clone is
+    # safe — assert it (defensive; a stray index would corrupt counts).
+    _assert_no_signal_clean_index(db_name)
+
+
+def _assert_no_signal_clean_index(db_name):
+    try:
+        from brain import arcade
+        idx = arcade.query_on(db_name, "SELECT FROM schema:indexes")
+        bad = [r for r in idx if r.get("typeName") == "signal_clean"]
+        if bad:
+            print(f"[workspaces] WARNING: {db_name}.signal_clean has {len(bad)} index(es) — "
+                  "dropping to honor the no-index rule.")
+            for r in bad:
+                name = r.get("name")
+                if name:
+                    try:
+                        arcade.command_on(db_name, f"DROP INDEX `{name}`")
+                    except Exception:
+                        pass
+    except Exception as e:
+        print(f"[workspaces] signal_clean index check skipped: {e}")
+
+
+def create_workspace(user_id, name):
+    """Provision a brand-new, isolated, blank workspace owned by user_id."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Workspace name is required.")
+    slug = _unique_slug(name)
+    db_name = f"ws_{slug}"
+    kg_db_name = f"ws_{slug}_kg"
+    _provision_blank_dbs(db_name, kg_db_name)
+    ws = store.create_workspace_row(name, slug, user_id, db_name, kg_db_name)
+    store.add_member(user_id, ws["id"], role="owner", tag="created")
+    return ws
+
+
+def join_workspace(user_id, invite_code=None, slug=None):
+    """Join an existing workspace by invite code (preferred) or slug. Tagged `joined`."""
+    ws = None
+    if invite_code:
+        ws = store.get_workspace_by_invite(invite_code.strip())
+    if ws is None and slug:
+        ws = store.get_workspace_by_slug(slugify(slug))
+    if ws is None:
+        raise LookupError("No workspace found for that invite code.")
+    existing = store.get_membership(user_id, ws["id"])
+    if existing is None:
+        store.add_member(user_id, ws["id"], role="engineer", tag="joined")  # sensible default; owner can change
+    return ws
+
+
+def switch_workspace(user_id, workspace_id, session_token):
+    """Verify membership, then set the session's active workspace."""
+    if store.get_membership(user_id, workspace_id) is None:
+        raise PermissionError("You are not a member of that workspace.")
+    store.set_session_workspace(session_token, workspace_id)
+    return store.get_workspace_by_id(workspace_id)
+
+
+def delete_workspace(user_id, workspace_id):
+    """Owner-only: drop both DBs and remove the workspace + memberships."""
+    ws = store.get_workspace_by_id(workspace_id)
+    if ws is None:
+        raise LookupError("Workspace not found.")
+    if ws.get("owner_id") != user_id:
+        raise PermissionError("Only the workspace owner can delete it.")
+    # drop the data DBs first, then the metadata
+    try:
+        db.drop_database(ws.get("db_name"))
+        db.drop_database(ws.get("kg_db_name"))
+    except Exception as e:
+        print(f"[workspaces] drop DB warning for {workspace_id}: {e}")
+    store.clear_workspace_from_sessions(workspace_id)
+    store.delete_workspace_row(workspace_id)
+    return True
+
+
+def serialize(ws, membership, active_workspace_id=None, include_invite=False):
+    """Shape a workspace for the frontend switcher."""
+    out = {
+        "id": ws.get("id"),
+        "name": ws.get("name"),
+        "slug": ws.get("slug"),
+        "db_name": ws.get("db_name"),
+        "role": (membership or {}).get("role"),
+        "tag": (membership or {}).get("tag"),          # 'created' | 'joined'
+        "active": ws.get("id") == active_workspace_id,
+    }
+    if include_invite and (membership or {}).get("role") in ("owner", "admin"):
+        out["invite_code"] = ws.get("invite_code")
+    return out

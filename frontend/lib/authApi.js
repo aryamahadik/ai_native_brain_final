@@ -1,0 +1,84 @@
+// Auth API client — talks to /api/auth/* on the backend. Every call sends the session cookie
+// (credentials:'include'), which the httpOnly cookie auth depends on. Returns parsed JSON; throws
+// an Error carrying the server's friendly `detail` on failure so the UI can show it inline.
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+
+async function call(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: 'include',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty body */ }
+  if (!res.ok) {
+    const detail = (data && (data.detail || data.message)) || `Request failed (${res.status})`;
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+export const authApi = {
+  // Returns the session payload {user, workspaces, active_workspace_id}, or null if not signed in.
+  async me() {
+    try {
+      return await call('/api/auth/me');
+    } catch (e) {
+      if (e.status === 401) return null;
+      throw e;
+    }
+  },
+  signup(email, password, name) {
+    return call('/api/auth/signup', { method: 'POST', body: { email, password, name } });
+  },
+  login(email, password) {
+    return call('/api/auth/login', { method: 'POST', body: { email, password } });
+  },
+  logout() {
+    return call('/api/auth/logout', { method: 'POST' });
+  },
+  forgot(email) {
+    return call('/api/auth/forgot', { method: 'POST', body: { email } });
+  },
+  reset(token, password) {
+    return call('/api/auth/reset', { method: 'POST', body: { token, password } });
+  },
+  changePassword(current_password, new_password) {
+    return call('/api/auth/change-password', { method: 'POST', body: { current_password, new_password } });
+  },
+  requestEmailChange(new_email, current_password) {
+    return call('/api/auth/request-email-change', { method: 'POST', body: { new_email, current_password } });
+  },
+  confirmEmailChange(token) {
+    return call('/api/auth/confirm-email-change', { method: 'POST', body: { token } });
+  },
+  // Update the display name. Returns the refreshed session payload {user, workspaces, active_workspace_id}.
+  updateProfile(name) {
+    return call('/api/auth/profile', { method: 'POST', body: { name } });
+  },
+  // Active sessions for the 'login & security' panel → { sessions: [{id,label,ip,created_at,current}] }.
+  listSessions() {
+    return call('/api/auth/sessions');
+  },
+  revokeSession(sessionId) {
+    return call(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+  },
+  revokeOtherSessions() {
+    return call('/api/auth/sessions/revoke-others', { method: 'POST' });
+  },
+  // Permanently delete the account (password-confirmed). Clears the session cookie server-side.
+  deleteAccount(password) {
+    return call('/api/auth/account', { method: 'DELETE', body: { password } });
+  },
+};
+
+export default authApi;

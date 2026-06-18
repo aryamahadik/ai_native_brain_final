@@ -1,0 +1,71 @@
+/* Account settings modal — Claude-themed. */
+.acct-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s-5);
+  background: rgba(0, 0, 0, .42);
+  backdrop-filter: blur(2px);
+}
+
+.acct-modal {
+  width: 100%;
+  max-width: 420px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal, 0 24px 60px rgba(0, 0, 0, .24));
+  padding: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  font-family: var(--font-sans);
+}
+
+.acct-head { display: flex; align-items: flex-start; justify-content: space-between; }
+.acct-title { margin: 0; font-size: var(--t-title, 20px); font-weight: 600; color: var(--ink); }
+.acct-email { margin: 2px 0 0; font-size: var(--t-sm); color: var(--ink-3); }
+.acct-x {
+  background: none; border: none; cursor: pointer;
+  font-size: 22px; line-height: 1; color: var(--ink-3);
+  padding: 2px 6px; border-radius: var(--r-sm);
+}
+.acct-x:hover { background: var(--hairline-soft, var(--parchment)); color: var(--ink); }
+
+.acct-tabs { display: flex; gap: 4px; padding: 4px; background: var(--parchment); border: 1px solid var(--hairline); border-radius: var(--r-md); }
+.acct-tab { flex: 1; padding: 8px 10px; font: inherit; font-size: var(--t-sm); font-weight: 600; color: var(--ink-3); background: transparent; border: none; border-radius: var(--r-sm); cursor: pointer; }
+.acct-tab--active { background: var(--canvas); color: var(--ink); box-shadow: var(--shadow-sticky, 0 1px 2px rgba(0,0,0,.06)); }
+
+.acct-body { display: flex; flex-direction: column; gap: var(--s-3); }
+.acct-field { display: flex; flex-direction: column; gap: 6px; }
+.acct-field > span { font-size: var(--t-xs, 12px); font-weight: 600; color: var(--ink-2, var(--ink)); }
+.acct-field input {
+  width: 100%; box-sizing: border-box; padding: 10px 12px;
+  font-size: var(--t-sm); font-family: inherit; color: var(--ink);
+  background: var(--parchment); border: 1px solid var(--hairline-strong, var(--hairline));
+  border-radius: var(--r-md); outline: none;
+  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+}
+.acct-field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak, rgba(201,100,66,.15)); }
+
+.acct-submit {
+  width: 100%; padding: 10px 16px; font-size: var(--t-sm); font-weight: 600; font-family: inherit;
+  color: #fff; background: var(--accent); border: none; border-radius: var(--r-md); cursor: pointer;
+  transition: filter var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
+}
+.acct-submit:hover:not(:disabled) { filter: brightness(1.05); }
+.acct-submit:disabled { opacity: .6; cursor: default; }
+
+.acct-msg { font-size: var(--t-xs, 13px); padding: 9px 11px; border-radius: var(--r-md); line-height: 1.4; }
+.acct-msg--err { color: var(--danger, #b3261e); background: var(--danger-weak, rgba(179, 38, 30, .08)); }
+.acct-msg--ok  { color: #1f7a4d; background: rgba(31, 122, 77, .1); }
+.acct-msg--dev { color: var(--ink-2, var(--ink)); background: var(--parchment); border: 1px dashed var(--hairline-strong, var(--hairline)); }
+.acct-msg--dev a { color: var(--accent); }
+
+.acct-foot { display: flex; justify-content: flex-end; border-top: 1px solid var(--hairline); padding-top: var(--s-3); }
+.acct-link { background: none; border: none; padding: 0; font: inherit; font-size: var(--t-sm); cursor: pointer; color: var(--ink-3); }
+.acct-link--danger { color: var(--danger, #b3261e); }
+.acct-link:hover { text-decoration: underline; }

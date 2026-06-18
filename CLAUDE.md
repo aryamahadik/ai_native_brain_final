@@ -268,6 +268,36 @@ still PURE-LLM — no hardcoded routing words):
   spot. GOTCHA: `touch server.py` reloads uvicorn mid-request → SSE disconnect (the §0d reload race);
   test in a fresh process or after the reload settles.
 
+**Fix (2026-06-17 — honor "don't web search").** "what does jiffy shirts do — DO NOT web search, tell by ur own"
+still web-searched: the pure-LLM router routed the external entity to `web`, ignoring the explicit instruction.
+FIX: an explicit anti-search directive is a direct LANE CONSTRAINT (like a force-lane button), not an intent
+guess, so honor it deterministically — `_NO_WEB_RX` ("don't/no/without … web search/search the web/google/
+browse", "from/by your own", "by yourself", "from memory/your own knowledge") and, after the router decides, if
+`intent==web` AND the message matches → override to `chat` (answer from model knowledge). The router PROMPT was
+also hardened (CRITICAL OVERRIDE in the web bullet + the precedence rule). Verified: the exact message → chat, no
+web step, answers from knowledge (router itself also honored it). Negatives unaffected ("latest news on tesla",
+"who is the ceo of openai", "search the web for X" still → web).
+
+**Fix (2026-06-17 — router knows what's RUNNING; stop is never a web search).** During a live web scrape the
+router web-searched "stop it"/"stop everything" and "give me live status / show me its widget" — it had NO
+context that a scrape was running, so it routed scrape-control/status to `web` ("the router is dead … doing
+bunch of random things … make this everything dynamic and study the user query"). TWO scoped fixes in
+`_route_chat_turn` + the handler (router-only, nothing else touched): **(1) LIVE RUNTIME CONTEXT (the dynamic
+fix)** — when `_WEBSCRAPE['status']=='running'`, a `[LIVE CONTEXT: a web scrape is RUNNING for "<query>"]` block
+is injected into the router's user prompt teaching that control (stop/cancel/pause), live status/progress
+(is-it-going / give-me-live / show-its-widget / how-many-so-far), and the data it's collecting → `agent` (it owns
+web_scrape_status/web_scrape_stop), NEVER `web`; a FINISHED scrape with stored items injects a smaller
+"scraped-data → agent" note. So the LLM **studies the query WITH live state** (dynamic, not a keyword rule).
+**(2) STOP-COMMAND SAFETY NET** — `_STOP_CMD_RX` (a SHORT, anchored control command: stop/cancel/halt/abort/
+pause/kill/quit/nvm/"stop it"/"stop everything"/"can u stop") + a post-route guard: if the router still slipped a
+stop command to `web`, force `agent` when a scrape is running (so it actually stops) else `chat` — a stop command
+is NEVER a web search. Anchored `^…$` so real questions that merely CONTAIN "stop" ("stop the war in ukraine
+latest news", "how do i stop a docker container") still → `web` (no over-fire). Verified in-process (fake LLM
+forced to the buggy `web` on every turn): running-scrape status/widget/control prompts all carry the live-context
+block; stop→agent(running)/chat(idle) for 5 phrasings; 2 negatives stay web; idle injects no block (normal routing
+unchanged). Consistent with the §0r "honor an explicit lane constraint deterministically, intent stays LLM"
+doctrine.
+
 ## 0s. THINKING-UI ORDER + COMPLETE-SCOPE FOLLOW-UPS (2026-06-13)
 
 Two fixes (chat paths only — investigation analysed & left untouched):
@@ -739,6 +769,404 @@ active window. Prompt hardened: "EVERY new scrape request starts the FULL flow �
 to web_scrape_start because a leftover search exists; only skip when the user is answering YOUR config/paid
 question in THIS flow." Verified: with a stale pending present, "hi can u scrape jiffy.com shirts" → asks config
 (idle, no start); and a real request→search(gate holds, idle)→confirm→running still works.
+
+**Fix (2026-06-17f — "flow breaks / not continuous like Claude Code").** The flow STALLED between steps: after
+the user gave config, the agent recapped "Looks good? I'll kick off now!" (or even wrote a Python SCRAPE SCRIPT)
+WITHOUT calling web_scrape_search — nothing happened until the user nudged with "what is status". ROOT CAUSE:
+gpt-oss is unreliable at chaining config→search→paid→start tool calls across turns; prompt-only can't fix it.
+FIXES (continuity made DETERMINISTIC): (1) **web_scrape_search EMITS the paid Include/Skip elicit itself**
+(`tools_scrape._h_search` yields a `{type:elicit}` with the found paid-source names) — the moment a search
+completes the paid question is on screen; that handoff is gone. (2) **STEP-2 search backstop** (route_agent
+post-loop): if the user clearly provided config (`_parse_scrape_config` pulls pages+intensity+query+keyword from
+recent USER messages; returns None unless BOTH pages AND intensity present), the agent asked NO question this
+turn (`elicit_seen`), and no search/scrape happened → the server runs web_scrape_search deterministically (which
+emits the paid elicit). (3) Prompt rewritten as a crisp CONTINUOUS step-flow with ANTI-STALL rules ("never recap
+'looks good?' and stop — just SEARCH"; "the search tool shows the paid question, don't ask it yourself"). The
+STEP-3 start safety net (17d) is the analogous backstop for search→start. **Measured: 4/4 stall-scenario runs
+ended with the paid elicit (3× the agent searched, 1× the backstop caught it); STEP-3 confirm→running verified.**
+GOTCHA: `print()` to a redirected log is block-buffered — use `flush=True` for live backstop logs.
+
+**Fix (2026-06-17g — "he didn't give me popup?" + STEP-1 deterministic + gate hole).** The agent NARRATED the
+config questions as a text list instead of calling ask_user_input → no tappable popup. ROOT CAUSE: same gpt-oss
+narrate-don't-call failure, now at STEP 1. FIX: **STEP 1 is now fully DETERMINISTIC, server-owned** — when a
+FRESH scrape request arrives with no config yet (`_is_scrape_request(last_user)` + `_parse_scrape_config` is None
++ no active flow + not running), the route_agent branch emits the 3-question config wizard
+(`_config_wizard_elicit`: pages 2/5/10/all · intensity low/med/high · keyword = the query + a domain-stripped
+variant + 'type my own') and RETURNS before running the agent at all (STEP 1 needs no reasoning; the LLM only
+drives STEP 2 search + STEP 3 start). Measured **4/4 fresh requests → the config popup, deterministically**.
+ALSO closed a CONFIRM-FIRST **gate hole**: `_scrape_gate_blocked` matched the start query to the search query, so
+when the agent rephrased between them (searched 'jiffy.com shirts', started 'jiffy shirts') a same-turn start
+slipped through → it scraped before the user answered the paid question. Now it blocks ANY same-turn
+search→start (the per-turn reset still allows a start on a later turn). Verified clean E2E: STEP1 wizard →
+STEP2 search+paid (idle, no start) → STEP3 Skip → running. The full chain (STEP 1 server-deterministic; STEP 2
+agent-or-backstop, search tool emits the paid elicit; STEP 3 agent-or-backstop) is continuous regardless of the
+model dropping any tool call.
+
+**Fix (2026-06-17h — paid elicit "shows again and again").** The paid Include/Skip question re-appeared on
+follow-up turns. ROOT CAUSE: `web_scrape_search` (which emits the paid elicit) ran more than once per scrape —
+the agent re-searched on follow-ups (often with a REPHRASED query) and/or the STEP-2 backstop re-fired, each
+re-emitting the elicit. FIX: **state-based idempotency** — `/api/webscrape/search` returns the cached
+classification (`cached:True`, no SearXNG re-run) whenever results already exist + nothing's running + the
+scrape hasn't started yet (`public_urls and status!=running and query!=search_query`), keyed on STATE not the
+query STRING (the model rephrases the query, defeating an exact-query check — same flaw as the old gate hole).
+`tools_scrape._h_search` skips re-emitting the paid elicit on a `cached` result; the STEP-2 backstop's
+`_already_searched` is the same state check. A NEW scrape request (STEP-1 wizard) CLEARS the prior search
+(search_query/public_urls/paid/pending) so the next flow's search is fresh. Also closed the related gate hole:
+`_scrape_gate_blocked` now blocks ANY same-turn search→start (was query-matched, so a rephrase slipped through
+and started before the paid decision). Verified E2E: A(request)→wizard, B(config)→search+paid elicit ×1,
+C/D(follow-ups)→paid ×0 (agent re-searched but cached→no re-emit). So the paid question shows exactly ONCE per
+scrape flow.
+
+## 0w-i. SCRAPE FLOW — fully SERVER-DETERMINISTIC orchestrator (2026-06-17i, supersedes the agent-driven flow + backstops)
+
+The chat web-scrape flow was repeatedly messy (premature start at the config step, re-search on Skip, leaked
+agent planning text, the paid question "again and again") because the **unreliable gpt-oss agent orchestrated
+the multi-step flow** and a growing pile of post-loop backstops tried to patch each handoff. A 19-agent
+adversarial audit (`scrape-flow-audit`) confirmed **11 bugs** in that scheme — re-fire (backstops re-emit the
+wizard/paid question on later narrating turns once state ages/finishes), premature-start (the STEP-3 backstop
+started a scrape from the AGENT's NARRATION with no real user confirmation, and bypassed the gate same-turn),
+stalls, and global-state cross-conversation leaks.
+
+**Rebuild: a per-thread PHASE machine, server-owned, the LLM never touches the flow** (`server.py`). In the
+`route_agent` branch, BEFORE the agent loop, a deterministic orchestrator drives every step and returns early:
+`_SCRAPE_PHASE[thread_id]` ∈ {None → awaiting_config → awaiting_paid → None}. Each user answer advances exactly
+ONE phase: (1) a scrape request (`_is_scrape_request`) → emit `_config_wizard_elicit` (pages/intensity/keyword),
+phase=awaiting_config, clear prior search; (2) `awaiting_config` → run web_scrape_search (emits the paid
+Include/Skip elicit), phase=awaiting_paid; (3) `awaiting_paid` + a paid DECISION (`_scrape_paid_decision`:
+include/skip/cancel) → web_scrape_start, phase=None. A one-shot "scrape X, 5 pages, med, keyword Y" goes
+straight to search. The agent loop now runs ONLY for non-flow turns (mid-flow questions, status/stop, the
+external_scrape_search corpus query, non-scrape tasks). **The 3 post-loop backstops were DELETED** (orchestrator
+supersedes them — they were the re-fire/premature-start source). A **mid-flow router override** forces the agent
+lane when `_scrape_get_phase(thread)` is set, so a short ambiguous answer ("Skip", "5 pages medium") can't be
+mis-routed to chat/lookup and strand the flow. web_scrape_start **consumes** the pending search state on commit
+(clears search_query/public_urls/paid/pending) so no later turn can re-search/re-show or leak it. **Verified E2E
++ deterministic:** T1 request→config wizard (idle), T2 config→search+paid (idle, no premature start), T3 Skip→
+running, T4 "what's the status"→status widget (NO re-fired wizard/paid). The flow is now exactly what the user
+asked for: query → config → identify URLs → paid wizard → running, one action per turn, no leak. KNOWN
+LIMITATION (audit, not yet fixed; low risk for a single-user app): `_WEBSCRAPE` search results are still a
+process GLOBAL — two conversations BOTH mid-scrape-flow simultaneously could cross-contaminate (the per-thread
+PHASE is scoped, the search RESULTS are not); the scraper itself is one-run-at-a-time anyway.
+
+**Fix (2026-06-17i-2 — "AI Web scraping" toggle did nothing).** The composer's "AI Web scraping" toggle (`scrape`
+state in ChatView) only showed a chip — it was NEVER sent to the server (`onSend` passed `forceLane` but not
+`scrape`; ChatWorkspace filtered force_lane to lookup/web only). So selecting it left the request to the auto-
+router, which sent "scraping data for X" to the WEB-SEARCH lane (search results), not the scrape flow. FIX: the
+toggle now sends `force_lane='scrape'` (ChatView `onSend(..., scrape ? 'scrape' : forceLane)`; ChatWorkspace lets
+'scrape' through + treats it as non-investigation); server force-lane handler maps `scrape`→`intent:agent` +
+`route['force_scrape']=True`, and the orchestrator treats a force_scrape turn as a fresh scrape request (uses the
+message as the topic) UNLESS the thread is mid-flow (then the phase machine advances). Verified E2E in the UI:
+toggle on + "need scraping data for jiffy.com shirts" → STEP-1 config wizard (NOT web search).
+
+## 0w-j. SCRAPER URL GATHERING — quality Google-SEO-grade URLs restored (2026-06-17j)
+
+The scraper was feeding OFF-TOPIC/low-quality seed URLs (e.g. "best running shoes 2024" → Best Buy, dictionary
+definitions of "best", Do-it-Best, "10 BEST restaurants"). ROOT CAUSE diagnosed by probing the SearXNG instance
+per-engine: **google/duckduckgo/brave all return 0 results there — only Bing answers, and Bing WORD-MATCHES
+("best" → Best Buy / dictionaries) instead of the subject**. So the whole pipeline was fed Bing-word-match junk.
+Fixes (all in `ai_web_scraper.py`, URL-gathering only — nothing else touched):
+- **`search_web` now MERGES SearXNG + DuckDuckGo** (was SearXNG-with-DDG-only-as-fallback). DDG directly returns
+  the quality results SearXNG's dead engines couldn't — this is the single biggest win.
+- **Rank-preserving ROUND-ROBIN merge** of the per-query result batches (was concatenation, which buried query-2's
+  #1 under query-1's #30). Deliberately does NOT lead with the raw "best X" query (on a word-matching backend it
+  returns junk); the SUBJECT-prominent angle VARIATIONS carry the quality, so interleaving lets them lead.
+- **Junk-domain denylist** (`_JUNK_DOMAINS`: merriam-webster/cambridge/dictionary.com/collins/… definition +
+  utility sites) dropped in `heuristic_filter` — they're systematic noise for "best/reviews/quality" words.
+- **Re-tightened `ai_filter_urls`** prompt: STRICT on-topic relevance (drop a page that merely shares a word —
+  dictionaries, unrelated products) while keeping ALL genuinely relevant authoritative sites.
+- **Domain-diversity cap** (`SCRAPER_MAX_PER_DOMAIN`=6) so one site (e.g. the official jiffy.com ranking #1 on
+  every variation) can't take the whole top — diverse sources (reddit/trustpilot/g2/…) surface; the scraper
+  paginates within a domain anyway.
+- Wider pool: `SCRAPER_SEARXNG_PAGES`=2, `SCRAPER_RESULTS_PER_QUERY`=30, both sources; quantity floor
+  `SCRAPER_MIN_URLS`=20 tops up from the rank-merged (quality-first) list.
+**Measured (all genres):** running shoes → believeintherun/runrepeat/runnersworld/rtings (108 domains); crm →
+forbes/g2/capterra/pcmag/techradar; aspirin → drugs.com/mayoclinic/nhs/webmd/nejm; earbuds (live endpoint) →
+cnet/engadget/rtings/soundguys/theverge/pcmag. Knobs: `SCRAPER_JUNK_DOMAINS`, `SCRAPER_MAX_PER_DOMAIN`,
+`SCRAPER_RESULTS_PER_QUERY`, `SCRAPER_SEARXNG_PAGES`, `SCRAPER_MIN_URLS`, `READ_WEB_SEARXNG_ENGINES`.
+
+**Fix (2026-06-17j-2 — "only 13 URLs").** A scrape gathered only ~13 URLs. ROOT CAUSE: the config-wizard
+answer echoes the QUESTION text (ElicitCard joins each Q as `"<prompt> → <value>"`), so the STEP-2 message
+contained "…should I **scrape** for "jiffy.com shirts"**? →** 5 pages"; `_scrape_query_from_msgs` matched that
+"scrape" and extracted the GARBLED query `"jiffy.com shirts"? →`, which the search then ran on → ~13 junk
+results (and the relevance keyword was garbled too). FIX (server.py orchestrator): STEP 1 now REMEMBERS the
+clean topic (`_scrape_set_phase(tid, "awaiting_config", query=_q)` → `_SCRAPE_PHASE[tid]={"phase","query"}`) and
+STEP 2 REUSES it (`_scrape_get_query`) instead of re-extracting from the wizard echo; `_parse_scrape_config`
+now pulls the keyword from the wizard's structured `keyword…→ <value>` line. Verified: clean query → high
+intensity gathered **203 candidates → 128 public URLs** (jiffy.com/reddit/trustpilot/bbb/t-shirtforums), was 13.
+**Lesson: never re-derive a value from a message that ECHOES the prompt — capture it once at the source and carry it.**
+
+**Change (2026-06-17k — REMOVED keyword/relevance matching, per user).** The user wanted the scraper back to its
+ORIGINAL behavior: scrape every page found for the query, NO keyword/relevance gating. Removed: (1) the config
+wizard's KEYWORD question — `_config_wizard_elicit` now asks only pages + intensity (2 questions); (2) the
+per-page RELEVANCE GATE in `ai_web_scraper.scrape_and_extract` (the `is_page_relevant` call + the `IRRELEVANT:`
+loop branch + the `gate_relevance` param) — every fetched page is now extracted; (3) all `match_keywords`
+plumbing (`_parse_scrape_config` returns `match_keywords:[]`, the orchestrator forces `[]`). KEPT: the
+`gather_urls` + `ai_filter_urls` URL-QUALITY filter (the user wanted quality, query-relevant URLs) — that is a
+SEED-URL quality filter, NOT the per-page keyword gate. `is_page_relevant`/`_embed_one`/`RELEVANCE_MIN_COSINE`
+remain defined but UNUSED (dead, harmless). Verified: 2-question wizard; scrape logs clean "Extracting content
+with AI…" (no "relevant: keyword/semantic" suffix), every page extracted, no IRRELEVANT skips.
+
+**More-premium URL retrieval + Google probe (2026-06-17k-2).** Probed the SearXNG instance (`atmos-searxng`
+docker, config `~/.atmos-searxng/settings.yml`, `limiter:false`) PER ENGINE: working = google, bing, duckduckgo,
+brave(20 results!), startpage, mojeek, qwant; broken = yahoo. So expanded `SEARXNG_ENGINES` to all 7 strong ones
+(was google,ddg,brave,startpage,bing) — SearXNG MERGES + DEDUPS them and ranks by cross-engine agreement
+(SEO-grade), and `search_web` also merges the DDG library directly, all deduped by URL. Bumped breadth:
+`SCRAPER_SEARXNG_PAGES`=3, `SCRAPER_RESULTS_PER_QUERY`=40. Measured (med intensity): earbuds **216 URLs/137
+domains** (soundguys/rtings/techradar/engadget), crm **687/431** (forbes/g2/capterra/hubspot), jiffy.com shirts
+**75/46** (reddit/trustpilot/t-shirtforums). **GOOGLE finding:** google IS enabled but Google intermittently
+**"Suspended: CAPTCHA"**-blocks the SearXNG IP (worked one minute, 5/5 CAPTCHA the next) — NOT a settings flip;
+real reliable Google needs a SERP API (paid) or rotating proxies. The 6 other engines make Google non-essential
+(quality is already premium without it). engine timeouts are 3.0s in /config — a higher `outgoing.request_timeout`
+in settings.yml would help SLOW engines (not the google CAPTCHA).
+
+## 0x. USER AUTH + PER-WORKSPACE DATA ISOLATION (BUILT 2026-06-17)
+
+The app is now gated behind real user auth, and each workspace is its own isolated ArcadeDB
+database. NEW package **`auth/`** (12 modules) + a NEW global database **`atmos_auth`** + a small,
+surgical `server.py` wiring + a NEW frontend auth/onboarding/switcher layer. Flow:
+**sign in → onboarding (create OR join a workspace) → the app, scoped to that workspace.**
+
+**Auth (secure, end-to-end).** Endpoints `/api/auth/{signup,login,logout,me,forgot,reset,
+change-password,request-email-change,confirm-email-change}` (`auth/routes.py`). **Argon2id**
+passwords (`argon2-cffi`); sessions = an opaque `secrets.token_urlsafe(32)` in an **HttpOnly +
+SameSite=Lax** cookie (`atmos_session`), DB stores only `sha256(token)` (`sessions.id`) → XSS-safe
++ instantly revocable. Reset/email-change = single-use, time-boxed (1h), **hashed-at-rest** tokens;
+generic **no-enumeration** responses on login/forgot (+ a `dummy_verify` argon2 timing equalizer on
+the user-not-found login path); ALL sessions revoked on password reset/change. Email delivery is a
+seam (`auth/email.py::send_email`) — sends via SMTP_* env if set, else **dev-delivers** the link in
+the API response (`dev_reset_link`/`dev_email_change_link`) so it's testable with zero email infra.
+`atmos_auth` (`auth/schema.py`, 6 DOCUMENT types): `users`(UNIQUE email) · `sessions` ·
+`password_reset_tokens` · `email_change_tokens` · `workspaces`(slug+invite_code UNIQUE,
+db_name/kg_db_name) · `workspace_members`(UNIQUE (user_id,workspace_id), `tag`∈created|joined).
+
+**Per-workspace isolation = a DB pair per workspace.** Create → `CREATE DATABASE ws_<slug>` +
+`ws_<slug>_kg` (ArcadeDB server API `POST /api/v1/server`), then **`brain/clone_db.py::clone_schema`**
+clones the global atmos/atmos_kg schema BLANK (no data, no edges) into them (`auth/workspaces.py`).
+A guard drops any `signal_clean` index the clone copied (CLAUDE.md §0h no-index rule). So a new/
+switched workspace is genuinely empty (verified: chat 0, kg_nodes/edges/signals 0). **Routing:**
+`server.py`'s `arcade_query`/`arcade_kg`/`arcade_command` now read `auth.context.active_db()` /
+`active_kg_db()` (a **contextvar** the ASGI `AuthMiddleware` sets per request from the session's
+`workspace_id`), falling back to the global atmos/atmos_kg when unscoped. The middleware is a RAW
+ASGI middleware (NOT BaseHTTPMiddleware — contextvars must propagate to the route + threadpool +
+the whole SSE duration) and is mounted **BEFORE CORS** so CORS stays OUTERMOST (its headers must
+reach the gate's 401). Subprocess `BRAIN_DB` (investigations/kg_worker) — wire to `active_kg_db()`
+(the constants already funnel through 2 vars + 5 spawns; pending for the agent/investigation lanes).
+
+**Integrations are the ONE thing shared across workspaces.** The ingest layer (catalog +
+`connections` + `connection_streams`) is **global-pinned** (`_ingest_routes.register(app,
+_arcade_query_global, _arcade_command_global)`), so a tool connected once shows connected in every
+workspace (verified: blank Acme workspace → `/api/integrations/catalog` shows 15/18 connected). The
+per-workspace `/api/integrations` overview (raw/signal/kg counts) is correctly 0 in a blank ws.
+
+**GOTCHA fixed — chat file-backup pollution.** The chat layer's host-side JSONL backup
+(`.chat_backup/`, §0d durability) is GLOBAL; `list_threads` re-restores it into the DB when empty —
+which dumped every global chat into a blank workspace the moment you entered it. FIX:
+`_append_backup` + `_restore_chat_from_backup` now no-op when `auth.context.active_db() is not None`
+(i.e. scoped to a workspace) — the backup is a durability net for the GLOBAL atmos chat only;
+workspace chat lives in its own DB and stays blank.
+
+**AI MEMORY is workspace-isolated too (2026-06-17).** The `memory/` package (facts · profile ·
+casefiles · refs · ledger · compaction · episodic · agent_artifacts) routed every tier through
+`memory/store.py::arcade()` with `target = db or ARCADE_DB` → the GLOBAL atmos, so a NEW workspace
+recalled the OLD workspace's memory. Fix: `arcade()` now targets `db or _active_db() or ARCADE_DB`
+(reads the same `auth.context` contextvar), `arcade_kg` (freshness bridge) uses `_active_kg_db()`,
+and `ensure_schema()` is tracked PER target DB (`_schema_ready_dbs` set, not a single Event) so each
+workspace's memory types are ensured on first use (the schema clone already provisions them — atmos
+has all 8). `memory.recall_context`/`remember_turn` run in-process per chat turn, so they read/write
+the ACTIVE workspace's memory; a fresh workspace starts with ZERO memory of any other. Verified: a
+fact written in workspace A is absent from global atmos AND from a second fresh workspace (blank).
+
+**Frontend.** `lib/{authApi,workspaceApi}.js` + `lib/apiFetch.js` (one scoped `window.fetch`
+monkey-patch adds `credentials:'include'` to API-base requests — the cookie is cross-origin
+:3000/:3007→:8000, same-SITE localhost so the Lax cookie is sent). `components/auth/{AuthFlow,
+Onboarding,AccountModal}.{js,css}` (Claude-themed, login/signup/forgot/reset · create-or-join ·
+change-email/change-password). `app/page.js` gates: not-signed-in→AuthFlow, no-workspace→Onboarding,
+else the shell; the section is **keyed by workspace id** so switching remounts → re-fetches that
+workspace's (blank) data. `MasterPanel.js`'s pre-existing switcher mock is now wired to live data
+(create/join/switch/delete + created|joined badge + owner-only delete + sign out); the greeting name
+comes from the signed-in user (was hardcoded 'Arya'). **Flag `AUTH_REQUIRED` (default ON)** — set 0
+for the open-app escape hatch (byte-identical to pre-auth). Runs under SYSTEM python3.12 (argon2/
+PyJWT/itsdangerous installed there, not `.venv`). **Verified E2E in the preview**: gate→signup→
+onboarding→create "Jiffy Shirts" (slug jiffy_shirts, tag created)→app; fresh "Acme Co"→blank
+chat+KG, integrations shared; join-by-invite→tag joined; change-pw revokes+rotates; change-email
+two-step confirm. Knobs: `AUTH_SESSION_TTL`/`AUTH_RESET_TTL`/`AUTH_COOKIE_SECURE`/`AUTH_RL_*`/
+`ARCADEDB_AUTH_DATABASE`/`AUTH_APP_URL`/`SMTP_*`.
+
+**Security-hardened (5-agent adversarial review).** Isolation has NO per-row scoping — it's PURELY
+the workspace-DB contextvar, so two properties are load-bearing and now enforced: (1) every
+subprocess (`investigate_all`/`chat_lookup`/`brain.run_all`/`deep_investigate`/`kg_worker`) spawns
+with `BRAIN_DB=_active_kg_db_name()` (the request's workspace KG, captured in-context) — was the
+biggest leak (investigations read the GLOBAL KG); the kg_worker is keyed by kg_db (kill+respawn on
+mismatch). (2) `deps.resolve()` RE-CHECKS `get_membership` every request — never binds a workspace
+DB the caller isn't a current member of (closes a revoked-membership window). (3) An authed user
+with NO active workspace FAILS CLOSED on data routes (middleware → 409 `no_workspace`; only
+`/api/auth/*`+`/api/workspaces*` allowed) so a direct API call can't read the global atmos.
+(4) reset/email-change token consume is ATOMIC (`UPDATE … WHERE used=false`, check affected); dev
+links are suppressed in production (`ENV`-gated); CORS narrowed to real methods/Content-Type;
+cookie-delete attrs match Set-Cookie; `_is_public` exact-prefix. Confirmed sound: Argon2id, opaque
+hashed-at-rest session, parameterized SQL (no injection), slugify makes DDL injection impossible,
+contextvar design correct. Pre-prod TODO (localhost-OK now): `AUTH_COOKIE_SECURE=1`+SameSite=strict,
+reset tokens out of the URL query string (POST-exchange), shared-store rate limiter.
+
+**TEAM section + roles & permissions (2026-06-17).** The `team` nav section is built (premium,
+Claude-themed, NOT placeholder). `auth/roles.py` defines the role model: **owner** (the creator) ·
+**admin** · **manager** · **engineer** · **viewer**, each with a default permission set over a 9-key
+catalog (manage_members/roles/workspace/billing/integrations · view/export_data · manage_products ·
+run_investigations). A joiner defaults to `engineer` (was legacy `member`; `normalize_role` maps old
+rows). The OWNER can change any member's role and toggle a role's permissions; the matrix override
+persists per workspace on `workspaces.role_permissions` (JSON; schemaless, no index). Endpoints
+(`auth/routes.py`, owner-gated by `workspaces.owner_id == user`): `GET /api/team` (members + roles +
+permissions + effective matrix + my_role + invite_code), `POST /api/team/members/{uid}/role`,
+`DELETE /api/team/members/{uid}`, `POST /api/team/roles/{role}/permissions` (owner role is locked —
+always all). Frontend `components/team/TeamPage.js` + `team.css` + `lib/teamApi.js`, wired in
+`page.js` (`activeSection==='team'`): a **Members** tab (colored avatars, You chip, role badge or an
+owner-only role <select>, Creator/Joined tag, join date, owner-only remove, an invite-code popover)
+and a **Roles & permissions** tab (role cards + a color-coded editable permission matrix — owner
+toggles cells, others read-only, owner column always-on/locked). Permissions are DEFINED + owner-
+manageable now; per-feature ENFORCEMENT is the next layer (the model is the foundation). Verified
+E2E: owner sees self as Owner/Creator; a joiner shows Engineer/Joined; role change + permission
+toggle persist; non-owner role change → 403, editing the owner role → 400.
+
+## 0y. ACTIVITY LOG — per-workspace who-did-what audit trail (BUILT 2026-06-17)
+
+The "Activity log" Setup section (was a "Coming soon" placeholder) is now a real, detailed, time-stamped
+feed of every important user action in the workspace. NEW package **`activity/`** (`store.py` + thin
+`__init__`) + a small surgical instrumentation across the existing handlers + a NEW frontend section.
+
+**Backend.** `activity.record(action, *, title, detail, category, actor, target_*, meta, db, workspace_id)`
+is FIRE-AND-FORGET + NEVER raises into a request: it resolves the actor + target DB **synchronously** in
+the request context (so the contextvars are read while set), then does the actual ArcadeDB INSERT on a
+**daemon thread** → zero added latency on hot paths (chat streaming) and contextvar-independent inside the
+thread. Events live in the ACTIVE workspace's DB (`activity_events` DOCUMENT type), resolved from
+`auth.context.active_db()` exactly like `memory/store.py` — so a workspace's log only ever shows ITS
+activity (lazy `ensure_schema` per target DB; NO index — reads `ORDER BY seq DESC SKIP/LIMIT` scan+sort,
+safe per the project's index caveats). The ACTOR comes from a NEW **`auth.context.active_user()`
+contextvar** (added `user` param to `set_active`, wired in `auth/middleware.py`) so even handlers with no
+`ctx` dependency (chat / investigate / scrape / brain) attribute who-did-it. Endpoint **`GET /api/activity`**
+(`limit/offset/category/q`) returns `{events, has_more, counts, total}` — workspace-scoped via the gate.
+
+**Instrumented actions** (each one `record(...)`, best-effort): chat thread **created/renamed/deleted**
+(server.py) · every chat turn → "Asked a question / Ran a data lookup / Asked the AI agent" with the routed
+**lane** (chat_complete, AFTER the route settles; SKIPS investigation escalations — /api/investigate logs
+those — and scrape-flow control turns) · **investigation started** (/api/investigate) · **web scrape started**
+(meta: pages/intensity/paid) · **AI-Brain run** (raw count) · integrations **connected/disconnected/synced
+(non-dry-run only)/purged** (ingest/api_routes.py) · workspace **created/joined** (logged into the NEW
+workspace's OWN db via `record_for`/`db=`) · team **role-changed / member-removed / permissions-changed**
+(auth/routes.py, actor from ctx) · account **login/logout/password-changed/email-changed** (login→default
+workspace db, the rest→active workspace).
+
+**Frontend.** `lib/activityApi.js` + `components/activity/ActivityLog.js` + `activity.css`, wired in
+`app/page.js` (`activeSection==='activity'`). **MINIMAL, premium, editorial** Claude-themed feed (dark +
+light, design-system tokens) — the first cut's rainbow tinted-circle category icons read "AI-generated"
+so they were REMOVED. Now: monochrome line icons (the only color is the actor's initials avatar + REAL
+integration **brand logos**) — an integration event renders the genuine Stripe/Jira/Sentry/… logo via the
+Iconify `logos:` set (`BRAND_ICON` slug→icon map, same source as the Integrations page; `target.id` is the
+slug; white tile, falls back to a mono icon). Layout: header + live count + Refresh, debounced search,
+day-grouped (Today/Yesterday/date) timeline with a quiet 1px rail, 32px node (brand logo OR mono icon),
+small colored actor avatar, "<Actor> <action>" sentence, muted detail line, outlined lowercase meta chips,
+ONE relative time (right), Load-more pagination, gentle 30s auto-refresh, skeleton/empty/error states.
+**FULL-WIDTH overview LAYOUT** (was a narrow 760px centered column that read like a chatbot — fixed): a
+`1fr + 300px` grid like the Integrations overview — the feed fills the main column, a sticky RIGHT RAIL
+holds an **Overview** card (total events · distinct people · last-activity) + a **Filter by type** vertical
+list (the category filter moved here from pills; mono icon + label + count, active = terracotta). Collapses
+to one column with the rail on top at ≤980px. **Verified:** backend `record→recent` round-trip on live ArcadeDB (correct shaped data); route
+registered (`/api/activity` in openapi); component mounts + `activity.css` loads on a fresh page load (new
+CSS chunk needs a full reload, not Fast Refresh — the §0s stale-bundle gotcha); premium look confirmed in
+BOTH themes via a faithful CSS+tokens render. (A live authed screenshot was blocked only by the preview's
+session expiring — every authed endpoint incl. /api/team 401'd — not the feature.) Knobs:
+`ACTIVITY_LOG_ENABLED`, `ACTIVITY_READ_CAP`.
+
+## 0z. SETTINGS SECTION — the comprehensive control center (BUILT 2026-06-18)
+
+The `settings` (and `billing`) nav items — previously "coming soon" placeholders — are now a full,
+premium Settings hub: a left rail (Account · Workspace · Preferences) over a focused content column,
+all grounded in the live session + backend. **Frontend** `components/settings/SettingsPage.js` +
+`settings.css` (token-driven, dark+light, `set-` prefix; reuses the design system — hairline cards, the
+terracotta accent, premium switch/segmented/theme-card components — NOT generic spacing). Wired in
+`app/page.js`: `settings`→SettingsPage (pane from `settingsCategory`), `billing`→SettingsPage on
+`plan & usage`; the sidebar account button now opens Settings→Profile (was the AccountModal modal, still
+imported as a harmless fallback). **9 panes:** Profile (display-name edit · email-change 2-step · verified
+badge · role · member-since · **delete account**), Login & security (change password · **active sessions**
+list w/ device label + revoke + sign-out-everywhere), Notifications (device prefs in localStorage),
+Workspace General (rename · description · read-only slug · owner/members/created · workspace switcher ·
+leave/delete danger zone), Members & roles (embeds `<TeamPage embedded/>` — added an `embedded` prop +
+`.tm-page--embed` that drops TeamPage's own page chrome), Invitations (invite code · copy · regenerate ·
+join steps; gated on `manage_members`), Plan & usage (Self-hosted plan + real usage: workspaces/members/
+connected-integrations from the live session+catalog+detail), Appearance (theme cards via `setTheme` +
+sidebar-collapse default), Chat & AI (default model / thinking / reasoning-effort → the SAME
+`atmos_chat_model`/`_thinking`/`_effort` localStorage keys ChatWorkspace reads, so they take effect).
+
+**Backend — 7 NEW endpoints** (`auth/routes.py` + `auth/store.py`, all gated by `require_user`,
+activity-logged best-effort, follow the existing patterns): `POST /api/auth/profile` (rename) ·
+`GET /api/auth/sessions` (live sessions + `_ua_label` device string, current flagged) ·
+`DELETE /api/auth/sessions/{id}` (revoke one; clears the cookie if it's the current one) ·
+`POST /api/auth/sessions/revoke-others` · `DELETE /api/auth/account` (password-confirmed: deletes OWNED
+workspaces incl. their DBs via `ws.delete_workspace`, removes membership from others, then `store.delete_user`;
+clears cookie) · `GET /api/workspaces/{id}` (detail: description/created/owner/member_count/permissions/
+invite) · `POST /api/workspaces/{id}` (rename + description; `manage_workspace`) · `POST /api/workspaces/{id}/
+regenerate-invite` (`manage_members`) · `POST /api/workspaces/{id}/leave` (non-owners; repoints session).
+Store adds `set_name`/`delete_user`/`list_user_sessions`/`delete_session_by_id`/`delete_other_sessions`/
+`update_workspace_meta`/`regenerate_invite`. `workspaces.description` is a new schemaless prop (no schema
+change needed — written like `role_permissions`). Frontend libs: `authApi` (+updateProfile/listSessions/
+revokeSession/revokeOtherSessions/deleteAccount), `workspaceApi` (+detail/update/regenerateInvite/leave).
+
+**TWO HARD GOTCHAS fixed (both surfaced as the browser's opaque "Failed to fetch"):** (1) **No PATCH in CORS** —
+the hardened CORS `allow_methods=["GET","POST","DELETE","OPTIONS"]` (§0x) has NO PATCH, so a cross-origin
+PATCH preflight is blocked. FIX: the workspace-update endpoint is **POST** `/api/workspaces/{id}`, not PATCH
+(matches the codebase — there are zero PATCH routes). (2) **ArcadeDB param-name collision** — a multi-column
+`UPDATE workspaces SET name=:name, description=:desc` throws `mismatched input ','` because a placeholder
+literally named **`:name`** before a comma misparses, and **`:desc`** collides with the DESC keyword. (Single
+`SET name=:name` works; multi-SET works on other tables with neutral param names — proven by direct ArcadeDB
+probes.) FIX: `update_workspace_meta` uses neutral params `:wsname`/`:wsdesc`/`:wid`. **Both 500s were INVISIBLE
+in the browser because Starlette's ServerErrorMiddleware sits OUTSIDE CORSMiddleware → a 500 ships with no
+Access-Control-Allow-Origin → fetch rejects as "Failed to fetch", not a readable status. To debug a cross-origin
+500, curl the endpoint directly (no CORS) to see the real status/body.** **Verified E2E in the live preview**
+(both themes): all 9 panes render premium; profile rename (full click→save→toast→persist chain), workspace
+rename+description, regenerate-invite, sessions list/revoke, theme switch, members embed, real usage, and
+delete-account (wrong-pw 401 → correct-pw 200 → user gone + both workspace DBs dropped) all confirmed. NOT built
+(deliberate — no backend / would be fabricated): 2FA, data-export, transfer-ownership, locale. GOTCHA: the live
+`server.py` (reload=True) watches the WHOLE repo, so frontend edits reload the BACKEND → the first API request
+during the reload window fails ("Failed to fetch"); retry/warm-up rides over it (§0d reload race).
+
+## 0aa. DATA SECTION — full-screen KG data browser (BUILT 2026-06-18)
+
+The `data` nav item (was a "coming soon" placeholder) is now a premium, minimal, full-WIDTH platform
+table over ALL knowledge-graph nodes for the active workspace — search · rich filters · 50-rows-a-page
+pagination · a row-detail drawer. **Frontend** `components/data/DataPage.js` + `data.css` (token-driven,
+dark+light, `data-` prefix; reuses the Graph explorer's color maps — golden-angle INTEGRATION_COLORS,
+ENTITY_COLORS — + `cleanLabel`/`toScalar` so it's visually consistent with §0b) + `lib/dataApi.js`; wired
+in `app/page.js` (`activeSection==='data'`→`<DataPage/>`, remounts per workspace via the existing key).
+Layout = header (title + live totals + search) · toolbar (node-type tabs All/Signals/Entities/Topics with
+counts + Sort) · body (a 268px filter RAIL + the table) · sticky pagination footer; a right-hand detail
+DRAWER slides in on row click. Filters (rail, shown contextually per tab): Integration · Entity type ·
+Stream · Lane(route) — checkbox lists with color dots + counts + show-more. Table columns ADAPT per tab
+(All: Name/Type/Integration/Stream/Lane · Signals: +Added · Entities: Name/Entity-type/Mentions/Added ·
+Topics: Name/Members); the Name cell is 2-line (label + a contextual sub). Live search (280ms debounce on
+`label`), sort (Name A–Z / Most recent / Most connected). The drawer reuses `getGraphNode` → renders meta
+grid + full signal text + source payload (curated keys via `toScalar`) + resolved-from/keywords + facts +
+clickable neighbors (chase the graph) + raw-JSON `<details>`.
+
+**Backend — 2 NEW endpoints** in `server.py` (workspace-scoped via `arcade_kg`, exactly like `/api/graph`):
+`GET /api/data/facets` (node_types/integrations/entity_types/streams/routes with counts + totals — drives
+the rail/tabs) and `GET /api/data` (`node_type`/`integration`/`entity_type`/`stream`/`route`/`q`/`page`/
+`page_size`(cap 200)/`sort` → `{rows,total,page,total_pages,has_more}`). WHERE built from the filters
+(`col IN [...]` via new `_kg_in_list`, `label.toLowerCase() LIKE :q`); the "Topics" tab folds `umbrella` in
+with `topic`. Pagination = `count(*)` + `ORDER BY … SKIP offset LIMIT page_size`. **Deliberately OMITS the
+`both().size() as degree` column** the graph SELECT uses — it traverses adjacency per row and is costly on a
+full paginated scan; the list uses the stored `source_count`/`member_count` instead, and `degree` is fetched
+only for the one open row via `getGraphNode`. Validated against real `atmos_kg` (3663 nodes): stripe signals
+200, "check" entities 12, filter+page+count all correct.
+
+**Verified E2E** (both themes, 1440px desktop) on a seeded test workspace (135 nodes copied from atmos_kg →
+3 pages): tabs+counts, all 4 filter groups, Jira filter→10, Entities tab→adapted columns + 30, Next→"51–100
+of 135 / Page 2 of 3", drawer (Slack·Messages, full text, meta grid). Premium full-width platform look
+confirmed; the test account was deleted afterward (its DBs dropped, atmos_kg untouched).
+
+**IMPORTANT workspace-data reality (told the user):** the real KG (3663 nodes) lives in the GLOBAL
+`atmos_kg` (built before the §0x per-workspace isolation); BOTH real workspaces (`atmos`, `jiffyshirts`)
+have EMPTY KGs (0 nodes). So — consistent with the Graph section, which is also `arcade_kg`-scoped — the
+Data section shows the ACTIVE workspace's KG, which is empty until the AI Brain is run inside that workspace
+(it now spawns with `BRAIN_DB=active_kg_db`). The empty state says exactly that. A backfill (copy global
+atmos_kg → a workspace KG, or re-run the brain in-workspace) is the way to populate it; not done here.
 
 ## 0. Where we are (current state)
 

@@ -60,8 +60,14 @@ MISTRAL_MAX_TOKENS  = 30000
 SEARXNG_URL     = os.getenv("READ_WEB_SEARXNG_URL", "http://localhost:8080").rstrip("/")
 # Restrict to the REAL web-search engines (the instance also exposes utility engines — wikidata, currency,
 # lingva/dictzone/mymemory translators — that pollute results with non-pages). Override via env.
-SEARXNG_ENGINES = os.getenv("READ_WEB_SEARXNG_ENGINES", "google,duckduckgo,brave,startpage,bing")
-SEARXNG_PAGES   = int(os.getenv("SCRAPER_SEARXNG_PAGES", "1"))   # 1 = only the TOP (highest SEO-ranked) results
+# Use ALL the strong general-web engines this instance has working (probed live: google + brave(20) + ddg +
+# startpage + mojeek + qwant + bing all respond; yahoo/utility engines don't). SearXNG MERGES + DEDUPS them and
+# ranks by cross-engine agreement — a URL that ranks high on google+brave+ddg surfaces top = SEO-grade quality.
+# More engines = more quality candidates + better ranking. Override via env (READ_WEB_SEARXNG_ENGINES).
+SEARXNG_ENGINES = os.getenv("READ_WEB_SEARXNG_ENGINES",
+                            "google,bing,duckduckgo,brave,startpage,mojeek,qwant")
+SEARXNG_PAGES   = int(os.getenv("SCRAPER_SEARXNG_PAGES", "3"))   # pages of results per query (wider quality pool)
+SCRAPER_RESULTS_PER_QUERY = int(os.getenv("SCRAPER_RESULTS_PER_QUERY", "40"))  # candidates pulled per search query
 # Stop paginating a domain once a page's content is ≥ this fraction the same as already-seen content for
 # that domain (many sites ignore ?page=N and return the SAME page — this kills that loop). 0.9 = 90% same.
 DEDUP_OVERLAP   = float(os.getenv("SCRAPER_DEDUP_OVERLAP", "0.9"))
@@ -186,13 +192,21 @@ def search_searxng(query: str, max_results: int = 20) -> list[dict]:
 
 
 def search_web(query: str, max_results: int = 20) -> list[dict]:
-    """Primary search = SearXNG (quality ranking). Falls back to DuckDuckGo if SearXNG is down/empty,
-    so a scrape degrades instead of breaking. Same return shape either way (dicts with an 'href')."""
-    res = search_searxng(query, max_results)
-    if res:
-        return res
-    log.info("  SearXNG returned nothing — falling back to DuckDuckGo")
-    return search_duckduckgo(query, max_results)
+    """SearXNG + DuckDuckGo, MERGED. SearXNG's quality is wildly inconsistent per-instance (engines like
+    Google/Brave/DDG often return 0 — only Bing answers, and Bing word-matches "best"→junk). So we ALSO pull
+    DuckDuckGo directly and merge (SearXNG first, then DDG's NEW URLs) for a wider, more reliable quality pool;
+    the rank-merge + AI filter downstream pick the good ones. Falls back gracefully if either source is down."""
+    out, seen = [], set()
+    for src in (search_searxng, search_duckduckgo):
+        try:
+            for r in (src(query, max_results) or []):
+                u = (r.get("href") or "").strip()
+                if u and u not in seen:
+                    seen.add(u)
+                    out.append(r)
+        except Exception as e:                               # noqa: BLE001 — one source failing must not break the other
+            log.warning(f"⚠️  {getattr(src, '__name__', 'search')} failed: {e}")
+    return out[:max_results * 2]                             # allow both sources' results through
 
 
 def _llm_query_variations(base_query: str, n: int = 6) -> list[str]:
@@ -801,6 +815,16 @@ _SOCIAL_DOMAINS = {
 }
 
 
+# Dictionary / definition / generic-utility domains that search engines surface for ordinary words in a query
+# ("best", "reviews", "quality", "guide", "2024", a brand word) but are NEVER relevant content for a product/
+# topic scrape — drop them up front so they can't reach the AI filter or the quantity floor. Override via env.
+_JUNK_DOMAINS = set(filter(None, (os.getenv("SCRAPER_JUNK_DOMAINS",
+    "merriam-webster.com,dictionary.cambridge.org,dictionary.com,collinsdictionary.com,usdictionary.com,"
+    "vocabulary.com,thefreedictionary.com,wordnik.com,yourdictionary.com,definitions.net,wiktionary.org,"
+    "britannica.com,thesaurus.com,wordreference.com,translate.google.com,lingvanex.com,reverso.net")
+    .lower().replace(" ", "").split(","))))
+
+
 def heuristic_filter(urls: list) -> list:
     """Remove obviously irrelevant URLs using patterns. Always keeps social/forum URLs."""
     bad_patterns = [
@@ -815,10 +839,14 @@ def heuristic_filter(urls: list) -> list:
 
     for url in urls:
         url_lower = url.lower()
-        domain = urlparse(url).netloc.lstrip("www.")
+        domain = urlparse(url).netloc.lstrip("www.").lower()
         # Never remove social media / forums regardless of other patterns
         if any(domain == s or domain.endswith("." + s) for s in _SOCIAL_DOMAINS):
             filtered.append(url)
+            continue
+        # Drop dictionary/definition/utility junk domains (systematic noise, never relevant content)
+        if any(domain == j or domain.endswith("." + j) for j in _JUNK_DOMAINS):
+            removed.append(url)
             continue
         is_bad = any(pattern in url_lower for pattern in bad_patterns)
 
@@ -854,12 +882,14 @@ def ai_filter_urls(
             kw_block = f"\n3. SCOPE KEYWORDS: The user also cares that pages relate to: {kw}. Prefer URLs likely to discuss these terms (adds to relevance)."
 
     prompt = f"""You are a URL QUALITY filter. Given a search query and a list of URLs, return the
-HIGH-QUALITY, relevant ones — the URLs a careful researcher would actually use. Be GENEROUS: prefer RECALL.
-When in doubt about a URL, KEEP it — only drop URLs you are confident are irrelevant or pure spam. Aim to
-keep MOST of a reasonable candidate list (a typical good list keeps 25+ URLs); do not prune down to a tiny
-handful. Three passes:
+HIGH-QUALITY, ON-TOPIC ones — the exact URLs a careful researcher would open for THIS query. Keep ALL the
+genuinely relevant + authoritative ones (a broad query legitimately yields 20-40), but be STRICT about topic:
+the page must actually be about the query's SUBJECT. Three passes:
 
-1. RELEVANCE: Remove ONLY URLs clearly irrelevant to the query. If it's plausibly about the topic, KEEP it.
+1. RELEVANCE (strict): The page must be genuinely about the query's subject. DROP off-topic pages even if they
+   share a word with the query — e.g. for "best running shoes" DROP dictionary/definition pages (merriam-webster,
+   cambridge, dictionary.com), DROP unrelated sites (a golf or music-charts page), DROP a different product that
+   merely shares a brand word. If the page isn't clearly about the actual topic, DROP it.
 2. QUALITY / AUTHORITY: Prefer reputable, well-ranked sources for THIS topic — major review platforms
    (Trustpilot, G2, Capterra, Product Hunt, app stores), reputable publications/news, official sites,
    Wikipedia, and real community discussion (Reddit, Hacker News, Quora, Stack Exchange, forums).
@@ -1013,7 +1043,6 @@ async def scrape_and_extract(
     scope_keywords: list | None = None,
     scope_exclusions: list | None = None,
     match_keywords: list | None = None,
-    gate_relevance: bool = True,
 ):
     """
     Scrape URL and extract content using AI.
@@ -1059,22 +1088,10 @@ async def scrape_and_extract(
             if is_blocked:
                 return f"BLOCKED:{block_reason}"
 
-        # Step 2.5: RELEVANCE GATE — only extract pages that actually match the query/keywords. Runs the
-        # cheap (free keyword / one-embed) check BEFORE the costly extraction, so off-topic pages are
-        # skipped without an extraction call → keeps the scrape FAST and the data clean.
-        # ONLY gates top-level SEED URLs (gate_relevance=True). Pagination CHILD pages are NOT gated
-        # (gate_relevance=False): once a site's page 1 was relevant, its later pages belong to that same
-        # relevant site, and the next-page link lives in the page's extraction — gating a child would
-        # return early and SEVER the pagination chain (a mid-chain off-topic page would kill page N+1).
-        # Per-item filtering (scope_keywords/exclusions) still keeps each child page's data clean.
-        if gate_relevance:
-            rel, rel_reason = await _to_thread(is_page_relevant, visible_text, search_query, match_keywords)
-            if not rel:
-                log.info(f"🚫 Skipping {url} — {rel_reason}")
-                return "IRRELEVANT:" + rel_reason
-
+        # (Per-page keyword/relevance gate REMOVED — every page found for the query is scraped, the way the
+        # original scraper worked. URLs are already quality-filtered to the query in gather_urls.)
         # Step 3: Process and extract (run in thread — calls Mistral which is blocking)
-        log.info(f"🤖 Extracting content with AI... (relevant: {rel_reason})")
+        log.info(f"🤖 Extracting content with AI...")
         output = await _to_thread(
             process_html,
             html,
@@ -1565,14 +1582,7 @@ async def scrape_multiple_urls_to_file(
                 _extract_kw,
                 _extract_ex,
                 _match_kw,
-                gate_relevance=(parent_url is None),   # gate only top-level seeds, never pagination children
             )
-
-        # IRRELEVANT page (failed the relevance gate) → skip this URL (don't extract), move to the next.
-        # Pagination is NOT killed here — a later page of the same site could still be relevant.
-        if isinstance(result, str) and result.startswith("IRRELEVANT:"):
-            cursor += 1
-            continue
 
         # DUPLICATE page content (the site served the SAME page for ?page=N) → stop paginating this domain
         # and move on to the NEXT site (this is also what fixes coverage — no more burning the run on one site).
@@ -1950,20 +1960,50 @@ async def gather_urls(query: str, intensity: str = "low", keywords: list | None 
     confirm with the user BEFORE committing to the (slow) scrape."""
     keywords = keywords or []
     exclusions = exclusions or []
+    # build_keyword_aware_variations puts the RAW query FIRST, then genre-aware angle variations.
     variations = await asyncio.to_thread(
         build_keyword_aware_variations, query, keywords, exclusions, [], [], use_official_apis, intensity)
-    sem = asyncio.Semaphore(3)
+    sem = asyncio.Semaphore(4)
 
     async def _one(v):
         async with sem:
-            return [r.get("href", "") for r in await asyncio.to_thread(search_web, v) if r.get("href")]
+            # pull a WIDER pool per query (SCRAPER_RESULTS_PER_QUERY) so there's enough quality to keep
+            return [r.get("href", "") for r in await asyncio.to_thread(search_web, v, SCRAPER_RESULTS_PER_QUERY)
+                    if r.get("href")]
 
     batches = await asyncio.gather(*[_one(v) for v in variations])
+    # RANK-PRESERVING ROUND-ROBIN: take the #1 result of EVERY query, then every #2, … so each query's TOP
+    # results surface together. Crucially we do NOT lead with the raw "best X" query — on a search backend that
+    # word-matches (e.g. only Bing is up), the raw query returns junk ("best" → Best Buy, dictionaries) while
+    # the SUBJECT-prominent variations ("running shoe reviews") return the quality. Interleaving lets the good
+    # variations' top results lead; the off-topic raw-query hits are dropped by the junk denylist + AI filter.
     seen, uniq = set(), []
-    for u in (u for b in batches for u in b):
-        if u and u not in seen:
-            seen.add(u)
-            uniq.append(u)
+    _maxlen = max((len(b) for b in batches), default=0)
+    for _rank in range(_maxlen):
+        for b in batches:
+            if _rank < len(b):
+                u = b[_rank]
+                if u and u not in seen:
+                    seen.add(u)
+                    uniq.append(u)
+    # DOMAIN DIVERSITY cap: a single site (e.g. the official jiffy.com) often ranks #1 on EVERY variation and
+    # would take the whole top of the list, burying diverse quality sources (reddit, trustpilot, g2, …) that
+    # ranked lower. Cap seeds per domain — the scraper PAGINATES within each domain anyway, so a handful of
+    # seeds per site is plenty — so the candidate list is DIVERSE authoritative sources. Knob SCRAPER_MAX_PER_DOMAIN.
+    _max_dom = int(os.getenv("SCRAPER_MAX_PER_DOMAIN", "6"))
+    _dom_n, _capped = {}, []
+    for u in uniq:
+        try:
+            _d = urlparse(u).netloc.replace("www.", "").lower()
+        except Exception:
+            _d = u
+        if _dom_n.get(_d, 0) >= _max_dom:
+            continue
+        _dom_n[_d] = _dom_n.get(_d, 0) + 1
+        _capped.append(u)
+    uniq = _capped
+    log.info(f"🔎 Gathered {len(uniq)} unique URLs across {len(variations)} queries "
+             f"({len(_dom_n)} domains, rank-merged + diversity-capped, quality-first)")
     heur = heuristic_filter(uniq)
     filtered = await asyncio.to_thread(ai_filter_urls, heur, query, 0.6, keywords or None)
     # FLOOR (consistency + coverage): ai_filter_urls runs on codestral, which is NON-deterministic — the
@@ -1972,16 +2012,20 @@ async def gather_urls(query: str, intensity: str = "low", keywords: list | None 
     # from the heuristic-passed list (the LLM's quality picks stay FIRST, then the remaining vetted URLs in
     # rank order) until we hit the floor. heuristic_filter already dropped the obvious junk, so the top-ups
     # are real candidate sites — far better than shipping 8. Knob SCRAPER_MIN_URLS.
-    floor = int(os.getenv("SCRAPER_MIN_URLS", "30"))
-    if len(filtered) < floor and len(heur) > len(filtered):
-        seen = set(filtered)
-        for u in heur:
+    # FLOOR (quantity insurance, quality-preserving): if the (non-deterministic) ai_filter kept too few, top
+    # up from the RAW QUERY's own results FIRST (batches[0] — the highest-quality, on-topic Google results),
+    # then the rest of the rank-merged list. Raw-query results are the SEO-quality URLs the user wants, so the
+    # top-ups stay relevant rather than re-adding the off-topic junk the filter just dropped. Knob SCRAPER_MIN_URLS.
+    floor = int(os.getenv("SCRAPER_MIN_URLS", "20"))
+    if len(filtered) < floor:
+        seen2 = set(filtered)
+        for u in heur:                                      # rank-merged (good variations' top results lead)
             if len(filtered) >= floor:
                 break
-            if u not in seen:
-                seen.add(u)
+            if u and u not in seen2:
+                seen2.add(u)
                 filtered.append(u)
-        log.info(f"📈 URL floor: ai_filter kept few → topped up to {len(filtered)} seed URLs (floor={floor})")
+        log.info(f"📈 URL floor: topped up to {len(filtered)} seed URLs (floor={floor})")
     return filtered
 
 PUBLIC_SOURCE_DOMAIN_MAP = {

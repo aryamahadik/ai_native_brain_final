@@ -1,0 +1,87 @@
+"""Outbound email seam — the one function to swap when wiring a real sender.
+
+There is no SMTP/ESP configured in this project. `send_email()` therefore:
+  • sends for real if SMTP_* env is set (stdlib smtplib — no new deps), else
+  • dev-delivers: logs the message and returns delivered=False so the API can surface the
+    link directly (clearly marked dev-only). This keeps the production-grade reset flow
+    (single-use, hashed, time-boxed tokens; generic responses) fully testable with zero infra.
+
+To go live: set SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / AUTH_EMAIL_FROM (or drop a
+Resend/SendGrid call in `_send_smtp`).
+"""
+import os
+import smtplib
+from email.message import EmailMessage
+
+FROM_ADDR = os.environ.get("AUTH_EMAIL_FROM", "no-reply@atmos.local")
+APP_URL = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
+
+
+def _smtp_configured():
+    return bool(os.environ.get("SMTP_HOST"))
+
+
+def _is_production():
+    return os.environ.get("ENV", "").lower() in ("production", "prod")
+
+
+def dev_links_enabled():
+    """Whether the raw reset/confirm link may be surfaced in the API response. Allowed ONLY in
+    non-production with no mailer configured — so a prod build can never hand an attacker a token."""
+    if _is_production():
+        if not _smtp_configured():
+            print("[auth.email] WARNING: ENV=production but no SMTP configured — reset/confirm "
+                  "emails cannot be delivered and dev links are DISABLED. Configure SMTP_*.")
+        return False
+    return not _smtp_configured()
+
+
+def _send_smtp(to_addr, subject, body):
+    msg = EmailMessage()
+    msg["From"] = FROM_ADDR
+    msg["To"] = to_addr
+    msg["Subject"] = subject
+    msg.set_content(body)
+    host = os.environ["SMTP_HOST"]
+    port = int(os.environ.get("SMTP_PORT", "587"))
+    user = os.environ.get("SMTP_USER")
+    password = os.environ.get("SMTP_PASSWORD")
+    with smtplib.SMTP(host, port, timeout=20) as s:
+        s.starttls()
+        if user:
+            s.login(user, password or "")
+        s.send_message(msg)
+
+
+def send_email(to_addr, subject, body):
+    """Return (delivered, dev_body). delivered=False → caller may surface dev_body."""
+    if _smtp_configured():
+        try:
+            _send_smtp(to_addr, subject, body)
+            return True, None
+        except Exception as e:
+            print(f"[auth.email] SMTP send failed: {e}")
+            return False, body
+    # dev fallback — never logs a password; the link is a single-use token, dev-only.
+    print(f"[auth.email] (dev, no SMTP) to={to_addr} subject={subject!r}\n{body}")
+    return False, body
+
+
+def send_password_reset(to_addr, token):
+    link = f"{APP_URL}/?reset_token={token}"
+    body = (
+        "You (or someone) requested a password reset for your Atmos account.\n\n"
+        f"Reset your password: {link}\n\n"
+        "This link expires in 1 hour and can be used once. If you didn't request this, ignore it."
+    )
+    return send_email(to_addr, "Reset your Atmos password", body)
+
+
+def send_email_change(to_addr, token):
+    link = f"{APP_URL}/?email_change_token={token}"
+    body = (
+        "Confirm your new email address for your Atmos account.\n\n"
+        f"Confirm: {link}\n\n"
+        "This link expires in 1 hour. If you didn't request this, ignore it."
+    )
+    return send_email(to_addr, "Confirm your new Atmos email", body)

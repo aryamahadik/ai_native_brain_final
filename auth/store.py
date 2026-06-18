@@ -1,0 +1,340 @@
+"""CRUD over atmos_auth (users · sessions · tokens · workspaces · memberships).
+
+All writes are parameterized (escape-safe). Timestamps: `created_at` etc. are ISO strings for
+humans; expiry fields are epoch seconds (numbers) for trivial comparison. Session/token rows are
+keyed by the SHA-256 of the secret, never the secret itself.
+"""
+import time
+import uuid
+from datetime import datetime, timezone
+
+from . import db
+from . import security as sec
+
+
+def _uuid():
+    return uuid.uuid4().hex
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _now():
+    return time.time()
+
+
+# ── users ────────────────────────────────────────────────────────────────────
+def create_user(email, password_hash, name=None):
+    uid = _uuid()
+    db.ac(
+        "INSERT INTO users SET id=:id, email=:email, name=:name, email_verified=false, "
+        "password_hash=:ph, created_at=:ts, updated_at=:ts, last_login_at=null",
+        {"id": uid, "email": email, "name": name or email.split("@")[0], "ph": password_hash, "ts": now_iso()},
+    )
+    return get_user_by_id(uid)
+
+
+def get_user_by_email(email):
+    rows = db.aq("SELECT FROM users WHERE email = :email LIMIT 1", {"email": email})
+    return rows[0] if rows else None
+
+
+def get_user_by_id(uid):
+    rows = db.aq("SELECT FROM users WHERE id = :id LIMIT 1", {"id": uid})
+    return rows[0] if rows else None
+
+
+def set_password(uid, password_hash):
+    db.ac("UPDATE users SET password_hash=:ph, updated_at=:ts WHERE id=:id",
+          {"ph": password_hash, "ts": now_iso(), "id": uid})
+
+
+def set_name(uid, name):
+    db.ac("UPDATE users SET name=:name, updated_at=:ts WHERE id=:id",
+          {"name": name, "ts": now_iso(), "id": uid})
+
+
+def delete_user(uid):
+    """Hard-delete a user and everything keyed to them (sessions, memberships, tokens). Owned
+    workspaces are handled by the caller BEFORE this (their DBs must be dropped)."""
+    db.ac("DELETE FROM sessions WHERE user_id = :id", {"id": uid})
+    db.ac("DELETE FROM workspace_members WHERE user_id = :id", {"id": uid})
+    db.ac("DELETE FROM password_reset_tokens WHERE user_id = :id", {"id": uid})
+    db.ac("DELETE FROM email_change_tokens WHERE user_id = :id", {"id": uid})
+    db.ac("DELETE FROM users WHERE id = :id", {"id": uid})
+
+
+def set_email(uid, email):
+    db.ac("UPDATE users SET email=:email, email_verified=true, updated_at=:ts WHERE id=:id",
+          {"email": email, "ts": now_iso(), "id": uid})
+
+
+def touch_login(uid):
+    db.ac("UPDATE users SET last_login_at=:ts WHERE id=:id", {"ts": now_iso(), "id": uid})
+
+
+# ── sessions ─────────────────────────────────────────────────────────────────
+def create_session(user_id, workspace_id=None, ip=None, ua=None):
+    """Mint a session; return the RAW token (only its hash is stored)."""
+    token = sec.mint_token()
+    db.ac(
+        "INSERT INTO sessions SET id=:id, user_id=:uid, workspace_id=:wid, created_at=:ts, "
+        "expires_at=:exp, ip=:ip, ua=:ua",
+        {"id": sec.sha256_hex(token), "uid": user_id, "wid": workspace_id, "ts": now_iso(),
+         "exp": _now() + sec.SESSION_TTL_SECONDS, "ip": ip, "ua": (ua or "")[:300]},
+    )
+    return token
+
+
+def get_session_by_token(token):
+    """Return the session row if the token is valid + unexpired, else None (and GC the row)."""
+    if not token:
+        return None
+    sid = sec.sha256_hex(token)
+    rows = db.aq("SELECT FROM sessions WHERE id = :id LIMIT 1", {"id": sid})
+    if not rows:
+        return None
+    row = rows[0]
+    if float(row.get("expires_at") or 0) < _now():
+        db.ac("DELETE FROM sessions WHERE id = :id", {"id": sid})
+        return None
+    return row
+
+
+def set_session_workspace(token, workspace_id):
+    db.ac("UPDATE sessions SET workspace_id=:wid WHERE id=:id",
+          {"wid": workspace_id, "id": sec.sha256_hex(token)})
+
+
+def delete_session(token):
+    if token:
+        db.ac("DELETE FROM sessions WHERE id = :id", {"id": sec.sha256_hex(token)})
+
+
+def delete_user_sessions(user_id):
+    """Revoke ALL of a user's sessions (used after a password reset / change)."""
+    db.ac("DELETE FROM sessions WHERE user_id = :uid", {"uid": user_id})
+
+
+def list_user_sessions(user_id):
+    """All live (unexpired) sessions for a user — for the 'active sessions' settings panel."""
+    rows = db.aq("SELECT FROM sessions WHERE user_id = :uid", {"uid": user_id}) or []
+    cutoff = _now()
+    return [r for r in rows if float(r.get("expires_at") or 0) >= cutoff]
+
+
+def delete_session_by_id(session_id, user_id):
+    """Revoke one specific session (scoped to the owner so a user can't revoke someone else's)."""
+    res = db.ac("DELETE FROM sessions WHERE id = :id AND user_id = :uid",
+                {"id": session_id, "uid": user_id})
+    return _affected(res)
+
+
+def delete_other_sessions(user_id, keep_session_id):
+    """Sign out everywhere else — revoke all of the user's sessions except the current one."""
+    db.ac("DELETE FROM sessions WHERE user_id = :uid AND id <> :keep",
+          {"uid": user_id, "keep": keep_session_id})
+
+
+def clear_workspace_from_sessions(workspace_id):
+    """When a workspace is deleted, null it out of any session that had it active."""
+    db.ac("UPDATE sessions SET workspace_id=null WHERE workspace_id = :wid", {"wid": workspace_id})
+
+
+# ── password-reset tokens ────────────────────────────────────────────────────
+def create_reset_token(user_id):
+    token = sec.mint_token()
+    db.ac(
+        "INSERT INTO password_reset_tokens SET token_hash=:th, user_id=:uid, created_at=:ts, "
+        "expires_at=:exp, used=false",
+        {"th": sec.sha256_hex(token), "uid": user_id, "ts": now_iso(),
+         "exp": _now() + sec.RESET_TTL_SECONDS},
+    )
+    return token
+
+
+def _affected(res):
+    """# of rows an ArcadeDB UPDATE touched (the conditional-update single-use gate)."""
+    try:
+        if res and isinstance(res[0], dict):
+            for k in ("count", "total", "records"):
+                if k in res[0]:
+                    return int(res[0][k] or 0)
+        return len(res or [])
+    except Exception:
+        return 0
+
+
+def consume_reset_token(token):
+    """Validate + single-use-consume. Returns user_id or None."""
+    if not token:
+        return None
+    th = sec.sha256_hex(token)
+    rows = db.aq("SELECT FROM password_reset_tokens WHERE token_hash=:th LIMIT 1", {"th": th})
+    if not rows:
+        return None
+    row = rows[0]
+    if row.get("used") or float(row.get("expires_at") or 0) < _now():
+        return None
+    # ATOMIC single-use: only the request whose UPDATE flips used false->true wins the race.
+    res = db.ac("UPDATE password_reset_tokens SET used=true WHERE token_hash=:th AND used=false", {"th": th})
+    if _affected(res) < 1:
+        return None
+    return row.get("user_id")
+
+
+# ── email-change tokens ──────────────────────────────────────────────────────
+def create_email_change_token(user_id, new_email):
+    token = sec.mint_token()
+    db.ac(
+        "INSERT INTO email_change_tokens SET token_hash=:th, user_id=:uid, new_email=:ne, "
+        "created_at=:ts, expires_at=:exp, used=false",
+        {"th": sec.sha256_hex(token), "uid": user_id, "ne": new_email, "ts": now_iso(),
+         "exp": _now() + sec.EMAIL_CHANGE_TTL_SECONDS},
+    )
+    return token
+
+
+def consume_email_change_token(token):
+    """Returns (user_id, new_email) or (None, None)."""
+    if not token:
+        return None, None
+    th = sec.sha256_hex(token)
+    rows = db.aq("SELECT FROM email_change_tokens WHERE token_hash=:th LIMIT 1", {"th": th})
+    if not rows:
+        return None, None
+    row = rows[0]
+    if row.get("used") or float(row.get("expires_at") or 0) < _now():
+        return None, None
+    res = db.ac("UPDATE email_change_tokens SET used=true WHERE token_hash=:th AND used=false", {"th": th})
+    if _affected(res) < 1:
+        return None, None
+    return row.get("user_id"), row.get("new_email")
+
+
+# ── workspaces ───────────────────────────────────────────────────────────────
+def create_workspace_row(name, slug, owner_id, db_name, kg_db_name):
+    wid = _uuid()
+    code = sec.invite_code()
+    db.ac(
+        "INSERT INTO workspaces SET id=:id, name=:name, slug=:slug, owner_id=:owner, "
+        "db_name=:db, kg_db_name=:kg, invite_code=:code, created_at=:ts",
+        {"id": wid, "name": name, "slug": slug, "owner": owner_id, "db": db_name,
+         "kg": kg_db_name, "code": code, "ts": now_iso()},
+    )
+    return get_workspace_by_id(wid)
+
+
+def get_workspace_by_id(wid):
+    rows = db.aq("SELECT FROM workspaces WHERE id = :id LIMIT 1", {"id": wid})
+    return rows[0] if rows else None
+
+
+def get_workspace_by_slug(slug):
+    rows = db.aq("SELECT FROM workspaces WHERE slug = :slug LIMIT 1", {"slug": slug})
+    return rows[0] if rows else None
+
+
+def get_workspace_by_invite(code):
+    rows = db.aq("SELECT FROM workspaces WHERE invite_code = :code LIMIT 1", {"code": code})
+    return rows[0] if rows else None
+
+
+def delete_workspace_row(wid):
+    db.ac("DELETE FROM workspaces WHERE id = :id", {"id": wid})
+    db.ac("DELETE FROM workspace_members WHERE workspace_id = :id", {"id": wid})
+
+
+def update_workspace_meta(workspace_id, name=None, description=None):
+    """Update a workspace's editable metadata. The slug / db_name are IMMUTABLE (the data routes
+    bind to them at creation), so only the display name + description can change."""
+    # NB: the placeholder names matter. ArcadeDB's SQL parser misreads a param literally named
+    # `:name` when it's immediately followed by a comma in a multi-column SET (`SET name=:name, …`
+    # → "mismatched input ','"), and `:desc` collides with the DESC keyword. Use neutral names.
+    sets, params = [], {"wid": workspace_id}
+    if name is not None:
+        sets.append("name = :wsname"); params["wsname"] = name
+    if description is not None:
+        sets.append("description = :wsdesc"); params["wsdesc"] = description
+    if not sets:
+        return
+    db.ac(f"UPDATE workspaces SET {', '.join(sets)} WHERE id = :wid", params)
+
+
+def regenerate_invite(workspace_id):
+    """Rotate the workspace invite code (old links stop working). Returns the new code."""
+    code = sec.invite_code()
+    db.ac("UPDATE workspaces SET invite_code = :code WHERE id = :id",
+          {"code": code, "id": workspace_id})
+    return code
+
+
+# ── memberships ──────────────────────────────────────────────────────────────
+def add_member(user_id, workspace_id, role, tag):
+    mid = _uuid()
+    db.ac(
+        "INSERT INTO workspace_members SET member_id=:mid, user_id=:uid, workspace_id=:wid, "
+        "role=:role, tag=:tag, joined_at=:ts",
+        {"mid": mid, "uid": user_id, "wid": workspace_id, "role": role, "tag": tag, "ts": now_iso()},
+    )
+
+
+def get_membership(user_id, workspace_id):
+    rows = db.aq(
+        "SELECT FROM workspace_members WHERE user_id = :uid AND workspace_id = :wid LIMIT 1",
+        {"uid": user_id, "wid": workspace_id})
+    return rows[0] if rows else None
+
+
+def remove_member(user_id, workspace_id):
+    db.ac("DELETE FROM workspace_members WHERE user_id=:uid AND workspace_id=:wid",
+          {"uid": user_id, "wid": workspace_id})
+
+
+def set_member_role(user_id, workspace_id, role):
+    db.ac("UPDATE workspace_members SET role=:r WHERE user_id=:u AND workspace_id=:w",
+          {"r": role, "u": user_id, "w": workspace_id})
+
+
+def list_members_with_users(workspace_id):
+    """All members of a workspace joined with their user info. Owner first, then by join time."""
+    members = db.aq("SELECT FROM workspace_members WHERE workspace_id = :w", {"w": workspace_id})
+    out = []
+    for m in members:
+        u = get_user_by_id(m.get("user_id"))
+        if u:
+            out.append({"member": m, "user": u})
+    out.sort(key=lambda mu: (mu["member"].get("role") != "owner", mu["member"].get("joined_at") or ""))
+    return out
+
+
+def get_role_permissions(workspace_id):
+    """The workspace's custom role→permissions override (a dict), or None when using defaults."""
+    import json
+    ws = get_workspace_by_id(workspace_id)
+    raw = (ws or {}).get("role_permissions")
+    if not raw:
+        return None
+    try:
+        return json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:
+        return None
+
+
+def set_role_permissions(workspace_id, matrix):
+    import json
+    db.ac("UPDATE workspaces SET role_permissions = :rp WHERE id = :id",
+          {"rp": json.dumps(matrix), "id": workspace_id})
+
+
+def list_memberships(user_id):
+    """All (membership, workspace) the user belongs to, newest first."""
+    members = db.aq("SELECT FROM workspace_members WHERE user_id = :uid", {"uid": user_id})
+    out = []
+    for m in members:
+        ws = get_workspace_by_id(m.get("workspace_id"))
+        if ws:
+            out.append((m, ws))
+    out.sort(key=lambda mw: mw[1].get("created_at") or "", reverse=True)
+    return out

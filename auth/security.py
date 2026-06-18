@@ -1,0 +1,150 @@
+"""Crypto + session/token primitives for the auth layer.
+
+- Passwords: Argon2id (argon2-cffi) — memory-hard, OWASP-recommended; verify is constant-time.
+- Sessions: an opaque 256-bit random token lives ONLY in an HttpOnly cookie; the DB stores its
+  SHA-256 (`sessions.id`). Stealing the DB never yields a usable session; the server can revoke
+  instantly by deleting the row.
+- Reset / email-change: single-use, time-boxed random tokens, also stored as SHA-256 at rest.
+- A tiny in-process rate limiter guards login / forgot from brute force (good enough for the
+  single-host "testing now" deployment; swap for a shared store at scale).
+
+Nothing here logs a secret.
+"""
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import threading
+import time
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError, InvalidHashError
+
+# ── tunables (env-overridable) ───────────────────────────────────────────────
+SESSION_COOKIE = "atmos_session"
+SESSION_TTL_SECONDS = int(os.environ.get("AUTH_SESSION_TTL", str(30 * 24 * 3600)))   # 30 days
+RESET_TTL_SECONDS = int(os.environ.get("AUTH_RESET_TTL", str(3600)))                  # 1 hour
+EMAIL_CHANGE_TTL_SECONDS = int(os.environ.get("AUTH_EMAIL_CHANGE_TTL", str(3600)))    # 1 hour
+COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "0") == "1"                       # set 1 behind https
+COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "lax")
+
+# Rate limit: N failed-able attempts per window per (email, ip).
+RL_MAX = int(os.environ.get("AUTH_RL_MAX", "10"))
+RL_WINDOW = int(os.environ.get("AUTH_RL_WINDOW", "300"))   # seconds
+
+_ph = PasswordHasher()   # argon2id defaults (sane, OWASP-aligned)
+
+# A real argon2 hash of a throwaway secret. Login verifies against THIS on the user-not-found path
+# so the request takes the same (slow) time whether or not the email exists — defeating a timing
+# oracle that would otherwise reveal which emails are registered.
+_DUMMY_HASH = _ph.hash("atmos-timing-equalizer-" + secrets.token_hex(8))
+
+
+# ── passwords ────────────────────────────────────────────────────────────────
+def hash_password(password):
+    return _ph.hash(password)
+
+
+def dummy_verify(password):
+    """Constant-cost no-op verify (timing equalizer for the user-not-found login path)."""
+    try:
+        _ph.verify(_DUMMY_HASH, password or "")
+    except Exception:
+        pass
+
+
+def verify_password(stored_hash, password):
+    """(ok, new_hash_or_None). Constant-time; suggests a rehash if params upgraded."""
+    if not stored_hash:
+        return False, None
+    try:
+        _ph.verify(stored_hash, password)
+    except (VerifyMismatchError, InvalidHashError, Exception):
+        return False, None
+    new_hash = None
+    try:
+        if _ph.check_needs_rehash(stored_hash):
+            new_hash = _ph.hash(password)
+    except Exception:
+        pass
+    return True, new_hash
+
+
+# ── tokens / hashing ─────────────────────────────────────────────────────────
+def mint_token():
+    """A fresh opaque secret (URL-safe, ~256 bits)."""
+    return secrets.token_urlsafe(32)
+
+
+def sha256_hex(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def constant_time_eq(a, b):
+    return hmac.compare_digest(str(a), str(b))
+
+
+def invite_code():
+    """A short, human-shareable workspace invite code."""
+    return secrets.token_urlsafe(9)
+
+
+# ── validation ───────────────────────────────────────────────────────────────
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalize_email(email):
+    return (email or "").strip().lower()
+
+
+def valid_email(email):
+    return bool(_EMAIL_RE.match(email or ""))
+
+
+def password_problem(password):
+    """Return a human reason the password is too weak, or None if acceptable."""
+    if not password or len(password) < 8:
+        return "Password must be at least 8 characters."
+    if len(password) > 256:
+        return "Password is too long."
+    return None
+
+
+# ── cookie helpers ───────────────────────────────────────────────────────────
+def set_session_cookie(response, token):
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite=COOKIE_SAMESITE,
+        path="/",
+    )
+
+
+def clear_session_cookie(response):
+    # Attributes must MATCH set_session_cookie or the browser won't delete the right cookie.
+    response.delete_cookie(key=SESSION_COOKIE, path="/", samesite=COOKIE_SAMESITE,
+                           secure=COOKIE_SECURE, httponly=True)
+
+
+# ── tiny in-process rate limiter ─────────────────────────────────────────────
+_rl_lock = threading.Lock()
+_rl_hits = {}   # key -> [monotonic timestamps]
+
+
+def rate_limited(key):
+    """Record an attempt for `key`; return True if it now exceeds the window budget."""
+    now = time.monotonic()
+    with _rl_lock:
+        hits = [t for t in _rl_hits.get(key, []) if now - t < RL_WINDOW]
+        hits.append(now)
+        _rl_hits[key] = hits
+        return len(hits) > RL_MAX
+
+
+def rate_reset(key):
+    with _rl_lock:
+        _rl_hits.pop(key, None)

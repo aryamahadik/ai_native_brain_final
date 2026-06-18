@@ -98,15 +98,38 @@ def _h_search(args, trace):
         yield ("__result__", f"web_scrape_search error: {d.get('error')}")
         return
     paid = d.get("paid_sources") or []
+    public_count = d.get("public_count") or 0
+    # CACHED re-call (same query, already searched, not started yet) → do NOT re-run/re-show. The paid
+    # Include/Skip question was already shown on the FRESH search; re-emitting it every time the agent or a
+    # backstop re-calls search is the "again and again" bug. Just remind the agent it's awaiting the decision.
+    if d.get("cached"):
+        yield ("__result__",
+               f"Already searched “{q}” ({public_count} public + {len(paid)} paid). The Include/Skip paid "
+               "question is ALREADY on screen — do NOT search again or re-ask it. Wait for the user's "
+               "answer, then call web_scrape_start with include_paid set from their choice.")
+        return
     yield {"type": "step", "step": {"kind": "graph", "title": "Classified sources",
-                                    "detail": f"{d.get('public_count')} public · {len(paid)} paid"}}
-    res = (f"Found {d.get('total')} quality URL(s): {d.get('public_count')} PUBLIC (scrapable) and "
-           f"{len(paid)} PAID/API-gated source(s){': ' + ', '.join(paid) if paid else ''}.\n"
-           f"Top public sites: {', '.join(_hosts(d.get('public_urls'), 12))}.\n"
-           f"The public URLs are queued for scraping. PAID sources are skipped by default (they need their "
-           f"official API) — ask the user if they want to include them, then call web_scrape_start with "
-           f"include_paid accordingly. Also confirm the relevance match-keywords, pages-per-site (or 'all'), "
-           f"and intensity before starting.")
+                                    "detail": f"{public_count} public · {len(paid)} paid"}}
+    # EMIT the paid Include/Skip question RIGHT HERE as a tappable elicit, so it ALWAYS appears the moment a
+    # search completes — the agent no longer has to remember to ask it (that handoff was where the flow stalled
+    # / skipped the paid step). One atomic step: search → the paid question is on screen.
+    if paid:
+        prompt = (f"Found {public_count} public URL(s) plus {len(paid)} PAID / API-gated source(s) "
+                  f"({', '.join(paid)}). These need their official APIs — include them, or scrape the public "
+                  "sites only?")
+        opts = [{"label": "Skip paid (public only)", "value": "Skip the paid sources"},
+                {"label": "Include paid sources", "value": "Include the paid sources"}]
+    else:
+        prompt = (f"Found {public_count} public URL(s) and no paid/API-gated sources. Start the scrape?")
+        opts = [{"label": "Start scraping", "value": "Start the scrape"},
+                {"label": "Cancel", "value": "Cancel the scrape"}]
+    eid = "scrapepaid_" + hashlib.sha1((q + repr(paid)).encode("utf-8", "ignore")).hexdigest()[:10]
+    yield {"type": "elicit", "elicit": {"id": eid, "questions": [{"id": "paid", "prompt": prompt, "options": opts}]}}
+    res = (f"Found {d.get('total')} quality URL(s): {public_count} PUBLIC and {len(paid)} PAID/API-gated"
+           f"{(': ' + ', '.join(paid)) if paid else ''} (top: {', '.join(_hosts(d.get('public_urls'), 8))}). "
+           "I have ALREADY shown the user a tappable Include/Skip question for the paid sources — do NOT ask "
+           "again. When the user answers (Skip = public only, Include = also paid), call web_scrape_start with "
+           "include_paid set accordingly. Briefly tell the user the sources were found and to tap their choice.")
     trace.append(("web_scrape_search", f"{d.get('total')} urls, paid={paid}"))
     yield ("__result__", res)
 

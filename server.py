@@ -44,6 +44,8 @@ load_dotenv(Path(__file__).parent / ".env")
 
 import memory  # chat memory layer (long-term facts + case-file seam); self-contained
 import webtool  # web-search tool for the picked chat model (SearXNG; new self-contained package)
+import auth.context as _auth_ctx  # per-request active-workspace DB routing (set by AuthMiddleware)
+import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
 
 # ── Models ───────────────────────────────────────────────────────────────────
 SMALL_MODEL = "mistral-small-2506"    # reasoning / routing (chain-of-thought)
@@ -114,17 +116,39 @@ def _arcade_http(kind, db, sql, params=None, timeout=20, retries=5):
     return []
 
 
+# Workspace-aware: every in-process data read/write targets the ACTIVE workspace's databases when a
+# request is scoped (set by AuthMiddleware via auth.context), and falls back to the global atmos /
+# atmos_kg otherwise (unauthenticated paths, AUTH_REQUIRED=0, startup, or a user with no workspace).
 def arcade_query(sql, params=None):
-    return _arcade_http("query", ARCADE_DB, sql, params, timeout=20)
+    return _arcade_http("query", _auth_ctx.active_db() or ARCADE_DB, sql, params, timeout=20)
 
 
 def arcade_kg(sql, params=None):
-    """Query the knowledge-graph DB (atmos_kg) — separate from the chat DB."""
-    return _arcade_http("query", ARCADE_KG_DB, sql, params, timeout=30)
+    """Query the knowledge-graph DB — the active workspace's KG, else the global atmos_kg."""
+    return _arcade_http("query", _auth_ctx.active_kg_db() or ARCADE_KG_DB, sql, params, timeout=30)
 
 
 def arcade_command(sql, params=None):
+    return _arcade_http("command", _auth_ctx.active_db() or ARCADE_DB, sql, params, timeout=20)
+
+
+# GLOBAL-pinned variants — ALWAYS the global atmos, never a workspace. Integration connections +
+# the 18-tool catalog are shared across every workspace, so the ingest layer reads/writes here so a
+# tool connected once is available in every workspace (the one thing preserved across workspaces).
+def _arcade_query_global(sql, params=None):
+    return _arcade_http("query", ARCADE_DB, sql, params, timeout=20)
+
+
+def _arcade_command_global(sql, params=None):
     return _arcade_http("command", ARCADE_DB, sql, params, timeout=20)
+
+
+# The active workspace's KG DB name (for subprocess BRAIN_DB env), or the global atmos_kg when
+# unscoped. Read at spawn time inside the request context so investigations/lookups/brain-runs
+# target the CURRENT workspace's KG — a blank workspace honestly returns "no data" instead of
+# leaking the global demo KG.
+def _active_kg_db_name():
+    return _auth_ctx.active_kg_db() or ARCADE_KG_DB
 
 
 # ── Chat file-backup (durability outside ArcadeDB) ───────────────────────────
@@ -141,7 +165,14 @@ _chat_backup_lock = threading.Lock()
 
 
 def _append_backup(path, record):
-    """O(1) append of one record to a JSONL backup log (best-effort, never blocks a write)."""
+    """O(1) append of one record to a JSONL backup log (best-effort, never blocks a write).
+
+    GLOBAL-only: the host-side backup is a durability net for the global atmos chat. Per-workspace
+    chat lives in its own DB and a blank workspace must stay blank, so skip the backup entirely when
+    a request is scoped to a workspace — otherwise the one global log would mix every workspace's
+    chats and the restore would cross-pollinate them."""
+    if _auth_ctx.active_db() is not None:
+        return
     try:
         with _chat_backup_lock:
             CHAT_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
@@ -161,7 +192,12 @@ def _backup_delete(cid):
 
 def _restore_chat_from_backup():
     """Re-INSERT any thread/message the JSONL backup has but the DB is missing (e.g. after a wipe).
-    Idempotent (UPSERT by id; only fills gaps, never clobbers), honors tombstones. Returns # restored."""
+    Idempotent (UPSERT by id; only fills gaps, never clobbers), honors tombstones. Returns # restored.
+
+    GLOBAL-only (see _append_backup): never restore the global backup into a workspace DB — a blank
+    workspace would otherwise inherit every global chat the moment list_threads finds it empty."""
+    if _auth_ctx.active_db() is not None:
+        return 0
     if not CHAT_MSG_LOG.exists() and not CHAT_CONV_LOG.exists():
         return 0
 
@@ -384,6 +420,24 @@ def heal_chat_threads():
 
 
 app = FastAPI(title="Atmosphor backend")
+
+# ── Auth + per-workspace isolation ───────────────────────────────────────────
+# Provision the global auth DB, mount /api/auth/* + /api/workspaces*, and add the session/
+# workspace middleware. The middleware is added BEFORE CORS so CORSMiddleware stays OUTERMOST
+# (its Access-Control-* headers must reach the 401 the gate emits, or the browser can't read it).
+try:
+    from auth.schema import ensure_auth_schema as _ensure_auth_schema
+    from auth.routes import router as _auth_router
+    from auth.middleware import AuthMiddleware as _AuthMiddleware
+    print("auth: ensure_auth_schema ->", _ensure_auth_schema())
+    app.include_router(_auth_router)
+    app.add_middleware(_AuthMiddleware)
+    print("auth: routes + middleware mounted (AUTH_REQUIRED=%s)" % os.environ.get("AUTH_REQUIRED", "1"))
+except Exception as _ae:
+    import traceback as _tb
+    _tb.print_exc()
+    print("auth NOT mounted:", _ae)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -391,15 +445,17 @@ app.add_middleware(
         "http://localhost:3000", "http://localhost:3001",
     ],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
 
 # Integration field-selection + sync API (isolated module; shares this server's DB helpers).
+# Pinned to the GLOBAL atmos (via the *_global helpers) so a tool connected once is shared across
+# EVERY workspace — integrations are the one thing preserved when you switch/create workspaces.
 try:
     from ingest import api_routes as _ingest_routes
-    _ingest_routes.register(app, arcade_query, arcade_command)
-    print("ingest API routes registered")
+    _ingest_routes.register(app, _arcade_query_global, _arcade_command_global)
+    print("ingest API routes registered (global-pinned)")
 except Exception as _e:
     print("ingest API routes NOT registered:", _e)
 
@@ -499,6 +555,9 @@ def create_thread(req: ThreadCreate = ThreadCreate()):
             pass
     arcade_command("INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c", {"id": tid, "t": title, "c": ts})
     _backup_conv(tid, title, ts, ts)
+    activity.record("chat.thread.created", title="Started a new chat",
+                    detail=title if title != "New chat" else "",
+                    target_type="thread", target_id=tid, target_label=title)
     return {"id": tid, "title": title, "created_at": ts, "updated_at": ts}
 
 
@@ -548,17 +607,28 @@ def rename_thread(tid: str, req: ThreadRename):
     except Exception as e:
         print("rename_thread failed:", e)
         return {"ok": False, "error": str(e)}
+    activity.record("chat.thread.renamed", title="Renamed a chat",
+                    detail=f"to “{title}”", target_type="thread", target_id=tid, target_label=title)
     return {"ok": True, "id": tid, "title": title}
 
 
 @app.delete("/api/chat/threads/{tid}")
 def delete_thread(tid: str):
+    _label = ""
+    try:
+        _r = arcade_query("SELECT title FROM chat_conversations WHERE id=:cid", {"cid": tid})
+        _label = (_r[0].get("title") if _r else "") or ""
+    except Exception:
+        pass
     try:
         arcade_command("DELETE FROM chat_messages WHERE conversation_id=:cid", {"cid": tid})
         arcade_command("DELETE FROM chat_conversations WHERE id=:cid", {"cid": tid})
         _backup_delete(tid)  # tombstone so a restore never resurrects a user-deleted thread
     except Exception as e:
         print("delete_thread failed:", e)
+    activity.record("chat.thread.deleted", title="Deleted a chat",
+                    detail=(f"“{_label}”" if _label else ""), target_type="thread",
+                    target_id=tid, target_label=_label)
     return {"ok": True}
 
 
@@ -577,6 +647,18 @@ def delete_messages(tid: str, req: DeleteMessagesReq):
         except Exception as e:
             print("delete_messages failed for", mid, e)
     return {"ok": True, "deleted": n}
+
+
+# ── Activity log ──────────────────────────────────────────────────────────────
+@app.get("/api/activity")
+def get_activity(limit: int = 50, offset: int = 0, category: str | None = None, q: str | None = None):
+    """The active workspace's activity log (newest first) + per-category counts for the filter rail.
+    Scoped to the current workspace via the auth contextvar (activity.recent reads active_db)."""
+    try:
+        return activity.recent(limit=limit, offset=offset, category=category, q=q)
+    except Exception as e:
+        print("get_activity failed:", e)
+        return {"events": [], "has_more": False, "counts": {}, "total": 0}
 
 
 # ── Chat completion — NVIDIA open models + Gemini, model selector + live reasoning ──
@@ -978,7 +1060,7 @@ def _chat_fresh_lookup_stream(query, thread_id):
     answer = None
     verbatim = False   # the agent path returns a complete, already-reasoned answer → stream as-is
     try:
-        env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"}
+        env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"}
         if thread_id:
             env["READ_THREAD_ID"] = thread_id
         proc = subprocess.Popen(
@@ -1138,6 +1220,26 @@ def _contextualize_data_query(msgs, last_user, thread_id):
 
 _ROUTE_CACHE_DIR = Path(os.path.expanduser("~/.cache/atmos_kg"))
 _ROUTE_INTENTS = ("chat", "lookup", "investigation", "web") + (("agent",) if CHAT_AGENT_LANE else ())
+# An EXPLICIT user directive to NOT use the web / answer from the model's own knowledge. This is a direct
+# LANE CONSTRAINT (like a force-lane button), not an intent guess — so when the user says it, we honor it
+# deterministically even if the (non-deterministic, pure-LLM) router still picks `web` for an external entity.
+_NO_WEB_RX = re.compile(
+    r"\b(do\s*n'?t|do\s+not|never|without|no|stop)\b[^.\n]{0,25}\b(web\s*search|search(ing)?\s+(the\s+)?web|"
+    r"search\s+online|search\s+it\s+up|search\s+the\s+internet|google\s+it|google\b|browse|look\s+it\s+up)\b"
+    r"|\bwithout\s+(a\s+)?(web\s+)?search(ing)?\b"
+    r"|\b(from|by|using|with|on)\s+(your|ur|yr|you'?r)\s*own\b"
+    r"|\bby\s+(yourself|urself)\b"
+    r"|\bfrom\s+(memory|what\s+you\s+know|your\s+own\s+knowledge|your\s+knowledge)\b"
+    r"|\byour\s+own\s+knowledge\b"
+    r"|\b(tell|answer|reply|respond|explain)\b[^.\n]{0,18}\b(by\s+|from\s+|on\s+)?(ur|your)\s+own\b", re.I)
+
+# A short, CLEAR control command to STOP/CANCEL whatever is running. This is never a web search — when a
+# scrape is live it means "stop the scrape" (→ agent, which has web_scrape_stop), otherwise it's a chat
+# acknowledgement. Deterministic guard: a stop command must NEVER fall through to the web lane.
+_STOP_CMD_RX = re.compile(
+    r"^\s*(please\s+|just\s+|can\s+(you|u)\s+|could\s+(you|u)\s+)?"
+    r"(stop|cancel|halt|abort|pause|kill|quit|end\s+it|never\s*mind|nvm|enough)"
+    r"(\s+(it|that|this|everything|all|the\s+\w+|ur|your|the))?\s*[.!]*\s*$", re.I)
 
 
 def _route_parse(out, t):
@@ -1248,7 +1350,11 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "<external thing>'. Searching the PUBLIC web for who a named person or company is, is a NORMAL, "
         "ALLOWED web lookup (exactly what Google/Claude/GPT do) — it is NOT a privacy violation and must "
         "NOT be refused as 'personal data'; route it to web so the assistant can search. Only the user's "
-        "OWN connected data goes to lookup; NEVER use web for summarizing the conversation.\n\n"
+        "OWN connected data goes to lookup; NEVER use web for summarizing the conversation. CRITICAL OVERRIDE: "
+        "if the user EXPLICITLY says NOT to web-search ('don't web search', 'no web search', 'without "
+        "searching', 'answer from your own knowledge', 'tell me by yourself', 'from memory') → route to CHAT "
+        "and answer from your own knowledge, EVEN for an external person/company/thing. The explicit instruction "
+        "WINS over the external-entity signal.\n\n"
         "CONTRAST PAIRS (near-misses — learn the boundary):\n"
         "  - 'how many open jira bugs' = lookup  |  'why did open jira bugs spike' = investigation\n"
         "  - 'our Stripe revenue last month' = lookup  |  'Stripe's stock price right now' = web\n"
@@ -1275,7 +1381,8 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "own words (integrations, time window, theme, outcome); if you can't keep them all, set "
         "query='' so the downstream uses the user's verbatim message.\n\n"
         "PRECEDENCE when signals overlap (resolve the SAME way every time): an explicit instruction "
-        "('don't run a lookup', 'from the report above', 'just answer') -> chat; else a reference to a "
+        "('don't run a lookup', 'don't web search', 'answer from your own knowledge', 'from the report above', "
+        "'just answer') -> chat; else a reference to a "
         "prior result -> prior_result; else a clearly external/current fact -> web; else their own data "
         "-> lookup/investigation; else -> chat.\n"
         "ANTI-DOWNGRADE: 'keep it quick' / 'just a fast answer' is a STYLE preference, NOT a lane "
@@ -1339,7 +1446,23 @@ def _route_chat_turn(msgs, last_user, thread_id):
             "search/scrape', 'status of the scrape', 'what did the scrape find about X', 'search the scraped "
             "data for X'). This is DIFFERENT from `web`: `web` answers ONE current external fact from a quick "
             "search; `agent` SCRAPES many pages into a stored corpus the chat can then query.")
-    user = (f"Conversation so far:\n{transcript}\n\nThe LAST user message is:\n\"{t}\"\n\n"
+    # LIVE RUNTIME CONTEXT — the router can't route correctly without knowing what's happening RIGHT NOW. If a
+    # web scrape is running, a bare "stop it" / "give me live status" / "show its widget" is about THAT scrape
+    # (→ agent), not a web search. Injecting the state lets the LLM STUDY the query in context (dynamic, not a
+    # keyword rule). Without it the router guessed `web` for "stop everything"/"give me live" → random search.
+    _sc_st = _WEBSCRAPE.get("status")
+    _sc_ctx = ""
+    if _sc_st == "running":
+        _sc_ctx = (f"\n\n[LIVE CONTEXT: a web scrape is RUNNING RIGHT NOW for \"{_WEBSCRAPE.get('query','')}\". "
+                   "So ANY message about controlling it (stop / stop it / stop everything / cancel / pause / "
+                   "halt), its live STATUS or progress (is it going / give me live / status / show its widget / "
+                   "how many so far), or the data it is collecting → route to `agent` (it runs the scrape and "
+                   "has the status/stop tools). NEVER route these to `web` — they are about THIS running scrape, "
+                   "not the outside world.]")
+    elif _sc_st in ("done", "stopped") and _webscrape_items():
+        _sc_ctx = ("\n\n[LIVE CONTEXT: a web scrape just FINISHED and its collected data is available. A question "
+                   "about that scraped data, or to re-run/continue it, → `agent` (not `web`).]")
+    user = (f"Conversation so far:\n{transcript}\n\nThe LAST user message is:\n\"{t}\"{_sc_ctx}\n\n"
             "Decontextualize it against the conversation, then route it. JSON:")
     # DECISION CACHE: same turn + same conversation context → replay the identical route (hosted
     # gpt-oss isn't reproducible even at temp 0, so this is what makes a turn route identically
@@ -1442,16 +1565,24 @@ def _kg_worker_url():
     spawn DECISION is locked (so only one caller spawns), but the boot poll runs UNLOCKED so concurrent
     agent turns don't serialize ~40s behind each other — they all poll the same booting worker."""
     url = f"http://127.0.0.1:{AGENT_KG_WORKER_PORT}"
+    want = _active_kg_db_name()   # the ACTIVE workspace's KG — never serve workspace A from B's worker
     with _KG_WORKER_LOCK:
-        if _KG_WORKER.get("url") and _kg_worker_health(_KG_WORKER["url"]):
-            return _KG_WORKER["url"]
-        if _kg_worker_health(url):              # reuse a worker that survived a server hot-reload
-            _KG_WORKER["url"] = url
-            return url
+        # A resident worker is reusable ONLY if it loaded the SAME workspace KG we need now. On a
+        # mismatch (or after a hot-reload where the loaded KG is unknown), kill it and respawn for
+        # `want` so a workspace can never read another workspace's KG via the shared worker.
+        if _KG_WORKER.get("kg_db") == want:
+            if _KG_WORKER.get("url") and _kg_worker_health(_KG_WORKER["url"]):
+                return _KG_WORKER["url"]
+            if _kg_worker_health(url):          # reuse a worker that survived a server hot-reload
+                _KG_WORKER["url"] = url
+                return url
+        else:
+            _kill_kg_worker()                   # different (or unknown) workspace KG → never reuse
         proc = _KG_WORKER.get("proc")
         if proc is None or proc.poll() is not None:   # nobody has spawned a live one yet → spawn ONE
             try:
-                env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_SERVER_SPAWN": "1",
+                _KG_WORKER["kg_db"] = want
+                env = {**os.environ, "BRAIN_DB": want, "READ_SERVER_SPAWN": "1",
                        "PYTHONUNBUFFERED": "1", "AGENT_KG_WORKER_PORT": str(AGENT_KG_WORKER_PORT)}
                 proc = subprocess.Popen([BRAIN_PYTHON, "-m", "brain.read.kg_worker"],
                                         cwd=str(PROJECT_ROOT), env=env, stdout=subprocess.DEVNULL,
@@ -1577,7 +1708,7 @@ def _deep_investigate_handler(args, trace):
     yield {"type": "step", "step": {"kind": "graph", "title": "Deep investigation", "detail": q[:140]}}
     # SAME spawn env as /api/investigate: pin the read-path models so a stale shell export can't route
     # to a dead model and stall the run; ignore SIGINT; scope to atmos_kg + this thread.
-    env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_THREAD_ID": str(tid or ""), "READ_SERVER_SPAWN": "1"}
+    env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(tid or ""), "READ_SERVER_SPAWN": "1"}
     for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
         env[_k] = "openai/gpt-oss-120b"
@@ -1993,6 +2124,13 @@ def chat_complete(req: CompleteReq):
     if "===== ATTACHED FILE:" in last:
         route = {"intent": "chat", "query": "", "scope": "fresh",
                  "thought": "An attached file is present — answering in chat so the model reads it."}
+    elif _forced == "scrape" and CHAT_AGENT_LANE:
+        # The user toggled "AI Web scraping" → force the agent lane AND mark the turn as a scrape request, so
+        # the deterministic scrape ORCHESTRATOR runs the config→search→paid→start flow (NOT the web-search lane,
+        # which is what the auto-router picked for "scraping data for X" before this toggle was wired).
+        route = {"intent": "agent", "query": last, "scope": "fresh", "reason": False, "confidence": "high",
+                 "force_scrape": True,
+                 "thought": "(You selected AI Web scraping — running the guided scrape flow.)"}
     elif _forced in ("lookup", "web", "investigation", "agent", "chat"):
         # MANUAL LANE OVERRIDE: the user picked a chat-bar lane button (Data lookup / Web search /
         # Investigation) — bypass the LLM router entirely and force that lane (for when the auto-router
@@ -2020,12 +2158,51 @@ def chat_complete(req: CompleteReq):
         if route.get("intent") != "agent":
             print("[router] visual override -> agent")
         route["intent"] = "agent"
+    # EXPLICIT "don't web search / answer from your own knowledge" → honor it: never web-search when the user
+    # told us not to (the pure-LLM router routes an external entity like "what is jiffy shirts" to web even
+    # when the user said not to). This is respecting a direct user lane-constraint, not guessing intent.
+    if route.get("intent") == "web" and _NO_WEB_RX.search(last):
+        print("[router] explicit 'no web search' directive -> chat")
+        route["intent"] = "chat"
+        route["query"] = ""
+        route["thought"] = (route.get("thought", "") + " (User said not to web-search — answering from "
+                            "the model's own knowledge.)").strip()
+    # STOP/CANCEL is a CONTROL command, never a web search. If the router slipped a bare "stop"/"stop
+    # everything"/"cancel" to web (it has no live-state context on a cache-miss), correct it: a running
+    # scrape → agent (it owns web_scrape_stop), otherwise → chat (a plain acknowledgement). This is a
+    # deterministic safety net on a catastrophic misroute (a stop command triggering a random search).
+    if route.get("intent") == "web" and _STOP_CMD_RX.search(last):
+        _running = CHAT_AGENT_LANE and _WEBSCRAPE.get("status") == "running"
+        route["intent"] = "agent" if _running else "chat"
+        route["query"] = ""
+        print(f"[router] stop/cancel command -> {route['intent']} (not web)")
     # the router can escalate to the DEEP INVESTIGATION — the chat endpoint can't run it (it's the
     # /api/investigate route), so signal the frontend to switch this turn to the investigator.
     route_investigation = route.get("intent") == "investigation"
     is_dl = route.get("intent") == "lookup"
     route_web = route.get("intent") == "web"   # the ROUTER decides web (context-aware), not the model
     route_agent = CHAT_AGENT_LANE and route.get("intent") == "agent"   # flag-gated multi-tool lane
+    # MID-SCRAPE-FLOW OVERRIDE: if this thread is awaiting a config or paid answer, the user's reply (e.g.
+    # "Skip", "5 pages medium") is a short ambiguous message the router might mis-route to chat/lookup — which
+    # would STRAND the deterministic scrape orchestrator (it only runs in the agent branch). Force the agent
+    # lane so the orchestrator picks up the answer and advances the flow.
+    if CHAT_AGENT_LANE and not route_agent and _scrape_get_phase(req.thread_id):
+        route_agent = True
+
+    # ── Activity log: record the user's chat turn. Skip (a) investigation escalations — the
+    # /api/investigate route logs those; (b) scrape-flow control turns ("Skip", "5 pages medium") —
+    # the scrape start is logged on its own, and these sub-answers aren't standalone events.
+    try:
+        _mid_scrape = CHAT_AGENT_LANE and (_scrape_get_phase(req.thread_id) or route.get("force_scrape"))
+        if not route_investigation and not _mid_scrape and (last_user or "").strip():
+            _lane = route.get("intent") or "chat"
+            _lane_label = {"chat": "Asked a question", "lookup": "Ran a data lookup",
+                           "web": "Asked a question (web)", "agent": "Asked the AI agent"}.get(_lane, "Asked a question")
+            activity.record("chat.message", title=_lane_label,
+                            detail=(last_user or "").strip(), category="chat",
+                            target_type="thread", target_id=req.thread_id, meta={"lane": _lane})
+    except Exception:
+        pass
     # The router (max-reasoning LLM) owns BOTH intent and scope, and emits a DECONTEXTUALIZED standalone
     # restatement in `query` — it inlines every referent from the conversation, so a contextual fresh
     # follow-up like "now give me 10" becomes "latest 10 jira issues related to checkouts". We USE that
@@ -2103,13 +2280,100 @@ def chat_complete(req: CompleteReq):
             if _thought_sse:
                 yield _thought_sse
             _AGENT_TURN["thread_id"] = req.thread_id        # scope deep_investigate to this turn's thread
-            _scrape_gate_reset(req.thread_id)               # new agent turn → the user has responded; a
-            # /start is allowed again this turn, but a /search THIS turn re-arms the gate (no same-turn start).
-            _scrape_flow_advance(req.thread_id)             # age the confirm window (active for 1 turn only)
-            _ensure_agent_bound()
+            _scrape_gate_reset(req.thread_id)
+            import agentloop
+            _ensure_agent_bound()                           # register tool handlers (the orchestrator calls them)
+            # ── DETERMINISTIC SCRAPE ORCHESTRATOR (server-owned) ───────────────────────────────────────────
+            # The whole scrape flow is driven by the SERVER as a per-thread phase machine — the LLM never
+            # touches it (it leaks planning, starts prematurely, re-searches). Each user answer advances ONE
+            # phase: scrape request → config wizard (awaiting_config) → search + paid wizard (awaiting_paid) →
+            # start. Clean and linear, exactly the flow the user asked for.
+            _last_user_msg = next((m["content"] for m in reversed(msgs) if m.get("role") == "user"), "")
+            _scrape_handled = False
+            if _WEBSCRAPE.get("status") != "running":
+                _phase = _scrape_get_phase(req.thread_id)
+                _cfg_last = _parse_scrape_config([{"role": "user", "content": _last_user_msg}])
+                # the "AI Web scraping" toggle (route.force_scrape) forces a fresh scrape request even if the
+                # message has no scrape/crawl verb (the user's text IS the topic) — UNLESS they're mid-flow
+                # (answering the config/paid question), in which case let the phase machine advance.
+                _force_scrape = bool(route.get("force_scrape")) and _phase is None
+                _fresh = _force_scrape or _is_scrape_request([{"role": "user", "content": _last_user_msg}])
+                _decision = _scrape_paid_decision(_last_user_msg)
+
+                def _do_search(cfg):                        # clear prior results → fresh search (emits paid wizard)
+                    _WEBSCRAPE.update({"search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
+                    _hs = agentloop.registry.handler("web_scrape_search")
+                    for _ev in _hs({"query": cfg["query"], "intensity": cfg["intensity"],
+                                    "max_pages": cfg["max_pages"], "match_keywords": cfg["match_keywords"]}, []):
+                        if isinstance(_ev, dict):
+                            yield _ev
+
+                if _fresh and _cfg_last:                    # one-shot ("scrape X, 5 pages, med, keyword Y") → search
+                    print("[scrape] orchestrator: one-shot → SEARCH", flush=True)
+                    for _ev in _do_search(_cfg_last):
+                        yield sse(_ev)
+                    yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg_last['query']}**."
+                               " Tap **Skip** (public only) or **Include** the paid ones above, and I'll start scraping."})
+                    _scrape_set_phase(req.thread_id, "awaiting_paid")
+                    _scrape_handled = True
+                elif _fresh:                                # "scrape X" → config wizard
+                    # for a forced scrape with no scrape-verb, the message itself is the topic
+                    _q = _scrape_query_from_msgs(msgs) or (_last_user_msg.strip()[:80] if _force_scrape else "") or "your topic"
+                    _WEBSCRAPE.update({"search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
+                    print(f"[scrape] orchestrator: STEP 1 config wizard for {_q!r}", flush=True)
+                    yield sse(_config_wizard_elicit(_q))
+                    yield sse({"type": "content", "delta": f"Let's set up the scrape for **{_q}**. Tap your "
+                               "choices above — pages per site and search intensity — and I'll find the sources."})
+                    _scrape_set_phase(req.thread_id, "awaiting_config", query=_q)   # REMEMBER the clean topic
+                    _scrape_handled = True
+                elif _phase == "awaiting_config":           # answered the config wizard → SEARCH + paid wizard
+                    _cfg = _parse_scrape_config(msgs) or {
+                        "query": "the topic", "max_pages": 5, "intensity": "med", "match_keywords": []}
+                    # use the CLEAN query REMEMBERED at STEP 1 (the config-wizard answer echoes the question
+                    # text "…scrape for X? → 5 pages", which would otherwise garble the search query → few URLs).
+                    _stored_q = _scrape_get_query(req.thread_id)
+                    if _stored_q:
+                        _cfg["query"] = _stored_q
+                    _cfg["match_keywords"] = []             # NO keyword matching — scrape every page for the query
+                    print(f"[scrape] orchestrator: STEP 2 SEARCH cfg={_cfg}", flush=True)
+                    for _ev in _do_search(_cfg):
+                        yield sse(_ev)
+                    yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg['query']}**."
+                               " Tap **Skip** (public only) or **Include** the paid ones above, and I'll start scraping."})
+                    _scrape_set_phase(req.thread_id, "awaiting_paid")
+                    _scrape_handled = True
+                elif _phase == "awaiting_paid" and _decision:   # answered the paid wizard → START / CANCEL
+                    if _decision == "cancel":
+                        print("[scrape] orchestrator: CANCEL", flush=True)
+                        _scrape_set_phase(req.thread_id, None)
+                        yield sse({"type": "content", "delta": "Okay — cancelled. Just ask again whenever "
+                                   "you'd like to scrape something."})
+                    else:
+                        _inc = (_decision == "include")
+                        _pend = _WEBSCRAPE.get("pending") or {}
+                        print(f"[scrape] orchestrator: STEP 3 START include_paid={_inc}", flush=True)
+                        _scrape_gate_reset(req.thread_id)   # deterministic confirmed start — never gate it
+                        _hstart = agentloop.registry.handler("web_scrape_start")
+                        for _ev in _hstart({"query": _WEBSCRAPE.get("search_query") or _pend.get("query") or "scrape",
+                                            "max_pages": _pend.get("max_pages", 5),
+                                            "intensity": _pend.get("intensity") or "med",
+                                            "match_keywords": _pend.get("match_keywords") or [],
+                                            "include_paid": _inc}, []):
+                            if isinstance(_ev, dict):
+                                yield sse(_ev)
+                        _scrape_set_phase(req.thread_id, None)
+                    _scrape_handled = True
+
+            if _scrape_handled:
+                yield sse({"type": "done"})
+                if req.thread_id:
+                    threading.Thread(target=memory.remember_turn,
+                                     args=(req.thread_id, last_user, "[web scrape flow]"), daemon=True).start()
+                return
             threading.Thread(target=_kg_worker_url, daemon=True).start()  # pre-warm worker while the model reasons
             cancel_ev = webtool.cancel.register(req.thread_id)
             a_acc, a_trace, got, agent_gen, errored, widget_seen = [], [], False, None, False, False
+            elicit_seen = False                            # did the agent ask the user a question this turn?
             last_data = None                               # last structured tool table (for the dashboard fallback)
             stopped = False                                # the USER pressed STOP — distinct from the finally's
             # belt-and-suspenders cancel() (which SETS cancel_ev, so the post-loop checks can't use is_set()).
@@ -2126,6 +2390,8 @@ def chat_complete(req: CompleteReq):
                     et = ev.get("type")
                     if et == "widget":
                         widget_seen = True
+                    if et == "elicit":
+                        elicit_seen = True
                     if et == "agent_data":                 # structured records from a search tool — capture,
                         if isinstance(ev.get("data"), dict) and ev["data"].get("rows"):
                             last_data = ev["data"]          # don't relay (internal); used by the fallback
@@ -2163,42 +2429,11 @@ def chat_complete(req: CompleteReq):
                         if errored else
                         "I couldn't complete that just now — please try again, or ask it as a single "
                         "specific lookup.")})
-            # SCRAPE-START SAFETY NET — gpt-oss sometimes NARRATES "starting the scrape" without emitting the
-            # web_scrape_start tool call, so no scrape runs and a later "status" shows a STALE one. If the answer
-            # CLAIMS a start, no web_scrape_start fired this turn, a search is pending, and nothing's running →
-            # start it deterministically with the remembered settings so the scrape ALWAYS actually runs.
-            _agent_text = "".join(a_acc)
-            if (not stopped and not _rate_limited
-                    and _scrape_flow_active(req.thread_id)       # ONLY during the genuine confirm turn (not a fresh ask)
-                    and not any(isinstance(t, tuple) and t and t[0] == "web_scrape_start" for t in a_trace)
-                    and _SCRAPE_START_CLAIM_RX.search(_agent_text)
-                    and not _SCRAPE_ASK_RX.search(_agent_text)   # not a question/offer → the user confirmed
-                    and _WEBSCRAPE.get("search_query") and _WEBSCRAPE.get("public_urls")
-                    and _WEBSCRAPE.get("status") != "running"
-                    # only if THIS pending search was never started (the last STARTED query differs) — so a
-                    # status/done-report turn that mentions "scraping" can't re-launch a finished scrape.
-                    and (_WEBSCRAPE.get("query") or "").strip().lower() != (_WEBSCRAPE.get("search_query") or "").strip().lower()):
-                try:
-                    import agentloop
-                    _pend = _WEBSCRAPE.get("pending") or {}
-                    _inc_paid = bool(re.search(r"\binclude\b", last_user, re.I)) and not re.search(r"\bskip\b", last_user, re.I)
-                    _scrape_gate_reset(req.thread_id)         # this is a confirmed deterministic start — never gate it
-                    _h = agentloop.registry.handler("web_scrape_start")
-                    if _h:
-                        print("[scrape] safety-net auto-start (model claimed a start but didn't call the tool)")
-                        for _ev in _h({"query": _WEBSCRAPE.get("search_query"),
-                                       "max_pages": _pend.get("max_pages", 3),
-                                       "intensity": _pend.get("intensity") or "low",
-                                       "match_keywords": _pend.get("match_keywords") or [],
-                                       "include_paid": _inc_paid}, a_trace):
-                            if isinstance(_ev, dict):
-                                yield sse(_ev)                # relay the "started" widget + step
-                        if not got:
-                            yield sse({"type": "content", "delta": "✅ The scrape is now running — ask for "
-                                       "**status** anytime, or say **stop the web search** to halt."})
-                            got = True
-                except Exception as _e:
-                    print("scrape auto-start safety net failed:", _e)
+            # NOTE: the old post-loop scrape backstops (STEP-1 config wizard / STEP-2 auto-search / STEP-3
+            # auto-start) were REMOVED — the deterministic SCRAPE ORCHESTRATOR above now owns the whole flow
+            # pre-loop and returns early, so the agent never drives a scrape step. The backstops re-fired on
+            # later narrating turns (re-showing the wizard/paid question after a scrape finished) and could
+            # start a scrape from the agent's NARRATION with no real user confirmation (audit 2026-06-17i).
             # DETERMINISTIC DASHBOARD FALLBACK — a visual request with NO show_widget call still renders a
             # dashboard, so the user ALWAYS gets the visual they asked for (gpt-oss often answers with a
             # table, or even refuses). Two sources, in order: (1) a markdown table in the model's answer;
@@ -2482,7 +2717,7 @@ def brain_run():
         subprocess.Popen(
             [BRAIN_PYTHON, "-u", "-m", "brain.run_all"],
             cwd=str(PROJECT_ROOT), stdout=logf, stderr=logf, start_new_session=True,
-            env={**os.environ, "BRAIN_DB": ARCADE_KG_DB},
+            env={**os.environ, "BRAIN_DB": _active_kg_db_name()},
         )
     except Exception as e:
         # clear the optimistic running marker so a failed spawn doesn't brick future runs
@@ -2494,6 +2729,9 @@ def brain_run():
             pass
         return {"ok": False, "status": "spawn_failed",
                 "message": f"Could not start the pipeline ({e}). Check BRAIN_PYTHON={BRAIN_PYTHON}."}
+    activity.record("brain.run", title="Ran the AI Brain pipeline", category="data",
+                    detail=f"on {raw:,} raw records", target_type="pipeline",
+                    target_label="AI Brain", meta={"raw_count": raw})
     return {"ok": True, "status": "started",
             "message": f"AI Brain pipeline started on {raw} raw records.", "raw_count": raw}
 
@@ -2564,6 +2802,105 @@ def graph_meta():
 
 def _split_csv(v):
     return [x.strip() for x in (v or "").split(",") if x.strip()]
+
+
+def _kg_in_list(ids):
+    """Quote a python list for an ArcadeDB `col IN [...]` clause (apostrophes stripped)."""
+    return ",".join("'" + str(i).replace("'", "") + "'" for i in ids if i)
+
+
+# ── Data section: a paginated, filterable, searchable table over ALL kg_nodes ──
+@app.get("/api/data/facets")
+def data_facets():
+    """Filter options + totals for the Data browser (workspace-scoped via arcade_kg)."""
+    out = {"node_types": [], "integrations": [], "entity_types": [], "streams": [], "routes": []}
+    try:
+        for r in arcade_kg("SELECT node_type, count(*) as c FROM kg_nodes GROUP BY node_type ORDER BY c DESC"):
+            if r.get("node_type"):
+                out["node_types"].append({"value": r["node_type"], "count": r["c"]})
+        for r in arcade_kg("SELECT integration, count(*) as c FROM kg_nodes WHERE node_type='signal' GROUP BY integration ORDER BY c DESC"):
+            if r.get("integration"):
+                out["integrations"].append({"value": r["integration"], "count": r["c"]})
+        for r in arcade_kg("SELECT entity_type, count(*) as c FROM kg_nodes WHERE node_type='entity' GROUP BY entity_type ORDER BY c DESC"):
+            if r.get("entity_type"):
+                out["entity_types"].append({"value": r["entity_type"], "count": r["c"]})
+        for r in arcade_kg("SELECT stream, count(*) as c FROM kg_nodes WHERE node_type='signal' GROUP BY stream ORDER BY c DESC"):
+            if r.get("stream"):
+                out["streams"].append({"value": r["stream"], "count": r["c"]})
+        for r in arcade_kg("SELECT route, count(*) as c FROM kg_nodes WHERE node_type='signal' GROUP BY route ORDER BY c DESC"):
+            if r.get("route"):
+                out["routes"].append({"value": r["route"], "count": r["c"]})
+    except Exception as e:
+        print("data_facets failed:", e)
+    out["totals"] = {
+        "nodes": _kg_count("SELECT count(*) as c FROM kg_nodes"),
+        "signals": _kg_count("SELECT count(*) as c FROM kg_nodes WHERE node_type='signal'"),
+        "entities": _kg_count("SELECT count(*) as c FROM kg_nodes WHERE node_type='entity'"),
+        "topics": _kg_count("SELECT count(*) as c FROM kg_nodes WHERE node_type='topic' OR node_type='umbrella'"),
+        "edges": _kg_count("SELECT count(*) as c FROM kg_edges"),
+    }
+    return out
+
+
+@app.get("/api/data")
+def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
+              stream: str = "", route: str = "", q: str = "",
+              page: int = 1, page_size: int = 50, sort: str = "label"):
+    """One page of KG nodes matching the filters. Pagination is page/page_size (default 50)."""
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 50), 200))
+    offset = (page - 1) * page_size
+
+    wparts, params = [], {}
+    nt = (node_type or "").strip().lower()
+    if nt and nt != "all":
+        if nt == "topic":   # the "Topics" tab folds umbrellas in with leaf topics
+            wparts.append("(node_type='topic' OR node_type='umbrella')")
+        else:
+            wparts.append("node_type = :nt"); params["nt"] = nt
+    integ = _split_csv(integration)
+    if integ:
+        wparts.append("integration IN [" + _kg_in_list(integ) + "]")
+    etypes = _split_csv(entity_type)
+    if etypes:
+        wparts.append("entity_type IN [" + _kg_in_list(etypes) + "]")
+    streams = _split_csv(stream)
+    if streams:
+        wparts.append("stream IN [" + _kg_in_list(streams) + "]")
+    routes = _split_csv(route)
+    if routes:
+        wparts.append("route IN [" + _kg_in_list(routes) + "]")
+    term = (q or "").strip()
+    if term:
+        wparts.append("label.toLowerCase() LIKE :q"); params["q"] = f"%{term.lower()}%"
+    where = (" WHERE " + " AND ".join(wparts)) if wparts else ""
+
+    order = {"recent": "created_at DESC", "sources": "source_count DESC",
+             "label": "label ASC"}.get((sort or "label"), "label ASC")
+
+    total = _kg_count(f"SELECT count(*) as c FROM kg_nodes{where}", params)
+    rows = []
+    try:
+        cols = ("SELECT node_id, node_type, entity_type, label, integration, stream, route, "
+                "source_count, member_count, created_at, first_seen FROM kg_nodes")
+        for r in arcade_kg(f"{cols}{where} ORDER BY {order} SKIP {offset} LIMIT {page_size}", params):
+            rows.append({
+                "id": r.get("node_id"),
+                "node_type": r.get("node_type"),
+                "label": _node_label(r),
+                "entity_type": r.get("entity_type"),
+                "integration": r.get("integration"),
+                "stream": r.get("stream"),
+                "route": r.get("route"),
+                "source_count": r.get("source_count"),
+                "member_count": r.get("member_count"),
+                "created_at": r.get("created_at") or r.get("first_seen"),
+            })
+    except Exception as e:
+        print("data_rows failed:", e)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return {"rows": rows, "total": total, "page": page, "page_size": page_size,
+            "total_pages": total_pages, "has_more": page < total_pages}
 
 
 def _node_label(r):
@@ -3198,6 +3535,9 @@ def investigate(req: InvestigateReq):
             save_message(thread_id, "user", query)
         except Exception as e:
             print("inv save user failed:", e)
+        activity.record("investigation.started", title="Started an investigation",
+                        detail=query, category="investigation",
+                        target_type="thread", target_id=thread_id)
 
         # write the thread memory/context to a temp file the subprocess reads (the read
         # path uses it so follow-ups answer FROM the prior investigation, consistently).
@@ -3268,7 +3608,7 @@ def investigate(req: InvestigateReq):
             # empty streams / 429-no-fallback and STALL the whole investigation mid-run. Pin the read-path
             # models to the config.py defaults (gpt-oss stages + the ministral jury) so stale exports
             # can't win, regardless of how the server was launched.
-            _inv_env = {**os.environ, "BRAIN_DB": ARCADE_KG_DB, "READ_THREAD_ID": str(thread_id or "")}
+            _inv_env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(thread_id or "")}
             if (req.force_route or "").strip() in ("investigation", "lookup", "chat"):
                 _inv_env["READ_FORCE_ROUTE"] = req.force_route.strip()
             for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
@@ -3519,11 +3859,15 @@ def _scrape_gate_mark_search(tid, q):
         g["query"] = q
 
 
-def _scrape_gate_blocked(tid, q):
-    """True if a /start should be blocked — a /search fired this same turn for this thread (and matches q)."""
+def _scrape_gate_blocked(tid, q=None):
+    """True if a /start should be blocked — a /search fired THIS SAME TURN for this thread. Blocks ANY
+    same-turn start regardless of the start query (the agent often rephrases the query between search and
+    start, e.g. searched 'jiffy.com shirts' then started 'jiffy shirts'; the q-match used to let that slip
+    through and start before the user confirmed paid). The per-turn reset means a start on a LATER turn is
+    fine; only a search→start within ONE turn is blocked."""
     with _SCRAPE_GATE_LOCK:
         g = _SCRAPE_GATE.get(tid) or {}
-        return bool(g.get("searched_this_turn")) and (q or "").lower() == (g.get("query") or "").lower()
+        return bool(g.get("searched_this_turn"))
 
 
 # SCRAPE FLOW (per-thread): the "a search just completed → the user is deciding whether to start" window is
@@ -3568,6 +3912,126 @@ def _scrape_flow_clear(tid):
         return
     with _SCRAPE_GATE_LOCK:
         _SCRAPE_FLOW.pop(tid, None)
+
+
+# ── DETERMINISTIC SCRAPE FLOW (server-owned) ─────────────────────────────────────────────────────
+# The chat agent is too unreliable to orchestrate the multi-step scrape (it leaks its planning as text,
+# starts prematurely, and re-searches with rephrased queries). So the SERVER drives the whole flow as a
+# per-thread PHASE machine — the LLM never touches it. Phases: None → 'awaiting_config' (config wizard shown)
+# → 'awaiting_paid' (search done, paid Include/Skip shown) → None (scrape started). Each user answer advances
+# exactly one phase; nothing else can re-fire/leak.
+_SCRAPE_PHASE: dict = {}     # thread_id -> {"phase": 'awaiting_config'|'awaiting_paid', "query": <clean topic>}
+# the user's answer to the paid Include/Skip wizard (they TAP these, so the text is predictable)
+_PAID_INCLUDE_RX = re.compile(r"\b(include|both|with\s+paid|add\s+(the\s+)?paid|all\s+sources)\b", re.I)
+_PAID_SKIP_RX    = re.compile(r"\b(skip|public\s+only|without\s+paid|no\s+paid|just\s+public|public\s+sites?)\b", re.I)
+_PAID_GO_RX      = re.compile(r"\b(start|begin|proceed|go\s*ahead|kick\s*off|run\s*it|do\s*it|yes|yeah|yep|ok|okay|sure)\b", re.I)
+_PAID_CANCEL_RX  = re.compile(r"\b(cancel|never\s*mind|nevermind|stop|abort|don'?t)\b", re.I)
+
+
+def _scrape_set_phase(tid, phase, query=None):
+    """Set the phase and (optionally) REMEMBER the clean scrape topic. The query is captured at STEP-1 from
+    the original request and REUSED at STEP-2 — never re-extracted from the config-wizard answer, whose text
+    echoes the question ('…should I scrape for "X"? → 5 pages') and otherwise garbles the search query."""
+    if not tid:
+        return
+    with _SCRAPE_GATE_LOCK:
+        if phase is None:
+            _SCRAPE_PHASE.pop(tid, None)
+        else:
+            d = _SCRAPE_PHASE.setdefault(tid, {})
+            d["phase"] = phase
+            if query is not None:
+                d["query"] = query
+
+
+def _scrape_get_phase(tid):
+    with _SCRAPE_GATE_LOCK:
+        d = _SCRAPE_PHASE.get(tid)
+        return d.get("phase") if d else None
+
+
+def _scrape_get_query(tid):
+    with _SCRAPE_GATE_LOCK:
+        d = _SCRAPE_PHASE.get(tid)
+        return (d.get("query") if d else None)
+
+
+def _scrape_paid_decision(text):
+    """The user's answer to the paid wizard → 'include' | 'skip' | 'cancel' | None (not a clear decision)."""
+    t = text or ""
+    if _PAID_CANCEL_RX.search(t):
+        return "cancel"
+    if _PAID_INCLUDE_RX.search(t):
+        return "include"
+    if _PAID_SKIP_RX.search(t) or _PAID_GO_RX.search(t):   # skip / start / go / yes → public-only start
+        return "skip"
+    return None
+
+
+def _scrape_query_from_msgs(msgs):
+    """The scrape TOPIC from the most recent scrape-request user message (scrape/crawl verb + filler stripped)."""
+    users = [m.get("content", "") for m in msgs if m.get("role") == "user" and (m.get("content") or "").strip()]
+    for u in reversed(users):
+        m2 = re.search(r"\b(?:scrap|crawl)\w*\b(.*)", u, re.I)
+        if m2:
+            tail = re.sub(r"^\s*(a|an|the|some)?\s*(data|info|information|reviews?|the\s*web)?\s*"
+                          r"(for|of|on|about|from)?\s*", "", m2.group(1), flags=re.I)
+            tail = re.sub(r"\b\d+\s*pages?\b.*|\b(low|medium|med|high)\s*intensity\b.*", "", tail, flags=re.I)
+            q = tail.strip(" .,:;-?!")
+            if q:
+                return q
+    return None
+
+
+def _is_scrape_request(msgs):
+    """True if the conversation is a NEW scrape request (the user asked to scrape/crawl a topic)."""
+    return bool(_scrape_query_from_msgs(msgs))
+
+
+def _config_wizard_elicit(q):
+    """The deterministic STEP-1 config popup (pages / intensity / keyword) — emitted by the server when the
+    agent NARRATES the config questions as text instead of calling ask_user_input (so the popup never appeared)."""
+    q = (q or "your topic").strip()
+    # only pages + intensity — NO keyword/relevance matching (we scrape every page found for the query).
+    eid = "scrapecfg_" + hashlib.sha1(q.encode("utf-8", "ignore")).hexdigest()[:10]
+    return {"type": "elicit", "elicit": {"id": eid, "questions": [
+        {"id": "pages", "prompt": f"How many pages per site should I scrape for “{q}”?",
+         "options": [{"label": "2 pages", "value": "2 pages"}, {"label": "5 pages", "value": "5 pages"},
+                     {"label": "10 pages", "value": "10 pages"}, {"label": "All pages", "value": "all pages"}]},
+        {"id": "intensity", "prompt": "How broad should the search be (query-variation intensity)?",
+         "options": [{"label": "Low", "value": "low intensity"}, {"label": "Medium", "value": "medium intensity"},
+                     {"label": "High", "value": "high intensity"}]}]}}
+
+
+def _parse_scrape_config(msgs):
+    """Best-effort extract the scrape config (query/pages/intensity/keyword) from recent USER messages — used
+    by the STEP-2 backstop when the agent gathered config but FAILED to call web_scrape_search (it stalled or
+    went off-task). Returns None unless BOTH pages AND intensity are clearly present (so it never fires while
+    the agent is still legitimately gathering config)."""
+    users = [m.get("content", "") for m in msgs if m.get("role") == "user" and (m.get("content") or "").strip()]
+    if not users:
+        return None
+    blob = " \n ".join(users[-6:])
+    # pages per site
+    mp = None
+    m = (re.search(r"\b(\d+)\s*pages?\b", blob, re.I)
+         or re.search(r"\bpages?(?:\s*per\s*site)?\s*[:=\-]?\s*(\d+)\b", blob, re.I))
+    if m:
+        mp = int(m.group(1))
+    elif re.search(r"\bpages?\b", blob, re.I) and re.search(r"\b(all|infinite|unlimited)\b", blob, re.I):
+        mp = "all"
+    # query-variation intensity
+    mi = re.search(r"\b(low|medium|med|high)\b", blob, re.I)
+    intensity = ("med" if mi.group(1).lower() in ("medium", "med") else mi.group(1).lower()) if mi else None
+    if mp is None or intensity is None:
+        return None                                  # config not fully provided yet → don't backstop
+    # query/topic — shared extractor (most recent scrape-request message, verb + filler stripped)
+    q = _scrape_query_from_msgs(msgs)
+    if not q:
+        return None
+    # NO keyword/relevance matching — we scrape every page found for the query (the search already returns
+    # quality, query-relevant URLs). match_keywords stays empty.
+    return {"query": q, "max_pages": mp, "intensity": intensity, "match_keywords": []}
 
 
 class WebScrapeSearchReq(BaseModel):
@@ -3630,6 +4094,18 @@ async def webscrape_search(req: WebScrapeSearchReq):
     q = (req.query or "").strip()
     if not q:
         return {"ok": False, "error": "Enter a search query."}
+    # IDEMPOTENT (state-based, NOT exact-query): if a search already produced results that haven't been
+    # scraped yet, return them cached (cached=True) instead of re-running SearXNG. Keyed on STATE — not the
+    # query string — because the model often REPHRASES the query between calls ('jiffy.com shirts' →
+    # 'jiffy shirts public sources'), which would slip past an exact-query check and re-show the paid question
+    # every turn. A NEW scrape request clears these results (the STEP-1 wizard), so this only caches WITHIN one
+    # flow (search → confirm → start). The tool uses `cached` to NOT re-emit the paid Include/Skip question.
+    if (_WEBSCRAPE.get("public_urls") and _WEBSCRAPE.get("status") != "running"
+            and (_WEBSCRAPE.get("query") or "").strip().lower() != (_WEBSCRAPE.get("search_query") or "").strip().lower()):
+        return {"ok": True, "query": q, "cached": True,
+                "total": len(_WEBSCRAPE["public_urls"]) + len(_WEBSCRAPE.get("paid") or []),
+                "public_count": len(_WEBSCRAPE["public_urls"]), "public_urls": _WEBSCRAPE["public_urls"],
+                "paid": _WEBSCRAPE.get("paid") or [], "paid_sources": _WEBSCRAPE.get("paid_sources") or []}
     try:
         urls = await aws.gather_urls(q, intensity=(req.intensity or "low"), keywords=list(req.keywords or []))
         cl = aws.classify_urls(urls)
@@ -3684,9 +4160,13 @@ async def webscrape_start(req: WebScrapeReq):
     if req.include_paid:
         preset += [p["url"] for p in (_WEBSCRAPE.get("paid") or []) if p.get("url")]
     preset = list(dict.fromkeys([u for u in preset if u]))
-    _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None})
+    # start committed → CONSUME the pending search state (so no later turn can re-search/re-show the paid
+    # question from these now-used results, and a stale flow can't leak into another conversation's confirm).
+    _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
+                       "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
     _scrape_gate_reset(_AGENT_TURN.get("thread_id"))      # start committed → clear this turn's gate
     _scrape_flow_clear(_AGENT_TURN.get("thread_id"))      # confirm window consumed
+    _scrape_set_phase(_AGENT_TURN.get("thread_id"), None) # scrape flow complete
 
     async def _run():
         try:
@@ -3718,6 +4198,10 @@ async def webscrape_start(req: WebScrapeReq):
             _WEBSCRAPE["task"] = None
 
     _WEBSCRAPE["task"] = asyncio.create_task(_run())              # keep a handle so Stop can cancel it
+    activity.record("scrape.started", title="Started a web scrape", category="scrape",
+                    detail=q, target_type="scrape", target_id=sid, target_label=q,
+                    meta={"pages": req.max_pages, "intensity": req.intensity or "low",
+                          "include_paid": bool(req.include_paid), "urls": len(preset) if preset else 0})
     return {"ok": True, "scrape_id": sid, "headless": _webscrape_headless(),
             "public_count": len(preset) if preset else 0}
 

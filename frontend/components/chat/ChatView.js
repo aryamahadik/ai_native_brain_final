@@ -880,8 +880,9 @@ function ElicitCard({ elicit, busy, spent, onChoose }) {
 }
 
 // The home/new-chat greeting (Claude-style): a time-of-day greeting + the user's name, with a
-// terracotta sparkle. NAME is the signed-in user (no profile store yet, so it's a constant).
-const USER_NAME = 'Arya';
+// terracotta sparkle. The name comes from the signed-in user (passed as the userName prop); this
+// constant is only the fallback when it's unavailable.
+const USER_NAME = 'there';
 // Starter-prompt chips (Claude-style) — click to prefill the composer with a representative query.
 const CHIP_ICONS = {
   investigate: <path d="M2.5 3.5h11l-4.2 5v3.6l-2.6 1.3V8.5z" />,
@@ -977,7 +978,7 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
   );
 }
 
-export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, onElicitAnswered }) {
+export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, userName, onElicitAnswered }) {
   const messages = thread?.messages || [];
   // a widget click or an elicit choice feeds the SAME composer send path (just a normal chat turn)
   const sendFollowUp = useCallback((text) => {
@@ -1075,7 +1076,9 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     if (!canSend) return;
     const v = draft.trim();
     const attachments = readyFiles.map((f) => ({ name: f.name, text: f.text, chars: f.chars, tokens: f.tokens }));
-    onSend(v, deepResearch, attachments, null, forceLane);
+    // the "AI Web scraping" toggle forces the deterministic scrape flow (lane = 'scrape'); otherwise the
+    // selected lane button (investigation/lookup/web) or the auto-router.
+    onSend(v, deepResearch, attachments, null, scrape ? 'scrape' : forceLane);
     setSent(true);  // keep the chips hidden through the send→render gap (see `sent`)
     setDraft('');
     setFiles([]);
@@ -1217,7 +1220,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           <div className="cw-home-stack">
             <div className="cw-home-head">
               <AtmosphorLogo className="cw-home-logo" height={36} />
-              <h1 className="cw-greeting" suppressHydrationWarning>{greeting}, <span className="cw-greeting-name">{USER_NAME}</span></h1>
+              <h1 className="cw-greeting" suppressHydrationWarning>{greeting}, <span className="cw-greeting-name">{userName || USER_NAME}</span></h1>
             </div>
             {composerEl}
             {/* starter chips slide+fade away while the user is typing, and animate back when the

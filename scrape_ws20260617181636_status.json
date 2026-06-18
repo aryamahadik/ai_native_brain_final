@@ -1,0 +1,19 @@
+{
+  "total": 1,
+  "open": 0,
+  "partial": 1,
+  "blocked": 0,
+  "failed": 0,
+  "urls": {
+    "https://www.notion.com/": {
+      "status": "partial",
+      "domain": "www.notion.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": 1,
+      "block_reason": "login_required",
+      "note": "1 page(s) publicly available — blocked after page 1 (login_required)"
+    }
+  }
+}

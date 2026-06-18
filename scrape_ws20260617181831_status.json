@@ -1,0 +1,330 @@
+{
+  "total": 32,
+  "open": 26,
+  "partial": 2,
+  "blocked": 3,
+  "failed": 1,
+  "urls": {
+    "https://www.notion.com/": {
+      "status": "partial",
+      "domain": "www.notion.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": 1,
+      "block_reason": "login_required",
+      "note": "1 page(s) publicly available — blocked after page 1 (login_required)"
+    },
+    "https://thebusinessdive.com/notion-review": {
+      "status": "open",
+      "domain": "thebusinessdive.com",
+      "pages_scraped": 5,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "5 page(s) fully accessible"
+    },
+    "https://www.reddit.com/r/productivity/comments/1n7ns8g/whos_still_using_notion_and_who_found_an/": {
+      "status": "open",
+      "domain": "www.reddit.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://thedigitalprojectmanager.com/tools/notion-review/": {
+      "status": "open",
+      "domain": "thedigitalprojectmanager.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.forbes.com/advisor/business/software/notion-review/": {
+      "status": "open",
+      "domain": "www.forbes.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.graygroupintl.com/blog/notion-app-review/": {
+      "status": "open",
+      "domain": "www.graygroupintl.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.uctoday.com/unified-communications/notion-review-more-than-just-a-note-taking-app/": {
+      "status": "open",
+      "domain": "www.uctoday.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.trustpilot.com/review/notion.so": {
+      "status": "open",
+      "domain": "www.trustpilot.com",
+      "pages_scraped": 5,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "5 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://mrfirthy.me/blog/notion-ai-early-review": {
+      "status": "open",
+      "domain": "mrfirthy.me",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://hirekai.ai/blog/notion-review": {
+      "status": "open",
+      "domain": "hirekai.ai",
+      "pages_scraped": 3,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "3 page(s) fully accessible"
+    },
+    "https://weingartencenter.universitylife.upenn.edu/notion-a-game-changer-for-penn-students/": {
+      "status": "open",
+      "domain": "weingartencenter.universitylife.upenn.edu",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.g2.com/products/notion/reviews": {
+      "status": "blocked",
+      "domain": "www.g2.com",
+      "pages_scraped": 0,
+      "captcha": true,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": "captcha",
+      "note": "Blocked by captcha from the start — no data extracted"
+    },
+    "https://www.producthunt.com/products/notion/reviews": {
+      "status": "blocked",
+      "domain": "www.producthunt.com",
+      "pages_scraped": 0,
+      "captcha": true,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": "cloudflare",
+      "note": "Blocked by captcha from the start — no data extracted"
+    },
+    "https://www.capterra.com/p/186596/Notion/reviews/": {
+      "status": "blocked",
+      "domain": "www.capterra.com",
+      "pages_scraped": 0,
+      "captcha": true,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": "cloudflare",
+      "note": "Blocked by captcha from the start — no data extracted"
+    },
+    "https://www.simonesmerilli.com/life/how-i-use-notion-as-a-university-student": {
+      "status": "open",
+      "domain": "www.simonesmerilli.com",
+      "pages_scraped": 5,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "5 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://www.flozic.ai/blog/reviews/notion-review": {
+      "status": "open",
+      "domain": "www.flozic.ai",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.quora.com/Notion-vs-Evernote-for-productivity-Which-is-the-best-app-in-2025": {
+      "status": "open",
+      "domain": "www.quora.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.taskrhino.ca/blog/notion-review/": {
+      "status": "open",
+      "domain": "www.taskrhino.ca",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.featurebase.app/blog/notion-knowledge-base": {
+      "status": "open",
+      "domain": "www.featurebase.app",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.androidauthority.com/notion-alternative-anytype-3493145/": {
+      "status": "open",
+      "domain": "www.androidauthority.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.experte.com/project-management/notion": {
+      "status": "open",
+      "domain": "www.experte.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.softwareadvice.com/project-management/notion-profile/reviews/": {
+      "status": "open",
+      "domain": "www.softwareadvice.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.xda-developers.com/is-notion-still-the-best-productivity-app/": {
+      "status": "failed",
+      "domain": "www.xda-developers.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible",
+      "reason": "fetch_failed"
+    },
+    "https://www.meistertask.com/blog/a-guide-to-the-best-notion-alternatives": {
+      "status": "open",
+      "domain": "www.meistertask.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.crazyegg.com/blog/notion-review": {
+      "status": "open",
+      "domain": "www.crazyegg.com",
+      "pages_scraped": 2,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://www.gradehacker.com/blog/notion-review/": {
+      "status": "open",
+      "domain": "www.gradehacker.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.productivetemply.com/blog/notion-vs-trello": {
+      "status": "open",
+      "domain": "www.productivetemply.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.crowdreviews.com/notion": {
+      "status": "open",
+      "domain": "www.crowdreviews.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://get.almanac.io/blog/notion-review": {
+      "status": "partial",
+      "domain": "get.almanac.io",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": 1,
+      "block_reason": "blocked",
+      "note": "1 page(s) publicly available — blocked after page 1 (blocked)"
+    },
+    "https://www.theseoagent.ai/blog/notion-vs-evernote": {
+      "status": "open",
+      "domain": "www.theseoagent.ai",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.peerspot.com/products/notion-reviews": {
+      "status": "open",
+      "domain": "www.peerspot.com",
+      "pages_scraped": 3,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "3 page(s) fully accessible"
+    },
+    "https://www.appypieautomate.ai/blog/reviews/notion-review": {
+      "status": "open",
+      "domain": "www.appypieautomate.ai",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    }
+  }
+}

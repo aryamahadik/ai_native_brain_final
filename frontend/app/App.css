@@ -219,3 +219,10 @@
   color: var(--ink-3);
   max-width: 34ch;
 }
+
+/* Auth boot splash — blank parchment so there's no flash before the session loads. */
+.auth-boot {
+  position: fixed;
+  inset: 0;
+  background: var(--parchment, #1f1e1d);
+}

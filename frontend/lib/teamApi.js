@@ -1,0 +1,45 @@
+// Team / roles API client — /api/team*. Every call returns the refreshed team payload
+// {workspace, members, roles, permissions, matrix, assignable_roles, my_role, is_owner,
+//  can_manage_members, invite_code}. Sends the session cookie (credentials:'include').
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+
+async function call(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: 'include',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) {
+    const detail = (data && (data.detail || data.message)) || `Request failed (${res.status})`;
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+export const teamApi = {
+  get() {
+    return call('/api/team');
+  },
+  setMemberRole(userId, role) {
+    return call(`/api/team/members/${encodeURIComponent(userId)}/role`, { method: 'POST', body: { role } });
+  },
+  removeMember(userId) {
+    return call(`/api/team/members/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  },
+  setRolePermissions(role, permissions) {
+    return call(`/api/team/roles/${encodeURIComponent(role)}/permissions`, { method: 'POST', body: { permissions } });
+  },
+};
+
+export default teamApi;

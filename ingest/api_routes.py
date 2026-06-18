@@ -19,9 +19,30 @@ from . import live_fetch as lf
 from . import purge as purge_mod
 from .db import RAW_TABLE
 
+try:
+    import activity as _activity   # per-workspace activity log (best-effort)
+except Exception:                  # pragma: no cover
+    _activity = None
+
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _slug_label(slug):
+    """A human integration name for the activity feed (best-effort prettify of the slug)."""
+    return (slug or "").replace("_", " ").replace("-", " ").strip().title() or slug
+
+
+def _act(action, **kw):
+    """Record an integration lifecycle event into the ACTIVE workspace's activity log (the request
+    context is scoped, so activity targets the right workspace). Never raises."""
+    if _activity is None:
+        return
+    try:
+        _activity.record(action, **kw)
+    except Exception:
+        pass
 
 
 def _mask(creds):
@@ -238,6 +259,12 @@ def register(app, q, cmd):
             if r.get("ok"):
                 r["note"] = ("Dry-run: projected stored records to the selected fields. Live API "
                              "sync is user-triggered." if dry_run else "Live sync completed.")
+                if not dry_run:
+                    _n = r.get("records_total", r.get("records", r.get("records_loaded")))
+                    _act("integration.synced", title=f"Synced {_slug_label(slug)}", category="integration",
+                         detail=(f"{_n:,} records" if isinstance(_n, int) else "Live sync completed"),
+                         target_type="integration", target_id=slug, target_label=_slug_label(slug),
+                         meta={"records": _n, "source": r.get("source")})
                 return r
         except Exception as _e:
             print("engine sync failed, using inline summary:", _e)
@@ -279,6 +306,11 @@ def register(app, q, cmd):
             "status": "dry_run" if dry_run else "completed",
             "records_total": total, "started_at": _now(), "finished_at": _now(),
             "dry_run": dry_run}))
+        if not dry_run:
+            _act("integration.synced", title=f"Synced {_slug_label(slug)}", category="integration",
+                 detail=f"{total:,} records · {len(enabled)} stream{'s' if len(enabled) != 1 else ''}",
+                 target_type="integration", target_id=slug, target_label=_slug_label(slug),
+                 meta={"records": total, "streams": len(enabled)})
         return {"ok": True, "run_id": run_id, "dry_run": dry_run,
                 "streams_synced": len(enabled), "records_total": total,
                 "per_stream": per_stream,
@@ -332,6 +364,9 @@ def register(app, q, cmd):
                 "field_map": {"selected": None}, "sync_mode": sm.get("default_sync_mode"),
                 "created_at": _now(), "updated_at": _now()}))
             seeded += 1
+        _act("integration.connected", title=f"Connected {_slug_label(slug)}", category="integration",
+             detail=(f"{seeded} stream{'s' if seeded != 1 else ''} ready" if seeded else "Credentials saved"),
+             target_type="integration", target_id=slug, target_label=_slug_label(slug))
         return {"ok": True, "slug": slug, "connection_id": cid, "status": "connected",
                 "streams_seeded": seeded, "credentials_masked": _mask(creds)}
 
@@ -360,6 +395,9 @@ def register(app, q, cmd):
         streams = q("SELECT count(*) as c FROM connection_streams WHERE connection_id = :c", {"c": cid})
         cmd("DELETE FROM connection_streams WHERE connection_id = :c", {"c": cid})
         cmd("DELETE FROM connections WHERE id = :id", {"id": cid})
+        _act("integration.disconnected", title=f"Disconnected {_slug_label(slug)}", category="integration",
+             detail="Connection removed (data kept)", target_type="integration",
+             target_id=slug, target_label=_slug_label(slug))
         return {"ok": True, "slug": slug, "disconnected": True,
                 "streams_removed": (streams[0]["c"] if streams else 0)}
 
@@ -367,7 +405,11 @@ def register(app, q, cmd):
     @app.post("/api/integrations/{slug}/purge")
     def purge(slug: str):
         try:
-            return purge_mod.purge_integration(slug)
+            res = purge_mod.purge_integration(slug)
+            _act("integration.purged", title=f"Purged {_slug_label(slug)} data", category="integration",
+                 detail="Deleted this integration's data", target_type="integration",
+                 target_id=slug, target_label=_slug_label(slug))
+            return res
         except Exception as e:
             return {"ok": False, "slug": slug, "error": str(e)}
 
