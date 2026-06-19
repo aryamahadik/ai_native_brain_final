@@ -55,6 +55,7 @@ import webtool  # web-search tool for the picked chat model (SearXNG; new self-c
 import auth.context as _auth_ctx  # per-request active-workspace DB routing (set by AuthMiddleware)
 import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
 import products  # per-workspace Product entities (container that owns a product's data; coverage toggles)
+import initiatives  # per-workspace Initiative entities (created from a completed investigation)
 
 # ── Models ───────────────────────────────────────────────────────────────────
 SMALL_MODEL = "mistral-small-2506"    # reasoning / routing (chain-of-thought)
@@ -781,6 +782,127 @@ def delete_product_ep(pid: str):
         return {"ok": False, "error": str(e)}
     activity.record("product.deleted", title="Deleted a product", detail=label,
                     target_type="product", target_id=pid, target_label=label)
+    return {"ok": True}
+
+
+# ── Initiatives — created from a completed investigation, bound to a product ─────
+# Owner = the signed-in user who ran the query (server-derived, never trusted from the client). Every
+# field is DERIVED from the real investigation result. Workspace-scoped via the auth contextvar.
+class InitiativeCreate(BaseModel):
+    result: dict = {}
+    product_id: str | None = None
+    thread_id: str | None = None
+    message_id: str | None = None
+
+
+class InitiativeUpdate(BaseModel):
+    name: str | None = None
+    type: str | None = None
+    category: str | None = None
+    impact: str | None = None
+    stage: str | None = None
+    archived: bool | None = None
+    product_id: str | None = None   # assign/change the bound product ("" to unbind)
+
+
+@app.get("/api/initiatives")
+def list_initiatives_ep(product_id: str | None = None):
+    try:
+        return initiatives.list_with_counts(product_id=product_id)
+    except Exception as e:
+        print("list_initiatives failed:", e)
+        return {"items": [], "counts": {"total": 0, "stale": 0, "archived": 0}}
+
+
+def _short_title(s, maxlen=80):
+    """First line, de-quoted, no trailing period, word-boundary capped — always compact, never crashes."""
+    s = (s or "").strip().strip('"').strip("'").strip()
+    lines = s.splitlines()
+    s = (lines[0].strip() if lines else "").rstrip(".").strip()
+    if len(s) <= maxlen:
+        return s
+    return (s[:maxlen].rsplit(" ", 1)[0] or s[:maxlen]).strip()
+
+
+def _generate_initiative_title(result):
+    """AI-generate a crisp PM initiative title from the investigation findings. Only runs for a real
+    investigation (with stats/events/hypotheses) — a manual seed keeps its typed name. Always returns a
+    COMPACT title (≤80 chars); falls back to a short root_cause/query on any failure, so creation never
+    breaks."""
+    result = result or {}
+    rc = (result.get("root_cause") or "").strip()
+    q = (result.get("query") or "").strip()
+    fallback = _short_title(rc or q or "Investigation", 80)
+    has_substance = bool(result.get("stats") or result.get("events") or result.get("hypotheses") or result.get("evidence_chain"))
+    if not has_substance:
+        return fallback   # manual / thin result → keep the given name
+    hyps = result.get("hypotheses") or []
+    primary = (hyps[0].get("statement") or hyps[0].get("text") or "") if (hyps and isinstance(hyps[0], dict)) else ""
+    ctx = (f"Question: {q}\nRoot cause: {rc}\nKey finding: {primary}\n"
+           f"Summary: {(result.get('answer') or '')[:600]}").strip()
+    sys = ("You name product initiatives. From an investigation's findings, write ONE crisp initiative "
+           "title a PM would put on a roadmap: a specific noun phrase, 4-9 words, sentence case, no period, "
+           "no quotes, naming the concrete problem or opportunity. Examples: 'Checkout abandonment on mobile "
+           "Safari', 'Reduce time-to-first-contact for support', 'Promo-code validation failing at checkout'. "
+           "Reply with ONLY the title — no preamble, no reasoning.")
+    try:
+        # gpt-oss reasoning eats tokens before content — give enough headroom so content isn't empty
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
+                               max_tokens=220, reasoning_effort="low", seed=7)
+        title = _short_title(out, 80)
+        low = title.lower()
+        if title and 4 <= len(title) and not low.startswith(("here", "title", "sure", "the title", "initiative", "okay", "i ")):
+            return title
+    except Exception as e:
+        print("initiative title gen failed:", e)
+    return fallback
+
+
+@app.post("/api/initiatives")
+def create_initiative_ep(req: InitiativeCreate):
+    try:
+        name = _generate_initiative_title(req.result or {})
+        it = initiatives.create_from_investigation({
+            "result": req.result or {}, "product_id": req.product_id,
+            "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
+        })
+    except Exception as e:
+        print("create_initiative failed:", e)
+        return {"ok": False, "error": str(e)}
+    activity.record("initiative.created", title="Created an initiative", detail=it.get("name") or "",
+                    target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "",
+                    meta={"product": it.get("product_name") or "", "signals": it.get("signals")})
+    return {"ok": True, "initiative": it}
+
+
+@app.post("/api/initiatives/{iid}")
+def update_initiative_ep(iid: str, req: InitiativeUpdate):
+    patch = {k: v for k, v in req.dict().items() if v is not None}
+    try:
+        it = initiatives.update_initiative(iid, patch)
+    except Exception as e:
+        print("update_initiative failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    return {"ok": True, "initiative": it}
+
+
+@app.delete("/api/initiatives/{iid}")
+def delete_initiative_ep(iid: str):
+    label = ""
+    try:
+        existing = initiatives.get_initiative(iid)
+        label = (existing or {}).get("name", "") or ""
+    except Exception:
+        pass
+    try:
+        initiatives.delete_initiative(iid)
+    except Exception as e:
+        print("delete_initiative failed:", e)
+        return {"ok": False, "error": str(e)}
+    activity.record("initiative.deleted", title="Deleted an initiative", detail=label,
+                    target_type="initiative", target_id=iid, target_label=label)
     return {"ok": True}
 
 

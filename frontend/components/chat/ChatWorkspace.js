@@ -8,6 +8,7 @@ import { listThreads, createThread, getThreadMessages, addMessage, deleteThread,
 import { streamChat } from '@/lib/chatComplete';
 import { runInvestigation } from '@/lib/investigateStream';
 import { listProducts } from '@/lib/productsApi';
+import { createInitiative } from '@/lib/initiativesApi';
 import { DEFAULT_MODEL } from '@/lib/chatModels';
 import { fetchModelMeta, fetchTokenMeter } from '@/lib/chatMeta';
 
@@ -46,7 +47,7 @@ function applyEvent(stages, evt) {
   return arr;
 }
 
-export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
+export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNavigate = null }) {
   const [threads, setThreads] = useState([]); // [{ id, title, messages: [{id, role, text, reasoning?, streaming?, error?}] }]
   const [activeId, setActiveId] = useState(null);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
@@ -326,6 +327,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
     // INVESTIGATION path — the backend (/api/investigate) persists BOTH the user and assistant
     // turns itself, so we must NOT addMessage here (double-persist). Stream the live RJR timeline.
     if (investigate) {
+      // remember which product this investigation was scoped to, so "Generate initiative" can bind it
+      if (opts.productId) patchMsg(tid, aMsg.id, (m) => ({ ...m, productId: opts.productId }));
       await runInvestigation({
         // a product-scoped launch runs on the ORIGINAL question (opts.investigateQuery) while the user
         // bubble shows the product NAME (bodyText) — persisted server-side as display_text.
@@ -474,16 +477,30 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
       { investigateQuery: query, productId, forceRoute: 'investigation' });
   }, [handleSend]);
 
-  // "Generate initiative" — appears under a completed investigation answer. PLACEHOLDER for now:
-  // the initiative backend isn't built yet, so this just captures the full investigation result that
-  // the next step will POST to /api/initiatives (so the initiative carries all the gathered data).
-  const handleGenerateInitiative = useCallback((messageId, result) => {
-    // eslint-disable-next-line no-console
-    console.log('[initiative] generate from investigation', messageId, result);
-    if (typeof window !== 'undefined') {
-      window.alert('Generate initiative — coming next. This will create an initiative from the full investigation data.');
+  // "Generate initiative" — under a completed investigation answer. Creates a REAL initiative from the
+  // full investigation result, BOUND to the product the investigation was run for, OWNED by the current
+  // user (server-derived). On success it opens the Initiatives section where the new row is on top.
+  const [initiativeBusy, setInitiativeBusy] = useState(false);
+  const handleGenerateInitiative = useCallback(async (messageId, result, productId) => {
+    if (!result || initiativeBusy) return;
+    setInitiativeBusy(true);
+    try {
+      const it = await createInitiative({
+        result,
+        product_id: productId || null,
+        thread_id: activeId,
+        message_id: messageId,
+      });
+      if (onNavigate) onNavigate('initiatives');
+      else if (typeof window !== 'undefined') {
+        window.alert(`Initiative created: “${it.name}”${it.product_name ? ` · ${it.product_name}` : ''}. See the Initiatives section.`);
+      }
+    } catch (e) {
+      if (typeof window !== 'undefined') window.alert(`Could not create initiative: ${e.message || 'error'}`);
+    } finally {
+      setInitiativeBusy(false);
     }
-  }, []);
+  }, [activeId, onNavigate, initiativeBusy]);
 
   // Edit / regenerate share one primitive: truncate the thread FROM a user message, delete the
   // superseded rows from the DB, then re-run the (possibly edited) query as a fresh turn. The
@@ -555,6 +572,15 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
         onInvestigateProduct={handleInvestigateProduct}
         onGenerateInitiative={handleGenerateInitiative}
       />
+      {initiativeBusy && (
+        <div className="cw-genoverlay" role="status" aria-live="polite">
+          <div className="cw-gencard">
+            <div className="cw-genorb"><span /><span /><span /></div>
+            <div className="cw-gentitle">Generating initiative</div>
+            <div className="cw-gensub">Composing it from the investigation…</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

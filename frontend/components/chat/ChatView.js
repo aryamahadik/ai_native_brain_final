@@ -1296,7 +1296,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       <MessageActions copyText={m.result?.answer || m.text} sources={null}
                         onRegenerate={onRegenerate ? () => onRegenerate(m.id) : null}
                         feedback={feedback[m.id]} onFeedback={(v) => onFeedback && onFeedback(m.id, v)}
-                        onGenerateInitiative={onGenerateInitiative && m.result && m.result.route !== 'chat' && m.result.answer ? () => onGenerateInitiative(m.id, m.result) : null} />
+                        onGenerateInitiative={onGenerateInitiative && m.result && m.result.route !== 'chat' && m.result.answer ? () => onGenerateInitiative(m.id, m.result, m.productId) : null} />
                     ) : null}
                   </div>
                 );

@@ -2,7 +2,18 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { listProducts, createProduct, updateProduct, deleteProduct as apiDeleteProduct } from '@/lib/productsApi';
+import { listInitiatives } from '@/lib/initiativesApi';
 import './products.css';
+
+// Initiative pipeline stages (mirrors the Initiatives section) — for the product's Initiatives tab.
+const INITIATIVE_STAGE = {
+  discovered: { label: 'Discovered', color: '#5b6ee1' },
+  measured:   { label: 'Measured',   color: '#0e8a9b' },
+  validated:  { label: 'Validated',  color: '#7a5bd8' },
+  decided:    { label: 'Decided',    color: '#9b5bb0' },
+  acting:     { label: 'Acting',     color: '#b8862f' },
+  launched:   { label: 'Launched',   color: '#2f9e6b' },
+};
 
 /*
   Products — a PM workspace for the products of the company. A product is the CONTAINER that
@@ -281,7 +292,7 @@ function ProductDetail({ product, tab, onTab, onEdit, onDelete }) {
         {tab === 'overview'    && <OverviewTab product={product} onTab={onTab} />}
         {tab === 'signals'     && <SignalsTab product={product} />}
         {tab === 'web'         && <WebTab product={product} />}
-        {tab === 'initiatives' && <InitiativesTab />}
+        {tab === 'initiatives' && <InitiativesTab product={product} />}
       </div>
     </>
   );
@@ -448,17 +459,47 @@ function WebTab({ product }) {
   );
 }
 
-// ── Initiatives — placeholder (the board was removed; new content lands here later) ──
-function InitiativesTab() {
+// ── Initiatives — the REAL initiatives generated from investigations for this product ──
+function InitiativesTab({ product }) {
+  const [items, setItems] = useState(null);   // null = loading
+  useEffect(() => {
+    let live = true;
+    setItems(null);
+    listInitiatives(product.id)
+      .then((r) => { if (live) setItems((r.items || []).filter((it) => !it.archived)); })
+      .catch(() => { if (live) setItems([]); });
+    return () => { live = false; };
+  }, [product.id]);
+
   return (
     <div className="pr-pad">
       <div className="pr-section-intro">
         <div>
           <h3 className="pr-section-title">Initiatives</h3>
-          <p className="pr-section-sub">The work shipping against this product.</p>
+          <p className="pr-section-sub">Initiatives generated from investigations run for this product.</p>
         </div>
       </div>
-      <EmptyState icon="i-rocket" title="Nothing here yet" sub="Initiatives for this product will live here." />
+      {items === null ? (
+        <div className="pr-panel-body">{[...Array(3)].map((_, i) => <div key={i} className="pr-rail-skel" style={{ height: 44, marginBottom: 8 }} />)}</div>
+      ) : items.length === 0 ? (
+        <EmptyState icon="i-rocket" title="No initiatives yet"
+          sub="Run an investigation for this product in chat, then click “Generate initiative” to create one here." />
+      ) : (
+        <div className="pr-panel-body">
+          {items.map((it) => {
+            const st = INITIATIVE_STAGE[it.stage] || INITIATIVE_STAGE.discovered;
+            return (
+              <div key={it.id} className="pr-mini-init">
+                <span className="pr-mini-init-dot" style={{ background: st.color }} />
+                <div className="pr-mini-init-body">
+                  <div className="pr-mini-init-title">{it.name}</div>
+                  <div className="pr-mini-init-meta">{st.label} · {it.signals} signals · {it.confidence_pct}% · {it.owner?.name || 'Unassigned'} · {it.impact} impact</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

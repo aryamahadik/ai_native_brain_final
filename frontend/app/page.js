@@ -12,6 +12,7 @@ import SourcesPage from '@/components/SourcesPage';
 import TeamPage from '@/components/team/TeamPage';
 import ActivityLog from '@/components/activity/ActivityLog';
 import ProductsPage from '@/components/products/ProductsPage';
+import InitiativesPage from '@/components/initiatives/InitiativesPage';
 import DataPage from '@/components/data/DataPage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
@@ -294,7 +295,7 @@ export default function App() {
     if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
     else if (activeSection === 'graph') content = <GraphPage />;
     else if (activeSection === 'chat') content = canChat
-      ? <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} />
+      ? <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
       : (
         <div className="placeholder-page">
           <h2>AI chat isn’t included on your seat</h2>
@@ -305,6 +306,7 @@ export default function App() {
     else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
+    else if (activeSection === 'initiatives') content = <InitiativesPage workspaceId={activeWorkspaceId} onNavigate={setActiveSection} />;
     else if (activeSection === 'data') content = <DataPage />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage

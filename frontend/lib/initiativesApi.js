@@ -1,0 +1,56 @@
+// Initiatives API client — per-workspace, created from a completed investigation (workspace-scoped
+// via the session cookie). An initiative = { id, product_id, product_name, name, type, category,
+//   impact, stage, signals, confidence, confidence_pct, tc:{i,e,c}, owner:{id,name,email,initials},
+//   archived, source, snapshot, created_at, updated_at }.
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+
+async function call(path, { method = 'GET', body = null } = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: 'include',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) {
+    const detail = (data && (data.detail || data.error || data.message)) || `Request failed (${res.status})`;
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+// Returns { items:[...], counts:{ total, stale, archived } }. Pass productId to scope to one product.
+export async function listInitiatives(productId = null) {
+  const qs = productId ? `?product_id=${encodeURIComponent(productId)}` : '';
+  const data = await call(`/api/initiatives${qs}`);
+  return { items: (data && data.items) || [], counts: (data && data.counts) || { total: 0, stale: 0, archived: 0 } };
+}
+
+export async function createInitiative({ result, product_id = null, thread_id = null, message_id = null }) {
+  const data = await call('/api/initiatives', { method: 'POST', body: { result, product_id, thread_id, message_id } });
+  if (!data?.ok || !data.initiative) throw new Error(data?.error || 'Could not create the initiative');
+  return data.initiative;
+}
+
+export async function updateInitiative(id, patch) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(id)}`, { method: 'POST', body: patch });
+  if (!data?.ok || !data.initiative) throw new Error(data?.error || 'Could not update the initiative');
+  return data.initiative;
+}
+
+export async function deleteInitiative(id) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!data?.ok) throw new Error(data?.error || 'Could not delete the initiative');
+  return true;
+}
+
+export default { listInitiatives, createInitiative, updateInitiative, deleteInitiative };
