@@ -814,6 +814,20 @@ def list_initiatives_ep(product_id: str | None = None):
         return {"items": [], "counts": {"total": 0, "stale": 0, "archived": 0}}
 
 
+@app.get("/api/initiatives/{iid}")
+def get_initiative_ep(iid: str):
+    """The full initiative incl. the heavy Identify fields (problem_statement / clusters / signals) —
+    the detail page reads this; the list endpoint stays lean."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:
+        print("get_initiative failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    return {"ok": True, "initiative": it}
+
+
 def _short_title(s, maxlen=80):
     """First line, de-quoted, no trailing period, word-boundary capped — always compact, never crashes."""
     s = (s or "").strip().strip('"').strip("'").strip()
@@ -858,13 +872,260 @@ def _generate_initiative_title(result):
     return fallback
 
 
+def _si(v, d=0):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return d
+
+
+def _parse_json_obj(s):
+    """Crash-proof: strip ``` fences, pull the first {...}, json.loads → dict or None."""
+    s = (s or "").strip()
+    if not s:
+        return None
+    s = re.sub(r"^```[a-zA-Z]*\s*", "", s).strip().rstrip("`").strip()
+    m = re.search(r"\{.*\}", s, re.S)
+    if m:
+        s = m.group(0)
+    try:
+        d = json.loads(s)
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def _generate_problem_statement(result):
+    """AI Who/What/When/Impact problem statement from the investigation, with a deterministic fallback
+    (never raises). Same token-budget discipline as _generate_initiative_title."""
+    result = result or {}
+    rc = (result.get("root_cause") or "").strip()
+    hyps = result.get("hypotheses") or []
+    primary = (hyps[0].get("statement") or hyps[0].get("text") or "") if (hyps and isinstance(hyps[0], dict)) else ""
+    events = result.get("events") or {}
+    total = _si(events.get("total_events") or events.get("total"))
+    failed = _si(events.get("failure_events") or events.get("failed"))
+    ok = _si(events.get("success_events") or events.get("succeeded"))
+    bio = events.get("by_integration_outcome")
+    ints = [m.get("integration") for m in bio[:5]] if isinstance(bio, list) else (list(bio.keys())[:5] if isinstance(bio, dict) else [])
+    ints = [i for i in ints if i]
+    times = sorted(t.get("time") for t in (result.get("timeline") or []) if isinstance(t, dict) and t.get("time"))
+    when_range = (f"{times[0][:10]} to {times[-1][:10]}" if times[0][:10] != times[-1][:10] else times[0][:10]) if times else ""
+    fb = {
+        "who": ("Affected across " + ", ".join(ints[:3])) if ints else "Affected users and services",
+        "what": (rc or primary or "An issue surfaced by the investigation")[:280],
+        "when": when_range or "Recent",
+        "impact": (f"{failed} failures across {total} measured events" if total else
+                   ((result.get("confidence") or "medium") + " confidence")),
+    }
+    if not (rc or primary or result.get("answer")):
+        return fb
+    ctx = (f"Root cause: {rc}\nPrimary hypothesis: {primary}\nSummary: {(result.get('answer') or '')[:600]}\n"
+           f"Totals: {total} events, {failed} failed, {ok} succeeded\nAffected integrations: {', '.join(ints)}\n"
+           f"Time range: {when_range}").strip()
+    sys = ("You write a crisp PM problem statement from an investigation. Return ONLY JSON with exactly four "
+           "keys: {\"who\":\"\",\"what\":\"\",\"when\":\"\",\"impact\":\"\"} — each ONE concise sentence, grounded "
+           "in the findings, no preamble, no markdown.")
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
+                               max_tokens=600, reasoning_effort="low", seed=7)
+        d = _parse_json_obj(out)
+        if d:
+            return {k: (str(d.get(k)).strip()[:300] or fb[k]) for k in ("who", "what", "when", "impact")}
+    except Exception as e:
+        print("problem statement gen failed:", e)
+    return fb
+
+
+def _cluster_signals(signals_list):
+    """Group signals into named issue-clusters (AI), then compute each cluster's source mix + samples
+    DETERMINISTICALLY in Python. Falls back to grouping by integration. Always returns ≥1 cluster when
+    there are signals; never raises."""
+    sigs = [s for s in (signals_list or []) if isinstance(s, dict) and s.get("id")]
+    if not sigs:
+        return []
+
+    def _mix_sample(members):
+        cnt = {}
+        for m in members:
+            it = m.get("integration")
+            if it:
+                cnt[it] = cnt.get(it, 0) + 1
+        mix = [{"integration": k, "count": v} for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]]
+        return mix, members[:5]
+
+    def _fallback():
+        groups = {}
+        for s in sigs:
+            groups.setdefault(s.get("integration") or "other", []).append(s)
+        out = []
+        for key, members in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+            mix, sample = _mix_sample(members)
+            out.append({"title": f"{key.replace('_', ' ').title()} signals", "count": len(members),
+                        "source_mix": mix, "sample": sample})
+        return out
+
+    sample = sigs[:60]
+    by_idx = {i: s for i, s in enumerate(sample)}
+    listing = "\n".join(f"{i}. [{s.get('integration')}|{s.get('outcome') or '-'}] {s.get('label')}"
+                        for i, s in by_idx.items())
+    sys = ("You group product signals into named ISSUE CLUSTERS. Given a numbered list of signals (each "
+           "'[integration|outcome] label'), return ONLY JSON {\"clusters\":[{\"title\":\"short issue name\","
+           "\"ids\":[numbers]}]}. Make 2-8 SPECIFIC clusters, each a concrete issue named from the signals "
+           "(e.g. 'Apple Pay button missing', 'Card declined after 3DS', 'Promo code not applying'). Group by "
+           "what the signal is ABOUT, not just its integration. Any signal that doesn't fit a coherent issue "
+           "goes in a cluster titled exactly 'Orphan signals'. Every signal number must appear in exactly one "
+           "cluster. No prose.")
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": listing}],
+                               max_tokens=900, reasoning_effort="low", seed=7)
+        data = _parse_json_obj(out)
+        clusters, used, res = (data or {}).get("clusters") or [], set(), []
+        for c in clusters:
+            if not isinstance(c, dict):
+                continue
+            title = (c.get("title") or "").strip()[:80]
+            idxs = [i for i in (c.get("ids") or []) if isinstance(i, int) and i in by_idx and i not in used]
+            if not title or not idxs:
+                continue
+            members = [by_idx[i] for i in idxs]
+            used.update(idxs)
+            mix, samp = _mix_sample(members)
+            res.append({"title": title, "count": len(members), "source_mix": mix, "sample": samp})
+        # every ungrouped signal (LLM-dropped or beyond the 60-sample cap) → an explicit Orphan
+        # cluster so nothing is lost and all signals are tracked
+        leftover = [by_idx[i] for i in by_idx if i not in used] + sigs[60:]
+        if leftover:
+            mix, samp = _mix_sample(leftover)
+            res.append({"title": "Orphan signals", "count": len(leftover), "source_mix": mix, "sample": samp})
+        if res:
+            return res
+    except Exception as e:
+        print("cluster signals failed:", e)
+    return _fallback()
+
+
+def _signal_embeddings(ids):
+    """Precomputed EmbeddingGemma vectors (768-d, JSON-stringified in kg_nodes.embedding) for the
+    signal node ids, from the active workspace KG. Returns {id: [floats]} for those that resolve —
+    no embedder reload needed."""
+    ids = [str(i) for i in ids if i]
+    if not ids:
+        return {}
+    out = {}
+    try:
+        inlist = ", ".join("'" + i.replace("'", "") + "'" for i in ids[:200])
+        rows = arcade_kg(f"SELECT node_id, embedding FROM kg_nodes WHERE node_id IN [{inlist}]")
+        for r in rows or []:
+            emb = r.get("embedding")
+            if isinstance(emb, str):
+                try:
+                    emb = json.loads(emb)
+                except Exception:
+                    emb = None
+            if isinstance(emb, list) and len(emb) >= 16:
+                out[r.get("node_id")] = emb
+    except Exception as e:
+        print("signal embeddings fetch failed:", e)
+    return out
+
+
+def _name_clusters_ai(groups):
+    """ONE cheap LLM call to name HDBSCAN clusters from their member labels. groups = {cid: [labels]}.
+    Deterministic top-term fallback on any failure."""
+    def _fallback():
+        names = {}
+        for cid, labels in groups.items():
+            words = {}
+            for l in labels:
+                for w in re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", (l or "").lower()):
+                    words[w] = words.get(w, 0) + 1
+            top = [w for w, _ in sorted(words.items(), key=lambda kv: -kv[1])[:3]]
+            names[cid] = ((" ".join(w.title() for w in top)) or f"Cluster {cid + 1}") + " signals"
+        return names
+    if not groups:
+        return {}
+    listing = "\n".join(f"Cluster {cid}: " + " | ".join((l or "")[:80] for l in labels[:8]) for cid, labels in groups.items())
+    sys = ("Name each signal cluster with a short, specific PM issue title (3-6 words, drawn from the signal "
+           "text). Return ONLY JSON {\"names\":{\"<cluster id>\":\"title\"}}. No prose.")
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": listing}],
+                               max_tokens=400, reasoning_effort="low", seed=7)
+        d = _parse_json_obj(out)
+        names = (d or {}).get("names") or {}
+        if isinstance(names, dict) and names:
+            fb = _fallback()
+            return {cid: (str(names.get(str(cid)) or names.get(cid) or "").strip()[:80] or fb[cid]) for cid in groups}
+    except Exception as e:
+        print("cluster naming failed:", e)
+    return _fallback()
+
+
+def _cluster_signals_embed(signals_list):
+    """POWERFUL clustering: sklearn HDBSCAN over the signals' EmbeddingGemma vectors (the §6 stack).
+    HDBSCAN's native NOISE points (label -1) + any signal without a vector → an explicit Orphan
+    cluster. Names come from one cheap LLM call. Falls back to the LLM grouping when too few signals
+    carry embeddings or HDBSCAN degenerates — powerful at scale, robust when small."""
+    sigs = [s for s in (signals_list or []) if isinstance(s, dict) and s.get("id")]
+    if not sigs:
+        return []
+    emb = _signal_embeddings([s["id"] for s in sigs])
+    embeddable = [s for s in sigs if s["id"] in emb]
+    if len(embeddable) < int(os.environ.get("INITIATIVE_EMBED_CLUSTER_MIN", "6")):
+        return _cluster_signals(signals_list)            # too few vectors → semantic LLM grouping
+    try:
+        import numpy as np
+        from sklearn.cluster import HDBSCAN
+        X = np.array([emb[s["id"]] for s in embeddable], dtype="float32")
+        X /= (np.linalg.norm(X, axis=1, keepdims=True) + 1e-9)   # L2-normalize → euclidean ≈ cosine
+        mcs = max(2, min(6, len(embeddable) // 6))
+        labels = HDBSCAN(min_cluster_size=mcs, min_samples=1, metric="euclidean").fit_predict(X)
+    except Exception as e:
+        print("HDBSCAN clustering failed:", e)
+        return _cluster_signals(signals_list)
+    groups, orphans = {}, []
+    for s, lab in zip(embeddable, labels):
+        if int(lab) == -1:
+            orphans.append(s)
+        else:
+            groups.setdefault(int(lab), []).append(s)
+    orphans += [s for s in sigs if s["id"] not in emb]   # non-embeddable signals are orphans too
+    if not groups:
+        return _cluster_signals(signals_list)            # all noise → LLM grouping reads short labels better
+    names = _name_clusters_ai({cid: [m.get("label") for m in members] for cid, members in groups.items()})
+
+    def _mix_sample(members):
+        cnt = {}
+        for m in members:
+            it = m.get("integration")
+            if it:
+                cnt[it] = cnt.get(it, 0) + 1
+        return [{"integration": k, "count": v} for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]], members[:5]
+
+    res = []
+    for cid, members in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        mix, samp = _mix_sample(members)
+        res.append({"title": names.get(cid) or f"Cluster {cid + 1}", "count": len(members), "source_mix": mix, "sample": samp})
+    if orphans:
+        mix, samp = _mix_sample(orphans)
+        res.append({"title": "Orphan signals", "count": len(orphans), "source_mix": mix, "sample": samp})
+    return res
+
+
 @app.post("/api/initiatives")
 def create_initiative_ep(req: InitiativeCreate):
     try:
-        name = _generate_initiative_title(req.result or {})
+        result = req.result or {}
+        name = _generate_initiative_title(result)
+        # signals + source mix (deterministic; reads the popped scope_records from the per-thread cache)
+        ident = initiatives.derive_identify(result, thread_id=req.thread_id)
+        problem_statement = _generate_problem_statement(result)  # AI, fallback-safe
+        # HDBSCAN over EmbeddingGemma vectors (powerful), LLM grouping fallback, LLM-named, orphan-safe
+        clusters = _cluster_signals_embed(ident.get("signals_list") or [])
         it = initiatives.create_from_investigation({
-            "result": req.result or {}, "product_id": req.product_id,
+            "result": result, "product_id": req.product_id,
             "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
+            "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
         })
     except Exception as e:
         print("create_initiative failed:", e)

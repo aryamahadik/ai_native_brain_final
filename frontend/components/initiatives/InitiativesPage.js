@@ -1,9 +1,35 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { listInitiatives, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
+import { listInitiatives, getInitiative, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
 import { listProducts } from '@/lib/productsApi';
 import './initiatives.css';
+
+// ── real brand logos (Iconify `logos:` set — the verified map the rest of the app uses) ──
+const BRAND_ICON = {
+  amplitude: 'amplitude-icon', stripe: 'stripe', github: 'github-icon', gitlab: 'gitlab',
+  notion: 'notion-icon', linear: 'linear-icon', sentry: 'sentry-icon', jira: 'jira',
+  confluence: 'confluence', zendesk: 'zendesk-icon', posthog: 'posthog-icon', mixpanel: 'mixpanel',
+  datadog: 'datadog', slack: 'slack-icon', figma: 'figma', intercom: 'intercom-icon',
+  gdrive: 'google-drive', teams: 'microsoft-teams', pagerduty: 'pagerduty', twilio: 'twilio',
+  salesforce: 'salesforce', google: 'google-icon',
+};
+// web-source logos — used if a signal ever carries a scraped `domain` (none in investigations today)
+const WEB_ICON = { 'reddit.com': 'reddit-icon', 'trustpilot.com': 'trustpilot', 'twitter.com': 'twitter', 'x.com': 'twitter' };
+const INT_LABEL = (s) => (s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+function Logo({ slug, name, size = 20 }) {
+  const [bad, setBad] = useState(false);
+  const icon = BRAND_ICON[slug];
+  if (!icon || bad) {
+    return <span className="iv-logo iv-logo--init" style={{ width: size, height: size }}>{(name || slug || '?')[0]?.toUpperCase()}</span>;
+  }
+  return (
+    <span className="iv-logo" style={{ width: size, height: size }}>
+      <img src={`https://api.iconify.design/logos:${icon}.svg`} alt="" loading="lazy" onError={() => setBad(true)} />
+    </span>
+  );
+}
 
 /*
   Initiatives — every row is a REAL initiative created from a completed investigation (the "Generate
@@ -80,6 +106,8 @@ const G = {
   down: <path d="M12 5v14M6 13l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
   star: <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8L3.5 9.7l5.9-.9z" strokeLinejoin="round" />,
   dot: <circle cx="12" cy="12" r="3.2" />,
+  back: <path d="M15 5l-7 7 7 7" strokeLinecap="round" strokeLinejoin="round" />,
+  spark: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" strokeLinejoin="round" />,
 };
 function Ic({ k, size = 16, fill = false }) {
   return (
@@ -143,6 +171,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
   const [error, setError] = useState(null);
   const [view, setView] = useState('table');         // table | kanban | graph
   const [modal, setModal] = useState(false);         // New initiative
+  const [openId, setOpenId] = useState(null);        // an open initiative DETAIL (master→detail)
 
   // filters
   const [fType, setFType] = useState('all');
@@ -225,6 +254,11 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = 'initiatives.csv'; a.click(); URL.revokeObjectURL(a.href);
   };
+
+  // an open initiative replaces the table with its full detail view
+  if (openId) {
+    return <InitiativeDetail id={openId} onBack={() => { setOpenId(null); load(); }} onNavigate={onNavigate} />;
+  }
 
   if (items === null) {
     return <div className="iv-page"><div className="iv-skelrow" />{[...Array(6)].map((_, i) => <div key={i} className="iv-skel" />)}</div>;
@@ -313,8 +347,8 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
       {error && <div className="iv-error" role="alert">{error}</div>}
 
       {/* ── body ── */}
-      {view === 'table' && <TableView rows={filtered} products={productOpts} onUpdate={onUpdate} onDelete={onDelete} onOpenSource={(it) => onNavigate && it.source?.thread_id && onNavigate('chat')} />}
-      {view === 'kanban' && <KanbanView rows={filtered} onUpdate={onUpdate} />}
+      {view === 'table' && <TableView rows={filtered} products={productOpts} onUpdate={onUpdate} onDelete={onDelete} onOpen={setOpenId} onOpenSource={(it) => onNavigate && it.source?.thread_id && onNavigate('chat')} />}
+      {view === 'kanban' && <KanbanView rows={filtered} onOpen={setOpenId} />}
       {view === 'graph' && (
         <div className="iv-empty">
           <div className="iv-empty-ic"><Ic k="graph" size={22} /></div>
@@ -339,7 +373,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
 }
 
 // ── Table view ────────────────────────────────────────────────────────────────
-function TableView({ rows, products, onUpdate, onDelete, onOpenSource }) {
+function TableView({ rows, products, onUpdate, onDelete, onOpen, onOpenSource }) {
   if (!rows.length) return null;
   return (
     <div className="iv-tablewrap">
@@ -358,13 +392,13 @@ function TableView({ rows, products, onUpdate, onDelete, onOpenSource }) {
           <div className="iv-th iv-c-upd">Updated</div>
           <div className="iv-th iv-c-menu" />
         </div>
-        {rows.map((it) => <Row key={it.id} it={it} products={products} onUpdate={onUpdate} onDelete={onDelete} onOpenSource={onOpenSource} />)}
+        {rows.map((it) => <Row key={it.id} it={it} products={products} onUpdate={onUpdate} onDelete={onDelete} onOpen={onOpen} onOpenSource={onOpenSource} />)}
       </div>
     </div>
   );
 }
 
-function Row({ it, products = [], onUpdate, onDelete, onOpenSource }) {
+function Row({ it, products = [], onUpdate, onDelete, onOpen, onOpenSource }) {
   const [menu, setMenu] = useState(false);
   const [menuView, setMenuView] = useState('main');   // 'main' | 'product'
   const [pos, setPos] = useState({ top: 0, left: 0 });
@@ -397,7 +431,7 @@ function Row({ it, products = [], onUpdate, onDelete, onOpenSource }) {
   const nextStage = STAGES[(STAGES.indexOf(it.stage) + 1) % STAGES.length];
   return (
     <div className="iv-tr">
-      <div className="iv-td iv-c-name"><span className="iv-name">{it.name}</span></div>
+      <div className="iv-td iv-c-name"><button className="iv-name iv-name-link" onClick={() => onOpen(it.id)} title="Open initiative">{it.name}</button></div>
       <div className="iv-td iv-c-type"><span className={`iv-pill iv-pill--${tm.tone}`}>{tm.label}</span></div>
       <div className="iv-td iv-c-cat"><span className="iv-cat"><Ic k={cm.icon} size={12} /> {cm.label}</span></div>
       <div className="iv-td iv-c-impact"><span className="iv-impact"><span className="iv-dot" style={{ background: im.color }} /> {im.label}</span></div>
@@ -429,6 +463,7 @@ function Row({ it, products = [], onUpdate, onDelete, onOpenSource }) {
                 </>
               ) : (
                 <>
+                  <button onClick={() => { setMenu(false); onOpen(it.id); }}>Open initiative</button>
                   {!it.archived && <button onClick={() => { setMenu(false); onUpdate(it.id, { stage: nextStage }); }}>Advance to {STAGE_META[nextStage].label}</button>}
                   <button onClick={() => setMenuView('product')}>{it.product_id ? 'Change product' : 'Add to product'}</button>
                   {it.source?.thread_id && <button onClick={() => { setMenu(false); onOpenSource(it); }}>Open source investigation</button>}
@@ -447,7 +482,7 @@ function Row({ it, products = [], onUpdate, onDelete, onOpenSource }) {
 }
 
 // ── Kanban view (group by stage) ──────────────────────────────────────────────
-function KanbanView({ rows, onUpdate }) {
+function KanbanView({ rows, onOpen }) {
   return (
     <div className="iv-kanban">
       {STAGES.map((st) => {
@@ -460,7 +495,8 @@ function KanbanView({ rows, onUpdate }) {
               {col.map((it) => {
                 const tm = TYPE_META[it.type] || TYPE_META.problem;
                 return (
-                  <div className="iv-kcard" key={it.id}>
+                  <div className="iv-kcard" key={it.id} role="button" tabIndex={0} onClick={() => onOpen(it.id)}
+                       onKeyDown={(e) => { if (e.key === 'Enter') onOpen(it.id); }}>
                     <div className="iv-kcard-name">{it.name}</div>
                     <div className="iv-kcard-meta">
                       <span className={`iv-pill iv-pill--${tm.tone}`}>{tm.label}</span>
@@ -552,6 +588,167 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+// ── Initiative DETAIL — tabbed workspace (Identify built; the rest are placeholders) ───
+const DETAIL_TABS = ['Overview', 'Identify', 'Validate', 'Decide', 'Act', 'Measure', 'Discussion', 'Files', 'Activity'];
+
+function InitiativeDetail({ id, onBack }) {
+  const [data, setData] = useState(null);   // null = loading
+  const [err, setErr] = useState(null);
+  const [tab, setTab] = useState('Identify');   // Overview is empty for now → open on Identify
+
+  useEffect(() => {
+    let live = true;
+    setData(null); setErr(null);
+    getInitiative(id).then((it) => { if (live) setData(it); }).catch((e) => { if (live) setErr(e.message || 'Could not load the initiative'); });
+    return () => { live = false; };
+  }, [id]);
+
+  return (
+    <div className="iv-page iv-detail">
+      <button className="iv-back" onClick={onBack}><Ic k="back" size={16} /> Initiatives</button>
+      {err ? (
+        <div className="iv-error" role="alert">{err}</div>
+      ) : !data ? (
+        <><div className="iv-skelrow" />{[...Array(4)].map((_, i) => <div key={i} className="iv-skel" />)}</>
+      ) : (
+        <>
+          <DetailHeader it={data} />
+          <nav className="iv-tabs2" role="tablist">
+            {DETAIL_TABS.map((t) => (
+              <button key={t} role="tab" aria-selected={tab === t} className={`iv-tab2${tab === t ? ' on' : ''}`} onClick={() => setTab(t)}>{t}</button>
+            ))}
+          </nav>
+          <div className="iv-detail-body">
+            {tab === 'Overview' && (
+              <div className="iv-empty" style={{ padding: '70px 20px' }}>
+                <div className="iv-empty-ic"><Ic k="dot" size={20} fill /></div>
+                <div className="iv-empty-title">Overview</div>
+                <p>A roll-up of this initiative will live here. For now, head to Identify.</p>
+              </div>
+            )}
+            {tab === 'Identify' && <IdentifyTab data={data} />}
+            {tab !== 'Overview' && tab !== 'Identify' && <ComingSoon label={tab} />}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function DetailHeader({ it }) {
+  const tm = TYPE_META[it.type] || TYPE_META.problem;
+  const sm = STAGE_META[it.stage] || STAGE_META.discovered;
+  const im = IMPACT_META[it.impact] || IMPACT_META.medium;
+  return (
+    <header className="iv-dh">
+      <div className="iv-dh-status">
+        {it.product_name
+          ? <span className="iv-product"><span className="iv-product-dot" style={{ background: colorFor(it.product_id || it.product_name) }} /> <span>{it.product_name}</span></span>
+          : <span className="iv-muted iv-product"><span className="iv-product-dot" style={{ background: 'var(--ink-4)' }} /> <span>Unknown product</span></span>}
+        <span className={`iv-pill iv-pill--${tm.tone}`}>{tm.label}</span>
+        <span className="iv-stage" style={{ color: sm.color, background: `${sm.color}16` }}><span className="iv-dot" style={{ background: sm.color }} /> {sm.label}</span>
+      </div>
+      <div className="iv-dh-row">
+        <h1 className="iv-dh-title">{it.name}</h1>
+        <div className="iv-dh-meta">
+          <span className="iv-impact"><span className="iv-dot" style={{ background: im.color }} /> {im.label} impact</span>
+          <ConfBar pct={it.confidence_pct} />
+          <Avatar name={it.owner?.name} size={28} />
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function IdentifyTab({ data }) {
+  const ps = data.problem_statement || {};
+  const clusters = data.clusters || [];
+  const total = data.signals_total || data.signals || 0;
+  const shown = (data.signals_list || []).length;
+  const hasPs = ps.who || ps.what || ps.when || ps.impact;
+  return (
+    <div className="iv-identify">
+      <div className="iv-id-eyebrow"><Ic k="spark" size={13} /> AI-drafted problem statement</div>
+      {hasPs ? (
+        <div className="iv-ps">
+          {[['Who', ps.who], ['What', ps.what], ['When', ps.when], ['Impact', ps.impact]].filter(([, v]) => v).map(([k, v]) => (
+            <div className="iv-ps-row" key={k}><span className="iv-ps-lbl">{k}</span><span className="iv-ps-val">{v}</span></div>
+          ))}
+        </div>
+      ) : (
+        <div className="iv-ps iv-ps--empty">No problem statement yet — this initiative was created before the Identify build. Generate a fresh one from chat to populate it.</div>
+      )}
+
+      <div className="iv-clusters-head">
+        <h3 className="iv-clusters-title">Signal clusters</h3>
+        <span className="iv-clusters-sub">{clusters.length} clusters · {total.toLocaleString()} signals{shown < total ? ` · ${shown} shown` : ''}</span>
+      </div>
+      {clusters.length === 0 ? (
+        <div className="iv-empty" style={{ padding: '40px 20px' }}>
+          <div className="iv-empty-ic"><Ic k="flag" size={20} /></div>
+          <div className="iv-empty-title">No clusters yet</div>
+          <p>Grouped signals appear here once an investigation with telemetry produces them.</p>
+        </div>
+      ) : (
+        <div className="iv-clusters">{clusters.map((c, i) => <ClusterCard key={i} cluster={c} />)}</div>
+      )}
+    </div>
+  );
+}
+
+function ClusterCard({ cluster }) {
+  const mix = cluster.source_mix || [];
+  const total = mix.reduce((a, m) => a + (m.count || 0), 0) || 1;
+  return (
+    <section className="iv-cluster">
+      <div className="iv-cluster-head">
+        <span className="iv-cluster-name">{cluster.title}</span>
+        <span className="iv-cluster-n">{cluster.count} signals</span>
+      </div>
+      {mix.length > 0 && (
+        <div className="iv-srcmix">
+          <div className="iv-srcmix-bar">
+            {mix.map((m, i) => <span key={i} style={{ width: `${((m.count || 0) / total) * 100}%`, background: colorFor(m.integration) }} title={`${INT_LABEL(m.integration)} ${m.count}`} />)}
+          </div>
+          <div className="iv-srcmix-leg">
+            {mix.map((m, i) => (
+              <span className="iv-srcmix-item" key={i}><Logo slug={m.integration} name={m.integration} size={16} /> {INT_LABEL(m.integration)} <b>{m.count}</b></span>
+            ))}
+          </div>
+        </div>
+      )}
+      {(cluster.sample || []).length > 0 && (
+        <div className="iv-sigs">{cluster.sample.map((s, i) => <SignalRow key={i} sig={s} />)}</div>
+      )}
+    </section>
+  );
+}
+
+function SignalRow({ sig }) {
+  const oc = sig.outcome === 'failure' ? '#c0492b' : sig.outcome === 'success' ? '#2f9e6b' : '#8a8478';
+  return (
+    <div className="iv-sig">
+      <Logo slug={sig.integration} name={sig.integration} size={18} />
+      <span className="iv-sig-label">{sig.label || sig.id}</span>
+      <span className="iv-sig-meta">
+        {sig.stream && <span className="iv-sig-stream">{sig.stream}</span>}
+        {sig.outcome && <span className="iv-sig-dot" style={{ background: oc }} title={sig.outcome} />}
+        {sig.time && <span className="iv-sig-time">{relTime(sig.time)}</span>}
+      </span>
+    </div>
+  );
+}
+
+function ComingSoon({ label }) {
+  return (
+    <div className="iv-empty" style={{ padding: '70px 20px' }}>
+      <div className="iv-empty-ic"><Ic k="dot" size={20} fill /></div>
+      <div className="iv-empty-title">{label}</div>
+      <p>The {label} stage is coming next — Identify is live, so work through the signal clusters there first.</p>
     </div>
   );
 }

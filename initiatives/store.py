@@ -10,6 +10,8 @@ Storage: ArcadeDB DOCUMENT type `initiatives` (no index — small per workspace)
 names. The `type` field is stored in column `kind` to avoid ArcadeDB's reserved `@type`.
 """
 import os
+import re
+import json
 import uuid
 import threading
 from pathlib import Path
@@ -153,11 +155,12 @@ def _derive(result):
 
     events = result.get("events") or {}
     stats = result.get("stats") or {}
-    ev_total = _int(events.get("total"))
+    # the investigation emits total_events / success_events / failure_events (not total/succeeded/failed)
+    ev_total = _int(events.get("total_events") or events.get("total"))
     survivors = _int(stats.get("survivors"))
     candidates = _int(stats.get("candidates"))
-    ev_failed = _int(events.get("failed"))
-    ev_ok = _int(events.get("succeeded") or events.get("success"))
+    ev_failed = _int(events.get("failure_events") or events.get("failed"))
+    ev_ok = _int(events.get("success_events") or events.get("succeeded") or events.get("success"))
     signals = ev_total or survivors or candidates or len(result.get("evidence_chain") or [])
 
     if signals >= 150 or ev_failed >= 100:
@@ -175,8 +178,13 @@ def _derive(result):
     primary = ""
     if hyps and isinstance(hyps[0], dict):
         primary = (hyps[0].get("statement") or hyps[0].get("text") or "")[:400]
-    bio = events.get("by_integration_outcome") or {}
-    integrations = list(bio.keys())[:10] if isinstance(bio, dict) else []
+    bio = events.get("by_integration_outcome")
+    if isinstance(bio, list):
+        integrations = [m.get("integration") for m in bio[:10] if isinstance(m, dict) and m.get("integration")]
+    elif isinstance(bio, dict):
+        integrations = list(bio.keys())[:10]
+    else:
+        integrations = []
 
     snapshot = {
         "root_cause": rc[:600], "query": q[:400],
@@ -190,8 +198,77 @@ def _derive(result):
     }
 
 
-def _shape(r):
-    return {
+def _read_scope_cache(thread_id):
+    """The investigation POPS scope_records out of the shipped result and writes them to
+    ~/.cache/atmos_kg/inv_events_<thread_id>.json (so follow-ups can enumerate them). The full
+    per-signal records (id/integration/stream/name/outcome/version/actor/time) live there — read
+    them back to cluster on the REAL signals, not just the bounded subgraph."""
+    if not thread_id:
+        return []
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
+    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{safe}.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            recs = (json.load(fh).get("records")) or []
+        return recs if isinstance(recs, list) else []
+    except Exception:
+        return []
+
+
+def derive_identify(result, thread_id=None):
+    """Deterministic Identify substrate from a real investigation result: a compact per-signal list
+    (capped) + the integration SOURCE MIX. (The AI problem-statement + cluster grouping are computed
+    in the server endpoint and merged onto the doc — they need an LLM.) There are NO web/scraped
+    sources in an investigation result — every source is one of the internal integration slugs."""
+    result = result or {}
+    events = result.get("events") or {}
+    # UNION every real signal source so the full set shows (and the count matches), deduped by id:
+    #   (1) scoped event records (cache, since they're popped at ship) — carry outcome/time;
+    #   (2) the evidence/survivor signals from the bounded subgraph — carry good KG labels.
+    signals, seen = [], set()
+
+    def _add(sid, label, integration, stream, outcome, time):
+        sid = str(sid or "")
+        if not sid or sid in seen:
+            return
+        seen.add(sid)
+        signals.append({"id": sid, "label": (label or "")[:160], "integration": (integration or "")[:40],
+                        "stream": (stream or "")[:60], "outcome": (outcome or "")[:20], "time": (time or "")[:25]})
+
+    recs = events.get("scope_records")
+    if not (isinstance(recs, list) and recs):
+        recs = _read_scope_cache(thread_id)
+    for r in (recs or []):
+        if isinstance(r, dict):
+            _add(r.get("id"), r.get("name") or r.get("label"), r.get("integration"), r.get("stream"), r.get("outcome"), r.get("time"))
+    for n in (((result.get("subgraph") or {}).get("nodes")) or []):
+        if isinstance(n, dict) and n.get("type") == "signal":
+            _add(n.get("id"), n.get("label"), n.get("integration"), n.get("stream"), "", "")
+    signals_total = len(signals)
+    cap = int(os.environ.get("INITIATIVE_SIGNALS_CAP", "120"))
+    signals = signals[:cap]
+
+    # source mix — prefer the investigation's ranked by_integration_outcome, else count the signals
+    bio = events.get("by_integration_outcome")
+    source_mix = []
+    if isinstance(bio, list) and bio:
+        for m in bio[:12]:
+            if isinstance(m, dict) and m.get("integration"):
+                source_mix.append({"integration": m.get("integration"), "total": _int(m.get("total")),
+                                   "success": _int(m.get("success")), "failure": _int(m.get("failure"))})
+    if not source_mix and signals:
+        cnt = {}
+        for s in signals:
+            it = s.get("integration")
+            if it:
+                cnt[it] = cnt.get(it, 0) + 1
+        source_mix = [{"integration": k, "total": v, "success": 0, "failure": 0}
+                      for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:12]]
+    return {"signals_list": signals, "signals_total": signals_total, "source_mix": source_mix}
+
+
+def _shape(r, detail=False):
+    out = {
         "id": r.get("id"),
         "product_id": r.get("product_id") or None,
         "product_name": r.get("product_name") or "",
@@ -211,6 +288,13 @@ def _shape(r):
         "created_at": r.get("created_at"),
         "updated_at": r.get("updated_at"),
     }
+    if detail:   # heavy Identify fields — only on the single-initiative read, not the list
+        out["problem_statement"] = r.get("problem_statement") if isinstance(r.get("problem_statement"), dict) else {}
+        out["clusters"] = r.get("clusters") if isinstance(r.get("clusters"), list) else []
+        out["source_mix"] = r.get("source_mix") if isinstance(r.get("source_mix"), list) else []
+        out["signals_list"] = r.get("signals_list") if isinstance(r.get("signals_list"), list) else []
+        out["signals_total"] = _int(r.get("signals_total"))
+    return out
 
 
 # ── CRUD ────────────────────────────────────────────────────────────────────────
@@ -223,6 +307,11 @@ def create_from_investigation(payload, target=None):
     d = _derive(result)
     # an AI-generated title may be supplied by the endpoint; else use the derived name
     name = (payload.get("name") or "").strip()[:160] or d["name"]
+    # Identify substrate — signals + source mix (deterministic); problem_statement + clusters are AI,
+    # computed by the endpoint and passed in. All store natively as nested JSON via INSERT CONTENT.
+    ident = payload.get("identify") if isinstance(payload.get("identify"), dict) else derive_identify(result, thread_id=payload.get("thread_id"))
+    problem_statement = payload.get("problem_statement") if isinstance(payload.get("problem_statement"), dict) else {}
+    clusters = payload.get("clusters") if isinstance(payload.get("clusters"), list) else []
     now = _now()
     doc = {
         "id": f"in_{uuid.uuid4().hex[:12]}",
@@ -234,7 +323,8 @@ def create_from_investigation(payload, target=None):
         "category": d["category"],
         "impact": d["impact"],
         "stage": d["stage"],
-        "signals": d["signals"],
+        # the table count == the Identify count: the distinct real signals we actually cluster
+        "signals": ident.get("signals_total") or d["signals"],
         "confidence": d["confidence"],
         "confidence_pct": d["confidence_pct"],
         "tc": d["tc"],
@@ -246,11 +336,16 @@ def create_from_investigation(payload, target=None):
             "query": (result.get("query") or "")[:400],
         },
         "snapshot": d["snapshot"],
+        "problem_statement": problem_statement,
+        "clusters": clusters,
+        "signals_list": ident.get("signals_list") or [],
+        "source_mix": ident.get("source_mix") or [],
+        "signals_total": ident.get("signals_total") or 0,
         "created_at": now,
         "updated_at": now,
     }
     _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
-    return _shape(doc)
+    return _shape(doc, detail=True)
 
 
 def list_initiatives(product_id=None, include_archived=True, target=None):
@@ -292,11 +387,11 @@ def list_with_counts(product_id=None, target=None):
     return {"items": items, "counts": {"total": active, "stale": stale, "archived": archived}}
 
 
-def get_initiative(iid, target=None):
+def get_initiative(iid, target=None, detail=False):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_TYPE} WHERE id=:id LIMIT 1", {"id": iid}, target)
-        return _shape(rows[0]) if rows else None
+        return _shape(rows[0], detail=detail) if rows else None
     except Exception as e:
         print("[initiatives] get failed:", e)
         return None

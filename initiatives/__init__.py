@@ -6,6 +6,7 @@ from .store import (  # noqa: F401
     TYPES, CATEGORIES, IMPACTS, STAGES, CONFIDENCE,
     ensure_schema,
     create_from_investigation,
+    derive_identify,
     list_initiatives,
     list_with_counts,
     get_initiative,

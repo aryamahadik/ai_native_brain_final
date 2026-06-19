@@ -35,6 +35,14 @@ export async function listInitiatives(productId = null) {
   return { items: (data && data.items) || [], counts: (data && data.counts) || { total: 0, stale: 0, archived: 0 } };
 }
 
+// The FULL initiative incl. the heavy Identify fields (problem_statement / clusters / signals_list /
+// source_mix / signals_total) — used by the detail page.
+export async function getInitiative(id) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(id)}`);
+  if (!data?.ok || !data.initiative) throw new Error(data?.error || 'Could not load the initiative');
+  return data.initiative;
+}
+
 export async function createInitiative({ result, product_id = null, thread_id = null, message_id = null }) {
   const data = await call('/api/initiatives', { method: 'POST', body: { result, product_id, thread_id, message_id } });
   if (!data?.ok || !data.initiative) throw new Error(data?.error || 'Could not create the initiative');
@@ -53,4 +61,4 @@ export async function deleteInitiative(id) {
   return true;
 }
 
-export default { listInitiatives, createInitiative, updateInitiative, deleteInitiative };
+export default { listInitiatives, getInitiative, createInitiative, updateInitiative, deleteInitiative };
