@@ -16,9 +16,14 @@ import DataPage from '@/components/data/DataPage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
 import Onboarding from '@/components/auth/Onboarding';
+import PlanSelection from '@/components/billing/PlanSelection';
+import WorkspaceSelect from '@/components/auth/WorkspaceSelect';
 import AccountModal from '@/components/auth/AccountModal';
+import WorkspaceTransition from '@/components/WorkspaceTransition';
 import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
 // App root. Gates the whole product behind auth + onboarding:
 //   not signed in            → <AuthFlow>
@@ -43,6 +48,10 @@ export default function App() {
   const [session, setSession] = useState(null);     // {user, workspaces, active_workspace_id} | null
   const [showAddWorkspace, setShowAddWorkspace] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
+  const [transition, setTransition] = useState(null);   // {name,logo,slug,kind,phase} while a workspace transition plays
+  const [onbError, setOnbError] = useState('');          // create/join error surfaced back to the Onboarding form
+  const [entered, setEntered] = useState(false);         // has the user entered a workspace (→ show the shell)?
+  const [creating, setCreating] = useState(false);       // on the picker: is the create/join form open?
 
   // Bootstrap: confirm any email-change link, then load the session.
   useEffect(() => {
@@ -58,6 +67,7 @@ export default function App() {
       try {
         const payload = await authApi.me();
         setSession(payload);   // null when not signed in
+        if (payload?.active_workspace_id) setEntered(true);   // a page refresh restores the entered workspace
       } catch {
         setSession(null);
       } finally {
@@ -75,17 +85,114 @@ export default function App() {
     try { await authApi.logout(); } catch { /* ignore */ }
     setSession(null);
     setShowAddWorkspace(false);
+    setEntered(false);
+    setCreating(false);
     setActiveSection('chat');
   }, []);
 
-  const onSwitchWorkspace = useCallback(async (id) => {
-    if (id === session?.active_workspace_id) return;
-    try { applyPayload(await workspaceApi.switch(id)); } catch (e) { console.error('switch failed', e); }
-  }, [session, applyPayload]);
+  // Wait for the workspace's REAL data to come back from the backend — this is what completes the
+  // loader, NOT a fixed timer. We fetch the key workspace-scoped endpoints in parallel; the loader
+  // finishes when they actually resolve (so it tracks network + server speed). Best-effort: a CAP
+  // guards against a dead endpoint trapping the user, and a failed probe never blocks the reveal.
+  const prefetchWorkspaceData = useCallback(async () => {
+    const paths = ['/api/integrations', '/api/chat/threads', '/api/data/facets'];
+    const get = (p) => fetch(`${API_BASE}${p}`, { credentials: 'include' }).then((r) => r && r.text()).catch(() => null);
+    const CAP = 20000;   // hard safety cap so a hung endpoint can't trap the loader forever
+    await Promise.race([
+      Promise.allSettled(paths.map(get)),
+      new Promise((r) => setTimeout(r, CAP)),
+    ]);
+  }, []);
 
-  const onDeleteWorkspace = useCallback(async (id) => {
-    try { applyPayload(await workspaceApi.remove(id)); } catch (e) { console.error('delete failed', e); }
+  const wsMeta = useCallback((payload, kind) => {
+    const w = (payload?.workspaces || []).find((x) => x.id === payload?.active_workspace_id) || {};
+    return { name: w.name || 'workspace', logo: w.logo, slug: w.slug || w.name,
+             kind: kind || (w.tag === 'joined' ? 'join' : 'create') };
+  }, []);
+
+  // Play the full-screen illustrated transition. The `action` is the actual async work (switch /
+  // create / join / sign-in), so the animation is shown WHILE that work runs — e.g. it covers the
+  // several seconds a brand-new workspace's databases take to build, instead of a "Working…" button.
+  // On success: show the real workspace name/logo, apply the session behind the overlay, wait for the
+  // workspace's real data, then reveal. On failure: hide the overlay and surface the error to the form.
+  const runTransition = useCallback(async (meta, action, opts = {}) => {
+    setTransition({ ...meta, phase: 'in' });
+    const t0 = Date.now();
+    let payload = null, failure = null;
+    try { payload = await action(); } catch (e) { failure = e; }
+    if (failure) {                                        // create/join/switch failed → drop the overlay
+      setTransition(null);
+      if (opts.onError) opts.onError(failure.message || 'Something went wrong.');
+      return;
+    }
+    if (payload) {
+      if (!opts.keepMeta) setTransition((t) => (t ? { ...t, ...wsMeta(payload, meta.kind) } : t));   // real name/logo
+      applyPayload(payload);                             // mount the new workspace behind the overlay
+      if (opts.onSuccess) opts.onSuccess(payload);
+    }
+    await prefetchWorkspaceData();                       // REAL completion gate (network/backend bound)
+    const FLOOR = 2800;                                  // hold the scene long enough to watch the walk
+    await new Promise((r) => setTimeout(r, Math.max(0, FLOOR - (Date.now() - t0))));
+    setTransition((t) => (t ? { ...t, phase: 'out' } : t));
+    setTimeout(() => setTransition(null), 620);
+  }, [applyPayload, prefetchWorkspaceData, wsMeta]);
+
+  // create / join from Onboarding → run the create/join INSIDE the transition so the animation covers
+  // the (slow) workspace build; any failure is surfaced back to the Onboarding form.
+  const onWorkspaceSubmit = useCallback((form) => {
+    const { mode, name, code, logo, avatar, avatarChanged } = form;
+    setOnbError('');
+    const nm = (name || '').trim();
+    const meta = mode === 'join'
+      ? { name: 'your workspace', logo: undefined, slug: undefined, kind: 'join' }
+      : { name: nm || 'your workspace', logo: logo || undefined, slug: nm, kind: 'create' };
+    runTransition(meta, async () => {
+      if (avatarChanged) { try { await authApi.updateAvatar(avatar); } catch { /* non-fatal */ } }
+      return mode === 'create'
+        ? workspaceApi.create(nm, logo || undefined)
+        : workspaceApi.join((code || '').trim());
+    }, { onError: (msg) => setOnbError(msg), onSuccess: () => { setEntered(true); setCreating(false); } });
+  }, [runTransition]);
+
+  // login / signup success → land on the workspace PICKER (don't auto-enter); the user chooses which
+  // workspace to open, or creates / joins one.
+  const onAuthed = useCallback((payload) => {
+    applyPayload(payload);
+    setEntered(false);
+    setCreating(false);
   }, [applyPayload]);
+
+  // pick an existing workspace from the picker → enter it (with the transition animation)
+  const onEnterWorkspace = useCallback((id) => {
+    const w = (session?.workspaces || []).find((x) => x.id === id) || {};
+    runTransition(
+      { name: w.name || 'workspace', logo: w.logo, slug: w.slug || w.name, kind: 'switch' },
+      () => workspaceApi.switch(id),
+      { onSuccess: () => setEntered(true) },
+    );
+  }, [session, runTransition]);
+
+  const onSwitchWorkspace = useCallback((id) => {
+    if (id === session?.active_workspace_id) return;
+    const w = (session?.workspaces || []).find((x) => x.id === id) || {};
+    runTransition(
+      { name: w.name || 'workspace', logo: w.logo, slug: w.slug || w.name, kind: 'switch' },
+      () => workspaceApi.switch(id),
+      { onSuccess: () => setEntered(true) },
+    );
+  }, [session, runTransition]);
+
+  // Delete the active workspace → play the transition while it's removed, then drop to the workspace
+  // PICKER (entered=false) so the user chooses where to go next — NOT auto-entering another workspace.
+  // (If it was the last workspace, the picker is empty → the create/join form opens automatically.)
+  const onDeleteWorkspace = useCallback((id) => {
+    const w = (session?.workspaces || []).find((x) => x.id === id) || {};
+    runTransition(
+      { name: w.name || 'workspace', logo: w.logo, slug: w.slug || w.name, kind: 'deleting' },
+      () => workspaceApi.remove(id),
+      { keepMeta: true, onSuccess: () => { setEntered(false); setCreating(false); } },
+    );
+  }, [session, runTransition]);
 
   // ── Shell section state ──
   const [activeSection, setActiveSection] = useState('chat');
@@ -127,69 +234,97 @@ export default function App() {
     </div>
   );
 
-  // ── Gate ──
-  if (authLoading) {
-    return <div className="auth-boot" aria-busy="true" />;
-  }
-  if (!session || !session.user) {
-    return <AuthFlow onAuthed={applyPayload} />;
-  }
-  if (!activeWorkspaceId) {
-    return <Onboarding user={session.user} onDone={applyPayload} onLogout={onLogout} />;
+  // ── Built pages (only when a workspace is entered) ──
+  let content = null;
+  if (entered) {
+    if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
+    else if (activeSection === 'graph') content = <GraphPage />;
+    else if (activeSection === 'chat') content = <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} />;
+    else if (activeSection === 'sources') content = <SourcesPage />;
+    else if (activeSection === 'team') content = <TeamPage />;
+    else if (activeSection === 'activity') content = <ActivityLog />;
+    else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
+    else if (activeSection === 'data') content = <DataPage />;
+    else if (activeSection === 'settings' || activeSection === 'billing') content = (
+      <SettingsPage
+        initialCategory={activeSection === 'billing' ? 'billing' : settingsCategory}
+        session={session}
+        applyPayload={applyPayload}
+        theme={theme}
+        setTheme={setTheme}
+        onLogout={onLogout}
+        onSwitchWorkspace={onSwitchWorkspace}
+        onAddWorkspace={() => setShowAddWorkspace(true)}
+        onDeleteWorkspace={onDeleteWorkspace}
+        onNavigate={setActiveSection}
+      />
+    );
+    else content = (
+      <div className="placeholder-page">
+        <h2>{NAV_LABELS[activeSection] || 'Coming soon'}</h2>
+        <p>Coming soon — this section isn&apos;t built yet.</p>
+      </div>
+    );
   }
 
-  // Add-a-workspace overlay (from the switcher) while already inside a workspace.
+  // Add-a-workspace overlay (from the in-shell switcher) while already inside a workspace.
   const addOverlay = showAddWorkspace ? (
     <Onboarding
-      user={session.user}
-      onDone={applyPayload}
+      user={session?.user}
+      onSubmit={onWorkspaceSubmit}
+      submitError={onbError}
       canCancel
       onCancel={() => setShowAddWorkspace(false)}
     />
   ) : null;
 
-  // ── Built pages ──
-  let content;
-  if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
-  else if (activeSection === 'graph') content = <GraphPage />;
-  else if (activeSection === 'chat') content = <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} />;
-  else if (activeSection === 'sources') content = <SourcesPage />;
-  else if (activeSection === 'team') content = <TeamPage />;
-  else if (activeSection === 'activity') content = <ActivityLog />;
-  else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
-  else if (activeSection === 'data') content = <DataPage />;
-  else if (activeSection === 'settings' || activeSection === 'billing') content = (
-    <SettingsPage
-      initialCategory={activeSection === 'billing' ? 'billing' : settingsCategory}
-      session={session}
-      applyPayload={applyPayload}
-      theme={theme}
-      setTheme={setTheme}
-      onLogout={onLogout}
-      onSwitchWorkspace={onSwitchWorkspace}
-      onAddWorkspace={() => setShowAddWorkspace(true)}
-      onDeleteWorkspace={onDeleteWorkspace}
-      onNavigate={setActiveSection}
-    />
-  );
-  else content = (
-    <div className="placeholder-page">
-      <h2>{NAV_LABELS[activeSection] || 'Coming soon'}</h2>
-      <p>Coming soon — this section isn&apos;t built yet.</p>
-    </div>
-  );
+  // ── Gate: auth → choose / create a workspace → the shell ──
+  let gate;
+  if (authLoading) {
+    gate = <div className="auth-boot" aria-busy="true" />;
+  } else if (!session || !session.user) {
+    gate = <AuthFlow onAuthed={onAuthed} />;
+  } else if (session.billing?.enabled && session.billing?.needs_plan) {
+    // Account hasn't chosen a plan yet → the plan picker (mock checkout). Applying the returned
+    // payload clears needs_plan, so the next render proceeds to workspace onboarding.
+    gate = <PlanSelection user={session.user} onSelected={applyPayload} onLogout={onLogout} />;
+  } else if (!entered) {
+    // After login or a delete: PICK an existing workspace, or open the create/join form. With no
+    // workspaces (or when the user chose "create"), show the Onboarding form directly.
+    gate = (workspaces.length === 0 || creating) ? (
+      <Onboarding
+        user={session.user}
+        onSubmit={onWorkspaceSubmit}
+        submitError={onbError}
+        canCancel={workspaces.length > 0}
+        onCancel={() => setCreating(false)}
+        onLogout={onLogout}
+      />
+    ) : (
+      <WorkspaceSelect
+        user={session.user}
+        workspaces={workspaces}
+        onEnter={onEnterWorkspace}
+        onCreate={() => setCreating(true)}
+        onLogout={onLogout}
+      />
+    );
+  } else {
+    gate = shell(content);
+  }
 
   return (
     <>
-      {shell(content)}
-      {addOverlay}
-      {showAccount && (
+      {gate}
+      {entered && addOverlay}
+      {showAccount && session?.user && (
         <AccountModal
           user={session.user}
           onClose={() => setShowAccount(false)}
           onLogout={() => { setShowAccount(false); onLogout(); }}
         />
       )}
+      {transition && <WorkspaceTransition key="wst" {...transition} />}
     </>
   );
 }

@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import './settings.css';
 import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
+import billingApi from '@/lib/billingApi';
+import PlanSelection from '@/components/billing/PlanSelection';
 import { getCatalog } from '@/lib/integrationsApi';
 import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
 import TeamPage from '@/components/team/TeamPage';
@@ -224,7 +226,7 @@ export default function SettingsPage({
             <InvitationsPane activeWorkspaceId={activeWorkspaceId} notify={notify} onNavigate={onNavigate} />
           )}
           {cat === 'billing' && (
-            <BillingPane session={session} activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} />
+            <BillingPane session={session} activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} applyPayload={applyPayload} />
           )}
           {cat === 'appearance' && <AppearancePane theme={theme} setTheme={setTheme} notify={notify} />}
           {cat === 'chat' && <ChatPane notify={notify} />}
@@ -819,28 +821,52 @@ function InvitationsPane({ activeWorkspaceId, notify, onNavigate }) {
 }
 
 /* ── Plan & usage ──────────────────────────────────────────────────────────── */
-function BillingPane({ session, activeWorkspaceId, onNavigate }) {
-  const workspaces = session?.workspaces || [];
-  const [detail, setDetail] = useState(null);
-  const [catalog, setCatalog] = useState(null);
+function _limitLabel(v) { return v == null ? 'Unlimited' : fmtNum(v); }
+function _pct(used, limit) {
+  if (limit == null || !limit) return 0;
+  return Math.min(100, Math.round((Number(used || 0) / limit) * 100));
+}
 
-  useEffect(() => {
-    let live = true;
-    (async () => {
-      try { if (activeWorkspaceId) { const d = await workspaceApi.detail(activeWorkspaceId); if (live) setDetail(d); } } catch { /* ignore */ }
-      try { const c = await getCatalog(); if (live) setCatalog(c); } catch { /* ignore */ }
-    })();
-    return () => { live = false; };
-  }, [activeWorkspaceId]);
+function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
+  const [summary, setSummary] = useState(null);
+  const [showPicker, setShowPicker] = useState(false);
+  const billing = session?.billing || {};
 
-  const integrations = catalog?.integrations || [];
-  const connected = integrations.filter((i) => i.has_credentials || i.status === 'connected').length;
-  const totalIntegrations = catalog?.total || integrations.length || 18;
+  const load = useCallback(async () => {
+    try { const s = await billingApi.summary(); setSummary(s); }
+    catch { /* ignore — fall back to the session payload */ }
+  }, []);
+  useEffect(() => { load(); }, [load, session]);
 
-  const usage = [
-    { label: 'Workspaces', value: workspaces.length, icon: 'i-grid' },
-    { label: 'Team members', value: detail?.member_count, icon: 'i-users', sub: detail?.member_count == null ? null : undefined },
-    { label: 'Connected integrations', value: connected, of: totalIntegrations, icon: 'i-link' },
+  const enabled = summary?.enabled ?? billing.enabled;
+  const bypass = summary?.bypass ?? billing.bypass;
+  const plan = summary?.plan || billing.plan || null;
+  const usage = summary?.usage || billing.usage || {};
+
+  // Billing disabled → the original self-hosted card (unlimited, no metering).
+  if (!enabled) {
+    return (
+      <div className="set-section">
+        <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Atmos you're using." />
+        <Card>
+          <div className="set-plan">
+            <div className="set-plan-left">
+              <span className="set-plan-badge">Current plan</span>
+              <div className="set-plan-name">Atmos · Self-hosted</div>
+              <p className="set-plan-desc">Billing is disabled on this deployment — all features are unlimited and unmetered.</p>
+            </div>
+            <div className="set-plan-price"><span className="set-plan-amount">$0</span><span className="set-plan-cycle">/ month</span></div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  const rows = [
+    { label: 'Workspaces owned', used: usage.workspaces, limit: plan?.max_workspaces, icon: 'i-grid' },
+    { label: 'Seats', used: usage.seats, limit: plan?.max_seats, icon: 'i-users' },
+    { label: 'Signals today', used: usage.signals_today, limit: plan?.signals_per_day, icon: 'i-activity' },
+    { label: 'Scrapes today', used: usage.scrapes_today, limit: null, icon: 'i-globe' },
   ];
 
   return (
@@ -850,37 +876,71 @@ function BillingPane({ session, activeWorkspaceId, onNavigate }) {
       <Card>
         <div className="set-plan">
           <div className="set-plan-left">
-            <span className="set-plan-badge">Current plan</span>
-            <div className="set-plan-name">Atmos · Self-hosted</div>
-            <p className="set-plan-desc">You're running Atmos on your own infrastructure. All 18 integrations, the knowledge graph, investigations, and the agent are included — no seat limits, no metering.</p>
+            <span className="set-plan-badge">{bypass ? 'Testing account' : 'Current plan'}</span>
+            <div className="set-plan-name">{bypass ? 'Internal · unlimited (test)' : (plan ? `Atmos · ${plan.name}` : 'No plan selected')}</div>
+            <p className="set-plan-desc">{bypass
+              ? 'This account bypasses billing — every limit is waived and nothing is metered or charged.'
+              : (plan ? (plan.blurb || 'Your current plan.') : 'Choose a plan to start using Atmos.')}</p>
           </div>
-          <div className="set-plan-price"><span className="set-plan-amount">$0</span><span className="set-plan-cycle">/ month</span></div>
+          <div className="set-plan-price">
+            <span className="set-plan-amount">${(plan?.platform_fee || 0).toLocaleString()}</span>
+            <span className="set-plan-cycle">/ month</span>
+          </div>
         </div>
+        {!bypass && (
+          <div className="set-card-action">
+            <button className="set-btn set-btn--primary" onClick={() => setShowPicker(true)}>
+              {plan ? 'Change plan' : 'Choose a plan'}
+            </button>
+          </div>
+        )}
       </Card>
 
       <div className="set-usage-grid">
-        {usage.map((u) => (
+        {rows.map((u) => (
           <div className="set-usage" key={u.label}>
             <span className="set-usage-ico"><Icon id={u.icon} /></span>
             <div className="set-usage-num">
-              {u.value == null ? '—' : fmtNum(u.value)}
-              {u.of != null && <span className="set-usage-of"> / {u.of}</span>}
+              {u.used == null ? '—' : fmtNum(u.used)}
+              <span className="set-usage-of"> / {_limitLabel(u.limit)}</span>
             </div>
             <div className="set-usage-label">{u.label}</div>
+            {u.limit != null && (
+              <div style={{ height: 5, marginTop: 8, borderRadius: 4, background: 'var(--hairline)', overflow: 'hidden' }}>
+                <div style={{ height: '100%', width: `${_pct(u.used, u.limit)}%`,
+                  background: _pct(u.used, u.limit) >= 90 ? 'var(--danger, #b30000)' : 'var(--accent)' }} />
+              </div>
+            )}
           </div>
         ))}
       </div>
 
-      <Card title="Billing" desc="Billing isn't enabled on this deployment.">
-        <Row label="Payment method" help="Add a billing provider to enable paid plans.">
-          <span className="set-static set-static--muted">Not configured</span>
-        </Row>
-        <div className="set-card-action">
-          <button className="set-btn set-btn--ghost" onClick={() => onNavigate?.('integrations')}>
-            <Icon id="i-link" />Manage integrations
-          </button>
+      {plan && !bypass && (
+        <Card title="Plan features" desc="What's included on your current plan.">
+          <Row label="Web scraping"><span className="set-static">{plan.scraping === 'unlimited' ? 'Unlimited' : 'Pay-as-you-go'}</span></Row>
+          <Row label="Custom integrations"><span className="set-static">{plan.custom_integrations ? 'Included' : 'Enterprise only'}</span></Row>
+          <Row label="SSO / SCIM"><span className="set-static">{plan.sso ? 'Included' : 'Enterprise only'}</span></Row>
+          <Row label="Signal overage"><span className="set-static">{plan.signal_overage_per_m ? `$${plan.signal_overage_per_m} / million` : 'Negotiated'}</span></Row>
+          <Row label="Support"><span className="set-static">{plan.support} · SLA {plan.sla}</span></Row>
+        </Card>
+      )}
+
+      <p className="set-hint" style={{ marginTop: 12, color: 'var(--ink-4)', fontSize: 'var(--t-xs, 12px)' }}>
+        Payments aren’t wired yet — selecting a plan applies it immediately for testing. Stripe checkout drops in here later.
+      </p>
+
+      {showPicker && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--canvas)' }}>
+          <PlanSelection
+            user={session?.user}
+            currentPlan={plan?.key}
+            title="Change your plan"
+            subtitle="Switch tiers anytime. Downgrades keep your data — you just can’t exceed the new limits."
+            onClose={() => setShowPicker(false)}
+            onSelected={(payload) => { setShowPicker(false); applyPayload?.(payload); load(); }}
+          />
         </div>
-      </Card>
+      )}
     </div>
   );
 }

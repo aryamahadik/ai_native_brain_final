@@ -45,6 +45,25 @@ def _act(action, **kw):
         pass
 
 
+def _meter_signals(n):
+    """Roll synced records into the active account's daily signal usage meter (best-effort)."""
+    try:
+        if not isinstance(n, int) or n <= 0:
+            return
+        from auth import context as _ctx, store as _astore
+        wid = _ctx.active_workspace_id()
+        if not wid:
+            return
+        ws_row = _astore.get_workspace_by_id(wid)
+        owner = (ws_row or {}).get("owner_id")
+        if not owner:
+            return
+        from billing import store as _bstore
+        _bstore.record_usage(owner, wid, "signals", n)
+    except Exception as e:
+        print(f"[billing] signal metering skipped: {e}")
+
+
 def _mask(creds):
     """Never echo secret values back — show which keys are set, masked."""
     if not isinstance(creds, dict):
@@ -265,6 +284,7 @@ def register(app, q, cmd):
                          detail=(f"{_n:,} records" if isinstance(_n, int) else "Live sync completed"),
                          target_type="integration", target_id=slug, target_label=_slug_label(slug),
                          meta={"records": _n, "source": r.get("source")})
+                    _meter_signals(_n)   # roll synced records into the account's daily signal usage
                 return r
         except Exception as _e:
             print("engine sync failed, using inline summary:", _e)

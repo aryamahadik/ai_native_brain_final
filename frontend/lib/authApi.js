@@ -28,6 +28,16 @@ async function call(path, { method = 'GET', body } = {}) {
 }
 
 export const authApi = {
+  // Which social providers are configured on the backend → { google: bool }.
+  async providers() {
+    try { return await call('/api/auth/providers'); }
+    catch { return { google: false }; }
+  },
+  // The backend endpoint that STARTS the Google flow. This is a full-page navigation (a redirect
+  // flow), NOT a fetch — so we just point the browser at it.
+  googleLoginUrl() {
+    return `${API_BASE}/api/auth/google/login`;
+  },
   // Returns the session payload {user, workspaces, active_workspace_id}, or null if not signed in.
   async me() {
     try {

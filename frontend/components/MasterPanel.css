@@ -100,14 +100,14 @@
 }
 .master-ws-trigger[aria-expanded="true"] .master-ws-chev { transform: rotate(180deg); color: var(--accent); }
 
-/* Workspace switcher dropdown — list of workspaces + actions. Wider than the rail; the
-   panel's z-index lets it overlay the chat panel beside it. */
+/* Workspace switcher dropdown — list of workspaces + actions. Aligned to the trigger and kept
+   INSIDE the rail (left+right instead of a fixed width, so it never overflows the panel edge). */
 .master-ws-menu {
   position: absolute;
   top: calc(100% + 6px);
-  left: 14px;
+  left: 12px;
+  right: 12px;
   z-index: 50;
-  width: 264px;
   max-height: calc(100vh - 120px);
   overflow-y: auto;
   background: var(--canvas);

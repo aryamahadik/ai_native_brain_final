@@ -431,6 +431,18 @@ try:
     from auth.middleware import AuthMiddleware as _AuthMiddleware
     print("auth: ensure_auth_schema ->", _ensure_auth_schema())
     app.include_router(_auth_router)
+    # Billing + feature-gating (additive; flag-gated by BILLING_ENABLED). Mounted BEFORE the auth
+    # middleware add so it sits inside the same gate/CORS ordering as the auth routes.
+    try:
+        from billing.schema import ensure_billing_schema as _ensure_billing_schema
+        from billing.routes import router as _billing_router
+        print("billing: ensure_billing_schema ->", _ensure_billing_schema())
+        app.include_router(_billing_router)
+        print("billing: routes mounted (BILLING_ENABLED=%s)" % os.environ.get("BILLING_ENABLED", "1"))
+    except Exception as _be:
+        import traceback as _tb2
+        _tb2.print_exc()
+        print("billing NOT mounted:", _be)
     app.add_middleware(_AuthMiddleware)
     print("auth: routes + middleware mounted (AUTH_REQUIRED=%s)" % os.environ.get("AUTH_REQUIRED", "1"))
 except Exception as _ae:
@@ -1335,7 +1347,14 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "USER is not a stranger on the public web). NOT a request for a NEW number from their data "
         "(-> lookup). NOT a question about a SPECIFIC EXTERNAL person / company / thing you don't already "
         "know — that is web, NOT a refusal (never say 'I can't look that up'; route to web so the assistant "
-        "searches).\n"
+        "searches). ALSO chat — any question ABOUT THE PLATFORM / PRODUCT ITSELF and its current state (NOT "
+        "the data inside it): how many integrations are CONNECTED (e.g. '15 of 18'), which tools are "
+        "connected or not, a specific integration's LAST SYNC date, when the AI Brain last ran and what it "
+        "built, when the last web scrape ran and what it collected, how much data has been ingested overall, "
+        "how many USERS / MEMBERS / PEOPLE are in or have ACCESS to this WORKSPACE / TEAM (and their roles), "
+        "the workspace's name / plan, or what this assistant can DO. The "
+        "assistant is GIVEN a live [PLATFORM STATE] snapshot and answers these by reading it — they are NOT "
+        "a slice of the user's event/record DATA (so NOT lookup) and NOT an external web fact (NOT web).\n"
         "  - lookup: a specific number / count / list / breakdown / slice of THEIR OWN connected data "
         "not already shown. NOT a causal 'why' (-> investigation); NOT an external/world fact (-> web); "
         "NOT a number already on screen (-> chat).\n"
@@ -1356,6 +1375,13 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "and answer from your own knowledge, EVEN for an external person/company/thing. The explicit instruction "
         "WINS over the external-entity signal.\n\n"
         "CONTRAST PAIRS (near-misses — learn the boundary):\n"
+        "  - 'how many integrations are connected' / 'when did the AI Brain last run' / 'when was the last "
+        "web scrape' / 'last sync date of mixpanel' = chat (a PLATFORM fact, read from the [PLATFORM STATE] "
+        "snapshot)  |  'how many stripe charges' / 'how many jira tickets' = lookup (a slice of their DATA)\n"
+        "  - 'how many users are in this workspace' / 'who has access to this workspace' / 'how many people "
+        "are on the team' = chat (WORKSPACE MEMBERS, from [PLATFORM STATE] — NOT the count of users in their "
+        "event data)  |  'how many distinct users purchased' / 'how many users in our amplitude data' = "
+        "lookup (people INSIDE their data)\n"
         "  - 'how many open jira bugs' = lookup  |  'why did open jira bugs spike' = investigation\n"
         "  - 'our Stripe revenue last month' = lookup  |  'Stripe's stock price right now' = web\n"
         "  - 'latest 5 jira tickets' (their records) = lookup  |  'latest news on a Jira outage' = web\n"
@@ -1395,6 +1421,14 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "words; false for a plain count / list. Set `confidence`: high if the intent is obvious, medium "
         "if it took real judgment, low if genuinely ambiguous.\n\n"
         "Worked reasoning (these teach the THINKING — they are NOT keyword rules):\n"
+        "- 'how many integrations are connected?' -> a PLATFORM/product question about the app's OWN state, "
+        "not a slice of their data; the assistant holds a live [PLATFORM STATE] snapshot (e.g. '15 of 18 "
+        "connected', last brain run, last scrape, data totals) and answers from it -> chat (NOT lookup — "
+        "this is NOT a count of their event data; NOT web).\n"
+        "- 'how many users have access to this workspace?' / 'how many users are in this workspace' -> "
+        "workspace MEMBERSHIP (the team), a PLATFORM fact in [PLATFORM STATE] (e.g. '2 people — 1 owner, 1 "
+        "viewer') -> chat. This is NOT the number of users inside their event/analytics data (that would be "
+        "lookup) and NOT an external lookup.\n"
         "- After a deep investigation about print defects, 'tell me what's happening in short' wants a "
         "summary of THAT investigation, in context -> chat (do NOT web-search).\n"
         "- After 'all events from mixpanel' (180 shown), 'the successful ones on checkouts from those' "
@@ -2037,12 +2071,242 @@ def _build_agent_msgs(msgs, last_user, thread_id, forced_pref=None):
     return out
 
 
+def _pf_ts(iso) -> str:
+    """Format any stored timestamp to a clean 'YYYY-MM-DD HH:MM UTC' (or '' / raw on failure)."""
+    if not iso:
+        return ""
+    try:
+        s = str(iso).replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    except Exception:
+        return str(iso)[:16].replace("T", " ")
+
+
+def _platform_knowledge_block() -> str:
+    """A live, COMPREHENSIVE [PLATFORM STATE] snapshot the chat lane reasons over to answer ANY question
+    ABOUT THE PRODUCT / PLATFORM ITSELF — how many integrations are connected, the LAST SYNC DATE of a
+    SPECIFIC integration (e.g. Mixpanel), per-integration record counts, when the AI Brain last ran, when
+    the last web scrape ran, how much data is ingested, the workspace + members, recent activity, and what
+    the assistant can do. These are facts about the app, NOT a slice of the user's event/record data, so
+    they must NOT go through the KG event lookup. The LLM reads this and reasons dynamically, so any phrasing
+    is answerable.
+
+    Sources, scoped correctly: integration connections + sync timestamps + the 18-tool catalog are GLOBAL
+    (shared across workspaces); ingested-data counts + the AI Brain status come from the ACTIVE workspace's
+    KG; workspace identity + members come from the auth DB; activity from the workspace DB. Every section is
+    independently guarded — a failure in one never breaks another or the turn."""
+    lines = []
+    AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
+    # ── Workspace identity + TEAM MEMBERS / who has access (auth DB) ──────────────────────────────
+    try:
+        wid = _auth_ctx.active_workspace_id()
+        if wid:
+            w = _arcade_http("query", AUTH_DB, "SELECT name, slug, created_at, plan FROM workspaces "
+                             "WHERE id = :w LIMIT 1", {"w": wid}, timeout=15)
+            if w:
+                w = w[0]
+                mem = _arcade_http("query", AUTH_DB, "SELECT user_id, role FROM workspace_members "
+                                   "WHERE workspace_id = :w", {"w": wid}, timeout=15) or []
+                roles = {}                                           # user_id -> role (DEDUPE duplicate rows)
+                for m in mem:
+                    if m.get("user_id"):
+                        roles[m["user_id"]] = m.get("role")
+                # resolve member NAMES (one IN query; ids are hex → safe to inline)
+                names = {}
+                ids = [u for u in roles if re.match(r"^[A-Za-z0-9_-]+$", u or "")]
+                if ids:
+                    try:
+                        lit = "[" + ",".join("'" + u + "'" for u in ids) + "]"
+                        for u in (_arcade_http("query", AUTH_DB,
+                                  f"SELECT id, name, email FROM users WHERE id IN {lit}", None, timeout=15) or []):
+                            names[u.get("id")] = u.get("name") or u.get("email")
+                    except Exception:
+                        pass
+                # role breakdown ("1 owner, 1 viewer")
+                rc = {}
+                for r in roles.values():
+                    if r:
+                        rc[r] = rc.get(r, 0) + 1
+                role_str = ", ".join(f"{n} {r}" for r, n in sorted(rc.items())) if rc else ""
+                me = (_auth_ctx.active_user() or {}).get("id")
+                my_role = roles.get(me)
+                created = _pf_ts(w.get("created_at"))
+                plan = w.get("plan") or "Self-hosted"
+                lines.append(
+                    f"- Workspace: \"{w.get('name') or w.get('slug') or 'current'}\""
+                    + (f" (slug {w.get('slug')})" if w.get("slug") else "")
+                    + (f", created {created}" if created else "") + f", plan: {plan}.")
+                who = "; ".join(f"{names.get(u) or 'a user'} ({roles[u] or 'member'})" for u in roles)
+                lines.append(
+                    f"- Team / users with ACCESS to this workspace: {len(roles)} "
+                    f"{'person' if len(roles) == 1 else 'people'}"
+                    + (f" — {role_str}" if role_str else "")
+                    + (f": {who}" if who else "")
+                    + (f". You are the {my_role}." if my_role else "."))
+    except Exception:
+        pass
+    # ── Integrations: catalog + per-integration connection, LAST SYNC, status, and record count ───
+    try:
+        cat = _arcade_query_global("SELECT slug, name FROM integrations ORDER BY slug") or []
+        total = len(cat) or 18
+        conns = _arcade_query_global("SELECT integration_slug, status, auth_config, last_sync_at, "
+                                     "last_sync_status, last_test_status FROM connections") or []
+        cmap = {}
+        for r in conns:
+            ac = r.get("auth_config")
+            has_creds = bool(ac) and str(ac) not in ("null", "{}", "")
+            cmap[r.get("integration_slug")] = {
+                "connected": has_creds or r.get("status") == "connected",
+                "last_sync_at": r.get("last_sync_at"),
+                "last_sync_status": r.get("last_sync_status"),
+                "last_test_status": r.get("last_test_status"),
+            }
+        # per-integration record counts in THIS workspace (where the brain reads)
+        recs = {}
+        try:
+            for r in (arcade_kg("SELECT integration, count(*) as c FROM integration_raw "
+                                "GROUP BY integration") or []):
+                if r.get("integration"):
+                    recs[r["integration"]] = int(r.get("c", 0) or 0)
+        except Exception:
+            pass
+        n_conn = sum(1 for v in cmap.values() if v.get("connected"))
+        lines.append(f"- Integrations: {n_conn} of {total} connected. Per integration "
+                     "(connection · last sync · records in this workspace):")
+        for c in cat:
+            slug = c.get("slug")
+            if not slug:
+                continue
+            name = c.get("name") or slug
+            info = cmap.get(slug) or {}
+            if info.get("connected"):
+                nrec = recs.get(slug, 0)
+                ts = _pf_ts(info.get("last_sync_at"))
+                stt = info.get("last_sync_status")
+                if ts:
+                    when = f"last synced {ts}" + (f" ({stt})" if stt and stt != "completed" else "")
+                else:
+                    when = "not synced yet"
+                lines.append(f"    • {name} ({slug}): connected · {when} · {nrec:,} records.")
+            else:
+                lines.append(f"    • {name} ({slug}): not connected.")
+    except Exception:
+        pass
+    # ── Ingested data in THIS workspace (the active workspace's KG) ────────────────────────────────
+    try:
+        def _kc(sql):
+            try:
+                r = arcade_kg(sql)
+                return int(r[0].get("c", 0)) if r else 0
+            except Exception:
+                return 0
+        raw = _kc("SELECT count(*) as c FROM integration_raw")
+        sig = _kc("SELECT count(*) as c FROM signal_clean")
+        nodes = _kc("SELECT count(*) as c FROM kg_nodes")
+        edges = _kc("SELECT count(*) as c FROM kg_edges")
+        ents = _kc("SELECT count(*) as c FROM kg_nodes WHERE node_type = 'entity'")
+        topics = _kc("SELECT count(*) as c FROM kg_nodes WHERE node_type IN ['topic', 'umbrella']")
+        lines.append(f"- Ingested data in this workspace: {raw:,} raw records, {sig:,} cleaned signals; "
+                     f"knowledge graph has {nodes:,} nodes ({ents:,} entities, {topics:,} topics) and "
+                     f"{edges:,} edges.")
+    except Exception:
+        pass
+    # ── AI Brain (last run, this workspace) ───────────────────────────────────────────────────────
+    try:
+        st = _read_brain_status()
+        if not st:
+            lines.append("- AI Brain: NOT run in this workspace yet (run it to build the knowledge graph "
+                         "from the ingested data).")
+        elif st.get("running"):
+            lines.append(f"- AI Brain: RUNNING right now (stage: {st.get('current') or '...'}).")
+        else:
+            counts = st.get("counts") or {}
+            cbits = ", ".join(f"{k} {v}" for k, v in counts.items()) if counts else "completed"
+            when = _pf_ts(st.get("_updated_at"))
+            lines.append(f"- AI Brain: last run {when or '(time unknown)'} — {cbits}.")
+    except Exception:
+        pass
+    # ── AI web scraping (last / current run) ──────────────────────────────────────────────────────
+    try:
+        ws = _WEBSCRAPE
+        wst = ws.get("status")
+        q = (ws.get("query") or ws.get("search_query") or "").strip()
+        if wst in (None, "", "idle") and not q:
+            lines.append("- AI web scraping: none run yet.")
+        else:
+            n_items = 0
+            try:
+                n_items = len(_webscrape_items() or [])
+            except Exception:
+                pass
+            n_pub = len(ws.get("public_urls") or [])
+            n_paid = len(ws.get("paid") or [])
+            src = (f" ({n_pub} public" + (f" + {n_paid} paid" if n_paid else "") + " sources)") if (n_pub or n_paid) else ""
+            if wst == "running":
+                lines.append(f"- AI web scraping: RUNNING now for \"{q}\"{src} — {n_items:,} items so far.")
+            else:
+                lines.append(f"- AI web scraping: last run for \"{q}\" — status {wst}{src}, {n_items:,} items collected.")
+    except Exception:
+        pass
+    # ── Recent activity (workspace activity log) ──────────────────────────────────────────────────
+    try:
+        ar = arcade_query("SELECT count(*) as c FROM activity_events")
+        nact = int(ar[0].get("c", 0)) if ar else 0
+        if nact:
+            recent = ""
+            try:
+                rr = arcade_query("SELECT title, ts FROM activity_events ORDER BY seq DESC LIMIT 1")
+                if rr:
+                    _t = _pf_ts(rr[0].get("ts"))
+                    recent = (f"; most recent: \"{rr[0].get('title')}\"" + (f" at {_t}" if _t else ""))
+            except Exception:
+                pass
+            lines.append(f"- Activity log: {nact:,} recorded events{recent}.")
+    except Exception:
+        pass
+    lines.append("- What you can do here: answer from context/knowledge, look up exact counts/lists/"
+                 "breakdowns of the connected data, run deep root-cause investigations over the knowledge "
+                 "graph, search the live web, scrape the web into a corpus, and build dashboards/visuals.")
+    return ("[PLATFORM STATE — live, authoritative facts about THIS product and workspace. Answer ANY "
+            "question about the platform itself (a specific integration's last sync date, how many are "
+            "connected, per-integration record counts, ingested data, the AI Brain, web scraping, the "
+            "workspace/members, recent activity, what you can do) DIRECTLY from these facts. Read the "
+            "specific line that matches the question. Do NOT run a data lookup for these — they are here.]\n"
+            + "\n".join(lines))
+
+
 @app.post("/api/chat/complete")
 def chat_complete(req: CompleteReq):
     """Stream a chat answer from the picked model — NVIDIA open models (gpt-oss/kimi/glm) or
     Google Gemini (gemini-3.1-flash-lite, max thinking). Forwards live reasoning + answer as
     SSE so the frontend shows the thinking then the reply. Persists nothing — the frontend
     saves the finished assistant message via POST /api/chat/threads/{tid}/messages."""
+    # SEAT GATE: a 'power' seat ($10, "no chat") can't use the AI chat lanes. FAIL-CLOSED — a billing
+    # error blocks (with a retry message) rather than silently granting access. Owner / chat-seat /
+    # bypass accounts pass; other sections (data/graph) stay available regardless.
+    _seat_uid = (_auth_ctx.active_user() or {}).get("id")
+    _seat_wid = _auth_ctx.active_workspace_id()
+    if _seat_uid:
+        _seat_block = None    # None=allow, else the message to stream back
+        try:
+            from billing import entitlements as _bent
+            if not _bent.can_use_chat(_seat_uid, _seat_wid):
+                _seat_block = ("Your seat doesn’t include AI chat. Ask the workspace owner for a "
+                               "chat seat to use the assistant.")
+        except Exception as _e:
+            print(f"[billing] chat seat gate error: {_e}")
+            if os.environ.get("BILLING_ENABLED", "1") == "1":
+                _seat_block = "Couldn’t verify your access right now — please try again in a moment."
+        if _seat_block:
+            def _gen_seat_blocked(_msg=_seat_block):
+                yield sse({"type": "start", "model": req.model})
+                yield sse({"type": "content", "delta": _msg})
+                yield sse({"type": "done"})
+            return StreamingResponse(_gen_seat_blocked(), media_type="text/event-stream",
+                                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     spec = CHAT_MODELS.get(req.model) or CHAT_MODELS[DEFAULT_CHAT_MODEL]
     # Apply the chat-bar thinking/effort choice to the chat MODEL's reasoning (chat/lookup/web/agent
     # lanes). No-op when the user sent nothing (thinking=None). Investigation spawns its own pinned
@@ -2245,7 +2509,17 @@ def chat_complete(req: CompleteReq):
             mem = memory.recall_context(req.thread_id, last_user)
         except Exception as e:
             print("memory recall error:", e); mem = ""
-        extra = "\n\n".join(x for x in (inv_ctx, mem) if x)
+        # PLATFORM KNOWLEDGE: on a plain chat turn, hand the model a live snapshot of the product's own
+        # state (integrations connected, ingested data, last AI-Brain run, last web scrape, capabilities)
+        # so it answers "how many integrations are connected" and the like from FACTS — instead of the
+        # router sending it to the KG event lookup (which counted events — the wrong answer the user hit).
+        plat = ""
+        if route.get("intent") == "chat":
+            try:
+                plat = _platform_knowledge_block()
+            except Exception as e:
+                print("platform knowledge error:", e); plat = ""
+        extra = "\n\n".join(x for x in (plat, inv_ctx, mem) if x)
         if extra:
             msgs[0]["content"] = msgs[0]["content"] + "\n\n" + extra
 
@@ -2312,8 +2586,8 @@ def chat_complete(req: CompleteReq):
                     print("[scrape] orchestrator: one-shot → SEARCH", flush=True)
                     for _ev in _do_search(_cfg_last):
                         yield sse(_ev)
-                    yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg_last['query']}**."
-                               " Tap **Skip** (public only) or **Include** the paid ones above, and I'll start scraping."})
+                    yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg_last['query']}**. "
+                               "Tap your choice above to continue."})
                     _scrape_set_phase(req.thread_id, "awaiting_paid")
                     _scrape_handled = True
                 elif _fresh:                                # "scrape X" → config wizard
@@ -2338,8 +2612,8 @@ def chat_complete(req: CompleteReq):
                     print(f"[scrape] orchestrator: STEP 2 SEARCH cfg={_cfg}", flush=True)
                     for _ev in _do_search(_cfg):
                         yield sse(_ev)
-                    yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg['query']}**."
-                               " Tap **Skip** (public only) or **Include** the paid ones above, and I'll start scraping."})
+                    yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg['query']}**. "
+                               "Tap your choice above to continue."})
                     _scrape_set_phase(req.thread_id, "awaiting_paid")
                     _scrape_handled = True
                 elif _phase == "awaiting_paid" and _decision:   # answered the paid wizard → START / CANCEL
@@ -3920,7 +4194,33 @@ def _scrape_flow_clear(tid):
 # per-thread PHASE machine — the LLM never touches it. Phases: None → 'awaiting_config' (config wizard shown)
 # → 'awaiting_paid' (search done, paid Include/Skip shown) → None (scrape started). Each user answer advances
 # exactly one phase; nothing else can re-fire/leak.
-_SCRAPE_PHASE: dict = {}     # thread_id -> {"phase": 'awaiting_config'|'awaiting_paid', "query": <clean topic>}
+# PERSISTED to disk: dev-mode reload=True watches the whole repo, so a reload BETWEEN the config wizard and
+# the user's answer wiped this in-memory dict — losing the phase + clean topic, so the config answer (whose
+# text ECHOES the wizard prompt: '…scrape for "X"? → 5 pages') was misread as a fresh one-shot scrape with a
+# garbled query. Persisting it makes the flow survive reloads. Entries older than the TTL are abandoned.
+_SCRAPE_PHASE_FILE = _ROUTE_CACHE_DIR / "scrape_phase.json"
+_SCRAPE_PHASE_TTL = 3600
+
+
+def _scrape_phase_load():
+    try:
+        d = json.loads(_SCRAPE_PHASE_FILE.read_text(encoding="utf-8")) or {}
+        now = time.time()
+        return {k: v for k, v in d.items()
+                if isinstance(v, dict) and now - (v.get("ts") or 0) <= _SCRAPE_PHASE_TTL}
+    except Exception:
+        return {}
+
+
+def _scrape_phase_persist():
+    try:
+        _SCRAPE_PHASE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _SCRAPE_PHASE_FILE.write_text(json.dumps(_SCRAPE_PHASE), encoding="utf-8")
+    except Exception:
+        pass
+
+
+_SCRAPE_PHASE: dict = _scrape_phase_load()   # thread_id -> {"phase","query","ts"} — survives dev reloads
 # the user's answer to the paid Include/Skip wizard (they TAP these, so the text is predictable)
 _PAID_INCLUDE_RX = re.compile(r"\b(include|both|with\s+paid|add\s+(the\s+)?paid|all\s+sources)\b", re.I)
 _PAID_SKIP_RX    = re.compile(r"\b(skip|public\s+only|without\s+paid|no\s+paid|just\s+public|public\s+sites?)\b", re.I)
@@ -3940,13 +4240,17 @@ def _scrape_set_phase(tid, phase, query=None):
         else:
             d = _SCRAPE_PHASE.setdefault(tid, {})
             d["phase"] = phase
+            d["ts"] = time.time()
             if query is not None:
                 d["query"] = query
+    _scrape_phase_persist()   # survive a dev-mode reload mid-flow
 
 
 def _scrape_get_phase(tid):
     with _SCRAPE_GATE_LOCK:
         d = _SCRAPE_PHASE.get(tid)
+        if d and time.time() - (d.get("ts") or 0) > _SCRAPE_PHASE_TTL:
+            _SCRAPE_PHASE.pop(tid, None); d = None      # abandoned mid-flow → drop it
         return d.get("phase") if d else None
 
 
@@ -3974,10 +4278,11 @@ def _scrape_query_from_msgs(msgs):
     for u in reversed(users):
         m2 = re.search(r"\b(?:scrap|crawl)\w*\b(.*)", u, re.I)
         if m2:
-            tail = re.sub(r"^\s*(a|an|the|some)?\s*(data|info|information|reviews?|the\s*web)?\s*"
+            tail = re.sub(r"^\s*(a|an|the|some)?\s*(data|info|information|reviews?|wizard|flow|tool|the\s*web)?\s*"
                           r"(for|of|on|about|from)?\s*", "", m2.group(1), flags=re.I)
+            tail = tail.split("→")[0]   # the ElicitCard echoes the wizard prompt as "…? → answer" — cut the answer off
             tail = re.sub(r"\b\d+\s*pages?\b.*|\b(low|medium|med|high)\s*intensity\b.*", "", tail, flags=re.I)
-            q = tail.strip(" .,:;-?!")
+            q = tail.strip(" .,:;-?!\"'“”")
             if q:
                 return q
     return None
@@ -4202,6 +4507,17 @@ async def webscrape_start(req: WebScrapeReq):
                     detail=q, target_type="scrape", target_id=sid, target_label=q,
                     meta={"pages": req.max_pages, "intensity": req.intensity or "low",
                           "include_paid": bool(req.include_paid), "urls": len(preset) if preset else 0})
+    # Meter the scrape against the account's usage (best-effort).
+    try:
+        _scr_wid = _auth_ctx.active_workspace_id()
+        if _scr_wid:
+            from auth import store as _astore
+            _owner = (_astore.get_workspace_by_id(_scr_wid) or {}).get("owner_id")
+            if _owner:
+                from billing import store as _bstore
+                _bstore.record_usage(_owner, _scr_wid, "scrape", 1)
+    except Exception as _e:
+        print(f"[billing] scrape metering skipped: {_e}")
     return {"ok": True, "scrape_id": sid, "headless": _webscrape_headless(),
             "public_count": len(preset) if preset else 0}
 

@@ -1309,14 +1309,6 @@ html[data-theme="dark"] .cw-rec-badge {
   overflow-y: hidden;   /* the auto-grow JS flips this to `auto` ONLY when the text exceeds max-height */
 }
 .cw-textarea::placeholder { color: var(--ink-4); }
-/* voice input button (UI only for now) */
-.cw-mic {
-  width: 34px; height: 34px; flex: none; display: grid; place-items: center;
-  border-radius: 50%; border: 0; background: transparent; color: var(--ink-3); cursor: pointer;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
-}
-.cw-mic:hover { background: var(--hairline-soft); color: var(--ink); }
-.cw-mic svg { width: 22px; height: 22px; }
 
 /* SEND — Cohere primary: a BOXY near-black button (the deliberate, enterprise primary action),
    not a colored circle. Active = near-black fill; empty = a quiet ghost arrow that doesn't dominate. */

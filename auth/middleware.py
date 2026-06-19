@@ -32,6 +32,9 @@ _PUBLIC_EXACT = {
     "/", "/health",
     "/api/auth/signup", "/api/auth/login", "/api/auth/forgot", "/api/auth/reset",
     "/api/auth/confirm-email-change",
+    # Google Sign-In: the flow STARTS unauthenticated, so login/callback + the providers probe
+    # must be reachable without a session. They only ever MINT a session — they never read data.
+    "/api/auth/providers", "/api/auth/google/login", "/api/auth/google/callback",
     "/docs", "/openapi.json", "/redoc",
 }
 
@@ -44,8 +47,9 @@ def _is_public(path):
 
 
 def _allowed_without_workspace(path):
-    """Endpoints an authed user may call BEFORE picking a workspace (onboarding)."""
-    return path.startswith("/api/auth/") or path.startswith("/api/workspaces")
+    """Endpoints an authed user may call BEFORE picking a workspace (onboarding + plan selection)."""
+    return (path.startswith("/api/auth/") or path.startswith("/api/workspaces")
+            or path.startswith("/api/billing"))
 
 
 def _cookie_token(scope):

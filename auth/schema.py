@@ -8,12 +8,13 @@ Standalone:  python3 -m auth.schema [--check]
 """
 from . import db
 
-# All six types are plain DOCUMENTs.
+# All types are plain DOCUMENTs.
 TYPES = [
     "users",
     "sessions",
     "password_reset_tokens",
     "email_change_tokens",
+    "oauth_states",          # transient Google-sign-in flow state (state_hash → verifier/nonce)
     "workspaces",
     "workspace_members",
 ]
@@ -25,6 +26,8 @@ UNIQUE_KEYS = [
     ("sessions", "id"),                      # = sha256(session token)
     ("password_reset_tokens", "token_hash"),
     ("email_change_tokens", "token_hash"),
+    ("oauth_states", "state_hash"),          # = sha256(oauth state); single-use lookup key
+    ("users", "google_sub"),                 # one account per Google identity (ArcadeDB UNIQUE allows many NULLs)
     ("workspaces", "id"),
     ("workspaces", "slug"),
     ("workspaces", "invite_code"),

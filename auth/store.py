@@ -45,6 +45,45 @@ def get_user_by_id(uid):
     return rows[0] if rows else None
 
 
+def get_user_by_google_sub(sub):
+    """Find a user by their stable Google subject id (`sub`), or None."""
+    if not sub:
+        return None
+    rows = db.aq("SELECT FROM users WHERE google_sub = :s LIMIT 1", {"s": sub})
+    return rows[0] if rows else None
+
+
+def create_google_user(email, sub, name=None, picture=None):
+    """Create a user that signs in with Google only (no password). The email is Google-verified."""
+    uid = _uuid()
+    db.ac(
+        "INSERT INTO users SET id=:id, email=:email, name=:name, email_verified=true, "
+        "password_hash=null, google_sub=:sub, picture=:pic, auth_provider='google', "
+        "created_at=:ts, updated_at=:ts, last_login_at=null",
+        {"id": uid, "email": email, "name": name or email.split("@")[0], "sub": sub,
+         "pic": picture, "ts": now_iso()},
+    )
+    return get_user_by_id(uid)
+
+
+def link_google(uid, sub, picture=None):
+    """Link a Google identity to an EXISTING (password) account, ATOMICALLY. Only ever called after
+    Google has verified the email matches — a safe automatic merge, not a takeover.
+
+    The guarded WHERE makes the check-and-set a single operation: it links ONLY if this user has no
+    Google identity yet (or already holds THIS one), so a concurrent/duplicate request can never
+    overwrite a different sub (closes the TOCTOU race). Returns True if linked (or already linked to
+    this sub), False if the row now holds a DIFFERENT sub — in which case the caller must fail closed.
+    """
+    res = db.ac(
+        "UPDATE users SET google_sub=:sub, email_verified=true, picture=:pic, "
+        "auth_provider='password,google', updated_at=:ts "
+        "WHERE id=:id AND (google_sub IS NULL OR google_sub=:sub)",
+        {"sub": sub, "pic": picture, "ts": now_iso(), "id": uid},
+    )
+    return _affected(res) >= 1
+
+
 def set_password(uid, password_hash):
     db.ac("UPDATE users SET password_hash=:ph, updated_at=:ts WHERE id=:id",
           {"ph": password_hash, "ts": now_iso(), "id": uid})
@@ -217,6 +256,36 @@ def consume_email_change_token(token):
     if _affected(res) < 1:
         return None, None
     return row.get("user_id"), row.get("new_email")
+
+
+# ── OAuth (Google) flow state ────────────────────────────────────────────────
+def create_oauth_state(state, code_verifier, nonce):
+    """Persist one Google-flow's transient secrets, keyed by sha256(state) (single-use, time-boxed).
+    The `code_verifier`/`nonce` are short-lived (≤10 min) and consumed exactly once on callback."""
+    db.ac(
+        "INSERT INTO oauth_states SET state_hash=:sh, code_verifier=:cv, nonce=:n, "
+        "created_at=:ts, expires_at=:exp, used=false",
+        {"sh": sec.sha256_hex(state), "cv": code_verifier, "n": nonce, "ts": now_iso(),
+         "exp": _now() + sec.OAUTH_STATE_TTL_SECONDS},
+    )
+
+
+def consume_oauth_state(state):
+    """Validate + ATOMICALLY single-use-consume a state. Returns (code_verifier, nonce) or (None, None)."""
+    if not state:
+        return None, None
+    sh = sec.sha256_hex(state)
+    rows = db.aq("SELECT FROM oauth_states WHERE state_hash=:sh LIMIT 1", {"sh": sh})
+    if not rows:
+        return None, None
+    row = rows[0]
+    if row.get("used") or float(row.get("expires_at") or 0) < _now():
+        return None, None
+    # ATOMIC single-use: only the request whose UPDATE flips used false->true wins (replay-safe).
+    res = db.ac("UPDATE oauth_states SET used=true WHERE state_hash=:sh AND used=false", {"sh": sh})
+    if _affected(res) < 1:
+        return None, None
+    return row.get("code_verifier"), row.get("nonce")
 
 
 # ── workspaces ───────────────────────────────────────────────────────────────

@@ -1157,14 +1157,6 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
             thinking={thinking} effort={effort} onThinkingChange={onThinkingChange} onEffortChange={onEffortChange} />
           <span className="cw-composer-spacer" />
           <ContextMeter meter={meter} model={model} models={models} />
-          {/* voice input — UI only for now (not wired) */}
-          <button type="button" className="cw-mic" title="Voice input" aria-label="Voice input">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0" />
-              <path d="M12 18v3" />
-            </svg>
-          </button>
           {busy ? (
             <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

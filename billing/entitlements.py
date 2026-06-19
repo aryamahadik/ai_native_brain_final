@@ -1,0 +1,176 @@
+"""The entitlements layer — the READ side every enforcement point calls.
+
+Resolves an account → its plan (with the testing/bypass short-circuit), computes live usage, and
+answers the hard-limit checks. Everything is fail-closed: when billing is ON and a limit is hit, the
+check returns (False, reason); the route turns that into a 403.
+"""
+import os
+
+from auth import store as auth_store
+from . import plans, store as bstore
+
+
+def billing_enabled():
+    """Default ON (we're testing feature limits). Set BILLING_ENABLED=0 to make the app unlimited
+    again, byte-identical to pre-billing behavior."""
+    return os.environ.get("BILLING_ENABLED", "1") == "1"
+
+
+def _bypass_emails():
+    raw = os.environ.get("BILLING_BYPASS_EMAILS", "")
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+def _resolve_user(user_or_id):
+    if isinstance(user_or_id, dict):
+        return user_or_id
+    return auth_store.get_user_by_id(user_or_id)
+
+
+def is_bypass(user):
+    """True for a testing/internal account — every limit waived, never metered/charged.
+
+    Two server-controlled paths, neither user-settable:
+      • BILLING_BYPASS_EMAILS — but ONLY for a VERIFIED email. Signup creates accounts unverified
+        and never proves email ownership, so without this check an attacker who guessed a bypass
+        email could register it and inherit unlimited access. Verified = the email was proven (Google
+        sign-in, or the email-change confirm flow).
+      • subscription.plan == 'internal' — set by an admin / the grant-internal script (unguessable).
+    """
+    user = _resolve_user(user) or {}
+    email = (user.get("email") or "").strip().lower()
+    if email and email in _bypass_emails() and user.get("email_verified"):
+        return True
+    sub = bstore.get_subscription(user.get("id")) if user.get("id") else None
+    return bool(sub and sub.get("plan") == "internal")
+
+
+def plan_for(user_or_id):
+    """The account's Plan object, or None when the account hasn't chosen a plan yet (→ picker).
+    Bypass accounts always resolve to the unlimited `internal` plan."""
+    user = _resolve_user(user_or_id)
+    if not user:
+        return None
+    if is_bypass(user):
+        return plans.get("internal")
+    sub = bstore.get_subscription(user.get("id"))
+    if not sub or not sub.get("plan"):
+        return None
+    return plans.get(sub.get("plan")) or None
+
+
+def needs_plan_selection(user_or_id):
+    """True only when billing is ON, the account isn't bypassed, and no plan is chosen yet."""
+    if not billing_enabled():
+        return False
+    user = _resolve_user(user_or_id)
+    if not user or is_bypass(user):
+        return False
+    return plan_for(user) is None
+
+
+# ── live usage ───────────────────────────────────────────────────────────────
+def usage_for(user_id):
+    return {
+        "workspaces": bstore.count_owned_workspaces(user_id),
+        "seats": bstore.count_account_seats(user_id),
+        "signals_today": bstore.usage_sum(user_id, "signals"),
+        "signals_month": bstore.usage_sum(user_id, "signals", month=bstore.month_prefix()),
+        "scrapes_today": bstore.usage_sum(user_id, "scrape"),
+    }
+
+
+def _remaining(limit, used):
+    if limit is None:
+        return None          # unlimited
+    return max(0, limit - used)
+
+
+# ── the hard checks (fail-closed) ────────────────────────────────────────────
+def check_can_create_workspace(user_id):
+    """(ok, reason). Counts workspaces the account OWNS against plan.max_workspaces."""
+    if not billing_enabled():
+        return True, None
+    user = auth_store.get_user_by_id(user_id)
+    if user and is_bypass(user):
+        return True, None
+    plan = plan_for(user_id)
+    if plan is None:
+        return False, "Choose a plan before creating a workspace."
+    if plan.max_workspaces is None:
+        return True, None
+    used = bstore.count_owned_workspaces(user_id)
+    if used >= plan.max_workspaces:
+        return False, (f"Your {plan.name} plan allows {plan.max_workspaces} "
+                       f"workspace{'s' if plan.max_workspaces != 1 else ''}. Upgrade to add more.")
+    return True, None
+
+
+def check_can_add_seat(owner_id):
+    """(ok, reason). Checks the WORKSPACE OWNER's seat budget when someone joins."""
+    if not billing_enabled():
+        return True, None
+    owner = auth_store.get_user_by_id(owner_id)
+    if owner and is_bypass(owner):
+        return True, None
+    plan = plan_for(owner_id)
+    if plan is None:
+        return False, "This workspace isn't on an active plan yet."
+    if plan.max_seats is None:
+        return True, None
+    used = bstore.count_account_seats(owner_id)
+    if used >= plan.max_seats:
+        return False, (f"This workspace is full ({plan.max_seats} "
+                       f"seat{'s' if plan.max_seats != 1 else ''} on the {plan.name} plan). "
+                       "The owner needs to upgrade to add more members.")
+    return True, None
+
+
+def can_use_chat(user_id, workspace_id):
+    """Power seats ($10, 'no chat') can't use the AI chat lanes; chat seats can."""
+    if not billing_enabled() or not workspace_id:
+        return True
+    user = auth_store.get_user_by_id(user_id)
+    if user and is_bypass(user):
+        return True
+    return bstore.get_seat_type(user_id, workspace_id) != "power"
+
+
+def feature_enabled(user_id, feature):
+    """`custom_integrations` / `sso` flags."""
+    if not billing_enabled():
+        return True
+    plan = plan_for(user_id)
+    if plan is None:
+        return False
+    return bool(getattr(plan, feature, False))
+
+
+# ── the payload injected into the session (drives the whole UI) ──────────────
+def entitlements_payload(user_id):
+    if not billing_enabled():
+        return {"enabled": False}
+    user = auth_store.get_user_by_id(user_id)
+    bypass = bool(user and is_bypass(user))
+    plan = plan_for(user_id)
+    usage = usage_for(user_id)
+    out = {
+        "enabled": True,
+        "bypass": bypass,
+        "needs_plan": (plan is None) and not bypass,
+        "plan": (plan.to_public() if plan else None),
+        "usage": usage,
+        "remaining": None,
+        "features": {
+            "scraping": (plan.scraping if plan else "payg"),
+            "custom_integrations": bool(plan and plan.custom_integrations),
+            "sso": bool(plan and plan.sso),
+        },
+    }
+    if plan:
+        out["remaining"] = {
+            "workspaces": _remaining(plan.max_workspaces, usage["workspaces"]),
+            "seats": _remaining(plan.max_seats, usage["seats"]),
+            "signals_today": _remaining(plan.signals_per_day, usage["signals_today"]),
+        }
+    return out

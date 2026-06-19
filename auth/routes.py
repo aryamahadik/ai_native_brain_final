@@ -7,7 +7,7 @@ secret is ever logged or returned (the dev reset link is the only exception, and
 mailer is configured).
 """
 from fastapi import APIRouter, Request, Depends
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from . import store
@@ -16,6 +16,7 @@ from . import email as mailer
 from . import workspaces as ws
 from . import roles as roles_mod
 from . import deps
+from . import google as goog
 
 try:
     import activity as _activity   # per-workspace activity log (best-effort; never breaks a route)
@@ -23,6 +24,27 @@ except Exception:                  # pragma: no cover
     _activity = None
 
 router = APIRouter()
+
+import os as _os
+import threading as _threading
+
+# Per-account lock: serializes an account's concurrent workspace-create / member-join so the
+# count-then-write can't race past a plan limit (TOCTOU). Single-process server (uvicorn) → an
+# in-process lock is sufficient; a multi-worker deploy would swap this for a shared lock.
+_acct_locks = {}
+_acct_locks_guard = _threading.Lock()
+
+
+def _acct_lock(key):
+    with _acct_locks_guard:
+        lk = _acct_locks.get(key)
+        if lk is None:
+            lk = _acct_locks[key] = _threading.Lock()
+        return lk
+
+
+def _billing_on():
+    return _os.environ.get("BILLING_ENABLED", "1") == "1"
 
 
 def _act(action, **kw):
@@ -142,7 +164,15 @@ def _session_payload(user_id, active_workspace_id):
     mems = store.list_memberships(user_id)
     workspaces = [ws.serialize(w, m, active_workspace_id, include_invite=True) for m, w in mems]
     user = deps._public_user(store.get_user_by_id(user_id))
-    return {"user": user, "workspaces": workspaces, "active_workspace_id": active_workspace_id}
+    payload = {"user": user, "workspaces": workspaces, "active_workspace_id": active_workspace_id}
+    # Plan + entitlements (drives the plan picker, usage UI, and limit prompts). Best-effort: a
+    # billing hiccup must never break auth/session resolution.
+    try:
+        from billing import entitlements as _bent
+        payload["billing"] = _bent.entitlements_payload(user_id)
+    except Exception as _e:
+        payload["billing"] = {"enabled": False}
+    return payload
 
 
 def _ok(payload, token=None):
@@ -219,6 +249,105 @@ def me(ctx=Depends(deps.require_user)):
     return _session_payload(ctx["user_id"], ctx.get("workspace_id"))
 
 
+# ── Google Sign-In (OAuth 2.0 Authorization Code + PKCE) ──────────────────────
+@router.get("/api/auth/providers")
+def auth_providers():
+    """Which social sign-in providers are configured (drives the frontend button)."""
+    return JSONResponse({"google": goog.enabled()})
+
+
+def _google_fail(code="google"):
+    """Redirect back to the app with a generic, non-leaky error flag (details only server-logged)."""
+    resp = RedirectResponse(f"{goog.app_url()}/?auth_error={code}", status_code=302)
+    goog.clear_state_cookie(resp)
+    return resp
+
+
+@router.get("/api/auth/google/login")
+def google_login(request: Request):
+    """Start the flow: mint state+nonce+PKCE, stash them server-side + in a browser-bound cookie,
+    then redirect to Google. The client secret never appears here."""
+    if not goog.enabled():
+        return _google_fail("google_not_configured")
+    ip, _ = _client(request)
+    if sec.rate_limited(f"google_login:{ip}"):
+        return _google_fail("rate_limited")
+    state = goog.make_state()
+    nonce = goog.make_nonce()
+    verifier, challenge = goog.make_pkce()
+    store.create_oauth_state(state, verifier, nonce)
+    resp = RedirectResponse(goog.build_auth_url(state, nonce, challenge), status_code=302)
+    goog.set_state_cookie(resp, state)   # binds the flow to THIS browser
+    return resp
+
+
+@router.get("/api/auth/google/callback")
+def google_callback(request: Request):
+    """Finish the flow: verify state (CSRF/browser-binding), exchange the code with PKCE, fully
+    verify the ID token, then find-or-create / link the user and mint our normal session cookie."""
+    if not goog.enabled():
+        return _google_fail("google_not_configured")
+    params = request.query_params
+    if params.get("error"):
+        return _google_fail("google_denied" if params.get("error") == "access_denied" else "google")
+
+    code = params.get("code")
+    state = params.get("state")
+    cookie_state = request.cookies.get(goog.STATE_COOKIE)
+    # CSRF + browser binding: the returned `state` MUST equal the cookie we set at /login.
+    if not code or not state or not cookie_state or not sec.constant_time_eq(state, cookie_state):
+        return _google_fail("google")
+    # single-use server-side consume → the PKCE verifier + the expected nonce
+    verifier, nonce = store.consume_oauth_state(state)
+    if not verifier or not nonce:
+        return _google_fail("google")
+
+    try:
+        tokens = goog.exchange_code(code, verifier)
+        claims = goog.verify_id_token(tokens.get("id_token"), nonce)
+    except Exception as e:
+        print(f"[auth.google] verification failed: {type(e).__name__}")   # no secret/detail leaked
+        return _google_fail("google")
+
+    email = sec.normalize_email(claims.get("email"))
+    sub = claims.get("sub")
+    if not email or not sub or not sec.valid_email(email):
+        return _google_fail("google")
+
+    # Resolve the user, then mint our session. The whole block is wrapped so ANY DB/session error
+    # fails CLOSED with a generic redirect (never a 500 that could leak internals/stack traces).
+    #   (1) known Google identity → that user; (2) a matching account by VERIFIED email → atomically
+    #   link Google to it; (3) otherwise create a fresh Google-only account.
+    try:
+        user = store.get_user_by_google_sub(sub)
+        if user is None:
+            existing = store.get_user_by_email(email)
+            if existing is not None:
+                if existing.get("google_sub") and existing.get("google_sub") != sub:
+                    return _google_fail("google")   # never rebind to a different Google identity
+                if not store.link_google(existing["id"], sub, picture=claims.get("picture")):
+                    return _google_fail("google")   # lost a concurrent link race → fail closed
+                user = store.get_user_by_id(existing["id"])
+            else:
+                user = store.create_google_user(email, sub, name=claims.get("name"),
+                                                picture=claims.get("picture"))
+
+        ip, ua = _client(request)
+        active = _default_workspace_id(user["id"])
+        token = store.create_session(user["id"], workspace_id=active, ip=ip, ua=ua)
+        store.touch_login(user["id"])
+        if active:
+            _act("account.login", title="Signed in with Google", category="account",
+                 actor=deps._public_user(user), db=_ws_db(active), workspace_id=active)
+        resp = RedirectResponse(f"{goog.app_url()}/", status_code=302)
+        sec.set_session_cookie(resp, token)   # the same hardened session everything else uses
+        goog.clear_state_cookie(resp)
+        return resp
+    except Exception as e:
+        print(f"[auth.google] user resolution/session failed: {type(e).__name__}")   # no detail leaked
+        return _google_fail("google")
+
+
 @router.post("/api/auth/forgot")
 def forgot(req: ForgotReq, request: Request):
     email = sec.normalize_email(req.email)
@@ -258,6 +387,8 @@ def change_password(req: ChangePasswordReq, request: Request, ctx=Depends(deps.r
     if pw_problem:
         return _err(400, pw_problem)
     user = store.get_user_by_id(ctx["user_id"])
+    if not user.get("password_hash"):
+        return _err(400, "Your account uses Google Sign-In. Use “Forgot password” to set a password first.")
     ok, _ = sec.verify_password(user.get("password_hash"), req.current_password)
     if not ok:
         return _err(401, "Current password is incorrect.")
@@ -401,6 +532,9 @@ def delete_account(req: DeleteAccountReq, ctx=Depends(deps.require_user)):
     user = store.get_user_by_id(ctx["user_id"])
     if not user:
         return _err(404, "Account not found.")
+    if not user.get("password_hash"):
+        return _err(400, "Your account uses Google Sign-In. Use “Forgot password” to set a password first, "
+                         "then you can delete your account.")
     ok, _ = sec.verify_password(user.get("password_hash"), req.password)
     if not ok:
         return _err(401, "Password is incorrect.")
@@ -434,13 +568,26 @@ def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
     logo = (req.logo or "").strip()
     if logo and not _LOGO_RX.match(logo):
         return _err(400, "Invalid workspace logo.")
-    try:
-        workspace = ws.create_workspace(ctx["user_id"], req.name, logo=(logo or None))
-    except ValueError as e:
-        return _err(400, str(e))
-    except Exception as e:
-        print(f"[workspaces] create failed: {e}")
-        return _err(500, "Could not create the workspace. Please try again.")
+    # Plan limit: cap the workspaces an account may OWN. FAIL-CLOSED (a billing-check error denies,
+    # never silently allows past the cap) + per-account lock so concurrent creates can't race the cap.
+    with _acct_lock(f"ws:{ctx['user_id']}"):
+        try:
+            from billing import entitlements as _bent
+            _ok, _reason = _bent.check_can_create_workspace(ctx["user_id"])
+        except Exception as _e:
+            print(f"[billing] create-workspace check failed: {_e}")
+            if _billing_on():
+                return _err(503, "Could not verify your plan. Please try again.")
+            _ok, _reason = True, None     # billing disabled → unlimited
+        if not _ok:
+            return _err(402, _reason)
+        try:
+            workspace = ws.create_workspace(ctx["user_id"], req.name, logo=(logo or None))
+        except ValueError as e:
+            return _err(400, str(e))
+        except Exception as e:
+            print(f"[workspaces] create failed: {e}")
+            return _err(500, "Could not create the workspace. Please try again.")
     store.set_session_workspace(ctx["token"], workspace["id"])   # auto-switch into it
     _act("workspace.created", title="Created this workspace", category="workspace",
          detail=workspace.get("name"), actor=ctx.get("user"), db=workspace.get("db_name"),
@@ -451,13 +598,35 @@ def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
 
 @router.post("/api/workspaces/join")
 def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
-    try:
-        workspace = ws.join_workspace(ctx["user_id"], invite_code=req.invite_code, slug=req.slug)
-    except LookupError as e:
-        return _err(404, str(e))
-    except Exception as e:
-        print(f"[workspaces] join failed: {e}")
-        return _err(500, "Could not join the workspace.")
+    # Resolve the target workspace first so we can lock on its OWNER + check the OWNER's seat budget.
+    target = None
+    if req.invite_code:
+        target = store.get_workspace_by_invite(req.invite_code.strip())
+    if target is None and req.slug:
+        target = store.get_workspace_by_slug(ws.slugify(req.slug))
+    owner = (target or {}).get("owner_id")
+    # Seat limit: a NEW member consumes a seat from the WORKSPACE OWNER's plan. FAIL-CLOSED +
+    # per-owner lock so concurrent joins can't race past max_seats (TOCTOU).
+    lock = _acct_lock(f"seat:{owner}") if owner else _acct_lock(f"seat:{ctx['user_id']}")
+    with lock:
+        if target is not None and store.get_membership(ctx["user_id"], target["id"]) is None:
+            try:
+                from billing import entitlements as _bent
+                _ok, _reason = _bent.check_can_add_seat(owner)
+            except Exception as _e:
+                print(f"[billing] join seat check failed: {_e}")
+                if _billing_on():
+                    return _err(503, "Could not verify seat availability. Please try again.")
+                _ok, _reason = True, None     # billing disabled → unlimited
+            if not _ok:
+                return _err(402, _reason)
+        try:
+            workspace = ws.join_workspace(ctx["user_id"], invite_code=req.invite_code, slug=req.slug)
+        except LookupError as e:
+            return _err(404, str(e))
+        except Exception as e:
+            print(f"[workspaces] join failed: {e}")
+            return _err(500, "Could not join the workspace.")
     store.set_session_workspace(ctx["token"], workspace["id"])
     _act("workspace.joined", title="Joined this workspace", category="workspace",
          detail=workspace.get("name"), actor=ctx.get("user"), db=workspace.get("db_name"),
@@ -484,9 +653,16 @@ def delete_workspace(workspace_id: str, ctx=Depends(deps.require_user)):
     except LookupError as e:
         return _err(404, str(e))
     deps.invalidate_workspace(workspace_id)
-    # if the deleted ws was active for this session, it's now nulled — resolve fresh
-    new_active = store.get_session_by_token(ctx["token"])
-    active_id = (new_active or {}).get("workspace_id")
+    # If the deleted workspace was the ACTIVE one, clear_workspace_from_sessions nulled the session's
+    # active — so repoint it at another workspace the user still belongs to (land them THERE, not the
+    # create/join onboarding). Only fall through to onboarding when NO workspaces are left. Deleting a
+    # NON-active workspace leaves the current active untouched.
+    sess = store.get_session_by_token(ctx["token"])
+    active_id = (sess or {}).get("workspace_id")
+    if not active_id:
+        mems = store.list_memberships(ctx["user_id"])
+        active_id = mems[0][1]["id"] if mems else None
+        store.set_session_workspace(ctx["token"], active_id)
     return JSONResponse(_session_payload(ctx["user_id"], active_id))
 
 

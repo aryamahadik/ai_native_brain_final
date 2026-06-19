@@ -74,6 +74,8 @@ def _public_user(user):
         "name": user.get("name"),
         "avatar": user.get("avatar"),            # cartoon-avatar id (e.g. 'a42') or None
         "email_verified": bool(user.get("email_verified")),
+        "has_password": bool(user.get("password_hash")),  # False for a Google-only account
+        "auth_provider": user.get("auth_provider") or ("password" if user.get("password_hash") else None),
         "created_at": user.get("created_at"),
         "last_login_at": user.get("last_login_at"),
     }

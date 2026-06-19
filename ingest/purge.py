@@ -92,9 +92,12 @@ def purge_integration(slug):
                                     "integration = :s", {"s": slug})
     kg["integration_raw"] = _del(db.kg_q, db.kg_cmd, "integration_raw", "integration = :s", {"s": slug})
 
-    # ── atmos (landing DB) — clear the ACTIVE landing table; the backup integration_raw is kept ──
+    # ── atmos (GLOBAL): synced data no longer lands here — it lands in the workspace brain DB and
+    #    is cleared in the KG section above (kg_* is workspace-scoped). Here we only sweep the
+    #    LEGACY global landing table; the backup `integration_raw` (the schema / source reference)
+    #    is ALWAYS preserved. ──
     at = report["atmos"]
-    at[db.RAW_TABLE] = _del(db.q, db.cmd, db.RAW_TABLE, "integration = :s", {"s": slug})
+    at["integration_raw_v2"] = _del(db.q, db.cmd, "integration_raw_v2", "integration = :s", {"s": slug})
     at["signal_clean"] = _del(db.q, db.cmd, "signal_clean", "integration = :s", {"s": slug})
     at["signal_dedup_index"] = _del(db.q, db.cmd, "signal_dedup_index", "integration = :s", {"s": slug})
 

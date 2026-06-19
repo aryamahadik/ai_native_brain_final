@@ -159,6 +159,15 @@ def sync_connection(slug, dry_run=True, limit_per_stream=None):
         "id": run_id, "connection_id": cid, "integration_slug": slug,
         "status": "running", "dry_run": dry_run, "started_at": started}))
 
+    if not dry_run:
+        # Synced raw data lands in the ACTIVE WORKSPACE's brain DB (kg_*) — the exact DB+table the
+        # AI Brain reads. Make sure the landing table exists there (a cloned workspace already has
+        # it, but be defensive for older / hand-made workspaces).
+        try:
+            db.kg_cmd(f"CREATE DOCUMENT TYPE {db.RAW_TABLE} IF NOT EXISTS")
+        except Exception:
+            pass
+
     for s in streams:
         st = s["stream"]
         m = meta.get(st, {})
@@ -166,7 +175,7 @@ def sync_connection(slug, dry_run=True, limit_per_stream=None):
         result = {"stream": st, "mode": "dry_run" if dry_run else "live"}
         try:
             if dry_run:
-                rows = db.q(
+                rows = db.kg_q(
                     f"SELECT payload FROM {db.RAW_TABLE} WHERE integration = :i AND stream = :s"
                     + (f" LIMIT {int(limit_per_stream)}" if limit_per_stream else ""),
                     {"i": slug, "s": st})
@@ -187,11 +196,12 @@ def sync_connection(slug, dry_run=True, limit_per_stream=None):
                 for rec in records:
                     proj = pj.project(rec, selected, keep_always=keep)
                     env = build_envelope(proj, slug, st, cid, m, run_id)
-                    # upsert-by-key into the LANDING table (RAW_TABLE): delete the prior version,
-                    # insert. payload is stored as an object (MAP), matching the seeded rows.
-                    db.cmd(f"DELETE FROM {db.RAW_TABLE} WHERE integration = :i AND stream = :s "
-                           "AND external_id = :e", {"i": slug, "s": st, "e": env["external_id"]})
-                    db.cmd(f"INSERT INTO {db.RAW_TABLE} CONTENT " + json.dumps(env, default=str))
+                    # upsert-by-key into the LANDING table (RAW_TABLE) in the ACTIVE WORKSPACE's
+                    # brain DB (kg_*) — where the brain reads it. Delete the prior version, insert.
+                    # payload is stored as an object (MAP), matching the seeded rows.
+                    db.kg_cmd(f"DELETE FROM {db.RAW_TABLE} WHERE integration = :i AND stream = :s "
+                              "AND external_id = :e", {"i": slug, "s": st, "e": env["external_id"]})
+                    db.kg_cmd(f"INSERT INTO {db.RAW_TABLE} CONTENT " + json.dumps(env, default=str))
                     last_cur = env["cursor_value"] or last_cur
                     n += 1
                 db.cmd(

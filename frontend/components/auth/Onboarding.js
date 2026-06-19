@@ -1,19 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import './Onboarding.css';
 import { AtmosphorLogo } from '../AtmosphorLogo';
-import workspaceApi from '@/lib/workspaceApi';
-import authApi from '@/lib/authApi';
 import IdentityGrid from '@/components/identity/IdentityGrid';
 import { Avatar } from '@/lib/avatars';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 
 // Shown right after sign-in when the user has no active workspace. Create a brand-new (blank,
 // isolated) workspace, or join an existing one by invite code. The user also picks a cartoon
-// avatar (their account identity) and — when creating — a pixel workspace logo. On success calls
-// onDone(payload) with the refreshed session so the app can enter the workspace.
-export default function Onboarding({ user, onDone, onLogout, canCancel = false, onCancel }) {
+// avatar (their account identity) and — when creating — a pixel workspace logo. On submit it hands the
+// form to onSubmit(form); the parent runs the (slow) create/join INSIDE the workspace-transition
+// animation (so the build is covered by the scene, not a "Working…" button) and reveals the workspace.
+export default function Onboarding({ user, onSubmit, submitError = '', onLogout, canCancel = false, onCancel }) {
   const [mode, setMode] = useState('create');   // create | join
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -25,26 +24,17 @@ export default function Onboarding({ user, onDone, onLogout, canCancel = false, 
   const [picker, setPicker] = useState(null);                 // 'avatar' | 'logo' | null
   const togglePicker = (which) => setPicker((p) => (p === which ? null : which));
 
-  async function submit(e) {
+  // Hand the form to the parent, which runs the (slow) create/join INSIDE the full-screen transition
+  // animation — so the user sees the walking-cat scene during the build, not a "Working…" button.
+  function submit(e) {
     e.preventDefault();
     setError('');
     setBusy(true);
-    try {
-      // 1) apply the chosen avatar to the account (only if the user changed it)
-      if (avatar !== (user?.avatar || '')) {
-        try { await authApi.updateAvatar(avatar); } catch { /* non-fatal — keep going */ }
-      }
-      // 2) create or join the workspace; the returned payload reflects the new avatar
-      const payload = mode === 'create'
-        ? await workspaceApi.create(name.trim(), logo || undefined)
-        : await workspaceApi.join(code.trim());
-      onDone(payload);
-    } catch (err) {
-      setError(err.message || 'Something went wrong.');
-    } finally {
-      setBusy(false);
-    }
+    onSubmit({ mode, name, code, logo, avatar, avatarChanged: avatar !== (user?.avatar || '') });
   }
+
+  // If the create/join fails, the parent surfaces the message via `submitError`; re-enable the form.
+  useEffect(() => { if (submitError) setBusy(false); }, [submitError]);
 
   return (
     <div className="onb-shell">
@@ -175,7 +165,7 @@ export default function Onboarding({ user, onDone, onLogout, canCancel = false, 
               )}
             </div>
 
-            {error && <div className="onb-msg onb-msg--err">{error}</div>}
+            {(submitError || error) && <div className="onb-msg onb-msg--err">{submitError || error}</div>}
 
             <button type="submit" className="onb-submit" disabled={busy}>
               <span className="onb-submit-label">{busy ? 'Working…' : mode === 'create' ? 'Create workspace' : 'Join workspace'}</span>

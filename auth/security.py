@@ -26,6 +26,7 @@ SESSION_COOKIE = "atmos_session"
 SESSION_TTL_SECONDS = int(os.environ.get("AUTH_SESSION_TTL", str(30 * 24 * 3600)))   # 30 days
 RESET_TTL_SECONDS = int(os.environ.get("AUTH_RESET_TTL", str(3600)))                  # 1 hour
 EMAIL_CHANGE_TTL_SECONDS = int(os.environ.get("AUTH_EMAIL_CHANGE_TTL", str(3600)))    # 1 hour
+OAUTH_STATE_TTL_SECONDS = int(os.environ.get("AUTH_OAUTH_STATE_TTL", str(600)))       # 10 min (Google flow)
 COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "0") == "1"                       # set 1 behind https
 COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "lax")
 
