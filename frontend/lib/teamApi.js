@@ -40,6 +40,21 @@ export const teamApi = {
   setRolePermissions(role, permissions) {
     return call(`/api/team/roles/${encodeURIComponent(role)}/permissions`, { method: 'POST', body: { permissions } });
   },
+  // Configure a member's seat: 'chat' (Max — full AI) or 'power' (no AI chat).
+  setSeatType(userId, seat_type) {
+    return call(`/api/team/members/${encodeURIComponent(userId)}/seat-type`, { method: 'POST', body: { seat_type } });
+  },
+  // Invite a teammate by email with a role + seat type. Returns the team payload (+ dev_invite_link when no mailer).
+  invite(email, role, seat_type) {
+    return call('/api/team/invite', { method: 'POST', body: { email, role, seat_type } });
+  },
+  revokeInvite(inviteId) {
+    return call(`/api/team/invites/${encodeURIComponent(inviteId)}`, { method: 'DELETE' });
+  },
+  // Set the role + seat new members get when they join via the generic invite CODE.
+  setJoinDefault(seat_type, role) {
+    return call('/api/team/join-default', { method: 'POST', body: { seat_type, role } });
+  },
 };
 
 export default teamApi;

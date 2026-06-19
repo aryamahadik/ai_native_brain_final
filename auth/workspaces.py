@@ -98,7 +98,11 @@ def join_workspace(user_id, invite_code=None, slug=None):
         raise LookupError("No workspace found for that invite code.")
     existing = store.get_membership(user_id, ws["id"])
     if existing is None:
-        store.add_member(user_id, ws["id"], role="engineer", tag="joined")  # sensible default; owner can change
+        # the role new code-joiners get = the workspace's configured default (fallback engineer)
+        default_role = (ws.get("default_role") or "engineer")
+        if default_role not in ("admin", "manager", "engineer", "viewer"):
+            default_role = "engineer"
+        store.add_member(user_id, ws["id"], role=default_role, tag="joined")
     return ws
 
 

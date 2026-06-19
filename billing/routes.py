@@ -8,10 +8,25 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from auth import deps, store as auth_store
+from auth import deps, store as auth_store, roles as roles_mod
 from . import plans, entitlements as ent, store as bstore
 
 router = APIRouter()
+
+
+def _can_manage_billing(ctx):
+    """Owner or a role holding manage_billing in the active workspace."""
+    wid = ctx.get("workspace_id")
+    if not wid:
+        return False
+    ws_row = auth_store.get_workspace_by_id(wid)
+    if not ws_row:
+        return False
+    if ws_row.get("owner_id") == ctx["user_id"]:
+        return True
+    m = auth_store.get_membership(ctx["user_id"], wid)
+    custom = auth_store.get_role_permissions(wid)
+    return roles_mod.can(roles_mod.normalize_role((m or {}).get("role")), "manage_billing", custom)
 
 
 def _err(status, detail):
@@ -42,6 +57,22 @@ def summary(ctx=Depends(deps.require_user)):
     """Everything the Plan & usage pane needs: the account's plan + live usage + the full catalog."""
     payload = ent.entitlements_payload(ctx["user_id"])
     payload["catalog"] = _catalog()
+    payload["can_manage_billing"] = _can_manage_billing(ctx)
+    # A MEMBER (not the workspace owner) doesn't pick a plan — they hold a SEAT on the owner's plan.
+    # Surface their seat + the workspace's plan (read-only) so their Billing shows the seat, not a picker.
+    wid = ctx.get("workspace_id")
+    if wid:
+        ws_row = auth_store.get_workspace_by_id(wid)
+        is_owner = bool(ws_row and ws_row.get("owner_id") == ctx["user_id"])
+        payload["is_workspace_owner"] = is_owner
+        if ws_row and not is_owner:
+            # A seat member sees ONLY their own seat — never the owner's plan / seat count.
+            payload["seat_type"] = bstore.get_seat_type(ctx["user_id"], wid)
+            payload["can_use_chat"] = ent.can_use_chat(ctx["user_id"], wid)
+            payload.pop("plan", None)
+            payload.pop("usage", None)
+            payload.pop("remaining", None)
+            payload.pop("catalog", None)
     return JSONResponse(payload)
 
 

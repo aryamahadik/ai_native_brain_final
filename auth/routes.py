@@ -47,6 +47,39 @@ def _billing_on():
     return _os.environ.get("BILLING_ENABLED", "1") == "1"
 
 
+def _org_domain(owner_id):
+    """The company email domain that gates a workspace's open invite CODE = the owner's email domain,
+    or None when the owner is on a free/public provider (then the code is exact-email-invite-only)."""
+    owner = store.get_user_by_id(owner_id) or {}
+    dom = sec.email_domain(owner.get("email"))
+    if not dom or sec.is_free_email_domain(dom):
+        return None
+    return dom
+
+
+def _plan_allows_members(owner_id):
+    """(ok, reason). A workspace can take teammates only if the OWNER's plan grants more than one seat
+    — Starter (1 seat) is solo; Growth/Build/Enterprise are fine. Fail-closed."""
+    if not _billing_on():
+        return True, None
+    try:
+        from billing import entitlements as _bent
+        owner = store.get_user_by_id(owner_id)
+        if owner and _bent.is_bypass(owner):
+            return True, None
+        plan = _bent.plan_for(owner_id)
+        if plan is None:
+            return False, "This workspace isn't on a plan that supports teammates yet."
+        if plan.max_seats is not None and plan.max_seats <= 1:
+            return False, (f"This workspace is on the {plan.name} plan (single-seat). The owner needs "
+                           "to upgrade to Growth or higher to add teammates.")
+        return True, None
+    except Exception as _e:
+        print(f"[billing] plan-allows-members check failed: {_e}")
+        return ((False, "Could not verify the workspace plan. Please try again.")
+                if _billing_on() else (True, None))
+
+
 def _act(action, **kw):
     if _activity is None:
         return
@@ -129,6 +162,25 @@ class RoleReq(BaseModel):
     role: str
 
 
+class SeatTypeReq(BaseModel):
+    seat_type: str   # 'chat' (Max) | 'power'
+
+
+class InviteReq(BaseModel):
+    email: str
+    role: str | None = None        # default engineer
+    seat_type: str | None = None   # default chat
+
+
+class AcceptInviteReq(BaseModel):
+    token: str
+
+
+class JoinDefaultReq(BaseModel):
+    seat_type: str            # the seat a code-joiner gets: 'chat' | 'power'
+    role: str | None = None   # the role a code-joiner gets (default engineer)
+
+
 class PermsReq(BaseModel):
     permissions: dict   # {permission_key: bool}
 
@@ -170,8 +222,21 @@ def _session_payload(user_id, active_workspace_id):
     try:
         from billing import entitlements as _bent
         payload["billing"] = _bent.entitlements_payload(user_id)
+        # The current user's seat in the ACTIVE workspace — drives hiding the AI chat for a 'power'
+        # seat. can_use_chat already accounts for billing-off / owner / bypass.
+        if active_workspace_id:
+            ws_row = store.get_workspace_by_id(active_workspace_id)
+            if ws_row and ws_row.get("owner_id") == user_id:
+                payload["seat_type"], payload["can_use_chat"] = "chat", True
+            else:
+                from billing import store as _bstore
+                payload["seat_type"] = _bstore.get_seat_type(user_id, active_workspace_id)
+                payload["can_use_chat"] = _bent.can_use_chat(user_id, active_workspace_id)
+        else:
+            payload["seat_type"], payload["can_use_chat"] = "chat", True
     except Exception as _e:
         payload["billing"] = {"enabled": False}
+        payload["seat_type"], payload["can_use_chat"] = "chat", True
     return payload
 
 
@@ -605,11 +670,27 @@ def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
     if target is None and req.slug:
         target = store.get_workspace_by_slug(ws.slugify(req.slug))
     owner = (target or {}).get("owner_id")
+    # Gate a NEW code/slug join (existing members re-entering are exempt): (1) the plan must allow
+    # teammates (Growth+), and (2) the joiner's email must be on the workspace's ORG DOMAIN — the
+    # open code is domain-locked; a free-provider workspace admits people by email invite only.
+    if target is not None and owner and store.get_membership(ctx["user_id"], target["id"]) is None:
+        ok_plan, why_plan = _plan_allows_members(owner)
+        if not ok_plan:
+            return _err(402, why_plan)
+        org_dom = _org_domain(owner)
+        joiner_dom = sec.email_domain((ctx.get("user") or {}).get("email"))
+        if org_dom is None:
+            return _err(403, "This workspace admits teammates by email invitation only — ask an "
+                             "owner or admin to send you an invite.")
+        if joiner_dom != org_dom:
+            return _err(403, f"This invite code only works for @{org_dom} email addresses"
+                             + (f" (your account is @{joiner_dom})." if joiner_dom else "."))
     # Seat limit: a NEW member consumes a seat from the WORKSPACE OWNER's plan. FAIL-CLOSED +
     # per-owner lock so concurrent joins can't race past max_seats (TOCTOU).
     lock = _acct_lock(f"seat:{owner}") if owner else _acct_lock(f"seat:{ctx['user_id']}")
     with lock:
-        if target is not None and store.get_membership(ctx["user_id"], target["id"]) is None:
+        was_new = target is not None and store.get_membership(ctx["user_id"], target["id"]) is None
+        if was_new:
             try:
                 from billing import entitlements as _bent
                 _ok, _reason = _bent.check_can_add_seat(owner)
@@ -627,6 +708,14 @@ def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
         except Exception as e:
             print(f"[workspaces] join failed: {e}")
             return _err(500, "Could not join the workspace.")
+        # A code-joiner gets the workspace's configured default seat (so sharing the code as a
+        # "power" workspace yields power seats, not chat). Owner can override per-member later.
+        if was_new:
+            try:
+                from billing import store as _bstore
+                _bstore.set_seat_type(ctx["user_id"], workspace["id"], (target.get("default_seat") or "chat"))
+            except Exception as _e:
+                print(f"[billing] join default-seat set failed: {_e}")
     store.set_session_workspace(ctx["token"], workspace["id"])
     _act("workspace.joined", title="Joined this workspace", category="workspace",
          detail=workspace.get("name"), actor=ctx.get("user"), db=workspace.get("db_name"),
@@ -793,21 +882,60 @@ def _team_payload(ctx):
         members.append({
             "user_id": u["id"], "name": u.get("name"), "email": u.get("email"),
             "role": r, "tag": m.get("tag"), "joined_at": m.get("joined_at"),
+            "seat_type": (m.get("seat_type") or "chat"),   # 'chat' (Max) | 'power'
             "is_owner": r == "owner", "is_me": u["id"] == ctx["user_id"],
         })
     can_manage = is_owner or roles_mod.can(my_role, "manage_members", custom)
+    can_manage_billing = is_owner or roles_mod.can(my_role, "manage_billing", custom)
+
+    # Plan + seat budget (account-level, on the workspace OWNER) — every member sees which plan is
+    # selected and the seat limit; only managers can configure. Best-effort (billing may be off).
+    plan_info, seats = None, {"used": len(members), "limit": None}
+    try:
+        from billing import entitlements as _bent
+        if _bent.billing_enabled() and ws_row:
+            _plan = _bent.plan_for(ws_row.get("owner_id"))
+            if _plan:
+                plan_info = {"key": _plan.key, "name": _plan.name,
+                             "max_seats": _plan.max_seats, "signals_per_day": _plan.signals_per_day,
+                             "chat_seat_mo": _plan.chat_seat_mo, "power_seat_mo": _plan.power_seat_mo}
+                seats["limit"] = _plan.max_seats
+            from billing import store as _bstore
+            seats["used"] = _bstore.count_account_seats(ws_row.get("owner_id"))
+    except Exception as _e:
+        print(f"[billing] team plan info skipped: {_e}")
+
+    invites = []
+    if can_manage and wid:
+        for inv in store.list_invitations(wid):
+            invites.append({"id": inv.get("id"), "email": inv.get("email"),
+                            "role": roles_mod.normalize_role(inv.get("role")),
+                            "seat_type": inv.get("seat_type") or "chat",
+                            "created_at": inv.get("created_at")})
+
     return {
         "workspace": ({"id": ws_row.get("id"), "name": ws_row.get("name"), "slug": ws_row.get("slug")}
                       if ws_row else None),
         "members": members,
+        "invitations": invites,
         "roles": roles_mod.ROLES,
         "permissions": roles_mod.PERMISSIONS,
         "matrix": roles_mod.effective_matrix(custom),
         "assignable_roles": roles_mod.ASSIGNABLE_ROLES,
+        "seat_types": [{"key": "chat", "label": "Max seat", "desc": "Full AI chat + investigations"},
+                       {"key": "power", "label": "Power seat", "desc": "Data & dashboards, no AI chat"}],
+        # Plan name + seat budget are management info — a plain seat member never sees them.
+        "plan": (plan_info if can_manage else None),
+        "seats": (seats if can_manage else None),
         "my_role": my_role,
         "is_owner": is_owner,
         "can_manage_members": can_manage,
+        "can_manage_billing": can_manage_billing,
         "invite_code": ws_row.get("invite_code") if (can_manage and ws_row) else None,
+        "default_seat": ((ws_row.get("default_seat") or "chat") if ws_row else "chat"),  # seat for code-joiners
+        "default_role": ((roles_mod.normalize_role(ws_row.get("default_role")) if ws_row and ws_row.get("default_role") else "engineer")),
+        "org_domain": (_org_domain(ws_row.get("owner_id")) if ws_row else None),  # None = code is email-invite-only
+        "plan_allows_members": (_plan_allows_members(ws_row.get("owner_id"))[0] if ws_row else False),
     }
 
 
@@ -868,3 +996,158 @@ def update_role_permissions(role: str, req: PermsReq, ctx=Depends(deps.require_u
          category="team", actor=ctx.get("user"), target_type="role", target_id=role,
          target_label=role.replace('_', ' ').title(), meta={"permissions": custom[role]})
     return JSONResponse(_team_payload(ctx))
+
+
+# ── seats + email invitations ─────────────────────────────────────────────────
+_SEAT_TYPES = ("chat", "power")
+
+
+@router.post("/api/team/members/{user_id}/seat-type")
+def set_member_seat_type(user_id: str, req: SeatTypeReq, ctx=Depends(deps.require_user)):
+    """Configure a member's seat: 'chat' (Max — full AI) or 'power' (no AI chat). Manager+ only."""
+    ws_row = store.get_workspace_by_id(ctx.get("workspace_id"))
+    if not ws_row:
+        return _err(404, "Workspace not found.")
+    if not _can(ctx, ws_row, "manage_members"):
+        return _err(403, "You don't have permission to manage seats.")
+    st = (req.seat_type or "").strip().lower()
+    if st not in _SEAT_TYPES:
+        return _err(400, "Invalid seat type.")
+    is_member = store.get_membership(user_id, ws_row["id"]) is not None or user_id == ws_row.get("owner_id")
+    if not is_member:
+        return _err(404, "That person isn't a member of this workspace.")
+    from billing import store as _bstore
+    _bstore.set_seat_type(user_id, ws_row["id"], st)
+    _mn = _member_name(user_id)
+    _act("team.seat_changed", title=f"Set {_mn}'s seat", category="team",
+         detail=("Max seat" if st == "chat" else "Power seat"), actor=ctx.get("user"),
+         target_type="member", target_id=user_id, target_label=_mn, meta={"seat_type": st})
+    return JSONResponse(_team_payload(ctx))
+
+
+@router.post("/api/team/join-default")
+def set_join_default_seat(req: JoinDefaultReq, ctx=Depends(deps.require_user)):
+    """Set the role + seat that new members get when they join via the generic invite CODE. Manager+ only."""
+    ws_row = store.get_workspace_by_id(ctx.get("workspace_id"))
+    if not ws_row:
+        return _err(404, "Workspace not found.")
+    if not _can(ctx, ws_row, "manage_members"):
+        return _err(403, "You don't have permission to manage invitations.")
+    st = (req.seat_type or "").strip().lower()
+    if st not in _SEAT_TYPES:
+        return _err(400, "Invalid seat type.")
+    role = roles_mod.normalize_role(req.role or ws_row.get("default_role") or "engineer")
+    if not roles_mod.is_assignable(role):
+        role = "engineer"
+    store.set_join_defaults(ws_row["id"], role, st)
+    _act("team.join_defaults_changed", title="Updated invite-link settings", category="team",
+         detail=f"{role.title()} · {'Max seat' if st == 'chat' else 'Power seat'}", actor=ctx.get("user"),
+         target_type="workspace", target_id=ws_row["id"], target_label=ws_row.get("name"))
+    return JSONResponse(_team_payload(ctx))
+
+
+@router.post("/api/team/invite")
+def invite_member(req: InviteReq, ctx=Depends(deps.require_user)):
+    """Invite a teammate by EMAIL with a role + seat type. Manager+ only. Returns the refreshed team
+    payload (+ a dev link when no mailer is configured)."""
+    ws_row = store.get_workspace_by_id(ctx.get("workspace_id"))
+    if not ws_row:
+        return _err(404, "Workspace not found.")
+    if not _can(ctx, ws_row, "manage_members"):
+        return _err(403, "You don't have permission to invite people.")
+    email = sec.normalize_email(req.email)
+    if not sec.valid_email(email):
+        return _err(400, "Please enter a valid email address.")
+    role = roles_mod.normalize_role(req.role or "engineer")
+    if not roles_mod.is_assignable(role):
+        return _err(400, "That role can't be assigned.")
+    seat_type = (req.seat_type or "chat").strip().lower()
+    if seat_type not in _SEAT_TYPES:
+        seat_type = "chat"
+    # already a member?
+    existing_user = store.get_user_by_email(email)
+    if existing_user and store.get_membership(existing_user["id"], ws_row["id"]) is not None:
+        return _err(409, "That person is already a member of this workspace.")
+    # plan must support teammates (Starter is single-seat)
+    okp, whyp = _plan_allows_members(ws_row.get("owner_id"))
+    if not okp:
+        return _err(402, whyp)
+    # seat budget (the OWNER's plan) — fail-closed
+    try:
+        from billing import entitlements as _bent
+        ok, reason = _bent.check_can_add_seat(ws_row.get("owner_id"))
+    except Exception as _e:
+        print(f"[billing] invite seat check failed: {_e}")
+        ok, reason = (False, "Could not verify seat availability. Please try again.") if _billing_on() else (True, None)
+    if not ok:
+        return _err(402, reason)
+    token, _iid = store.create_invitation(ws_row["id"], email, role, seat_type, ctx["user_id"])
+    delivered, _ = mailer.send_invitation(email, token, ws_row.get("name"),
+                                          inviter=(ctx.get("user") or {}).get("name"), seat_type=seat_type)
+    dev_link = None
+    if not delivered and mailer.dev_links_enabled():
+        dev_link = f"{mailer.APP_URL}/?invite_token={token}"
+    _act("team.invited", title=f"Invited {email}", category="team",
+         detail=("Max seat" if seat_type == "chat" else "Power seat"), actor=ctx.get("user"),
+         target_type="member", target_label=email, meta={"role": role, "seat_type": seat_type})
+    payload = _team_payload(ctx)
+    payload["invited_email"] = email
+    if dev_link:
+        payload["dev_invite_link"] = dev_link
+    return JSONResponse(payload)
+
+
+@router.delete("/api/team/invites/{invite_id}")
+def revoke_team_invite(invite_id: str, ctx=Depends(deps.require_user)):
+    ws_row = store.get_workspace_by_id(ctx.get("workspace_id"))
+    if not ws_row:
+        return _err(404, "Workspace not found.")
+    if not _can(ctx, ws_row, "manage_members"):
+        return _err(403, "You don't have permission to manage invitations.")
+    store.revoke_invitation(invite_id, ws_row["id"])
+    return JSONResponse(_team_payload(ctx))
+
+
+@router.post("/api/workspaces/accept-invite")
+def accept_invite(req: AcceptInviteReq, ctx=Depends(deps.require_user)):
+    """Accept an email invitation: the signed-in user (whose email must match the invite) joins the
+    workspace with the invited role + seat type. Seat cap re-checked fail-closed + per-owner locked."""
+    inv = store.get_invitation_by_token(req.token)
+    if not inv or inv.get("status") != "pending":
+        return _err(400, "This invitation is invalid, already used, or expired.")
+    me = store.get_user_by_id(ctx["user_id"]) or {}
+    if sec.normalize_email(inv.get("email")) != sec.normalize_email(me.get("email")):
+        return _err(403, "This invitation was sent to a different email address.")
+    wid = inv.get("workspace_id")
+    ws_row = store.get_workspace_by_id(wid)
+    if not ws_row:
+        return _err(404, "That workspace no longer exists.")
+    # already a member → just consume + switch in (idempotent)
+    if store.get_membership(ctx["user_id"], wid) is not None:
+        store.accept_invitation(req.token)
+        store.set_session_workspace(ctx["token"], wid)
+        return JSONResponse(_session_payload(ctx["user_id"], wid))
+    owner = ws_row.get("owner_id")
+    okp, whyp = _plan_allows_members(owner)
+    if not okp:
+        return _err(402, whyp)
+    with _acct_lock(f"seat:{owner}"):
+        try:
+            from billing import entitlements as _bent
+            ok, reason = _bent.check_can_add_seat(owner)
+        except Exception as _e:
+            print(f"[billing] accept-invite seat check failed: {_e}")
+            ok, reason = (False, "Could not verify seat availability. Please try again.") if _billing_on() else (True, None)
+        if not ok:
+            return _err(402, reason)
+        row = store.accept_invitation(req.token)   # atomic single-use
+        if not row:
+            return _err(400, "This invitation is invalid, already used, or expired.")
+        store.add_member(ctx["user_id"], wid, role=roles_mod.normalize_role(row.get("role")), tag="joined")
+        from billing import store as _bstore
+        _bstore.set_seat_type(ctx["user_id"], wid, (row.get("seat_type") or "chat"))
+    store.set_session_workspace(ctx["token"], wid)
+    _act("workspace.joined", title="Joined this workspace", category="workspace",
+         detail=ws_row.get("name"), actor=deps._public_user(me), db=ws_row.get("db_name"),
+         workspace_id=wid, target_type="workspace", target_id=wid, target_label=ws_row.get("name"))
+    return JSONResponse(_session_payload(ctx["user_id"], wid))

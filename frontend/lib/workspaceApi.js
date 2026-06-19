@@ -60,6 +60,10 @@ export const workspaceApi = {
   leave(workspace_id) {
     return call(`/api/workspaces/${encodeURIComponent(workspace_id)}/leave`, { method: 'POST' });
   },
+  // Accept an email invitation (the signed-in user's email must match). Returns the session payload.
+  acceptInvite(token) {
+    return call('/api/workspaces/accept-invite', { method: 'POST', body: { token } });
+  },
 };
 
 export default workspaceApi;

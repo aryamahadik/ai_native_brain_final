@@ -58,9 +58,12 @@ export default function MasterPanel({
   onSwitchWorkspace,
   onAddWorkspace,
   onDeleteWorkspace,
+  onLeaveWorkspace,
   onLogout,
   onOpenAccount,
+  hiddenSections = [],
 }) {
+  const _hidden = new Set(hiddenSections);
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null;
   const activeName = activeWorkspace?.name || 'Workspace';
   const activeRole = activeWorkspace?.role || 'member';
@@ -168,7 +171,7 @@ export default function MasterPanel({
               <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
               <span>Create or join workspace</span>
             </button>
-            {activeWorkspace?.role === 'owner' && (
+            {activeWorkspace?.role === 'owner' ? (
               <button
                 className="master-ws-menuitem master-ws-menuitem--danger"
                 role="menuitem"
@@ -183,16 +186,36 @@ export default function MasterPanel({
                 <svg className="ic" aria-hidden="true"><use href="#i-trash" /></svg>
                 <span>Delete this workspace</span>
               </button>
+            ) : (
+              activeWorkspaceId && (
+                <button
+                  className="master-ws-menuitem master-ws-menuitem--danger"
+                  role="menuitem"
+                  onClick={() => {
+                    setWsOpen(false);
+                    if (window.confirm(
+                      `Leave workspace “${activeName}”? You'll lose access until someone invites you again.`)) {
+                      onLeaveWorkspace?.(activeWorkspaceId);
+                    }
+                  }}
+                >
+                  <svg className="ic" aria-hidden="true"><use href="#i-logout" /></svg>
+                  <span>Leave this workspace</span>
+                </button>
+              )
             )}
           </div>
         )}
       </div>
 
       <div className="master-panel-nav">
-        {NAV_GROUPS.map((group) => (
+        {NAV_GROUPS.map((group) => {
+          const items = group.items.filter((it) => !_hidden.has(it.id));
+          if (items.length === 0) return null;
+          return (
           <div className="master-nav-group" key={group.title}>
             <div className="master-nav-grouptitle">{group.title}</div>
-            {group.items.map((item) => {
+            {items.map((item) => {
               const active = activeSection === item.id;
               return (
                 <button
@@ -215,7 +238,8 @@ export default function MasterPanel({
               );
             })}
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Footer — account row + collapse control, pinned to the base */}

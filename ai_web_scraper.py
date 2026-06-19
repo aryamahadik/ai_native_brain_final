@@ -68,6 +68,12 @@ SEARXNG_ENGINES = os.getenv("READ_WEB_SEARXNG_ENGINES",
                             "google,bing,duckduckgo,brave,startpage,mojeek,qwant")
 SEARXNG_PAGES   = int(os.getenv("SCRAPER_SEARXNG_PAGES", "3"))   # pages of results per query (wider quality pool)
 SCRAPER_RESULTS_PER_QUERY = int(os.getenv("SCRAPER_RESULTS_PER_QUERY", "40"))  # candidates pulled per search query
+# The AI URL filter must PRUNE junk, never COLLAPSE a healthy pool. If it keeps fewer than KEEP_MIN_FRAC of a
+# pool ≥ MIN_POOL, it over-dropped (codestral is non-deterministic — seen 317 candidates -> 18 kept) → distrust
+# it and keep the search-ranked + junk-filtered pool (already quality seeds). This restores 200-300 URL coverage
+# (the old prompt told the LLM "a query yields 20-40", so it dropped ~94%).
+AI_FILTER_KEEP_MIN_FRAC = float(os.getenv("SCRAPER_AI_FILTER_KEEP_MIN_FRAC", "0.4"))
+AI_FILTER_MIN_POOL      = int(os.getenv("SCRAPER_AI_FILTER_MIN_POOL", "30"))
 # Stop paginating a domain once a page's content is ≥ this fraction the same as already-seen content for
 # that domain (many sites ignore ?page=N and return the SAME page — this kills that loop). 0.9 = 90% same.
 DEDUP_OVERLAP   = float(os.getenv("SCRAPER_DEDUP_OVERLAP", "0.9"))
@@ -881,29 +887,26 @@ def ai_filter_urls(
         if kw:
             kw_block = f"\n3. SCOPE KEYWORDS: The user also cares that pages relate to: {kw}. Prefer URLs likely to discuss these terms (adds to relevance)."
 
-    prompt = f"""You are a URL QUALITY filter. Given a search query and a list of URLs, return the
-HIGH-QUALITY, ON-TOPIC ones — the exact URLs a careful researcher would open for THIS query. Keep ALL the
-genuinely relevant + authoritative ones (a broad query legitimately yields 20-40), but be STRICT about topic:
-the page must actually be about the query's SUBJECT. Three passes:
+    prompt = f"""You are a URL QUALITY filter for a web-scraping pipeline. The candidate URLs below are ALREADY
+search-ranked and de-junked. KEEP GENEROUSLY — a broad query legitimately yields 100-300 good URLs, and COVERAGE
+matters more than precision here. Return as MANY as are on-topic (most of them). ONLY DROP a URL for one of these
+clear reasons:
 
-1. RELEVANCE (strict): The page must be genuinely about the query's subject. DROP off-topic pages even if they
-   share a word with the query — e.g. for "best running shoes" DROP dictionary/definition pages (merriam-webster,
-   cambridge, dictionary.com), DROP unrelated sites (a golf or music-charts page), DROP a different product that
-   merely shares a brand word. If the page isn't clearly about the actual topic, DROP it.
-2. QUALITY / AUTHORITY: Prefer reputable, well-ranked sources for THIS topic — major review platforms
-   (Trustpilot, G2, Capterra, Product Hunt, app stores), reputable publications/news, official sites,
-   Wikipedia, and real community discussion (Reddit, Hacker News, Quora, Stack Exchange, forums).
-   DROP low-quality, auto-generated "SEO content-farm" pages: thin listicle/affiliate blogs that exist
-   only to rank (generic "best X tools 2024" spam, scraped/AI-spun articles, link-farm domains, coupon/
-   deal aggregators). When two URLs cover the same thing, keep the more authoritative one.
-   ALWAYS keep social/forum/review URLs (Reddit, YouTube, Quora, Trustpilot, G2, Product Hunt, etc.) even
-   if relevance is uncertain — they carry real user opinions.
-3. PAGINATION DEDUP: If several URLs share the same domain + path but differ only by a page parameter
-   (e.g. /reviews, /reviews?page=5), keep ONLY the lowest-page one; the scraper follows pagination itself.{kw_block}
+1. OFF-TOPIC: the page is clearly NOT about the query's subject — e.g. for "best running shoes" drop a
+   dictionary/definition page (merriam-webster, cambridge), an unrelated product that merely shares a word, a
+   golf or music-charts page. WHEN IN DOUBT, KEEP IT.
+2. OBVIOUS JUNK: a blatant link-farm / coupon-deal aggregator / scraped-spam domain (heuristics already removed
+   most). Do NOT drop a normal blog / review / news / article page just because it might be SEO-ish — keep it.
+3. PAGINATION DUPLICATE: several URLs share the same domain+path differing only by a page param
+   (/reviews vs /reviews?page=5) — keep ONLY the lowest-page one; the scraper paginates itself.
+
+ALWAYS keep social / forum / review / news / official URLs (Reddit, YouTube, Quora, Trustpilot, G2, Capterra,
+Product Hunt, app stores, news sites, the official site, Wikipedia, forums). Do NOT trim the list for brevity —
+err heavily toward keeping.{kw_block}
 
 Search query: "{query}"
 
-Return ONLY a JSON array of the URLs to keep, BEST-quality first, no explanation:
+Return ONLY a JSON array of the URLs to KEEP (most are kept), best-quality first, no explanation:
 ["url1", "url2", ...]
 
 URLs:
@@ -924,10 +927,20 @@ URLs:
         text = text.strip()
         kept = json.loads(text)
         if isinstance(kept, list) and all(isinstance(u, str) for u in kept):
+            in_set = set(urls)
+            kept = [u for u in kept if u in in_set]   # the LLM occasionally rewrites/invents URLs — drop those
+            # SAFETY: codestral is non-deterministic and tends to OVER-drop (seen 317 -> 18). If it kept too few
+            # of a healthy pool, distrust it and keep the search-ranked + junk-filtered pool — already quality
+            # seeds. The LLM may PRUNE, never collapse coverage. This is what restores 200-300 URL coverage.
+            keep_frac = len(kept) / max(1, len(urls))
+            if len(urls) >= AI_FILTER_MIN_POOL and keep_frac < AI_FILTER_KEEP_MIN_FRAC:
+                log.info(f"🛟 AI filter kept only {len(kept)}/{len(urls)} ({keep_frac:.0%}) — over-dropped; "
+                         "keeping the ranked pool for coverage")
+                return urls
             removed = len(urls) - len(kept)
             if removed > 0:
                 log.info(f"🤖 AI filter removed {removed} URLs (irrelevant or pagination duplicates)")
-            return kept
+            return kept or urls
     except Exception as e:
         log.warning(f"⚠️  AI filter error: {e}, keeping all URLs")
 
@@ -2016,7 +2029,7 @@ async def gather_urls(query: str, intensity: str = "low", keywords: list | None 
     # up from the RAW QUERY's own results FIRST (batches[0] — the highest-quality, on-topic Google results),
     # then the rest of the rank-merged list. Raw-query results are the SEO-quality URLs the user wants, so the
     # top-ups stay relevant rather than re-adding the off-topic junk the filter just dropped. Knob SCRAPER_MIN_URLS.
-    floor = int(os.getenv("SCRAPER_MIN_URLS", "20"))
+    floor = int(os.getenv("SCRAPER_MIN_URLS", "200"))
     if len(filtered) < floor:
         seen2 = set(filtered)
         for u in heur:                                      # rank-merged (good variations' top results lead)

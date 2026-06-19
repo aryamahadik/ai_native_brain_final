@@ -15,6 +15,7 @@ TYPES = [
     "password_reset_tokens",
     "email_change_tokens",
     "oauth_states",          # transient Google-sign-in flow state (state_hash → verifier/nonce)
+    "invitations",           # email team invitations (token_hash → workspace/role/seat_type)
     "workspaces",
     "workspace_members",
 ]
@@ -27,6 +28,8 @@ UNIQUE_KEYS = [
     ("password_reset_tokens", "token_hash"),
     ("email_change_tokens", "token_hash"),
     ("oauth_states", "state_hash"),          # = sha256(oauth state); single-use lookup key
+    ("invitations", "id"),
+    ("invitations", "token_hash"),           # = sha256(invite token); single-use lookup key
     ("users", "google_sub"),                 # one account per Google identity (ArcadeDB UNIQUE allows many NULLs)
     ("workspaces", "id"),
     ("workspaces", "slug"),
@@ -42,6 +45,8 @@ NONUNIQUE_KEYS = [
     ("workspaces", "owner_id"),
     ("workspace_members", "user_id"),
     ("workspace_members", "workspace_id"),
+    ("invitations", "workspace_id"),
+    ("invitations", "email"),
 ]
 
 # Composite UNIQUE — one membership per (user, workspace). (Small table; the no-composite-index

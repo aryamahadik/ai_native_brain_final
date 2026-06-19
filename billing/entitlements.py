@@ -59,14 +59,26 @@ def plan_for(user_or_id):
     return plans.get(sub.get("plan")) or None
 
 
+def _owns_or_brand_new(user_id):
+    """A plan is only needed by someone who OWNS (or is about to create) a workspace. A pure JOINER
+    (member of others' workspaces, owns none) rides the owner's plan — they never pick one."""
+    try:
+        if bstore.count_owned_workspaces(user_id) > 0:
+            return True
+        return len(auth_store.list_memberships(user_id)) == 0   # brand-new account → owner flow
+    except Exception:
+        return True
+
+
 def needs_plan_selection(user_or_id):
-    """True only when billing is ON, the account isn't bypassed, and no plan is chosen yet."""
+    """True only when billing is ON, the account isn't bypassed, no plan is chosen, AND the user is an
+    owner / brand-new account (a joiner never needs a plan)."""
     if not billing_enabled():
         return False
     user = _resolve_user(user_or_id)
     if not user or is_bypass(user):
         return False
-    return plan_for(user) is None
+    return plan_for(user) is None and _owns_or_brand_new(user.get("id"))
 
 
 # ── live usage ───────────────────────────────────────────────────────────────
@@ -157,7 +169,7 @@ def entitlements_payload(user_id):
     out = {
         "enabled": True,
         "bypass": bypass,
-        "needs_plan": (plan is None) and not bypass,
+        "needs_plan": (plan is None) and not bypass and _owns_or_brand_new(user_id),
         "plan": (plan.to_public() if plan else None),
         "usage": usage,
         "remaining": None,

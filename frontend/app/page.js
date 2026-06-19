@@ -52,8 +52,10 @@ export default function App() {
   const [onbError, setOnbError] = useState('');          // create/join error surfaced back to the Onboarding form
   const [entered, setEntered] = useState(false);         // has the user entered a workspace (→ show the shell)?
   const [creating, setCreating] = useState(false);       // on the picker: is the create/join form open?
+  const [pendingInvite, setPendingInvite] = useState(null);  // an ?invite_token= to accept once signed in
+  const [skipPlanForJoin, setSkipPlanForJoin] = useState(false);  // chose "join a team" → skip the plan picker
 
-  // Bootstrap: confirm any email-change link, then load the session.
+  // Bootstrap: confirm any email-change link, capture an invite token, then load the session.
   useEffect(() => {
     (async () => {
       try {
@@ -61,6 +63,11 @@ export default function App() {
         const ect = params.get('email_change_token');
         if (ect) {
           try { await authApi.confirmEmailChange(ect); } catch { /* show via toast later */ }
+          try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+        }
+        const inv = params.get('invite_token');
+        if (inv) {
+          setPendingInvite(inv);
           try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
         }
       } catch { /* ignore */ }
@@ -75,6 +82,25 @@ export default function App() {
       }
     })();
   }, []);
+
+  // Accept a pending email invitation once the user is signed in (→ joins that workspace + enters it).
+  useEffect(() => {
+    if (!pendingInvite || !session?.user) return;
+    let live = true;
+    (async () => {
+      try {
+        const payload = await workspaceApi.acceptInvite(pendingInvite);
+        if (!live) return;
+        setSession(payload);
+        if (payload?.active_workspace_id) setEntered(true);
+      } catch (e) {
+        if (live) setOnbError(e.message || 'That invitation could not be accepted.');
+      } finally {
+        if (live) setPendingInvite(null);
+      }
+    })();
+    return () => { live = false; };
+  }, [pendingInvite, session?.user]);
 
   const applyPayload = useCallback((payload) => {
     setSession(payload);
@@ -194,6 +220,18 @@ export default function App() {
     );
   }, [session, runTransition]);
 
+  // Leave a JOINED workspace (non-owners) → drop access, then return to the workspace SELECTION screen.
+  const onLeaveWorkspace = useCallback(async (id) => {
+    try {
+      const payload = await workspaceApi.leave(id);
+      applyPayload(payload);
+      setEntered(false);     // back to the workspace picker (or onboarding if none left)
+      setCreating(false);
+    } catch (e) {
+      try { window.alert(e.message || 'Could not leave the workspace.'); } catch { /* ignore */ }
+    }
+  }, [applyPayload]);
+
   // ── Shell section state ──
   const [activeSection, setActiveSection] = useState('chat');
   const [settingsCategory, setSettingsCategory] = useState('profile');
@@ -208,6 +246,19 @@ export default function App() {
   const workspaces = session?.workspaces || [];
   const activeWorkspaceId = session?.active_workspace_id || null;
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || null;
+  // A 'power' seat ($10, no AI chat) can't use the AI Chat section — hide it from the nav + block
+  // the content. can_use_chat already accounts for billing-off / owner / bypass (defaults true).
+  const canChat = session?.can_use_chat !== false;
+  const hiddenSections = canChat ? [] : ['chat'];
+  // Creating a workspace requires the account's OWN plan (billing off / bypass / a chosen plan).
+  // A member with no plan can JOIN but never CREATE — so the create card is hidden for them.
+  const bill = session?.billing || {};
+  const canCreateWorkspace = !bill.enabled || !!bill.bypass || !!bill.plan;
+
+  // A power seat shouldn't land on the (now hidden) Chat section — bounce to Dashboard.
+  useEffect(() => {
+    if (!canChat && activeSection === 'chat') setActiveSection('dashboard');
+  }, [canChat, activeSection]);
 
   const shell = (content) => (
     <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
@@ -221,8 +272,10 @@ export default function App() {
         onSwitchWorkspace={onSwitchWorkspace}
         onAddWorkspace={() => setShowAddWorkspace(true)}
         onDeleteWorkspace={onDeleteWorkspace}
+        onLeaveWorkspace={onLeaveWorkspace}
         onLogout={onLogout}
         onOpenAccount={() => openSettings('profile')}
+        hiddenSections={hiddenSections}
       />
       <div className="app-content">
         <TopBar />
@@ -239,7 +292,14 @@ export default function App() {
   if (entered) {
     if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
     else if (activeSection === 'graph') content = <GraphPage />;
-    else if (activeSection === 'chat') content = <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} />;
+    else if (activeSection === 'chat') content = canChat
+      ? <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} />
+      : (
+        <div className="placeholder-page">
+          <h2>AI chat isn’t included on your seat</h2>
+          <p>Your workspace seat is a Power seat (data &amp; dashboards). Ask a workspace owner or admin for a Max seat to use the AI chat and investigations.</p>
+        </div>
+      );
     else if (activeSection === 'sources') content = <SourcesPage />;
     else if (activeSection === 'team') content = <TeamPage />;
     else if (activeSection === 'activity') content = <ActivityLog />;
@@ -256,6 +316,7 @@ export default function App() {
         onSwitchWorkspace={onSwitchWorkspace}
         onAddWorkspace={() => setShowAddWorkspace(true)}
         onDeleteWorkspace={onDeleteWorkspace}
+        onLeaveWorkspace={onLeaveWorkspace}
         onNavigate={setActiveSection}
       />
     );
@@ -273,6 +334,7 @@ export default function App() {
       user={session?.user}
       onSubmit={onWorkspaceSubmit}
       submitError={onbError}
+      canCreate={canCreateWorkspace}
       canCancel
       onCancel={() => setShowAddWorkspace(false)}
     />
@@ -284,10 +346,20 @@ export default function App() {
     gate = <div className="auth-boot" aria-busy="true" />;
   } else if (!session || !session.user) {
     gate = <AuthFlow onAuthed={onAuthed} />;
-  } else if (session.billing?.enabled && session.billing?.needs_plan) {
-    // Account hasn't chosen a plan yet → the plan picker (mock checkout). Applying the returned
-    // payload clears needs_plan, so the next render proceeds to workspace onboarding.
-    gate = <PlanSelection user={session.user} onSelected={applyPayload} onLogout={onLogout} />;
+  } else if (session.billing?.enabled && session.billing?.needs_plan && !pendingInvite) {
+    // No plan yet → EITHER pick a plan (to create a workspace) OR join an existing one with a code.
+    // The join path is invite-code ONLY (canCreate=false) — you can NEVER create a workspace without
+    // a plan, so there's no "create without paying" escape.
+    gate = skipPlanForJoin ? (
+      <Onboarding user={session.user} canCreate={false} onSubmit={onWorkspaceSubmit}
+                  submitError={onbError} onBackToPlans={() => setSkipPlanForJoin(false)} onLogout={onLogout} />
+    ) : (
+      <PlanSelection user={session.user} onSelected={applyPayload} onLogout={onLogout}
+                     onJoinInstead={() => setSkipPlanForJoin(true)} />
+    );
+  } else if (pendingInvite) {
+    // Accepting an email invitation → land straight in the workspace (no plan picker, no onboarding flash).
+    gate = <div className="auth-boot" aria-busy="true" />;
   } else if (!entered) {
     // After login or a delete: PICK an existing workspace, or open the create/join form. With no
     // workspaces (or when the user chose "create"), show the Onboarding form directly.
@@ -296,6 +368,7 @@ export default function App() {
         user={session.user}
         onSubmit={onWorkspaceSubmit}
         submitError={onbError}
+        canCreate={canCreateWorkspace}
         canCancel={workspaces.length > 0}
         onCancel={() => setCreating(false)}
         onLogout={onLogout}

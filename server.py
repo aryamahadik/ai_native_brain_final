@@ -26,6 +26,7 @@ import threading
 import queue as _queue
 import time
 import uuid
+import secrets
 import tempfile
 import subprocess
 import httpx
@@ -41,6 +42,13 @@ from dotenv import load_dotenv
 from mistralai import Mistral
 
 load_dotenv(Path(__file__).parent / ".env")
+
+# Per-process secret for the agent's LOOPBACK self-calls (agentloop tools -> local /api endpoints). The auth
+# middleware added a 401 gate on /api/*, which was silently blocking the in-process web-scrape self-calls
+# (POST /api/webscrape/search etc. went out cookie-less -> 401 -> the search never ran and the paid popup never
+# fired). The token never leaves the process (set here, read by auth/middleware.py + the httpx self-call), so it
+# is not externally forgeable. setdefault keeps it STABLE across dev reloads.
+os.environ.setdefault("ATMOS_INTERNAL_TOKEN", secrets.token_urlsafe(24))
 
 import memory  # chat memory layer (long-term facts + case-file seam); self-contained
 import webtool  # web-search tool for the picked chat model (SearXNG; new self-contained package)
@@ -2574,21 +2582,30 @@ def chat_complete(req: CompleteReq):
                 _fresh = _force_scrape or _is_scrape_request([{"role": "user", "content": _last_user_msg}])
                 _decision = _scrape_paid_decision(_last_user_msg)
 
-                def _do_search(cfg):                        # clear prior results → fresh search (emits paid wizard)
+                def _do_search(cfg, seen):                  # clear prior results → fresh search (emits paid wizard)
                     _WEBSCRAPE.update({"search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
                     _hs = agentloop.registry.handler("web_scrape_search")
                     for _ev in _hs({"query": cfg["query"], "intensity": cfg["intensity"],
                                     "max_pages": cfg["max_pages"], "match_keywords": cfg["match_keywords"]}, []):
                         if isinstance(_ev, dict):
+                            if _ev.get("type") == "elicit":
+                                seen["elicit"] = True       # a real paid/start popup fired → the search succeeded
                             yield _ev
 
                 if _fresh and _cfg_last:                    # one-shot ("scrape X, 5 pages, med, keyword Y") → search
                     print("[scrape] orchestrator: one-shot → SEARCH", flush=True)
-                    for _ev in _do_search(_cfg_last):
+                    _seen = {"elicit": False}
+                    for _ev in _do_search(_cfg_last, _seen):
                         yield sse(_ev)
-                    yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg_last['query']}**. "
-                               "Tap your choice above to continue."})
-                    _scrape_set_phase(req.thread_id, "awaiting_paid")
+                    if _seen["elicit"]:                     # only claim success + advance if a popup actually fired
+                        yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg_last['query']}**. "
+                                   "Tap your choice above to continue."})
+                        _scrape_set_phase(req.thread_id, "awaiting_paid")
+                    else:                                   # search failed/empty → be honest, don't strand the user
+                        yield sse({"type": "content", "delta": f"I couldn't pull any sources for **{_cfg_last['query']}** "
+                                   "just now — the web search came back empty (the search service may be unavailable). "
+                                   "Try again in a moment."})
+                        _scrape_set_phase(req.thread_id, None)
                     _scrape_handled = True
                 elif _fresh:                                # "scrape X" → config wizard
                     # for a forced scrape with no scrape-verb, the message itself is the topic
@@ -2610,11 +2627,18 @@ def chat_complete(req: CompleteReq):
                         _cfg["query"] = _stored_q
                     _cfg["match_keywords"] = []             # NO keyword matching — scrape every page for the query
                     print(f"[scrape] orchestrator: STEP 2 SEARCH cfg={_cfg}", flush=True)
-                    for _ev in _do_search(_cfg):
+                    _seen = {"elicit": False}
+                    for _ev in _do_search(_cfg, _seen):
                         yield sse(_ev)
-                    yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg['query']}**. "
-                               "Tap your choice above to continue."})
-                    _scrape_set_phase(req.thread_id, "awaiting_paid")
+                    if _seen["elicit"]:                     # only claim success + advance if a popup actually fired
+                        yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg['query']}**. "
+                                   "Tap your choice above to continue."})
+                        _scrape_set_phase(req.thread_id, "awaiting_paid")
+                    else:                                   # search failed/empty → be honest, don't strand the user
+                        yield sse({"type": "content", "delta": f"I couldn't pull any sources for **{_cfg['query']}** "
+                                   "just now — the web search came back empty (the search service may be unavailable). "
+                                   "Try again in a moment."})
+                        _scrape_set_phase(req.thread_id, None)
                     _scrape_handled = True
                 elif _phase == "awaiting_paid" and _decision:   # answered the paid wizard → START / CANCEL
                     if _decision == "cancel":
@@ -2625,10 +2649,14 @@ def chat_complete(req: CompleteReq):
                     else:
                         _inc = (_decision == "include")
                         _pend = _WEBSCRAPE.get("pending") or {}
-                        print(f"[scrape] orchestrator: STEP 3 START include_paid={_inc}", flush=True)
+                        # the persisted per-thread topic survives a dev reload (which wipes _WEBSCRAPE['search_query']
+                        # → the started-widget title showed "scrape"); fall back to live search_query, then pending.
+                        _start_q = (_scrape_get_query(req.thread_id) or _WEBSCRAPE.get("search_query")
+                                    or _pend.get("query") or "the topic")
+                        print(f"[scrape] orchestrator: STEP 3 START include_paid={_inc} query={_start_q!r}", flush=True)
                         _scrape_gate_reset(req.thread_id)   # deterministic confirmed start — never gate it
                         _hstart = agentloop.registry.handler("web_scrape_start")
-                        for _ev in _hstart({"query": _WEBSCRAPE.get("search_query") or _pend.get("query") or "scrape",
+                        for _ev in _hstart({"query": _start_q,
                                             "max_pages": _pend.get("max_pages", 5),
                                             "intensity": _pend.get("intensity") or "med",
                                             "match_keywords": _pend.get("match_keywords") or [],
@@ -4278,8 +4306,14 @@ def _scrape_query_from_msgs(msgs):
     for u in reversed(users):
         m2 = re.search(r"\b(?:scrap|crawl)\w*\b(.*)", u, re.I)
         if m2:
-            tail = re.sub(r"^\s*(a|an|the|some)?\s*(data|info|information|reviews?|wizard|flow|tool|the\s*web)?\s*"
-                          r"(for|of|on|about|from)?\s*", "", m2.group(1), flags=re.I)
+            tail = m2.group(1)
+            # "scrape the web for X" / "the internet for X" / "online for X" → X (the web/internet is the MEDIUM,
+            # not the topic). Gated on a for/of/on/about connector so a real topic like "web design trends" stays.
+            tail = re.sub(r"^\s*(the\s+)?(web|internet|online|net)\s+(for|of|on|about)\b", " ", tail, flags=re.I)
+            # \b on every filler word so it strips WHOLE words only — without it "a" ate the "A" in "AI safety"
+            # (-> "I safety") and "apple reviews" -> "pple reviews".
+            tail = re.sub(r"^\s*(?:(?:a|an|the|some)\b\s*)?(?:(?:data|info|information|reviews?|wizard|flow|tool|the\s+web)\b\s*)?"
+                          r"(?:(?:for|of|on|about|from)\b\s*)?", "", tail, flags=re.I)
             tail = tail.split("→")[0]   # the ElicitCard echoes the wizard prompt as "…? → answer" — cut the answer off
             tail = re.sub(r"\b\d+\s*pages?\b.*|\b(low|medium|med|high)\s*intensity\b.*", "", tail, flags=re.I)
             q = tail.strip(" .,:;-?!\"'“”")

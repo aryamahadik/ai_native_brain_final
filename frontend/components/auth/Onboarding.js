@@ -12,8 +12,9 @@ import { WorkspaceLogo } from '@/lib/workspaceLogos';
 // avatar (their account identity) and — when creating — a pixel workspace logo. On submit it hands the
 // form to onSubmit(form); the parent runs the (slow) create/join INSIDE the workspace-transition
 // animation (so the build is covered by the scene, not a "Working…" button) and reveals the workspace.
-export default function Onboarding({ user, onSubmit, submitError = '', onLogout, canCancel = false, onCancel }) {
-  const [mode, setMode] = useState('create');   // create | join
+export default function Onboarding({ user, onSubmit, submitError = '', onLogout, canCancel = false, onCancel,
+                                     canCreate = true, onBackToPlans }) {
+  const [mode, setMode] = useState(canCreate ? 'create' : 'join');   // create | join
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -80,15 +81,18 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
           <div className="onb-brand"><AtmosphorLogo height={28} /></div>
 
           <header className="onb-head">
-            <span className="onb-eyebrow">New workspace</span>
-            <h1 className="onb-title">Set up your workspace</h1>
+            <span className="onb-eyebrow">{canCreate ? 'New workspace' : 'Join a workspace'}</span>
+            <h1 className="onb-title">{canCreate ? 'Set up your workspace' : 'Join with an invite code'}</h1>
             <p className="onb-sub">
               {user?.name ? `Welcome, ${user.name}. ` : ''}
-              A workspace keeps its own data, isolated from every other. Integrations are shared across all of them.
+              {canCreate
+                ? 'A workspace keeps its own data, isolated from every other. Integrations are shared across all of them.'
+                : 'Enter the invite code a teammate shared — no plan needed. You’ll join their workspace as a seat.'}
             </p>
           </header>
 
-          {/* two large stone choice cards */}
+          {/* two large stone choice cards (hidden when the account can't create yet — join only) */}
+          {canCreate && (
           <div className="onb-choices" role="tablist">
             <button type="button" role="tab" aria-selected={mode === 'create'}
                     className={`onb-choice${mode === 'create' ? ' onb-choice--active' : ''}`}
@@ -111,6 +115,7 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
               <span className="onb-choice-tick"><svg viewBox="0 0 24 24" width="14" height="14"><use href="#i-check" /></svg></span>
             </button>
           </div>
+          )}
 
           <form className="onb-body" onSubmit={submit}>
             {mode === 'create' ? (
@@ -178,7 +183,13 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
           </form>
 
           <div className="onb-foot">
-            {canCancel
+            {onBackToPlans ? (
+              <>
+                <button type="button" className="onb-link" onClick={onBackToPlans}>← Back to plans</button>
+                <span className="onb-foot-sep"> · </span>
+                <button type="button" className="onb-link" onClick={onLogout}>Sign out</button>
+              </>
+            ) : canCancel
               ? <button type="button" className="onb-link" onClick={onCancel}>Cancel</button>
               : <button type="button" className="onb-link" onClick={onLogout}>Sign out</button>}
           </div>

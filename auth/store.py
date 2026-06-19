@@ -288,6 +288,60 @@ def consume_oauth_state(state):
     return row.get("code_verifier"), row.get("nonce")
 
 
+# ── team invitations (email) ─────────────────────────────────────────────────
+def create_invitation(workspace_id, email, role, seat_type, invited_by):
+    """Create a pending email invitation. Returns (raw_token, invitation_id); only the hash is stored."""
+    token = sec.mint_token()
+    iid = _uuid()
+    # NB: neutral param names — ArcadeDB's parser misreads a placeholder named after a SQL keyword
+    # (`:by` = BY, like the `:name`/`:desc` gotchas), throwing "mismatched input ','".
+    db.ac(
+        "INSERT INTO invitations SET id=:id, workspace_id=:wid, email=:email, role=:role, "
+        "seat_type=:seat, token_hash=:th, invited_by=:inviter, status='pending', "
+        "created_at=:ts, expires_at=:exp",
+        {"id": iid, "wid": workspace_id, "email": email, "role": role, "seat": seat_type,
+         "th": sec.sha256_hex(token), "inviter": invited_by, "ts": now_iso(),
+         "exp": _now() + sec.INVITE_TTL_SECONDS},
+    )
+    return token, iid
+
+
+def list_invitations(workspace_id, status="pending"):
+    """Live (unexpired) invitations of a status for a workspace."""
+    rows = db.aq("SELECT FROM invitations WHERE workspace_id = :wid AND status = :status",
+                 {"wid": workspace_id, "status": status}) or []
+    cutoff = _now()
+    return [r for r in rows if float(r.get("expires_at") or 0) >= cutoff]
+
+
+def get_invitation_by_token(token):
+    if not token:
+        return None
+    rows = db.aq("SELECT FROM invitations WHERE token_hash = :th LIMIT 1",
+                 {"th": sec.sha256_hex(token)})
+    return rows[0] if rows else None
+
+
+def accept_invitation(token):
+    """ATOMIC single-use accept. Returns the invitation row (incl. workspace_id/role/seat_type) or None."""
+    if not token:
+        return None
+    th = sec.sha256_hex(token)
+    rows = db.aq("SELECT FROM invitations WHERE token_hash = :th LIMIT 1", {"th": th})
+    row = rows[0] if rows else None
+    if not row or row.get("status") != "pending" or float(row.get("expires_at") or 0) < _now():
+        return None
+    res = db.ac("UPDATE invitations SET status='accepted' WHERE token_hash=:th AND status='pending'", {"th": th})
+    if _affected(res) < 1:
+        return None
+    return row
+
+
+def revoke_invitation(invitation_id, workspace_id):
+    db.ac("UPDATE invitations SET status='revoked' WHERE id=:id AND workspace_id=:wid",
+          {"id": invitation_id, "wid": workspace_id})
+
+
 # ── workspaces ───────────────────────────────────────────────────────────────
 def create_workspace_row(name, slug, owner_id, db_name, kg_db_name, logo=None):
     wid = _uuid()
@@ -337,6 +391,18 @@ def update_workspace_meta(workspace_id, name=None, description=None, logo=None):
     if not sets:
         return
     db.ac(f"UPDATE workspaces SET {', '.join(sets)} WHERE id = :wid", params)
+
+
+def set_default_seat(workspace_id, seat_type):
+    """The seat type new members get when they join via the generic invite CODE (schemaless column)."""
+    db.ac("UPDATE workspaces SET default_seat = :seat WHERE id = :id",
+          {"seat": seat_type, "id": workspace_id})
+
+
+def set_join_defaults(workspace_id, role, seat_type):
+    """Set BOTH the default role + seat that new members get when they join via the invite CODE."""
+    db.ac("UPDATE workspaces SET default_role = :role, default_seat = :seat WHERE id = :id",
+          {"role": role, "seat": seat_type, "id": workspace_id})
 
 
 def regenerate_invite(workspace_id):

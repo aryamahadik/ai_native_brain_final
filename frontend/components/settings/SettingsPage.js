@@ -125,6 +125,7 @@ export default function SettingsPage({
   onSwitchWorkspace,
   onAddWorkspace,
   onDeleteWorkspace,
+  onLeaveWorkspace,
   onNavigate,
   initialCategory = 'profile',
 }) {
@@ -213,7 +214,7 @@ export default function SettingsPage({
           {cat === 'workspace' && (
             <WorkspacePane session={session} applyPayload={applyPayload} notify={notify}
               onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace}
-              onDeleteWorkspace={onDeleteWorkspace} />
+              onDeleteWorkspace={onDeleteWorkspace} onLeaveWorkspace={onLeaveWorkspace} />
           )}
           {cat === 'members' && (
             <div className="set-section">
@@ -589,7 +590,7 @@ function NotificationsPane({ notify }) {
 }
 
 /* ── Workspace general ───────────────────────────────────────────────────────── */
-function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAddWorkspace, onDeleteWorkspace }) {
+function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAddWorkspace, onDeleteWorkspace, onLeaveWorkspace }) {
   const workspaces = session?.workspaces || [];
   const activeId = session?.active_workspace_id || null;
   const [detail, setDetail] = useState(null);
@@ -642,6 +643,8 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
   async function leave() {
     if (!window.confirm(`Leave “${detail?.name}”? You'll lose access until you're invited again.`)) return;
     setLeaveBusy(true);
+    // Defer to the app-level handler so leaving returns to the workspace SELECTION screen.
+    if (onLeaveWorkspace) { onLeaveWorkspace(activeId); return; }
     try { applyPayload(await workspaceApi.leave(activeId)); notify('You left the workspace.'); }
     catch (e) { notify(e.message || 'Could not leave the workspace.', 'err'); setLeaveBusy(false); }
   }
@@ -842,6 +845,7 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
   const bypass = summary?.bypass ?? billing.bypass;
   const plan = summary?.plan || billing.plan || null;
   const usage = summary?.usage || billing.usage || {};
+  const canManageBilling = !!summary?.can_manage_billing;
 
   // Billing disabled → the original self-hosted card (unlimited, no metering).
   if (!enabled) {
@@ -858,6 +862,36 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
             <div className="set-plan-price"><span className="set-plan-amount">$0</span><span className="set-plan-cycle">/ month</span></div>
           </div>
         </Card>
+      </div>
+    );
+  }
+
+  // A MEMBER (not the workspace owner) holds a SEAT — they don't pick a plan. Show their seat +
+  // the workspace's plan read-only, never a picker. (Owner signal from the summary, with a session
+  // fallback so there's no flash before the summary loads.)
+  const activeWs = (session?.workspaces || []).find((w) => w.id === (activeWorkspaceId || session?.active_workspace_id));
+  const isOwner = summary ? !!summary.is_workspace_owner : (activeWs?.role === 'owner');
+  const seatType = summary?.seat_type || session?.seat_type || 'chat';
+
+  if (!bypass && !isOwner) {
+    const power = seatType === 'power';
+    return (
+      <div className="set-section">
+        <PaneHeader eyebrow="Workspace" title="Your seat" desc="Your access in this workspace." />
+        <Card>
+          <div className="set-plan">
+            <div className="set-plan-left">
+              <span className="set-plan-badge">Your seat</span>
+              <div className="set-plan-name">{power ? 'Power seat' : 'Max seat'}</div>
+              <p className="set-plan-desc">{power
+                ? 'Data, dashboards, and the knowledge graph. Your seat does not include AI chat or investigations — ask an owner or admin for a Max seat to unlock them.'
+                : 'Full access — AI chat, investigations, data, dashboards, and the knowledge graph.'}</p>
+            </div>
+          </div>
+        </Card>
+        <p className="set-hint" style={{ marginTop: 12, color: 'var(--ink-4)', fontSize: 'var(--t-xs, 12px)' }}>
+          You’re a member of this workspace — the owner manages the plan and billing. You hold a seat, with nothing to pay.
+        </p>
       </div>
     );
   }
@@ -887,11 +921,16 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
             <span className="set-plan-cycle">/ month</span>
           </div>
         </div>
-        {!bypass && (
+        {!bypass && canManageBilling && (
           <div className="set-card-action">
             <button className="set-btn set-btn--primary" onClick={() => setShowPicker(true)}>
               {plan ? 'Change plan' : 'Choose a plan'}
             </button>
+          </div>
+        )}
+        {!bypass && !canManageBilling && (
+          <div className="set-card-action">
+            <span className="set-static set-static--muted">Only an owner or admin can change the plan.</span>
           </div>
         )}
       </Card>

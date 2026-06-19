@@ -27,6 +27,7 @@ SESSION_TTL_SECONDS = int(os.environ.get("AUTH_SESSION_TTL", str(30 * 24 * 3600)
 RESET_TTL_SECONDS = int(os.environ.get("AUTH_RESET_TTL", str(3600)))                  # 1 hour
 EMAIL_CHANGE_TTL_SECONDS = int(os.environ.get("AUTH_EMAIL_CHANGE_TTL", str(3600)))    # 1 hour
 OAUTH_STATE_TTL_SECONDS = int(os.environ.get("AUTH_OAUTH_STATE_TTL", str(600)))       # 10 min (Google flow)
+INVITE_TTL_SECONDS = int(os.environ.get("AUTH_INVITE_TTL", str(7 * 24 * 3600)))        # 7 days (team invite)
 COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "0") == "1"                       # set 1 behind https
 COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "lax")
 
@@ -101,6 +102,27 @@ def normalize_email(email):
 
 def valid_email(email):
     return bool(_EMAIL_RE.match(email or ""))
+
+
+# Public / free mailbox providers — a workspace owned from one of these has NO meaningful company
+# domain, so its open invite CODE is disabled (teammates must be invited by exact email instead).
+FREE_EMAIL_DOMAINS = {
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "yahoo.in", "ymail.com",
+    "hotmail.com", "hotmail.co.uk", "outlook.com", "live.com", "msn.com",
+    "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me",
+    "gmx.com", "gmx.net", "mail.com", "zoho.com", "yandex.com", "yandex.ru", "fastmail.com",
+    "hey.com", "qq.com", "163.com", "126.com", "naver.com",
+}
+
+
+def email_domain(email):
+    """The lowercased domain of an email ('a@Acme.com' → 'acme.com'), or '' if malformed."""
+    e = normalize_email(email)
+    return e.split("@", 1)[1] if "@" in e else ""
+
+
+def is_free_email_domain(domain):
+    return (domain or "").lower() in FREE_EMAIL_DOMAINS
 
 
 def password_problem(password):

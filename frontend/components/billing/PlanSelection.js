@@ -19,7 +19,7 @@ function plural(n, word) {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-export default function PlanSelection({ user, onSelected, onLogout, currentPlan, title, subtitle, onClose }) {
+export default function PlanSelection({ user, onSelected, onLogout, currentPlan, title, subtitle, onClose, onJoinInstead }) {
   const [plans, setPlans] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -57,6 +57,14 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
         <span className="plan-eyebrow">Choose a plan</span>
         <h1 className="plan-title">{title || `Pick the plan that fits${user?.name ? `, ${user.name}` : ''}`}</h1>
         <p className="plan-sub">{subtitle || 'You can change or upgrade anytime in Settings → Plan & usage. No card required while testing.'}</p>
+        {onJoinInstead && (
+          <p className="plan-sub" style={{ marginTop: 6 }}>
+            Joining a teammate’s workspace?{' '}
+            <button type="button" className="plan-textbtn" style={{ textDecoration: 'underline' }} onClick={onJoinInstead}>
+              Use an invite instead
+            </button>
+          </p>
+        )}
       </header>
 
       {error && <div className="plan-error">{error}</div>}

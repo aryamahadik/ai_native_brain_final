@@ -27,6 +27,23 @@ def _auth_required():
     return os.environ.get("AUTH_REQUIRED", "1") == "1"
 
 
+def _internal_ok(scope):
+    """A LOOPBACK self-call from the agent's own tools (agentloop -> local /api endpoints, e.g. the web-scrape
+    search/start/status) carries a per-process secret header set by server.py. When it matches, the request
+    bypasses the user gate — the token never leaves the process, so it cannot be forged by an external client.
+    Without this the cookie-less self-calls are 401'd and the scrape never runs."""
+    tok = os.environ.get("ATMOS_INTERNAL_TOKEN")
+    if not tok:
+        return False
+    for name, value in scope.get("headers", []):
+        if name == b"x-atmos-internal":
+            try:
+                return value.decode("latin-1") == tok
+            except Exception:
+                return False
+    return False
+
+
 # Paths reachable WITHOUT a session.
 _PUBLIC_EXACT = {
     "/", "/health",
@@ -105,7 +122,7 @@ class AuthMiddleware:
             ctxmod.reset_active()
 
         # 3) gate
-        if _auth_required() and method != "OPTIONS" and not _is_public(path):
+        if _auth_required() and method != "OPTIONS" and not _is_public(path) and not _internal_ok(scope):
             if not ctx:
                 return await _send_json(send, 401, {"detail": "Not authenticated"})
             # Authenticated but no active workspace → only auth + workspace endpoints are allowed.

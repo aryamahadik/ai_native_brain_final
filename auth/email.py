@@ -77,6 +77,18 @@ def send_password_reset(to_addr, token):
     return send_email(to_addr, "Reset your Atmos password", body)
 
 
+def send_invitation(to_addr, token, workspace_name, inviter=None, seat_type=None):
+    link = f"{APP_URL}/?invite_token={token}"
+    seat = "a chat seat (full AI access)" if seat_type == "chat" else (
+        "a power seat (data access, no AI chat)" if seat_type == "power" else "a seat")
+    body = (
+        f"{inviter or 'A teammate'} invited you to the “{workspace_name}” workspace on Atmos with {seat}.\n\n"
+        f"Accept the invitation: {link}\n\n"
+        "This link expires in 7 days. If you didn't expect this, you can ignore it."
+    )
+    return send_email(to_addr, f"You're invited to {workspace_name} on Atmos", body)
+
+
 def send_email_change(to_addr, token):
     link = f"{APP_URL}/?email_change_token={token}"
     body = (
