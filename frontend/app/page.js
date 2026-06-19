@@ -301,7 +301,7 @@ export default function App() {
         </div>
       );
     else if (activeSection === 'sources') content = <SourcesPage />;
-    else if (activeSection === 'team') content = <TeamPage />;
+    else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
     else if (activeSection === 'data') content = <DataPage />;

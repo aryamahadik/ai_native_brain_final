@@ -220,7 +220,7 @@ export default function SettingsPage({
             <div className="set-section">
               <PaneHeader eyebrow="Workspace" title="Members & roles"
                 desc="Who's in this workspace and what each role can do. Owners can change roles and tune permissions." />
-              <TeamPage embedded />
+              <TeamPage embedded onUpgrade={() => setCat('billing')} />
             </div>
           )}
           {cat === 'invitations' && (
