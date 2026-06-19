@@ -7,6 +7,7 @@ import ChatView from './ChatView';
 import { listThreads, createThread, getThreadMessages, addMessage, deleteThread, deleteMessages, renameThread } from '@/lib/chatThreadsApi';
 import { streamChat } from '@/lib/chatComplete';
 import { runInvestigation } from '@/lib/investigateStream';
+import { listProducts } from '@/lib/productsApi';
 import { DEFAULT_MODEL } from '@/lib/chatModels';
 import { fetchModelMeta, fetchTokenMeter } from '@/lib/chatMeta';
 
@@ -26,13 +27,11 @@ function titleFrom(text) {
 
 const HISTORY_TURNS = 20; // how much prior conversation to send the model
 
-// Routing heuristic. CAUSAL / "why" questions open the deep investigator. Everything else —
-// including data questions ("how many successful mixpanel events", "stripe events") — goes to the
-// chat path, where the backend answers data lookups EXACTLY from the investigation's cached scoped
-// events (consistent, funnel-scoped) rather than a fresh corpus scan. This keeps every data
-// follow-up on one accurate, consistent path.
-const INV_PATTERN = /\b(why|what caused|what'?s causing|what is causing|root[- ]?cause|investigate|diagnose|what happened|what went wrong|what'?s wrong|what broke|why (?:is|are|did|do|does|were|was))\b/i;
-function looksLikeInvestigation(text) { return INV_PATTERN.test(text || ''); }
+// NO client-side routing heuristic. The frontend does NOT guess the lane from keywords — every plain
+// turn is sent to the SERVER's pure-LLM router (streamChat), which UNDERSTANDS the message in context
+// and decides chat / lookup / investigation / web / scrape. When it decides investigation, the backend
+// fires the product-picker prompt itself; when it decides scrape, the backend runs the guided scrape
+// flow. The only direct-investigation trigger here is the explicit "Investigation" lane button.
 
 // Merge a streamed investigation event into a message's stages array (stage upsert + progress).
 function applyEvent(stages, evt) {
@@ -212,21 +211,40 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
     setTurnSeq((s) => s + 1);
   }, [activeId, patchMsg, endTurn]);
 
-  const handleSend = useCallback(async (text, deep = false, attachments = [], priorOverride = null, forceLane = null) => {
+  const handleSend = useCallback(async (text, deep = false, attachments = [], priorOverride = null, forceLane = null, opts = {}) => {
     const bodyText = (text || '').trim();
     const atts = Array.isArray(attachments) ? attachments.filter((a) => a && a.text) : [];
     if (!bodyText && atts.length === 0) return;
     // a thread can't run two turns at once — but OTHER threads stay free (per-thread, not global)
     if (activeId && inflightRef.current.has(activeId)) return;
-    // MANUAL LANE OVERRIDE (chat-bar button): forceLane forces this turn's lane regardless of the auto
-    // router — 'investigation' takes the graph-investigator path; 'lookup'/'web' take the chat path and
-    // tell the server to force that lane. With no button selected, the normal heuristic + server router
-    // decide. deep web research / an attached file still force the chat path (the model must read the file).
-    const investigate = forceLane === 'investigation'
-      ? true
-      : (forceLane === 'lookup' || forceLane === 'web' || forceLane === 'scrape')
-        ? false
-        : (!deep && atts.length === 0 && looksLikeInvestigation(bodyText));
+    // The ONLY thing that takes the direct investigation path from the client is the explicit
+    // "Investigation" lane button. Every other turn (a plain typed question — including a causal
+    // "why…") goes to the SERVER's pure-LLM router via streamChat; the router understands the query
+    // and, when it decides this is an investigation, the backend fires the product-picker prompt. No
+    // client-side keyword guessing. (deep research / an attached file go to chat as before.)
+    const investigate = forceLane === 'investigation';
+
+    // PRODUCT-SCOPED INVESTIGATION: an investigation about to run (whether the heuristic matched or the
+    // "Investigation" lane button was used) FIRST asks the PM which product it's for — UNLESS a product
+    // is already chosen (opts.productId, set when re-entering after a pick) or the workspace has no
+    // products. We render a tappable product elicit and STOP; tapping a card re-enters here with
+    // opts.productId + opts.investigateQuery set, which skips this gate and runs the deep investigation.
+    // (The server router's own escalation path asks the same question — see /api/chat/complete.)
+    let askProduct = null;
+    if (investigate && !opts.productId) {
+      let prods = [];
+      try { prods = await listProducts(); } catch { prods = []; }
+      const options = (prods || []).map((p) => ({ label: p.name || 'Untitled product', value: p.id })).filter((o) => o.value);
+      if (options.length) {
+        askProduct = {
+          id: uid('elic'),
+          kind: 'investigation_product',
+          query: bodyText,                       // the original investigation question (run on the pick)
+          questions: [{ id: 'product', header: 'Product',
+            prompt: 'Which product should I run this investigation for?', options }],
+        };
+      }
+    }
 
     // The model-facing content carries the extracted file text; the DISPLAYED user text stays clean
     // (just what they typed) and the file shows as a chip (userMsg.attachments).
@@ -244,9 +262,11 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
     const userMsg = { id: uid('m'), role: 'user', text: bodyText,
                       attachments: attMeta.length ? attMeta : undefined,
                       _attachments: atts.length ? atts : undefined };
-    const aMsg = investigate
-      ? { id: uid('a'), role: 'assistant', kind: 'investigation', stages: [], result: null, streaming: true, startedAt: Date.now() }
-      : { id: uid('a'), role: 'assistant', text: '', reasoning: '', widgets: [], elicit: null, streaming: true };
+    const aMsg = askProduct
+      ? { id: uid('a'), role: 'assistant', text: '', reasoning: '', widgets: [], elicit: askProduct, streaming: false }
+      : investigate
+        ? { id: uid('a'), role: 'assistant', kind: 'investigation', stages: [], result: null, streaming: true, startedAt: Date.now() }
+        : { id: uid('a'), role: 'assistant', text: '', reasoning: '', widgets: [], elicit: null, streaming: true };
 
     // conversation history (prior turns + this user turn) — only the chat path sends it.
     // Investigation turns become a short marker (the backend injects the full prior investigation
@@ -285,6 +305,17 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
         .finally(() => { creatingRef.current = false; });
     }
 
+    // PRODUCT ELICIT — no model call, no streaming: persist the user turn + the elicit-bearing assistant
+    // message (so the product question survives a reload) and STOP. The deep investigation launches when
+    // the user taps a product (onInvestigateProduct → handleSend with opts.productId set).
+    if (askProduct) {
+      const ures = await addMessage(tid, 'user', bodyText, null, attMeta.length ? attMeta : null);
+      if (ures?.id) patchMsg(tid, userMsg.id, (m) => ({ ...m, dbId: ures.id }));
+      const ares = await addMessage(tid, 'assistant', '', { elicit: askProduct });
+      if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));
+      return;
+    }
+
     // STOP-button plumbing: one AbortController for this turn; the signal is passed to every stream
     // call so the STOP button can abort the in-flight request.
     const ctrl = new AbortController();
@@ -296,8 +327,13 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
     // turns itself, so we must NOT addMessage here (double-persist). Stream the live RJR timeline.
     if (investigate) {
       await runInvestigation({
-        query: bodyText,
+        // a product-scoped launch runs on the ORIGINAL question (opts.investigateQuery) while the user
+        // bubble shows the product NAME (bodyText) — persisted server-side as display_text.
+        query: opts.investigateQuery || bodyText,
         threadId: tid,
+        forceRoute: opts.forceRoute || null,
+        productId: opts.productId || null,
+        displayText: opts.productId ? bodyText : null,
         signal,
         onEvent: (evt) => {
           if (evt.type === 'stage' || evt.type === 'progress') {
@@ -430,6 +466,25 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
     setTurnSeq((s) => s + 1);   // turn done → recompute the context meter
   }, [activeId, threads, active, model, thinking, effort, patchMsg, endTurn]);
 
+  // The PM tapped a product on the investigation product-picker: launch the deep investigation scoped
+  // to it. The user bubble shows the product NAME (their selection); the run executes on the original
+  // question (query). forceRoute keeps it on the deep RJR path (the chat router already chose investigation).
+  const handleInvestigateProduct = useCallback(({ query, productId, productName }) => {
+    handleSend(productName || 'this product', false, [], null, 'investigation',
+      { investigateQuery: query, productId, forceRoute: 'investigation' });
+  }, [handleSend]);
+
+  // "Generate initiative" — appears under a completed investigation answer. PLACEHOLDER for now:
+  // the initiative backend isn't built yet, so this just captures the full investigation result that
+  // the next step will POST to /api/initiatives (so the initiative carries all the gathered data).
+  const handleGenerateInitiative = useCallback((messageId, result) => {
+    // eslint-disable-next-line no-console
+    console.log('[initiative] generate from investigation', messageId, result);
+    if (typeof window !== 'undefined') {
+      window.alert('Generate initiative — coming next. This will create an initiative from the full investigation data.');
+    }
+  }, []);
+
   // Edit / regenerate share one primitive: truncate the thread FROM a user message, delete the
   // superseded rows from the DB, then re-run the (possibly edited) query as a fresh turn. The
   // truncated history is passed explicitly because setThreads hasn't flushed when handleSend runs.
@@ -497,6 +552,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null }) {
         userName={user?.name || user?.email}
         onElicitAnswered={(mid, value) => patchMsg(activeId, mid, (m) => (
           m.elicit ? { ...m, elicit: { ...m.elicit, answered: value } } : m))}
+        onInvestigateProduct={handleInvestigateProduct}
+        onGenerateInitiative={handleGenerateInitiative}
       />
     </div>
   );

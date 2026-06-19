@@ -47,6 +47,7 @@ const ACT_ICONS = {
   down: <><path d="M4.6 8.8h-1A1.1 1.1 0 0 1 2.5 7.7V3.6a1.1 1.1 0 0 1 1.1-1.1h1z" /><path d="M4.6 8.8 8 13.6c1 0 1.8-.8 1.6-1.9L9.2 9.4h3.2c.9 0 1.6-.8 1.4-1.7l-.9-4.1A1.4 1.4 0 0 0 11.5 2.5H4.6z" /></>,
   regen: <><path d="M13.2 7.6a5.2 5.2 0 1 1-1.4-3.5" /><path d="M13.4 1.8v3h-3" /></>,
   edit: <><path d="M9.4 2.9 13 6.5l-7 7H2.5V10z" /><path d="M8.4 3.9 12 7.5" /></>,
+  initiative: <><path d="M4 14V2.4" /><path d="M4 3.4h8l-2 2.3 2 2.3H4" /></>,
 };
 function ActIcon({ k }) {
   return (
@@ -113,7 +114,7 @@ function SourcesPill({ sources }) {
 
 // Toolbar under a completed assistant answer: copy · like · dislike · regenerate, plus the sources
 // pill when the turn used the web. Like/dislike are local UI state for now (no backend wired).
-function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback }) {
+function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback, onGenerateInitiative }) {
   const [copied, setCopied] = useState(false);
   const doCopy = async () => {
     try { await navigator.clipboard.writeText(copyText || ''); } catch { /* clipboard blocked */ }
@@ -125,6 +126,7 @@ function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback 
       <button type="button" className={`cw-act${feedback === 'up' ? ' cw-act--on' : ''}`} title="Good response" onClick={() => onFeedback(feedback === 'up' ? null : 'up')}><ActIcon k="up" /></button>
       <button type="button" className={`cw-act${feedback === 'down' ? ' cw-act--on cw-act--down' : ''}`} title="Bad response" onClick={() => onFeedback(feedback === 'down' ? null : 'down')}><ActIcon k="down" /></button>
       {onRegenerate ? <button type="button" className="cw-act" title="Regenerate response" onClick={onRegenerate}><ActIcon k="regen" /></button> : null}
+      {onGenerateInitiative ? <button type="button" className="cw-act cw-act--initiative" title="Generate initiative" onClick={onGenerateInitiative}><ActIcon k="initiative" /><span className="cw-act-label">Generate initiative</span></button> : null}
       {sources && sources.length ? <SourcesPill sources={sources} /> : null}
     </div>
   );
@@ -318,14 +320,17 @@ function LookupTimeline({ steps, live }) {
 // (expanded, live), then auto-collapses to "Thought for …" with a chevron. Used for BOTH the
 // plain-chat reasoning (`text`) AND the investigation timeline (`children`) so the thinking
 // UI + animation are identical everywhere in the chat.
-function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 'Thinking…', doneText = 'Thought for' }) {
-  const [open, setOpen] = useState(active);
+function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 'Thinking…', doneText = 'Thought for', keepOpen = false }) {
+  const [open, setOpen] = useState(active || keepOpen);
   const wasActive = useRef(active);
   const bodyRef = useRef(null);
   useEffect(() => {
-    if (wasActive.current && !active) setOpen(false); // collapse once thinking finishes
+    // collapse once thinking finishes — UNLESS keepOpen (a turn whose only output IS its thinking,
+    // e.g. the investigation product-picker / scrape config wizard: we want the reasoning to STAY
+    // visible above the docked prompt instead of flashing and collapsing).
+    if (!keepOpen && wasActive.current && !active) setOpen(false);
     wasActive.current = active;
-  }, [active]);
+  }, [active, keepOpen]);
   // while live, keep the (capped, scrollable) timeline box pinned to its latest step — runs on every
   // render so the box auto-follows as steps/sources stream in (Claude/GPT-style).
   useEffect(() => {
@@ -978,7 +983,7 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
   );
 }
 
-export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, userName, onElicitAnswered }) {
+export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, userName, onElicitAnswered, onInvestigateProduct, onGenerateInitiative }) {
   const messages = thread?.messages || [];
   // a widget click or an elicit choice feeds the SAME composer send path (just a normal chat turn)
   const sendFollowUp = useCallback((text) => {
@@ -1102,7 +1107,19 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       {activeElicit && (
         <div className="cw-dock-elicit">
           <ElicitCard elicit={activeElicit.elicit} busy={busy} spent={false}
-            onChoose={(val) => { onElicitAnswered && onElicitAnswered(activeElicit.id, val); sendFollowUp(val); }} />
+            onChoose={(val) => {
+              onElicitAnswered && onElicitAnswered(activeElicit.id, val);
+              const el = activeElicit.elicit;
+              // a product pick LAUNCHES the deep investigation (scoped to the product) instead of sending
+              // the value as a plain chat turn — the original question is carried on el.query.
+              if (el && el.kind === 'investigation_product' && onInvestigateProduct) {
+                const opt = ((el.questions && el.questions[0] && el.questions[0].options) || [])
+                  .find((o) => (o.value ?? o.label) === val);
+                onInvestigateProduct({ query: el.query || '', productId: val, productName: (opt && opt.label) || val });
+              } else {
+                sendFollowUp(val);
+              }
+            }} />
         </div>
       )}
       {!home && showJump && (
@@ -1278,7 +1295,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                     {!m.streaming && (m.result?.answer || m.text) ? (
                       <MessageActions copyText={m.result?.answer || m.text} sources={null}
                         onRegenerate={onRegenerate ? () => onRegenerate(m.id) : null}
-                        feedback={feedback[m.id]} onFeedback={(v) => onFeedback && onFeedback(m.id, v)} />
+                        feedback={feedback[m.id]} onFeedback={(v) => onFeedback && onFeedback(m.id, v)}
+                        onGenerateInitiative={onGenerateInitiative && m.result && m.result.route !== 'chat' && m.result.answer ? () => onGenerateInitiative(m.id, m.result) : null} />
                     ) : null}
                   </div>
                 );
@@ -1288,19 +1306,27 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               const hasSteps = m.lookupSteps && m.lookupSteps.length > 0;
               const isDeepTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('deep'));
               const isWebTurn = isDeepTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web')));
+              // A "work" turn (the model routed a query to a tool/flow): show the ROUTER's reasoning so
+              // the user SEES the model think. For the deterministic-popup turns (investigation
+              // product-picker / scrape config wizard) the router thought is the ONLY reasoning there is,
+              // so without this the prompt "just pops" with no visible thinking. Plain chit-chat (no
+              // elicit, no timeline) still hides it — chat stays clean and honors the user's thinking toggle.
+              const isWorkTurn = !!m.elicit || hasSteps;
+              const showRouteThought = isWorkTurn && !!m.routeThought;
               return (
                 <div key={m.id} className="cw-msg cw-msg--assistant">
-                  {/* ONE thinking block per turn, labeled with the TASK (web search / lookup / deep
-                      research). Its body reads top→bottom: the tool TIMELINE → the model's REAL live
-                      reasoning over the results. The ROUTER's own thinking is intentionally NEVER shown
-                      — it's internal lane-selection plumbing, not the model's reasoning. So a plain chat
-                      turn with thinking OFF renders NO block at all (no stray "Thought for Xs"). The
-                      answer renders below it. (Investigation has its own block above — untouched.) */}
-                  {(m.reasoning || hasSteps || (m.streaming && !m.text)) ? (
+                  {/* ONE thinking block per turn. For a WORK turn its body reads top→bottom: the ROUTER's
+                      decision-reasoning → the tool TIMELINE → the model's reasoning over the results. For
+                      a deterministic-popup turn (a product-picker / scrape wizard) it's just the router
+                      reasoning, kept OPEN (keepOpen) above the docked prompt so it's actually visible. A
+                      plain chat turn with thinking OFF still renders NO block. (Investigation has its own
+                      block above — untouched.) */}
+                  {(showRouteThought || m.reasoning || hasSteps || (m.streaming && !m.text)) ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
-                      liveText="Thinking…" doneText="Thought for">
+                      liveText="Thinking…" doneText="Thought for" keepOpen={!!m.elicit}>
+                      {showRouteThought ? <div className="cw-think-reason">{m.routeThought}</div> : null}
                       {/* the TOOL (web search / lookup / deep research) as its OWN collapsible box with
-                          the timeline inside, then the model's reasoning. The router thought is omitted. */}
+                          the timeline inside, then the model's reasoning over the results. */}
                       {hasSteps ? (
                         /* Claude-style web/deep search: a collapsible DROPDOWN BOX with the search
                            timeline inside — each query is its own card, sources listed compactly.

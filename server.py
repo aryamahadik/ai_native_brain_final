@@ -54,6 +54,7 @@ import memory  # chat memory layer (long-term facts + case-file seam); self-cont
 import webtool  # web-search tool for the picked chat model (SearXNG; new self-contained package)
 import auth.context as _auth_ctx  # per-request active-workspace DB routing (set by AuthMiddleware)
 import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
+import products  # per-workspace Product entities (container that owns a product's data; coverage toggles)
 
 # ── Models ───────────────────────────────────────────────────────────────────
 SMALL_MODEL = "mistral-small-2506"    # reasoning / routing (chain-of-thought)
@@ -696,6 +697,93 @@ def get_activity(limit: int = 50, offset: int = 0, category: str | None = None, 
         return {"events": [], "has_more": False, "counts": {}, "total": 0}
 
 
+# ── Products — per-workspace containers (the home for a product's data) ─────────
+# A product owns everything done for it (its investigations, scrapes and — later — initiatives
+# drop their data into it). `integrations` is the COVERAGE MAP {slug: 'enabled'|'disabled'} for the
+# integrations a product is ADDED to (absent = not added); 'enabled' feeds this product's
+# investigation KG traversal, 'disabled' is paused (persisted here; the product-scoped investigation
+# enforces it when that flow is wired). Workspace-scoped via the auth contextvar (products.store
+# reads active_db — same isolation as activity).
+class ProductIn(BaseModel):
+    name: str = ""
+    area: str = ""
+    color: str = ""
+    status: str = ""
+    owner: str = ""
+    description: str = ""
+
+
+class ProductIntegrationIn(BaseModel):
+    slug: str
+    status: str = "enabled"   # enabled (added, feeds) | disabled (added, paused) | removed (un-added)
+
+
+@app.get("/api/products")
+def list_products_ep():
+    try:
+        return {"products": products.list_products()}
+    except Exception as e:
+        print("list_products failed:", e)
+        return {"products": []}
+
+
+@app.post("/api/products")
+def create_product_ep(req: ProductIn):
+    try:
+        p = products.create_product(req.dict())
+    except Exception as e:
+        print("create_product failed:", e)
+        return {"ok": False, "error": str(e)}
+    activity.record("product.created", title="Created a product", detail=p.get("name") or "",
+                    target_type="product", target_id=p.get("id"), target_label=p.get("name") or "")
+    return {"ok": True, "product": p}
+
+
+@app.post("/api/products/{pid}")
+def update_product_ep(pid: str, req: ProductIn):
+    try:
+        p = products.update_product(pid, req.dict())
+    except Exception as e:
+        print("update_product failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not p:
+        return {"ok": False, "error": "not found"}
+    return {"ok": True, "product": p}
+
+
+@app.post("/api/products/{pid}/integration")
+def toggle_product_integration_ep(pid: str, req: ProductIntegrationIn):
+    """Add / enable / disable / remove one integration for the product. status ∈
+    enabled (added, feeds the product's investigation KG traversal) | disabled (added, paused) |
+    removed (un-added)."""
+    try:
+        p = products.set_integration(pid, req.slug, req.status)
+    except Exception as e:
+        print("toggle_product_integration failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not p:
+        return {"ok": False, "error": "not found"}
+    return {"ok": True, "product": p}
+
+
+@app.delete("/api/products/{pid}")
+def delete_product_ep(pid: str):
+    label = ""
+    try:
+        existing = products.get_product(pid)
+        label = (existing or {}).get("name", "") or ""
+    except Exception:
+        pass
+    try:
+        products.delete_product(pid)
+    except Exception as e:
+        print("delete_product failed:", e)
+        return {"ok": False, "error": str(e)}
+    activity.record("product.deleted", title="Deleted a product", detail=label,
+                    target_type="product", target_id=pid, target_label=label)
+    return {"ok": True}
+
+
 # ── Chat completion — NVIDIA open models + Gemini, model selector + live reasoning ──
 # NVIDIA integrate endpoint (free; reuses NVIDIA_API_KEY) for gpt-oss / kimi / glm, and
 # Google's native Gemini API (GEMINI_API_KEY) for gemini-3.1-flash-lite. The UI picks a
@@ -1254,27 +1342,10 @@ def _contextualize_data_query(msgs, last_user, thread_id):
 
 
 _ROUTE_CACHE_DIR = Path(os.path.expanduser("~/.cache/atmos_kg"))
-_ROUTE_INTENTS = ("chat", "lookup", "investigation", "web") + (("agent",) if CHAT_AGENT_LANE else ())
-# An EXPLICIT user directive to NOT use the web / answer from the model's own knowledge. This is a direct
-# LANE CONSTRAINT (like a force-lane button), not an intent guess — so when the user says it, we honor it
-# deterministically even if the (non-deterministic, pure-LLM) router still picks `web` for an external entity.
-_NO_WEB_RX = re.compile(
-    r"\b(do\s*n'?t|do\s+not|never|without|no|stop)\b[^.\n]{0,25}\b(web\s*search|search(ing)?\s+(the\s+)?web|"
-    r"search\s+online|search\s+it\s+up|search\s+the\s+internet|google\s+it|google\b|browse|look\s+it\s+up)\b"
-    r"|\bwithout\s+(a\s+)?(web\s+)?search(ing)?\b"
-    r"|\b(from|by|using|with|on)\s+(your|ur|yr|you'?r)\s*own\b"
-    r"|\bby\s+(yourself|urself)\b"
-    r"|\bfrom\s+(memory|what\s+you\s+know|your\s+own\s+knowledge|your\s+knowledge)\b"
-    r"|\byour\s+own\s+knowledge\b"
-    r"|\b(tell|answer|reply|respond|explain)\b[^.\n]{0,18}\b(by\s+|from\s+|on\s+)?(ur|your)\s+own\b", re.I)
-
-# A short, CLEAR control command to STOP/CANCEL whatever is running. This is never a web search — when a
-# scrape is live it means "stop the scrape" (→ agent, which has web_scrape_stop), otherwise it's a chat
-# acknowledgement. Deterministic guard: a stop command must NEVER fall through to the web lane.
-_STOP_CMD_RX = re.compile(
-    r"^\s*(please\s+|just\s+|can\s+(you|u)\s+|could\s+(you|u)\s+)?"
-    r"(stop|cancel|halt|abort|pause|kill|quit|end\s+it|never\s*mind|nvm|enough)"
-    r"(\s+(it|that|this|everything|all|the\s+\w+|ur|your|the))?\s*[.!]*\s*$", re.I)
+# Lanes the LLM router can emit. `agent` + `scrape` exist only with the agent lane on. `scrape` is a
+# DEDICATED lane for "collect many web pages into a corpus" requests — the router (understanding the
+# query, not matching keywords) decides it, and the server runs the guided scrape flow.
+_ROUTE_INTENTS = ("chat", "lookup", "investigation", "web") + (("agent", "scrape") if CHAT_AGENT_LANE else ())
 
 
 def _route_parse(out, t):
@@ -1474,7 +1545,7 @@ def _route_chat_turn(msgs, last_user, thread_id):
     # is skipped, so the prompt — and therefore every route decision + the route cache — is byte-identical.
     if CHAT_AGENT_LANE:
         sys = sys.replace('"intent":"chat"|"lookup"|"investigation"|"web"',
-                          '"intent":"chat"|"lookup"|"investigation"|"web"|"agent"')
+                          '"intent":"chat"|"lookup"|"investigation"|"web"|"agent"|"scrape"')
         sys += (
             "\n\nEXTRA LANE — agent (a multi-step data WORKSPACE that can also VISUALIZE): pick `agent` "
             "when answering needs SEVERAL data tools or steps chained together (comparing two or more "
@@ -1495,14 +1566,20 @@ def _route_chat_turn(msgs, last_user, thread_id):
             "sentry errors to our jira bugs' = agent; 'list jira checkout tickets' = lookup | 'what is "
             "Emma Wilson working on' = agent (resolve her entity, reason over her work) | 'who is some "
             "external founder' = web. "
-            "AI WEB SCRAPING also = `agent`: a request to SCRAPE / CRAWL / COLLECT the live web for many "
-            "pages of reviews/opinions/data ('scrape the web for X reviews', 'collect what people say about "
-            "X online', 'research the web and gather X', 'crawl these sites for X') -> agent (it runs the "
-            "conversational scrape flow: counter-questions, search->classify paid/public, scrape, live "
-            "status). A FOLLOW-UP that controls or queries that scrape -> agent too ('stop the web "
-            "search/scrape', 'status of the scrape', 'what did the scrape find about X', 'search the scraped "
-            "data for X'). This is DIFFERENT from `web`: `web` answers ONE current external fact from a quick "
-            "search; `agent` SCRAPES many pages into a stored corpus the chat can then query.")
+            "AI WEB SCRAPING = the dedicated `scrape` lane. When the user WANTS TO SCRAPE / CRAWL / COLLECT / "
+            "GATHER many pages from the LIVE WEB into a stored corpus — understand this by MEANING, not by "
+            "spotting a verb ('scrape reviews of X', 'collect what people say about X online', 'research the "
+            "web and gather data on X', 'crawl these sites for X', 'go pull opinions on X from the internet') "
+            "-> intent='scrape', and put the CLEAN TOPIC in `query`: decontextualize it and strip the "
+            "scrape/collect verb + filler so `query` is just WHAT to scrape (e.g. 'scrape reviews of jiffy "
+            "shirts' -> query='jiffy shirts reviews'). You do NOT ask any setup questions yourself — the "
+            "server runs the guided flow (how many pages, how broad, find+classify sources, scrape, live "
+            "status); just route to `scrape` with the topic. This is DIFFERENT from `web` (which answers ONE "
+            "current external fact from a quick search): `scrape` COLLECTS MANY pages into a corpus the chat "
+            "can later query. BUT a FOLLOW-UP that CONTROLS or QUERIES an EXISTING scrape is `agent`, NOT "
+            "`scrape`: 'stop the scrape', 'pause/cancel it', 'is it still going / what's the status', 'what "
+            "did the scrape find about X', 'search the scraped data for X' — the agent owns the status/stop "
+            "tools and the scraped-corpus search.")
     # LIVE RUNTIME CONTEXT — the router can't route correctly without knowing what's happening RIGHT NOW. If a
     # web scrape is running, a bare "stop it" / "give me live status" / "show its widget" is about THAT scrape
     # (→ agent), not a web search. Injecting the state lets the LLM STUDY the query in context (dynamic, not a
@@ -2331,9 +2408,12 @@ def chat_complete(req: CompleteReq):
             return StreamingResponse(_gen_seat_blocked(), media_type="text/event-stream",
                                      headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     spec = CHAT_MODELS.get(req.model) or CHAT_MODELS[DEFAULT_CHAT_MODEL]
-    # Apply the chat-bar thinking/effort choice to the chat MODEL's reasoning (chat/lookup/web/agent
-    # lanes). No-op when the user sent nothing (thinking=None). Investigation spawns its own pinned
-    # pipeline (always high) and never reads this spec, so it's unaffected by an OFF choice here.
+    # THINKING POLICY. The chat-bar thinking/effort choice governs PLAIN CHIT-CHAT only. The "work"
+    # lanes — data lookup, web search, deep web research, AI web scraping, and the agent — are FORCED to
+    # reason with thinking ON at HIGH effort below (so the user always SEES the model think through the
+    # task). We apply the user's choice here first (it stands for the chat lane); the per-lane override
+    # re-applies HIGH once the router has decided the lane. Investigation spawns its own pinned pipeline
+    # (always high) and never reads this spec. No-op when the user sent nothing (thinking=None).
     spec = _apply_thinking(req.model, spec, req.thinking, req.effort)
     msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")}
             for m in (req.messages or []) if (m.get("content") or "").strip()]
@@ -2347,6 +2427,9 @@ def chat_complete(req: CompleteReq):
     # ── DEEP RESEARCH toggle (chat-bar button): a parallel-agent web research pass over the live
     # web. Opt-in & web-only — bypasses graph routing/lookup entirely (the user asked for the web).
     if req.deep and webtool.deep_enabled():
+        # DEEP WEB RESEARCH is a "work" lane → ALWAYS reason at HIGH (visible thinking), regardless of
+        # the chat-bar choice (bounded by the model's caps; a no-op for a model with no thinking).
+        spec = _apply_thinking(req.model, spec, True, "high")
         def gen_deep():
             yield sse({"type": "start", "model": req.model})
             dacc = []
@@ -2445,30 +2528,18 @@ def chat_complete(req: CompleteReq):
         if route.get("intent") != "agent":
             print("[router] visual override -> agent")
         route["intent"] = "agent"
-    # EXPLICIT "don't web search / answer from your own knowledge" → honor it: never web-search when the user
-    # told us not to (the pure-LLM router routes an external entity like "what is jiffy shirts" to web even
-    # when the user said not to). This is respecting a direct user lane-constraint, not guessing intent.
-    if route.get("intent") == "web" and _NO_WEB_RX.search(last):
-        print("[router] explicit 'no web search' directive -> chat")
-        route["intent"] = "chat"
-        route["query"] = ""
-        route["thought"] = (route.get("thought", "") + " (User said not to web-search — answering from "
-                            "the model's own knowledge.)").strip()
-    # STOP/CANCEL is a CONTROL command, never a web search. If the router slipped a bare "stop"/"stop
-    # everything"/"cancel" to web (it has no live-state context on a cache-miss), correct it: a running
-    # scrape → agent (it owns web_scrape_stop), otherwise → chat (a plain acknowledgement). This is a
-    # deterministic safety net on a catastrophic misroute (a stop command triggering a random search).
-    if route.get("intent") == "web" and _STOP_CMD_RX.search(last):
-        _running = CHAT_AGENT_LANE and _WEBSCRAPE.get("status") == "running"
-        route["intent"] = "agent" if _running else "chat"
-        route["query"] = ""
-        print(f"[router] stop/cancel command -> {route['intent']} (not web)")
+    # NOTE: the old keyword overrides ("don't web search" -> chat; a bare "stop" -> agent/chat) were REMOVED.
+    # The pure-LLM router now owns those decisions from its PROMPT: it is taught the explicit-no-web-search
+    # override (-> chat) and is given LIVE CONTEXT about a running scrape so a "stop" routes to agent. No
+    # regex keyword nets sit on top of the router — the model understands the query and decides.
     # the router can escalate to the DEEP INVESTIGATION — the chat endpoint can't run it (it's the
     # /api/investigate route), so signal the frontend to switch this turn to the investigator.
     route_investigation = route.get("intent") == "investigation"
     is_dl = route.get("intent") == "lookup"
     route_web = route.get("intent") == "web"   # the ROUTER decides web (context-aware), not the model
-    route_agent = CHAT_AGENT_LANE and route.get("intent") == "agent"   # flag-gated multi-tool lane
+    # the agent branch hosts the multi-tool loop AND the deterministic scrape orchestrator; the LLM router's
+    # dedicated `scrape` intent (a fresh scrape request) enters it too, alongside `agent`.
+    route_agent = CHAT_AGENT_LANE and route.get("intent") in ("agent", "scrape")
     # MID-SCRAPE-FLOW OVERRIDE: if this thread is awaiting a config or paid answer, the user's reply (e.g.
     # "Skip", "5 pages medium") is a short ambiguous message the router might mis-route to chat/lookup — which
     # would STRAND the deterministic scrape orchestrator (it only runs in the agent branch). Force the agent
@@ -2476,11 +2547,20 @@ def chat_complete(req: CompleteReq):
     if CHAT_AGENT_LANE and not route_agent and _scrape_get_phase(req.thread_id):
         route_agent = True
 
+    # THINKING POLICY (per-lane): the WORK lanes — data lookup, web search, AI web scraping + the agent,
+    # and the deep investigation — ALWAYS reason with thinking ON at HIGH effort (bounded by the model's
+    # caps; a no-op for a model that can't think), so the user sees the model reason through the task.
+    # PLAIN CHAT keeps the chat-bar choice applied above. (Investigation runs its own always-high pinned
+    # pipeline, so forcing here is harmless — its chat spec isn't used; we include it for consistency.)
+    if route_investigation or is_dl or route_web or route_agent:
+        spec = _apply_thinking(req.model, spec, True, "high")
+
     # ── Activity log: record the user's chat turn. Skip (a) investigation escalations — the
     # /api/investigate route logs those; (b) scrape-flow control turns ("Skip", "5 pages medium") —
     # the scrape start is logged on its own, and these sub-answers aren't standalone events.
     try:
-        _mid_scrape = CHAT_AGENT_LANE and (_scrape_get_phase(req.thread_id) or route.get("force_scrape"))
+        _mid_scrape = CHAT_AGENT_LANE and (_scrape_get_phase(req.thread_id) or route.get("force_scrape")
+                                           or route.get("intent") == "scrape")
         if not route_investigation and not _mid_scrape and (last_user or "").strip():
             _lane = route.get("intent") or "chat"
             _lane_label = {"chat": "Asked a question", "lookup": "Ran a data lookup",
@@ -2546,6 +2626,19 @@ def chat_complete(req: CompleteReq):
         if extra:
             msgs[0]["content"] = msgs[0]["content"] + "\n\n" + extra
 
+    # PRODUCT-SCOPED INVESTIGATION: when the router ESCALATES this turn to the deep investigation, the
+    # PM first picks WHICH product it's for (a tappable card) so the run can be scoped to that product's
+    # data. Read the workspace's products HERE — in the request context, where the auth contextvar that
+    # scopes products.list_products() to the active workspace is set. No products → run unscoped.
+    _inv_product_opts = []
+    if route_investigation:
+        try:
+            for _p in (products.list_products() or []):
+                if _p.get("id"):
+                    _inv_product_opts.append({"label": (_p.get("name") or "Untitled product"), "value": _p.get("id")})
+        except Exception as e:
+            print("investigate product list error:", e); _inv_product_opts = []
+
     def gen():
         provider = spec.get("provider", "nvidia")
         # THE ROUTER reasons (reasoning_effort=high) about what THIS turn needs BEFORE any lane runs —
@@ -2564,6 +2657,22 @@ def chat_complete(req: CompleteReq):
             yield sse({"type": "start", "model": req.model})
             if _thought_sse:
                 yield _thought_sse
+            # Ask the PM WHICH product to investigate (tappable cards) BEFORE the deep run. When they tap
+            # one, the frontend launches /api/investigate scoped to it (carrying the original question +
+            # the product). With no products defined yet, don't block — run across all the workspace data.
+            if _inv_product_opts:
+                yield sse({"type": "elicit", "elicit": {
+                    "id": "invprod_" + uuid.uuid4().hex[:10],
+                    "kind": "investigation_product",
+                    "query": effective_q or last_user,
+                    "questions": [{
+                        "id": "product", "header": "Product",
+                        "prompt": "Which product should I run this investigation for?",
+                        "options": _inv_product_opts,
+                    }],
+                }})
+                yield sse({"type": "done"})
+                return
             yield sse({"type": "route", "to": "investigation", "query": effective_q or last_user})
             yield sse({"type": "done"})
             return
@@ -2589,12 +2698,13 @@ def chat_complete(req: CompleteReq):
             _scrape_handled = False
             if _WEBSCRAPE.get("status") != "running":
                 _phase = _scrape_get_phase(req.thread_id)
-                _cfg_last = _parse_scrape_config([{"role": "user", "content": _last_user_msg}])
-                # the "AI Web scraping" toggle (route.force_scrape) forces a fresh scrape request even if the
-                # message has no scrape/crawl verb (the user's text IS the topic) — UNLESS they're mid-flow
-                # (answering the config/paid question), in which case let the phase machine advance.
-                _force_scrape = bool(route.get("force_scrape")) and _phase is None
-                _fresh = _force_scrape or _is_scrape_request([{"role": "user", "content": _last_user_msg}])
+                # FRESH SCRAPE REQUEST is decided by the LLM ROUTER, not a keyword regex: the router emits
+                # intent='scrape' (or the "AI Web scraping" toggle sets force_scrape) and hands over a CLEAN,
+                # decontextualized TOPIC in route['query']. Only when NOT already mid-flow (a config/paid reply).
+                _is_scrape_req = (route.get("intent") == "scrape") or bool(route.get("force_scrape"))
+                _fresh = _is_scrape_req and _phase is None
+                _topic = (route.get("query") or "").strip() or (_last_user_msg.strip()[:80]) or "your topic"
+                _inline_cfg = _parse_scrape_config([{"role": "user", "content": _last_user_msg}])  # pages+intensity in one msg?
                 _decision = _scrape_paid_decision(_last_user_msg)
 
                 def _do_search(cfg, seen):                  # clear prior results → fresh search (emits paid wizard)
@@ -2607,24 +2717,25 @@ def chat_complete(req: CompleteReq):
                                 seen["elicit"] = True       # a real paid/start popup fired → the search succeeded
                             yield _ev
 
-                if _fresh and _cfg_last:                    # one-shot ("scrape X, 5 pages, med, keyword Y") → search
-                    print("[scrape] orchestrator: one-shot → SEARCH", flush=True)
+                if _fresh and _inline_cfg:                  # one-shot ("scrape X, 5 pages, med") → search (topic from router)
+                    _cfg_one = {"query": _topic, "max_pages": _inline_cfg["max_pages"],
+                                "intensity": _inline_cfg["intensity"], "match_keywords": []}
+                    print(f"[scrape] orchestrator: one-shot → SEARCH cfg={_cfg_one}", flush=True)
                     _seen = {"elicit": False}
-                    for _ev in _do_search(_cfg_last, _seen):
+                    for _ev in _do_search(_cfg_one, _seen):
                         yield sse(_ev)
                     if _seen["elicit"]:                     # only claim success + advance if a popup actually fired
-                        yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg_last['query']}**. "
+                        yield sse({"type": "content", "delta": f"Here are the sources I found for **{_topic}**. "
                                    "Tap your choice above to continue."})
                         _scrape_set_phase(req.thread_id, "awaiting_paid")
                     else:                                   # search failed/empty → be honest, don't strand the user
-                        yield sse({"type": "content", "delta": f"I couldn't pull any sources for **{_cfg_last['query']}** "
+                        yield sse({"type": "content", "delta": f"I couldn't pull any sources for **{_topic}** "
                                    "just now — the web search came back empty (the search service may be unavailable). "
                                    "Try again in a moment."})
                         _scrape_set_phase(req.thread_id, None)
                     _scrape_handled = True
-                elif _fresh:                                # "scrape X" → config wizard
-                    # for a forced scrape with no scrape-verb, the message itself is the topic
-                    _q = _scrape_query_from_msgs(msgs) or (_last_user_msg.strip()[:80] if _force_scrape else "") or "your topic"
+                elif _fresh:                                # scrape request → config wizard (topic from the LLM router)
+                    _q = _topic
                     _WEBSCRAPE.update({"search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
                     print(f"[scrape] orchestrator: STEP 1 config wizard for {_q!r}", flush=True)
                     yield sse(_config_wizard_elicit(_q))
@@ -2633,13 +2744,10 @@ def chat_complete(req: CompleteReq):
                     _scrape_set_phase(req.thread_id, "awaiting_config", query=_q)   # REMEMBER the clean topic
                     _scrape_handled = True
                 elif _phase == "awaiting_config":           # answered the config wizard → SEARCH + paid wizard
-                    _cfg = _parse_scrape_config(msgs) or {
-                        "query": "the topic", "max_pages": 5, "intensity": "med", "match_keywords": []}
-                    # use the CLEAN query REMEMBERED at STEP 1 (the config-wizard answer echoes the question
-                    # text "…scrape for X? → 5 pages", which would otherwise garble the search query → few URLs).
-                    _stored_q = _scrape_get_query(req.thread_id)
-                    if _stored_q:
-                        _cfg["query"] = _stored_q
+                    _cfg = _parse_scrape_config(msgs) or {"max_pages": 5, "intensity": "med"}
+                    # use the CLEAN topic REMEMBERED at STEP 1 (the config-wizard answer echoes the question
+                    # text "…scrape for X? → 5 pages", so re-deriving the topic from it would garble it).
+                    _cfg["query"] = _scrape_get_query(req.thread_id) or "the topic"
                     _cfg["match_keywords"] = []             # NO keyword matching — scrape every page for the query
                     print(f"[scrape] orchestrator: STEP 2 SEARCH cfg={_cfg}", flush=True)
                     _seen = {"elicit": False}
@@ -3812,6 +3920,13 @@ class InvestigateReq(BaseModel):
     # the chat router can ESCALATE a strategic/root-cause query here and FORCE the deep RJR path
     # (so the investigation's own R0 router doesn't downgrade e.g. "top 3 to improve NPS" to a lookup)
     force_route: str | None = None
+    # PRODUCT SCOPE — the PM picks WHICH product an investigation is for (a tappable card in chat)
+    # BEFORE it runs. `product_id` is carried through to the read path (env READ_PRODUCT_ID) so a
+    # later pass can scope the KG traversal to that product's integration coverage. `display_text`
+    # overrides the persisted user-turn text, so the thread shows the chosen product's NAME (the
+    # user's actual reply) instead of re-printing the original question.
+    product_id: str | None = None
+    display_text: str | None = None
 
 
 @app.post("/api/investigate")
@@ -3849,12 +3964,15 @@ def investigate(req: InvestigateReq):
                 print("inv thread create failed:", e)
             yield sse({"type": "thread", "thread_id": thread_id, "title": title})
         try:
-            save_message(thread_id, "user", query)
+            # the persisted user turn shows the PM's actual reply — the chosen product's NAME when
+            # the investigation was launched from a product-pick (display_text), else the question.
+            save_message(thread_id, "user", (req.display_text or query))
         except Exception as e:
             print("inv save user failed:", e)
         activity.record("investigation.started", title="Started an investigation",
                         detail=query, category="investigation",
-                        target_type="thread", target_id=thread_id)
+                        target_type="thread", target_id=thread_id,
+                        meta=({"product_id": req.product_id} if req.product_id else None))
 
         # write the thread memory/context to a temp file the subprocess reads (the read
         # path uses it so follow-ups answer FROM the prior investigation, consistently).
@@ -3928,6 +4046,11 @@ def investigate(req: InvestigateReq):
             _inv_env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(thread_id or "")}
             if (req.force_route or "").strip() in ("investigation", "lookup", "chat"):
                 _inv_env["READ_FORCE_ROUTE"] = req.force_route.strip()
+            # PRODUCT SCOPE: carry the chosen product to the read path (the PM picked it in chat). The
+            # read path doesn't yet filter the KG by the product's coverage — this wires the selection
+            # end-to-end so that scoping is a localized, additive change when it's built next.
+            if (req.product_id or "").strip():
+                _inv_env["READ_PRODUCT_ID"] = req.product_id.strip()
             for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                        "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
                 _inv_env[_k] = "openai/gpt-oss-120b"
@@ -4315,33 +4438,6 @@ def _scrape_paid_decision(text):
     return None
 
 
-def _scrape_query_from_msgs(msgs):
-    """The scrape TOPIC from the most recent scrape-request user message (scrape/crawl verb + filler stripped)."""
-    users = [m.get("content", "") for m in msgs if m.get("role") == "user" and (m.get("content") or "").strip()]
-    for u in reversed(users):
-        m2 = re.search(r"\b(?:scrap|crawl)\w*\b(.*)", u, re.I)
-        if m2:
-            tail = m2.group(1)
-            # "scrape the web for X" / "the internet for X" / "online for X" → X (the web/internet is the MEDIUM,
-            # not the topic). Gated on a for/of/on/about connector so a real topic like "web design trends" stays.
-            tail = re.sub(r"^\s*(the\s+)?(web|internet|online|net)\s+(for|of|on|about)\b", " ", tail, flags=re.I)
-            # \b on every filler word so it strips WHOLE words only — without it "a" ate the "A" in "AI safety"
-            # (-> "I safety") and "apple reviews" -> "pple reviews".
-            tail = re.sub(r"^\s*(?:(?:a|an|the|some)\b\s*)?(?:(?:data|info|information|reviews?|wizard|flow|tool|the\s+web)\b\s*)?"
-                          r"(?:(?:for|of|on|about|from)\b\s*)?", "", tail, flags=re.I)
-            tail = tail.split("→")[0]   # the ElicitCard echoes the wizard prompt as "…? → answer" — cut the answer off
-            tail = re.sub(r"\b\d+\s*pages?\b.*|\b(low|medium|med|high)\s*intensity\b.*", "", tail, flags=re.I)
-            q = tail.strip(" .,:;-?!\"'“”")
-            if q:
-                return q
-    return None
-
-
-def _is_scrape_request(msgs):
-    """True if the conversation is a NEW scrape request (the user asked to scrape/crawl a topic)."""
-    return bool(_scrape_query_from_msgs(msgs))
-
-
 def _config_wizard_elicit(q):
     """The deterministic STEP-1 config popup (pages / intensity / keyword) — emitted by the server when the
     agent NARRATES the config questions as text instead of calling ask_user_input (so the popup never appeared)."""
@@ -4358,10 +4454,13 @@ def _config_wizard_elicit(q):
 
 
 def _parse_scrape_config(msgs):
-    """Best-effort extract the scrape config (query/pages/intensity/keyword) from recent USER messages — used
-    by the STEP-2 backstop when the agent gathered config but FAILED to call web_scrape_search (it stalled or
-    went off-task). Returns None unless BOTH pages AND intensity are clearly present (so it never fires while
-    the agent is still legitimately gathering config)."""
+    """Read the scrape CONFIG — pages-per-site + search intensity — from the user's reply to the config
+    WIZARD (the tappable cards emit deterministic values like '5 pages' / 'medium intensity', and a
+    one-shot 'scrape X 5 pages medium' carries them inline). This parses the wizard's OWN structured
+    answer values, NOT free-form intent (the LANE + TOPIC are decided by the LLM router). Returns
+    {max_pages, intensity, match_keywords} only when BOTH pages AND intensity are present, else None —
+    so it never fires before the user has actually answered the wizard. The TOPIC is supplied by the
+    caller (the LLM router's clean query, remembered on the phase)."""
     users = [m.get("content", "") for m in msgs if m.get("role") == "user" and (m.get("content") or "").strip()]
     if not users:
         return None
@@ -4379,13 +4478,9 @@ def _parse_scrape_config(msgs):
     intensity = ("med" if mi.group(1).lower() in ("medium", "med") else mi.group(1).lower()) if mi else None
     if mp is None or intensity is None:
         return None                                  # config not fully provided yet → don't backstop
-    # query/topic — shared extractor (most recent scrape-request message, verb + filler stripped)
-    q = _scrape_query_from_msgs(msgs)
-    if not q:
-        return None
     # NO keyword/relevance matching — we scrape every page found for the query (the search already returns
     # quality, query-relevant URLs). match_keywords stays empty.
-    return {"query": q, "max_pages": mp, "intensity": intensity, "match_keywords": []}
+    return {"max_pages": mp, "intensity": intensity, "match_keywords": []}
 
 
 class WebScrapeSearchReq(BaseModel):

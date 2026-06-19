@@ -1,21 +1,21 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { listProducts, createProduct, updateProduct, deleteProduct as apiDeleteProduct } from '@/lib/productsApi';
 import './products.css';
 
 /*
-  Products — a PM workspace for the products of the company.
-  Add a product, then everything orbits it:
-    · Coverage      — which of the 18 integrations feed this product
-    · Signals       — the internal signals (from connected tools) about it
-    · Web signals   — external/scraped mentions from the open web
-    · Initiatives   — the work shipping against it (a light board)
+  Products — a PM workspace for the products of the company. A product is the CONTAINER that
+  owns everything done for it; add a product, then everything orbits it:
+    · Signals       — internal signals from connected tools (placeholder — wired in a later phase)
+    · Web signals   — external/scraped mentions (placeholder — wired in a later phase)
+    · Initiatives   — the work shipping against it (an in-session board — wired in a later phase)
 
-  UI-only for now. Data lives in component state (seeded + persisted to
-  localStorage per workspace) so the platform looks fully built; the real
-  wiring (coverage → KG, signals → atmos, web → scraper, initiatives → store)
-  drops in later behind these same shapes. Whole-screen master-detail layout —
-  deliberately NOT a centered chat column.
+  Products (create / edit / delete) are BACKEND-BACKED (lib/productsApi.js → /api/products,
+  workspace-scoped). Which integrations feed a product (coverage) is now managed from the
+  INTEGRATION side — each integration's Products tab — so there's no coverage tab here. The
+  signals/web/initiatives tabs are still placeholders and show honest empty states until their
+  wiring lands. Whole-screen master-detail layout — deliberately NOT a centered chat column.
 */
 
 // ── Integration catalog (the 18) + full-color brand logos (Iconify `logos`). ──
@@ -54,7 +54,6 @@ const INIT_COLUMNS = [
 const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
 const colorFor = (key) => SWATCHES[hashOf(key) % SWATCHES.length];
 const initials = (n) => { const p = (n || '?').trim().split(/\s+/); return ((p[0]?.[0] || '') + (p[1]?.[0] || '')).toUpperCase() || '?'; };
-const uid = () => `p_${Math.random().toString(36).slice(2, 9)}`;
 
 function Logo({ slug, name, size = 22 }) {
   const [bad, setBad] = useState(false);
@@ -78,97 +77,25 @@ function Avatar({ name, size = 24 }) {
   );
 }
 
-// ── Seed data — realistic so the platform reads as built (replaced by real wiring later). ──
-function seedProducts() {
-  return [
-    {
-      id: uid(), name: 'Checkout & Payments', area: 'Commerce', color: '#1863dc', status: 'active',
-      owner: 'Arya Mahadik',
-      description: 'The end-to-end purchase flow — cart, promo codes, payment and post-purchase.',
-      coverage: ['stripe', 'mixpanel', 'amplitude', 'sentry', 'zendesk', 'jira', 'posthog'],
-      signals: [
-        { id: 's1', slug: 'sentry', title: 'PromoValidationError spike in checkout-service', type: 'error', when: '2h ago' },
-        { id: 's2', slug: 'stripe', title: 'Failed charge: card_declined on a SAVE20 order', type: 'charge.failed', when: '3h ago' },
-        { id: 's3', slug: 'mixpanel', title: 'Purchase events down 18% day-over-day', type: 'event', when: '5h ago' },
-        { id: 's4', slug: 'zendesk', title: 'Ticket: “promo code won’t apply at checkout”', type: 'ticket', when: '6h ago' },
-        { id: 's5', slug: 'jira', title: 'AT-355 — promo-code validation regression', type: 'issue', when: '1d ago' },
-      ],
-      web: [
-        { id: 'w1', domain: 'reddit.com', title: 'Anyone else getting an error using promo codes on checkout?', sentiment: 'negative', date: 'Jun 16' },
-        { id: 'w2', domain: 'trustpilot.com', title: 'Tried to redeem a discount, payment failed twice', sentiment: 'negative', date: 'Jun 15' },
-        { id: 'w3', domain: 'x.com', title: 'Love the new one-tap checkout, so much faster', sentiment: 'positive', date: 'Jun 14' },
-      ],
-      initiatives: [
-        { id: 'i1', title: 'Fix promo-code validation', status: 'in_progress', owner: 'Arya Mahadik', due: 'Jun 24', signals: 7 },
-        { id: 'i2', title: 'Checkout funnel revamp', status: 'planned', owner: 'Mara Liu', due: 'Jul 02', signals: 3 },
-        { id: 'i3', title: 'One-tap Apple Pay', status: 'shipped', owner: 'Devin Park', due: 'May 30', signals: 5 },
-      ],
-    },
-    {
-      id: uid(), name: 'Mobile App', area: 'Apps', color: '#5b6ee1', status: 'active',
-      owner: 'Mara Liu',
-      description: 'iOS & Android client — onboarding, navigation, push and offline.',
-      coverage: ['amplitude', 'sentry', 'posthog', 'github', 'linear', 'slack'],
-      signals: [
-        { id: 's1', slug: 'sentry', title: 'NullPointer on Android cold-start (v4.2)', type: 'error', when: '4h ago' },
-        { id: 's2', slug: 'amplitude', title: 'Onboarding completion up 6% after v4.2', type: 'event', when: '1d ago' },
-        { id: 's3', slug: 'linear', title: 'MOB-118 — push notifications not arriving', type: 'issue', when: '2d ago' },
-      ],
-      web: [
-        { id: 'w1', domain: 'apps.apple.com', title: '★★☆☆☆ App keeps crashing on launch since the update', sentiment: 'negative', date: 'Jun 13' },
-        { id: 'w2', domain: 'play.google.com', title: '★★★★★ New onboarding is clean and quick', sentiment: 'positive', date: 'Jun 12' },
-      ],
-      initiatives: [
-        { id: 'i1', title: 'Crash-free sessions to 99.5%', status: 'in_progress', owner: 'Devin Park', due: 'Jun 28', signals: 4 },
-        { id: 'i2', title: 'Offline mode v1', status: 'planned', owner: 'Mara Liu', due: 'Jul 15', signals: 1 },
-      ],
-    },
-    {
-      id: uid(), name: 'Billing Portal', area: 'Revenue', color: '#0e8a9b', status: 'planning',
-      owner: 'Devin Park',
-      description: 'Self-serve plans, invoices and subscription management.',
-      coverage: ['stripe', 'zendesk', 'intercom', 'notion'],
-      signals: [
-        { id: 's1', slug: 'stripe', title: 'Subscription churn flagged on the Pro plan', type: 'subscription', when: '8h ago' },
-        { id: 's2', slug: 'intercom', title: 'Conversation: “how do I download my invoice?”', type: 'conversation', when: '1d ago' },
-      ],
-      web: [],
-      initiatives: [
-        { id: 'i1', title: 'Invoice PDF export', status: 'planned', owner: 'Devin Park', due: 'Jul 10', signals: 2 },
-      ],
-    },
-  ];
-}
 
 export default function ProductsPage({ workspaceId }) {
-  const storeKey = `atmos_products_${workspaceId || 'default'}`;
-  const [products, setProducts] = useState(null);   // null until hydrated
+  const [products, setProducts] = useState(null);   // null until loaded from the backend
   const [selectedId, setSelectedId] = useState(null);
   const [tab, setTab] = useState('overview');
   const [search, setSearch] = useState('');
   const [modal, setModal] = useState(null);          // {mode:'create'} | {mode:'edit', product}
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
 
-  // Hydrate from localStorage (per workspace), else seed.
+  // Load this workspace's products from the backend; re-fetch when the workspace changes.
   useEffect(() => {
-    let init;
-    try {
-      const raw = localStorage.getItem(storeKey);
-      init = raw ? JSON.parse(raw) : null;
-    } catch { init = null; }
-    if (!init || !Array.isArray(init) || init.length === 0) init = seedProducts();
-    setProducts(init);
-    setSelectedId(init[0]?.id || null);
-  }, [storeKey]);
-
-  // Persist on change.
-  useEffect(() => {
-    if (!products) return;
-    try { localStorage.setItem(storeKey, JSON.stringify(products)); } catch { /* ignore */ }
-  }, [products, storeKey]);
-
-  const update = useCallback((id, patch) => {
-    setProducts((ps) => ps.map((p) => (p.id === id ? { ...p, ...(typeof patch === 'function' ? patch(p) : patch) } : p)));
-  }, []);
+    let alive = true;
+    setProducts(null); setSelectedId(null); setError(null);
+    listProducts()
+      .then((ps) => { if (!alive) return; setProducts(ps); setSelectedId(ps[0]?.id || null); })
+      .catch((e) => { if (!alive) return; setProducts([]); setError(e.message || 'Could not load products'); });
+    return () => { alive = false; };
+  }, [workspaceId]);
 
   const selected = useMemo(() => (products || []).find((p) => p.id === selectedId) || null, [products, selectedId]);
 
@@ -178,29 +105,40 @@ export default function ProductsPage({ workspaceId }) {
     return (products || []).filter((p) => `${p.name} ${p.area} ${p.description}`.toLowerCase().includes(q));
   }, [products, search]);
 
-  function saveProduct(form) {
-    if (modal?.mode === 'edit') {
-      update(modal.product.id, { name: form.name, area: form.area, description: form.description, owner: form.owner, color: form.color, status: form.status });
-    } else {
-      const p = {
-        id: uid(), name: form.name, area: form.area, description: form.description,
-        owner: form.owner, color: form.color, status: form.status || 'planning',
-        coverage: [], signals: [], web: [], initiatives: [],
-      };
-      setProducts((ps) => [p, ...(ps || [])]);
-      setSelectedId(p.id);
-      setTab('coverage');
+  async function saveProduct(form) {
+    setSaving(true); setError(null);
+    try {
+      if (modal?.mode === 'edit') {
+        const updated = await updateProduct(modal.product.id, form);
+        setProducts((ps) => (ps || []).map((p) => (p.id === updated.id ? { ...p, ...updated } : p)));
+      } else {
+        const created = await createProduct(form);   // starts unlinked; coverage is managed per integration
+        setProducts((ps) => [created, ...(ps || [])]);
+        setSelectedId(created.id);
+        setTab('overview');
+      }
+      setModal(null);
+    } catch (e) {
+      setError(e.message || 'Could not save the product');
+    } finally {
+      setSaving(false);
     }
-    setModal(null);
   }
 
-  function deleteProduct(id) {
-    if (!window.confirm('Delete this product? Its coverage, signals and initiatives view will be removed.')) return;
+  async function deleteProduct(id) {
+    if (!window.confirm('Delete this product? Its coverage and the data filed under it are removed from this workspace.')) return;
+    const prev = products;
     setProducts((ps) => {
-      const next = ps.filter((p) => p.id !== id);
+      const next = (ps || []).filter((p) => p.id !== id);
       if (id === selectedId) setSelectedId(next[0]?.id || null);
       return next;
     });
+    try {
+      await apiDeleteProduct(id);
+    } catch (e) {
+      setProducts(prev);   // revert on failure
+      setError(e.message || 'Could not delete the product');
+    }
   }
 
   if (!products) return <div className="pr-page"><div className="pr-rail-skel" /></div>;
@@ -225,9 +163,11 @@ export default function ProductsPage({ workspaceId }) {
           <svg className="ic pr-rail-search-ic" aria-hidden="true"><use href="#i-search" /></svg>
           <input className="pr-rail-search-input" placeholder="Search products" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
+        {error && !modal && (
+          <div className="pr-rail-empty" style={{ color: '#cf5a7a' }} role="alert">{error}</div>
+        )}
         <div className="pr-rail-list">
           {filtered.map((p) => {
-            const cov = p.coverage?.length || 0;
             const inits = p.initiatives?.length || 0;
             const st = PRODUCT_STATUS[p.status] || PRODUCT_STATUS.planning;
             const active = p.id === selectedId;
@@ -239,7 +179,7 @@ export default function ProductsPage({ workspaceId }) {
                     <span className="pr-rail-item-name">{p.name}</span>
                     <span className="pr-rail-item-statusdot" style={{ background: st.color }} title={st.label} />
                   </span>
-                  <span className="pr-rail-item-meta">{p.area} · {cov} integrations · {inits} initiatives</span>
+                  <span className="pr-rail-item-meta">{p.area} · {inits} initiatives</span>
                 </span>
               </button>
             );
@@ -254,7 +194,7 @@ export default function ProductsPage({ workspaceId }) {
           <div className="pr-blank">
             <div className="pr-blank-icon"><svg className="ic" aria-hidden="true"><use href="#i-grid" /></svg></div>
             <h2 className="pr-blank-title">No product selected</h2>
-            <p className="pr-blank-sub">Create a product to start mapping its coverage, signals and initiatives.</p>
+            <p className="pr-blank-sub">Create a product to start tracking its signals and initiatives.</p>
             <button className="pr-btn pr-btn--primary" onClick={() => setModal({ mode: 'create' })}>
               <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> Add product
             </button>
@@ -264,24 +204,22 @@ export default function ProductsPage({ workspaceId }) {
             product={selected}
             tab={tab}
             onTab={setTab}
-            onUpdate={(patch) => update(selected.id, patch)}
             onEdit={() => setModal({ mode: 'edit', product: selected })}
             onDelete={() => deleteProduct(selected.id)}
           />
         )}
       </main>
 
-      {modal && <ProductModal mode={modal.mode} initial={modal.product} onSave={saveProduct} onClose={() => setModal(null)} />}
+      {modal && <ProductModal mode={modal.mode} initial={modal.product} busy={saving} error={error} onSave={saveProduct} onClose={() => setModal(null)} />}
     </div>
   );
 }
 
 // ── Product detail (header + tabs + tab body) ──────────────────────────────────
-function ProductDetail({ product, tab, onTab, onUpdate, onEdit, onDelete }) {
+function ProductDetail({ product, tab, onTab, onEdit, onDelete }) {
   const st = PRODUCT_STATUS[product.status] || PRODUCT_STATUS.planning;
   const TABS = [
     { key: 'overview',    label: 'Overview',    icon: 'i-grid' },
-    { key: 'coverage',    label: 'Coverage',    icon: 'i-link',  count: product.coverage?.length },
     { key: 'signals',     label: 'Signals',     icon: 'i-bolt',  count: product.signals?.length },
     { key: 'web',         label: 'Web signals', icon: 'i-globe', count: product.web?.length },
     { key: 'initiatives', label: 'Initiatives', icon: 'i-rocket', count: product.initiatives?.length },
@@ -318,10 +256,6 @@ function ProductDetail({ product, tab, onTab, onUpdate, onEdit, onDelete }) {
             <span className="pr-head-owner"><Avatar name={product.owner} size={18} /> {product.owner || 'Unassigned'}</span>
           </span>
           <span className="pr-head-metaitem">
-            <span className="pr-head-metalabel">Coverage</span>
-            <span className="pr-head-metaval">{product.coverage?.length || 0}<span className="pr-head-metasub">/{INTEGRATIONS.length}</span></span>
-          </span>
-          <span className="pr-head-metaitem">
             <span className="pr-head-metalabel">Signals</span>
             <span className="pr-head-metaval">{product.signals?.length || 0}</span>
           </span>
@@ -345,10 +279,9 @@ function ProductDetail({ product, tab, onTab, onUpdate, onEdit, onDelete }) {
 
       <div className="pr-tab-body">
         {tab === 'overview'    && <OverviewTab product={product} onTab={onTab} />}
-        {tab === 'coverage'    && <CoverageTab product={product} onUpdate={onUpdate} />}
         {tab === 'signals'     && <SignalsTab product={product} />}
         {tab === 'web'         && <WebTab product={product} />}
-        {tab === 'initiatives' && <InitiativesTab product={product} onUpdate={onUpdate} />}
+        {tab === 'initiatives' && <InitiativesTab />}
       </div>
     </>
   );
@@ -356,10 +289,7 @@ function ProductDetail({ product, tab, onTab, onUpdate, onEdit, onDelete }) {
 
 // ── Overview ───────────────────────────────────────────────────────────────────
 function OverviewTab({ product, onTab }) {
-  const cov = product.coverage?.length || 0;
-  const pct = Math.round((cov / INTEGRATIONS.length) * 100);
   const kpis = [
-    { label: 'Coverage', value: `${cov}/${INTEGRATIONS.length}`, hint: `${pct}% of integrations`, icon: 'i-link', tab: 'coverage' },
     { label: 'Internal signals', value: product.signals?.length || 0, hint: 'from connected tools', icon: 'i-bolt', tab: 'signals' },
     { label: 'Web signals', value: product.web?.length || 0, hint: 'external mentions', icon: 'i-globe', tab: 'web' },
     { label: 'Initiatives', value: product.initiatives?.length || 0, hint: 'in flight', icon: 'i-rocket', tab: 'initiatives' },
@@ -425,88 +355,6 @@ function OverviewTab({ product, onTab }) {
             {(product.initiatives || []).length === 0 && <div className="pr-mini-empty">No initiatives yet.</div>}
           </div>
         </section>
-
-        <section className="pr-panel">
-          <div className="pr-panel-head">
-            <h3 className="pr-panel-title">Coverage</h3>
-            <button className="pr-link" onClick={() => onTab('coverage')}>Manage <svg className="ic" aria-hidden="true"><use href="#i-arrow-right" /></svg></button>
-          </div>
-          <div className="pr-panel-body">
-            <div className="pr-cov-ringrow">
-              <Ring pct={pct} color={product.color} />
-              <div className="pr-cov-ringtext">
-                <div className="pr-cov-ringnum">{cov} <span>of {INTEGRATIONS.length}</span></div>
-                <div className="pr-cov-ringlbl">integrations feeding this product</div>
-              </div>
-            </div>
-            <div className="pr-cov-chips">
-              {(product.coverage || []).slice(0, 10).map((s) => (
-                <span key={s} className="pr-cov-chip"><Logo slug={s} name={INT_NAME[s]} size={16} /> {INT_NAME[s]}</span>
-              ))}
-              {cov === 0 && <span className="pr-mini-empty">No integrations linked yet.</span>}
-            </div>
-          </div>
-        </section>
-      </div>
-    </div>
-  );
-}
-
-function Ring({ pct, color }) {
-  const r = 26, c = 2 * Math.PI * r;
-  const off = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
-  return (
-    <svg className="pr-ring" viewBox="0 0 64 64" width="64" height="64">
-      <circle cx="32" cy="32" r={r} fill="none" stroke="var(--hairline)" strokeWidth="7" />
-      <circle cx="32" cy="32" r={r} fill="none" stroke={color || 'var(--accent)'} strokeWidth="7" strokeLinecap="round"
-        strokeDasharray={c} strokeDashoffset={off} transform="rotate(-90 32 32)" />
-      <text x="32" y="36" textAnchor="middle" className="pr-ring-pct">{pct}%</text>
-    </svg>
-  );
-}
-
-// ── Coverage ────────────────────────────────────────────────────────────────────
-function CoverageTab({ product, onUpdate }) {
-  const linked = new Set(product.coverage || []);
-  const toggle = (slug) => {
-    onUpdate((p) => {
-      const set = new Set(p.coverage || []);
-      if (set.has(slug)) set.delete(slug); else set.add(slug);
-      return { coverage: [...set] };
-    });
-  };
-  const cov = linked.size;
-  const pct = Math.round((cov / INTEGRATIONS.length) * 100);
-  return (
-    <div className="pr-pad">
-      <div className="pr-section-intro">
-        <div>
-          <h3 className="pr-section-title">Integration coverage</h3>
-          <p className="pr-section-sub">Pick the tools whose data should feed this product. Linked integrations contribute signals, the knowledge graph and metrics.</p>
-        </div>
-        <div className="pr-cov-summary">
-          <Ring pct={pct} color={product.color} />
-          <div><b>{cov}</b> of {INTEGRATIONS.length} linked</div>
-        </div>
-      </div>
-      <div className="pr-intgrid">
-        {INTEGRATIONS.map((it) => {
-          const on = linked.has(it.slug);
-          return (
-            <button key={it.slug} className={`pr-int${on ? ' pr-int--on' : ''}`} onClick={() => toggle(it.slug)}
-              style={on ? { borderColor: `${product.color}66`, background: `${product.color}0f` } : undefined}>
-              <Logo slug={it.slug} name={it.name} size={26} />
-              <span className="pr-int-name">{it.name}</span>
-              <span className={`pr-int-state${on ? ' pr-int-state--on' : ''}`} style={on ? { color: product.color } : undefined}>
-                {on ? (
-                  <><svg className="ic" aria-hidden="true"><use href="#i-check" /></svg> Linked</>
-                ) : (
-                  <><svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> Link</>
-                )}
-              </span>
-            </button>
-          );
-        })}
       </div>
     </div>
   );
@@ -600,79 +448,17 @@ function WebTab({ product }) {
   );
 }
 
-// ── Initiatives (light board) ──────────────────────────────────────────────────
-function InitiativesTab({ product, onUpdate }) {
-  const [adding, setAdding] = useState(null);   // column key being added to
-  const [draft, setDraft] = useState('');
-  const inputRef = useRef(null);
-  useEffect(() => { if (adding) inputRef.current?.focus(); }, [adding]);
-
-  const add = (status) => {
-    const title = draft.trim();
-    if (!title) { setAdding(null); setDraft(''); return; }
-    onUpdate((p) => ({
-      initiatives: [...(p.initiatives || []), { id: `i_${Math.random().toString(36).slice(2, 8)}`, title, status, owner: product.owner || 'Unassigned', due: '—', signals: 0 }],
-    }));
-    setDraft(''); setAdding(null);
-  };
-  const remove = (id) => onUpdate((p) => ({ initiatives: (p.initiatives || []).filter((i) => i.id !== id) }));
-  const move = (id, status) => onUpdate((p) => ({ initiatives: (p.initiatives || []).map((i) => (i.id === id ? { ...i, status } : i)) }));
-
+// ── Initiatives — placeholder (the board was removed; new content lands here later) ──
+function InitiativesTab() {
   return (
     <div className="pr-pad">
       <div className="pr-section-intro">
         <div>
           <h3 className="pr-section-title">Initiatives</h3>
-          <p className="pr-section-sub">The work shipping against this product, grouped by stage.</p>
+          <p className="pr-section-sub">The work shipping against this product.</p>
         </div>
       </div>
-      <div className="pr-board">
-        {INIT_COLUMNS.map((col) => {
-          const items = (product.initiatives || []).filter((i) => i.status === col.key);
-          const nextStatus = INIT_COLUMNS[(INIT_COLUMNS.findIndex((c) => c.key === col.key) + 1) % INIT_COLUMNS.length].key;
-          return (
-            <div className="pr-col" key={col.key}>
-              <div className="pr-col-head">
-                <span className="pr-col-dot" style={{ background: col.color }} />
-                <span className="pr-col-name">{col.label}</span>
-                <span className="pr-col-count">{items.length}</span>
-                <button className="pr-col-add" title="Add initiative" onClick={() => { setAdding(col.key); setDraft(''); }}>
-                  <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
-                </button>
-              </div>
-              <div className="pr-cards">
-                {adding === col.key && (
-                  <div className="pr-initcard pr-initcard--add">
-                    <input ref={inputRef} className="pr-init-input" placeholder="Initiative title…" value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') add(col.key); if (e.key === 'Escape') { setAdding(null); setDraft(''); } }}
-                      onBlur={() => add(col.key)} />
-                  </div>
-                )}
-                {items.map((i) => (
-                  <div className="pr-initcard" key={i.id}>
-                    <div className="pr-initcard-top">
-                      <span className="pr-initcard-title">{i.title}</span>
-                      <button className="pr-initcard-x" title="Remove" onClick={() => remove(i.id)}>
-                        <svg className="ic" aria-hidden="true"><use href="#i-x" /></svg>
-                      </button>
-                    </div>
-                    <div className="pr-initcard-foot">
-                      <span className="pr-initcard-owner"><Avatar name={i.owner} size={18} /> {i.owner}</span>
-                      {i.signals > 0 && <span className="pr-initcard-sig"><svg className="ic" aria-hidden="true"><use href="#i-bolt" /></svg> {i.signals}</span>}
-                      {i.due && i.due !== '—' && <span className="pr-initcard-due">due {i.due}</span>}
-                    </div>
-                    <button className="pr-initcard-move" onClick={() => move(i.id, nextStatus)}>
-                      Move to {INIT_COLUMNS.find((c) => c.key === nextStatus).label} <svg className="ic" aria-hidden="true"><use href="#i-arrow-right" /></svg>
-                    </button>
-                  </div>
-                ))}
-                {items.length === 0 && adding !== col.key && <div className="pr-col-empty">Nothing here yet.</div>}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <EmptyState icon="i-rocket" title="Nothing here yet" sub="Initiatives for this product will live here." />
     </div>
   );
 }
@@ -688,7 +474,7 @@ function EmptyState({ icon, title, sub }) {
 }
 
 // ── Add / edit product modal ────────────────────────────────────────────────────
-function ProductModal({ mode, initial, onSave, onClose }) {
+function ProductModal({ mode, initial, busy, error, onSave, onClose }) {
   const [name, setName] = useState(initial?.name || '');
   const [area, setArea] = useState(initial?.area || '');
   const [owner, setOwner] = useState(initial?.owner || '');
@@ -757,10 +543,11 @@ function ProductModal({ mode, initial, onSave, onClose }) {
               </div>
             </div>
           </div>
+          {error && <div className="pr-modal-error" style={{ color: '#cf5a7a', fontSize: 13, padding: '0 2px' }} role="alert">{error}</div>}
           <div className="pr-modal-foot">
-            <button type="button" className="pr-btn" onClick={onClose}>Cancel</button>
-            <button type="submit" className="pr-btn pr-btn--primary" disabled={!name.trim()}>
-              {mode === 'edit' ? 'Save changes' : 'Create product'}
+            <button type="button" className="pr-btn" onClick={onClose} disabled={busy}>Cancel</button>
+            <button type="submit" className="pr-btn pr-btn--primary" disabled={!name.trim() || busy}>
+              {busy ? 'Saving…' : mode === 'edit' ? 'Save changes' : 'Create product'}
             </button>
           </div>
         </form>

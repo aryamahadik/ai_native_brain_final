@@ -8,6 +8,7 @@ import {
   saveStreamSelection, syncIntegration, getSyncStatus,
   connectIntegration, testConnection, disconnectIntegration, purgeIntegrationData,
 } from '@/lib/integrationsApi';
+import { listProducts, createProduct, setProductIntegration } from '@/lib/productsApi';
 
 const fmt = (n) => (n == null ? '—' : n.toLocaleString());
 const initials = (name) => (name || '?').slice(0, 2).toUpperCase();
@@ -89,6 +90,7 @@ const Ico = {
   arrow: <path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
   plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
   check: <path d="M5 12.5l4.2 4.2L19 6.5" strokeLinecap="round" strokeLinejoin="round" />,
+  sync: <path d="M21 12a9 9 0 11-2.64-6.36M21 4v5h-5" strokeLinecap="round" strokeLinejoin="round" />,
   bolt: <path d="M13 3L4 14h6l-1 7 9-11h-6l1-7z" strokeLinejoin="round" />,
   plug: <path d="M9 3v6m6-6v6M7 9h10v3a5 5 0 01-10 0V9zm5 8v4" strokeLinecap="round" strokeLinejoin="round" />,
   pulse: <path d="M3 12h4l2 6 4-14 2 8h6" strokeLinecap="round" strokeLinejoin="round" />,
@@ -152,7 +154,7 @@ function groupByCategory(list, sortRows) {
 }
 
 // ── landing: your connected integrations + an "Add integration" button ────────
-function Catalog({ items, onOpen, onAdd, stats }) {
+function Catalog({ items, onOpen, onAdd, stats, onSyncAll, syncingAll }) {
   const connected = items.filter(isConnected);
   const groups = groupByCategory(connected,
     (a, b) => (b.raw_count || 0) - (a.raw_count || 0) || a.name.localeCompare(b.name));
@@ -167,9 +169,18 @@ function Catalog({ items, onOpen, onAdd, stats }) {
           <span className="ig-sm-dot">·</span>
           <span className="ig-sm"><b>{stats.streams}</b> streams</span>
         </div>
-        <button className="ig-btn ig-btn--primary ig-addbtn" onClick={onAdd}>
-          <I name="plus" /> Add integration
-        </button>
+        <div className="ig-landhead-btns">
+          {connected.length > 0 && (
+            <button className="ig-btn ig-syncall" onClick={onSyncAll} disabled={syncingAll}
+                    title="Sync every connected integration">
+              <span className={syncingAll ? 'ig-spin' : undefined}><I name="sync" /></span>
+              {syncingAll ? 'Syncing…' : 'Sync all'}
+            </button>
+          )}
+          <button className="ig-btn ig-btn--primary ig-addbtn" onClick={onAdd}>
+            <I name="plus" /> Add integration
+          </button>
+        </div>
       </div>
 
       {connected.length === 0 ? (
@@ -343,6 +354,186 @@ function ActivityList({ runs }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ── Products tab: which workspace products THIS integration feeds ──────────────
+// (1) the ADDED list — products this integration feeds. Each added product can be ENABLED/DISABLED
+// (a toggle: enabled feeds its investigations, disabled pauses it but keeps it in the list) and
+// DELETED (removed from this integration — you'd add it again). (2) "Add product" opens a POPUP
+// (like the Add-integration picker) where you pick from your already-created products or create a
+// new one. Same product↔integration coverage map as the Products section's Coverage tab.
+function ProductAccessTab({ slug, integrationName, toast }) {
+  const [products, setProducts] = useState(null);   // null = loading
+  const [modal, setModal] = useState(false);        // "Add product" popup open
+
+  useEffect(() => {
+    let live = true;
+    listProducts().then((ps) => { if (live) setProducts(ps); })
+      .catch((e) => { if (live) { setProducts([]); toast(e.message || 'Could not load products', 'err'); } });
+    return () => { live = false; };
+  }, [toast]);
+
+  const statusOf = (p) => (p.integrations || {})[slug];   // 'enabled' | 'disabled' | undefined
+  const isAdded = (p) => statusOf(p) === 'enabled' || statusOf(p) === 'disabled';
+  const added = (products || []).filter(isAdded);
+
+  // optimistic status change. status ∈ 'enabled' | 'disabled' | 'removed'
+  async function setStatus(p, status) {
+    const prevMap = p.integrations || {};
+    const optimistic = { ...prevMap };
+    if (status === 'removed') delete optimistic[slug]; else optimistic[slug] = status;
+    setProducts((ps) => ps.map((x) => (x.id === p.id ? { ...x, integrations: optimistic } : x)));
+    try {
+      const fresh = await setProductIntegration(p.id, slug, status);
+      setProducts((ps) => ps.map((x) => (x.id === p.id ? { ...x, ...fresh } : x)));
+      const msg = status === 'enabled' ? `Added “${p.name}” — ${integrationName} feeds it`
+        : status === 'disabled' ? `Disabled “${p.name}” for ${integrationName}`
+        : `Removed “${p.name}” from ${integrationName}`;
+      toast(msg, 'ok');
+    } catch (e) {
+      setProducts((ps) => ps.map((x) => (x.id === p.id ? { ...x, integrations: prevMap } : x)));
+      toast(e.message || 'Could not update', 'err');
+    }
+  }
+
+  // create a new product (starts unlinked) and prepend it; returns the created product
+  async function createNew(name) {
+    const created = await createProduct({ name });
+    setProducts((ps) => [created, ...(ps || [])]);
+    return created;
+  }
+
+  return (
+    <div className="ig-pa">
+      <div className="ig-pa-head">
+        <div>
+          <h3 className="ig-serif ig-pa-title">Products</h3>
+          <p className="ig-pa-sub">The products {integrationName} feeds. Enable a product and its investigations pull from {integrationName}; disable to pause it, or delete to remove it from this integration.</p>
+        </div>
+        <div className="ig-pa-headright">
+          {products && <span className="ig-pa-count">{added.length} added</span>}
+          <button className="ig-btn ig-btn--dark" onClick={() => setModal(true)}><I name="plus" size={13} /> Add product</button>
+        </div>
+      </div>
+
+      {/* Added list — each product: enable/disable toggle + delete ─────────────── */}
+      {!products ? (
+        <div className="ig-pa-list">{[...Array(2)].map((_, i) => <div key={i} className="ig-skel" style={{ height: 56, marginBottom: 8, borderRadius: 12 }} />)}</div>
+      ) : added.length === 0 ? (
+        <div className="ig-tabph" style={{ minHeight: 200 }}>
+          <div className="ig-tabph-ic"><I name="doc" size={22} /></div>
+          <div className="ig-tabph-title">No products added</div>
+          <p>Click “Add product” to choose from your products (or create one). {integrationName}’s data will feed the ones you add.</p>
+        </div>
+      ) : (
+        <div className="ig-pa-list">
+          {added.map((p) => {
+            const on = statusOf(p) === 'enabled';
+            return (
+              <div key={p.id} className={`ig-pa-row ${on ? 'on' : 'off'}`}>
+                <span className="ig-pa-swatch" style={{ background: p.color || '#1863dc' }}>{initials(p.name)}</span>
+                <div className="ig-pa-info">
+                  <div className="ig-pa-name">{p.name}</div>
+                  <div className="ig-pa-meta">{on ? `${integrationName} feeds this product` : `Disabled — ${integrationName} paused`}</div>
+                </div>
+                <div className="ig-pa-actions">
+                  <button className={`ig-toggle ${on ? 'on' : ''}`} onClick={() => setStatus(p, on ? 'disabled' : 'enabled')}
+                          aria-pressed={on} title={on ? 'Disable (pause)' : 'Enable'}
+                          aria-label={`${on ? 'Disable' : 'Enable'} ${integrationName} for ${p.name}`} />
+                  <button className="ig-pa-del" onClick={() => setStatus(p, 'removed')} title="Remove from this integration"
+                          aria-label={`Remove ${p.name} from ${integrationName}`}><I name="trash" size={14} /></button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {modal && (
+        <AddProductModal
+          products={products || []} integrationName={integrationName}
+          isAdded={isAdded} onAdd={(p) => setStatus(p, 'enabled')} onCreate={createNew}
+          onClose={() => setModal(false)} toast={toast}
+        />
+      )}
+    </div>
+  );
+}
+
+// ── "Add product" popup — pick from your products or create a new one ──────────
+function AddProductModal({ products, integrationName, isAdded, onAdd, onCreate, onClose, toast }) {
+  const [q, setQ] = useState('');
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef(null);
+  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const term = q.trim().toLowerCase();
+  const rows = (products || []).filter((p) => !term || `${p.name} ${p.area || ''}`.toLowerCase().includes(term));
+
+  async function create() {
+    const name = draft.trim();
+    if (!name) return;
+    setBusy(true);
+    try {
+      const created = await onCreate(name);
+      setDraft('');
+      toast(`Created “${created.name}” — click Add to use it here`, 'ok');
+    } catch (e) {
+      toast(e.message || 'Could not create product', 'err');
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="ig-modal-overlay" onClick={onClose} role="presentation">
+      <div className="ig-modal ig-modal--picker" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Add a product">
+        <div className="ig-modal-head">
+          <div>
+            <div className="ig-modal-title">Add a product</div>
+            <div className="ig-modal-sub">Choose which products {integrationName}’s data feeds, or create a new one.</div>
+          </div>
+          <button className="ig-modal-x" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        <div className="ig-picker-search">
+          <div className="ig-pa-add" style={{ marginBottom: 10 }}>
+            <input ref={inputRef} className="ig-pa-input" placeholder="Create a new product…" value={draft} disabled={busy}
+                   onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') create(); }} />
+            <button className="ig-btn ig-btn--primary" onClick={create} disabled={busy || !draft.trim()}>{busy ? 'Adding…' : 'Create'}</button>
+          </div>
+          <div className="ig-search-wrap">
+            <span className="ig-search-ico"><I name="search" size={16} /></span>
+            <input className="ig-search-in" placeholder="Search your products…" value={q}
+                   onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
+            {q && <button className="ig-search-clear" onClick={() => setQ('')} aria-label="Clear search">×</button>}
+          </div>
+        </div>
+        <div className="ig-picker-body">
+          {rows.length === 0 ? (
+            <div className="ig-empty">{(products || []).length === 0 ? 'No products yet — create one above.' : `No products match “${q}”.`}</div>
+          ) : rows.map((p) => {
+            const addedAlready = isAdded(p);
+            return (
+              <button key={p.id} className="ig-picker-row" onClick={() => { if (!addedAlready) onAdd(p); }} disabled={addedAlready}>
+                <span className="ig-pa-swatch" style={{ background: p.color || '#1863dc' }}>{initials(p.name)}</span>
+                <div className="ig-picker-row-id">
+                  <div className="ig-picker-row-name">{p.name}</div>
+                  <div className="ig-picker-row-desc">{p.area || 'No area'}</div>
+                </div>
+                {addedAlready
+                  ? <span className="ig-picker-tag"><I name="check" size={12} /> Added</span>
+                  : <span className="ig-picker-cta">Add <I name="plus" size={13} /></span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -678,8 +869,13 @@ function Detail({ slug, onBack, toast, connectedCount }) {
         </div>
       )}
 
+      {/* ── PRODUCTS — which workspace products this integration feeds ─────── */}
+      {tab === 'Products' && (
+        <ProductAccessTab slug={slug} integrationName={detail.name} toast={toast} />
+      )}
+
       {/* ── other tabs: scaffolded placeholders ───────────────────────────── */}
-      {tab !== 'Overview' && tab !== 'Field mapping' && (
+      {tab !== 'Overview' && tab !== 'Field mapping' && tab !== 'Products' && (
         <div className="ig-tabph">
           <div className="ig-tabph-ic"><I name="doc" size={22} /></div>
           <div className="ig-tabph-title">{tab}</div>
@@ -724,6 +920,25 @@ export default function IntegrationConnect() {
   const [toastKind, setToastKind] = useState('ok');
   const toast = useCallback((m, kind = 'ok') => { setToastMsg(m); setToastKind(kind); setTimeout(() => setToastMsg(''), 2600); }, []);
 
+  // SYNC ALL — one click syncs every connected integration (sequentially, with live progress) so the user
+  // doesn't have to open each one. Mirrors the per-integration doSync (real, dry_run:false), then refreshes.
+  const [syncingAll, setSyncingAll] = useState(false);
+  const onSyncAll = useCallback(async () => {
+    const connected = (catalog?.integrations || []).filter((i) => i.has_credentials || i.status === 'connected');
+    if (!connected.length) { toast('No connected integrations to sync.', 'warn'); return; }
+    setSyncingAll(true);
+    let ok = 0, fail = 0, records = 0;
+    for (let n = 0; n < connected.length; n++) {
+      const it = connected[n];
+      toast(`Syncing ${it.name}… (${n + 1}/${connected.length})`, 'ok');
+      try { const r = await syncIntegration(it.slug, { dry_run: false }); ok += 1; records += (r.records_total || 0); }
+      catch { fail += 1; }
+    }
+    try { setCatalog(await getCatalog()); } catch { /* keep the current data on a refresh hiccup */ }
+    setSyncingAll(false);
+    toast(`Synced ${ok}/${connected.length} · ${fmt(records)} records${fail ? ` · ${fail} failed` : ''}`, fail ? 'warn' : 'ok');
+  }, [catalog, toast]);
+
   useEffect(() => { getCatalog().then(setCatalog).catch(() => setCatalog({ integrations: [] })); }, []);
 
   const stats = catalog ? {
@@ -744,7 +959,8 @@ export default function IntegrationConnect() {
       ) : openSlug ? (
         <Detail slug={openSlug} onBack={() => { setOpenSlug(null); getCatalog().then(setCatalog); }} toast={toast} connectedCount={stats.connected} />
       ) : (
-        <Catalog items={catalog.integrations} onOpen={setOpenSlug} onAdd={() => setPickerOpen(true)} stats={stats} />
+        <Catalog items={catalog.integrations} onOpen={setOpenSlug} onAdd={() => setPickerOpen(true)} stats={stats}
+                 onSyncAll={onSyncAll} syncingAll={syncingAll} />
       )}
       {pickerOpen && (
         <AddPicker

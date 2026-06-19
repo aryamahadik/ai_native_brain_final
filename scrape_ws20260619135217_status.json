@@ -1,6 +1,6 @@
 {
-  "total": 49,
-  "open": 44,
+  "total": 59,
+  "open": 54,
   "partial": 4,
   "blocked": 1,
   "failed": 0,
@@ -494,6 +494,106 @@
       "blocked_after_page": null,
       "block_reason": null,
       "note": "1 page(s) fully accessible"
+    },
+    "https://www.reddit.com/r/SCREENPRINTING/comments/6u53gr/how_much_cheaper_woulda_real_shirt_wholesaler_be/": {
+      "status": "open",
+      "domain": "www.reddit.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.bbb.org/us/de/wilmington/profile/clothing/jiffyshirtscom-us-lp-0251-7003259/complaints": {
+      "status": "open",
+      "domain": "www.bbb.org",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.law360.com/cases/68c9cfaa5fff8f24e133c413": {
+      "status": "open",
+      "domain": "www.law360.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.disboards.com/threads/anyone-order-from-jiffyshirts-com.1970535/": {
+      "status": "open",
+      "domain": "www.disboards.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.jiffylubelive.com/shows": {
+      "status": "open",
+      "domain": "www.jiffylubelive.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.jiffylube.com/customer-feedback": {
+      "status": "open",
+      "domain": "www.jiffylube.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://findbusinessaddress.com/jiffy-lube-contact-number-138875": {
+      "status": "open",
+      "domain": "findbusinessaddress.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.jiffyshirts.com/?category=Sweatshirt&brand=Gildan&style=All+Hoodies": {
+      "status": "open",
+      "domain": "www.jiffyshirts.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://realreviews.io/reviews/jiffyshirts.com": {
+      "status": "open",
+      "domain": "realreviews.io",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.sitelike.org/similar/jiffyshirts.com/": {
+      "status": "open",
+      "domain": "www.sitelike.org",
+      "pages_scraped": 3,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "3 page(s) fully accessible"
     }
   }
 }

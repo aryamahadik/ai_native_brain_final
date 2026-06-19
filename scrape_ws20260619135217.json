@@ -12641,5 +12641,2325 @@
         "has_link": false
       }
     }
+  },
+  {
+    "url": "https://www.reddit.com/r/SCREENPRINTING/comments/6u53gr/how_much_cheaper_woulda_real_shirt_wholesaler_be/",
+    "index": 56,
+    "parent_url": null,
+    "data": {
+      "page_type": "forum_post",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [
+        {
+          "type": "forum_post",
+          "title": "How much cheaper woulda \"real\" shirt wholesaler be than a place like jiffyshirts.com?",
+          "text": "Don't have a tax number, and can't get an account or pricing from any of the \"good\" places. Is it worth the effort, as in: will the savings add up enough to cover the hassle of creating the accounts?",
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "It's cheaper but you'll have to report to the tax man when April comes around which means book keeping. If you do it get on top of that and stay on top of it.",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Much cheaper. I spot checked one of my most used shirts and I'm paying about 40% less than what jiffy is charging.",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "How much does shipping add to the end price at 50-75 shirts ( rough guess)?",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Zero. All my wholesalers have free freight on either 150 or 200 dollar orders",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "It depends on your volume. 75 G2000s from S&S, for example, does not meet the free shipping minimum and would cost you $53.33 in freight, totalling $205.51. In this case you'd be better off with the $181.50 total from jiffyshirts",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "The hassle of filling out a form at the county center for a tax is number... yes.",
+          "sentiment": "negative",
+          "confidence": 0.8,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I can do wholesale prices without a tax number or account, check out my latest post to find out more details.",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "What would you expect to pay to ship 50-75 shirts?",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2017-08-16",
+          "time": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "I pay $1.81 for a black G2000",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": "2017-08-16",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/r/SCREENPRINTING/comments/6u53gr/how_much_cheaper_woulda_real_shirt_wholesaler_be/?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.bbb.org/us/de/wilmington/profile/clothing/jiffyshirtscom-us-lp-0251-7003259/complaints",
+    "index": 58,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.95,
+      "items": [
+        {
+          "type": "summary",
+          "title": "Overall Rating Summary",
+          "text": "34 total complaints in the last 3 years. 22 complaints closed in the last 12 months.",
+          "rating": 7.8,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.92,
+          "date": "2024-03-15",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Review title if present",
+          "text": "Full review text...",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-03-20",
+          "time": "2 days ago"
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "Example comment expressing an opinion...",
+          "sentiment": "neutral",
+          "confidence": 0.78,
+          "date": "2024-03-18",
+          "time": "2 days ago"
+        },
+        {
+          "type": "forum_post",
+          "title": "Thread title here",
+          "text": "Full forum post text...",
+          "sentiment": "negative",
+          "confidence": 0.85,
+          "date": "2024-03-10"
+        },
+        {
+          "type": "article",
+          "title": "Full Article Title",
+          "text": "Complete article text merged together...",
+          "sentiment": "positive",
+          "confidence": 0.72,
+          "date": "2024-03-10"
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.law360.com/cases/68c9cfaa5fff8f24e133c413",
+    "index": 59,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.5,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.law360.com/reviews?page=2",
+    "index": 254,
+    "parent_url": "https://www.law360.com/cases/68c9cfaa5fff8f24e133c413",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.5,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews?page=3",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.disboards.com/threads/anyone-order-from-jiffyshirts-com.1970535/",
+    "index": 60,
+    "parent_url": null,
+    "data": {
+      "page_type": "forum_post",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.85,
+      "items": [
+        {
+          "type": "forum_post",
+          "title": "Anyone order from Jiffyshirts.com?",
+          "text": "Thinking of getting our shirts through there that I'll be personalizing, but was wondering if anyone has ordered any, and could tell me how they are in size? As in, do they run true-to-size? Dh usually wears a medium shirt, I wear a small... so should I order us those sizes or go up 1 size? I hate overly baggy shirts, but want to make sure its not gonna be too tight either. These are the 3 I'm think of getting... For me: http://www.jiffyshirts.com/tshirts/women/gildan/2000L/?idcust=936811524 for dh: http://www.jiffyshirts.com/tshirts/shortsleeve/gildan/5000/?idcust=936811524 and for dd's: http://www.jiffyshirts.com/tshirts/kids/gildan/5000B/?idcust=936811524",
+          "sentiment": "neutral",
+          "confidence": 0.85,
+          "date": "2008-10-01"
+        },
+        {
+          "type": "forum_post",
+          "title": null,
+          "text": "I just ordered from there. I think it depends on the brand and the particular shirt. I order pre-shrunk cotton and found them pretty true to size. There was one ringer tee in a ladies that I order 2 sizes larger than normal - the reviewers stated this one ran small so I checked out the size chart and ordered up. I did actually look at the measurements on the size charts before I ordered. Some brands run wider and some run longer. I order some of the kids shirts a size up because I wanted them to be able to wear them a while but I probably could have stayed in their normal size. I compared the shirts to my kid tees from playing on sports teams to have a better idea of size. FYI - Rabbit skins toddler sizes run small and Gildan toddler runs a bit big. I looked at the same tees, but ended up going with Anvil. Hope this helps! Shelly",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2008-10-01"
+        },
+        {
+          "type": "forum_post",
+          "title": null,
+          "text": "So the Anvil ones run true to size for the most part? Was just looking at other brands, cause the color I wanted to get us all is sold out in dh's in the Gildan brand, so maybe I should just go with Anvil for all of us....",
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": "2008-10-01"
+        },
+        {
+          "type": "forum_post",
+          "title": null,
+          "text": "I think they are true to size. My dh is a big guy with broad shoulders and fit in the Anvil XL, even though these shirts run a bit narrower and a bit longer than the Gildan. I went with a medium in a ladies fit because I'd rather have it a bit loose than to have it snug, especially when I kmnow I will be hot.",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2008-10-01"
+        },
+        {
+          "type": "forum_post",
+          "title": null,
+          "text": "I ordered the gildan shirts because they have a ladies cut, mens and childrens all with the matching colors, if you are as picky about that as i am, so it made it easier, ours all fit true to size but one of the many i ordered shrunk up in length and they sent me a replacement the next day. I would just suggest not drying them and washing them in cold water, just in case, i figured better safe than sorry, hope this helps",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2008-10-01"
+        },
+        {
+          "type": "forum_post",
+          "title": null,
+          "text": "I ordered Anvil & Gildan in ladies and thought they ran pretty much true to size. Definitely not \"loose\"! I also ordered Mens again true to size. I did find some pin holes in a few of the shirts - of course, not until I had washed them and was ironing on the transfers so it was too late to send them back. Most people probably wouldn't have noticed the holes I noticed. I also didn't like their return policy (return fee) so after my first batch of about 30 shirts, I ordered the next 30+ from shirtsupplier and was more pleased with the quality and their return policy!",
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": "2008-10-02"
+        },
+        {
+          "type": "forum_post",
+          "title": null,
+          "text": "The Gildan I just received yesterday seem true to size but they are advertised as heavy Ts and are anything but. Back to Hanes for me!",
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2008-10-04"
+        },
+        {
+          "type": "forum_post",
+          "title": null,
+          "text": "yep, you need to pay attention to the oz. (i.e., 5.6 oz tee). They're lighter than I thought they'd be which worked out well for me as we went in May and I can't imagine being in a heavy 100% cotton shirt weighing more in the FL humidity. But, it was a surprise.",
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": "2008-10-05"
+        },
+        {
+          "type": "forum_post",
+          "title": null,
+          "text": "I ordered by Blank Hoodies and ZeroOneApparel there is available best quality blank garment items use for promotional activities with huge best collection blank apparel and also I got return policy without any hidden charges.",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2016-12-26"
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/threads/anyone-order-from-jiffyshirts-com.1970535/page-2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.jiffylubelive.com/shows",
+    "index": 61,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.75,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "/shows?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.jiffylubelive.com/shows?page=2",
+    "index": 256,
+    "parent_url": "https://www.jiffylubelive.com/shows",
+    "data": {
+      "page_type": "event_calendar",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "/shows?page=3",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.jiffylube.com/customer-feedback",
+    "index": 62,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [
+        {
+          "type": "article",
+          "title": "Jiffy Lube Customer Feedback",
+          "text": "Jiffy Lube strives to provide an excellent customer experience, so we want to hear from you. Please take a moment to fill out the Jiffy Lube Customer Feedback form to help us serve you better.",
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null
+        }
+      ],
+      "pagination": {
+        "type": "none",
+        "href": null,
+        "has_link": false
+      }
+    }
+  },
+  {
+    "url": "https://findbusinessaddress.com/jiffy-lube-contact-number-138875",
+    "index": 63,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.7,
+      "items": [
+        {
+          "type": "article",
+          "title": "Jiffy Lube Contact Number and Email Address",
+          "text": "Jiffy Lube International is one of an automotive company. The Jiffy Lube International company was started its services in the year of 1979. It has its headquarter in Houston. The company provides several services such as oil change, car maintenance, fuel system, tire rotation, drive train, engine, transmission, air conditioning, air filtration, electrical system, cooling system, inspections and emissions, transmission, and windshield services. It has a central service center which is situated in North America region. The company provides services with its supporting companies that is a Shell Oil Company. Jiffy Lube has also authorized stations across the Canada and in the United States. It is owned by Pennzoil company. The company Jiffy Lube International operates more than 2,200 branches as per the record of 2008. Shell Oil Company works as a parent company of Jiffy Lube International. Mailing Address of Jiffy Lube The customer service representatives of Jiffy Lube are very helpful and always work for the customer satisfaction. Besides contact numbers and email addresses, the customers can also write the company officials through mailing Medium. The mailing address where on which you can write the customer care department of Jiffy Lube is written below: Jiffy Lube International, Inc. P.O. Box 4427 Houston, TX 77210-4458 Toll Free Number of Jiffy Lube The customers can know more about the Jiffy Lube by calling on their toll free number. Jiffy Lube officials have made this toll free number available, so that customers can communicate with them without being charged. This toll free number is available to both the customer members and non-members of Jiffy Lube. The toll free number of Essence Healthcare is written below: (800) 344-6933 Customer Service Hours of Jiffy Lube Customers can contact the customer service representatives or visit the store on different timings. But the customer service representatives are available on fixed timings. The customer service hours through which the customers can contact or visit the stores are written below: Monday-Friday: 7AM - 7PM CT Career at Jiffy Lube Jiffy Lube is a place where perseverance people work as to satisfy the needs of the consumers With this goal, a wide range of career opportunities are being rendered by the Jiffy Lube to the talented and passionate individuals in various comprehensive areas. Jiffy Lube is also delivering job opportunities for the interested aspirants, the talented and creative people can join the Jiffy Lube. The customers can get the full job related info on the career page of the company. Here we are providing the direct link that will take you to the career page of Jiffy Lube: https://www.jiffylube.com/careers",
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null
+        },
+        {
+          "type": "article",
+          "title": "From Where to Get More Infomation of Jiffy Lube:",
+          "text": "Search in google Jiffy Lube with the name Google Plus, Facebook, Twitter, linkidin Pages and you will find more information on these pages. Search in google like Jiffy Lube Google Plus Page. Ask Jiffy Lube for toll free: When you call to Jiffy Lube, ask for toll free number to enjoy charge free calling. Calling Jiffy Lube: At the first step When you call to Jiffy Lube please do not forget to tell them that you have found their contact number on findbusinessaddress.com. What was the discussion over the phone with Jiffy Lube, Please express HERE",
+          "sentiment": "neutral",
+          "confidence": 0.7,
+          "date": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://findbusinessaddress.com/reviews?page=2",
+    "index": 257,
+    "parent_url": "https://findbusinessaddress.com/jiffy-lube-contact-number-138875",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.5,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews?page=3",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.jiffyshirts.com/?category=Sweatshirt&brand=Gildan&style=All+Hoodies",
+    "index": 65,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_listing",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [
+        {
+          "type": "product",
+          "title": "G185 Gildan Unisex Heavy Blend™ 50/50 Hoodie Black",
+          "text": "G185 Gildan Unisex Heavy Blend™ 50/50 Hoodie Black",
+          "price": 12.93,
+          "currency": "USD",
+          "sentiment": "neutral",
+          "confidence": 0.8
+        },
+        {
+          "type": "product",
+          "title": "G185B Gildan Youth Heavy Blend™ 50/50 Hoodie Navy",
+          "text": "G185B Gildan Youth Heavy Blend™ 50/50 Hoodie Navy",
+          "price": 12.8,
+          "currency": "USD",
+          "sentiment": "neutral",
+          "confidence": 0.8
+        },
+        {
+          "type": "product",
+          "title": "G186 Gildan Unisex Heavy Blend™  50/50 Full-Zip Hoodie Sport Gray",
+          "text": "G186 Gildan Unisex Heavy Blend™  50/50 Full-Zip Hoodie Sport Gray",
+          "price": 20.27,
+          "currency": "USD",
+          "sentiment": "neutral",
+          "confidence": 0.8
+        },
+        {
+          "type": "product",
+          "title": "G186B Gildan Youth Heavy Blend™ 50/50 Full-Zip Hoodie Black",
+          "text": "G186B Gildan Youth Heavy Blend™ 50/50 Full-Zip Hoodie Black",
+          "price": 20.06,
+          "currency": "USD",
+          "sentiment": "neutral",
+          "confidence": 0.8
+        },
+        {
+          "type": "product",
+          "title": "G125 Gildan Unisex DryBlend®  50/50 Hoodie Maroon",
+          "text": "G125 Gildan Unisex DryBlend®  50/50 Hoodie Maroon",
+          "price": 21.28,
+          "currency": "USD",
+          "sentiment": "neutral",
+          "confidence": 0.8
+        },
+        {
+          "type": "product",
+          "title": "SF500 Gildan Softstyle Hoodie Heather Black",
+          "text": "SF500 Gildan Softstyle Hoodie Heather Black",
+          "price": 16.0,
+          "currency": "USD",
+          "sentiment": "neutral",
+          "confidence": 0.8
+        },
+        {
+          "type": "product",
+          "title": "SF500B Gildan Youth Softstyle Midweight Fleece Hoodie Black",
+          "text": "SF500B Gildan Youth Softstyle Midweight Fleece Hoodie Black",
+          "price": 15.4,
+          "currency": "USD",
+          "sentiment": "neutral",
+          "confidence": 0.8
+        },
+        {
+          "type": "product",
+          "title": "SF600 Gildan Unisex Softstyle Fleece Hoodie Red",
+          "text": "SF600 Gildan Unisex Softstyle Fleece Hoodie Red",
+          "price": 23.53,
+          "currency": "USD",
+          "sentiment": "neutral",
+          "confidence": 0.8
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "https://www.jiffyshirts.com/?category=Sweatshirt&brand=Gildan&style=All+Hoodies&page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.jiffyshirts.com/?category=Sweatshirt&brand=Gildan&style=All+Hoodies&page=2",
+    "index": 258,
+    "parent_url": "https://www.jiffyshirts.com/?category=Sweatshirt&brand=Gildan&style=All+Hoodies",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.5,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "https://www.jiffyshirts.com/?category=Sweatshirt&brand=Gildan&style=All+Hoodies&page=3",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://realreviews.io/reviews/jiffyshirts.com",
+    "index": 66,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "positive",
+      "overall_confidence": 0.95,
+      "items": [
+        {
+          "type": "summary",
+          "title": "Overall Rating Summary",
+          "text": "Jiffy.com has a 4.7 - star rating from 13 customer reviews. Check reviews, share your experience, and determine if it's legit & reliable or potentially a scam.",
+          "rating": 4.7,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.92,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "I made a mistake on my last order and when",
+          "text": "I made a mistake on my last order and when I contacted them I got a quick reply and clear steps to fix it. I will buy from Jiffy every time!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-06-27",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Jiffy is always fast with my orders and their customer service",
+          "text": "Jiffy is always fast with my orders and their customer service is really good! When I was filling out my tax exempt form, I mistakenly put the sign date as 1999. They emailed me kindly about the error and showed a lot of patience. I told them I was with my kid when filling it out and I put my birth year by accident instead of 2024. The guy helping me was very nice. At first, I felt a bit awkward about the mistake but he made me smile. They pay close attention and really care about their customers, and that’s why I like them!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-06-18",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "I recently ordered custom T-shirts from",
+          "text": "I recently ordered custom T-shirts from Jiffy.com, and I am very happy with the whole experience! From beginning to end, they made everything simple, and their focus on customer service really shows.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-03-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The overall experience has always been nice",
+          "text": "The overall experience has always been nice, fairly priced, and items have been delivered in an effecient way. The quality of the products meets my needs, and communication has been clear throughout the process.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-10-17",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Jiffy is super fast with my orders and they have awesome",
+          "text": "Jiffy is super fast with my orders and they have awesome customer service! When I was completing my tax exempt form, I mistakenly wrote the signing date as 1999. They reached out to me about it, showing a lot of patience. I told them I was with my child while filling it out and I accidentally wrote my birth year instead of 2024. The person who helped me was really kind. I felt a bit silly about the error, but he made me smile. They are caring and listen to their customers, which is something I really appreciate about them!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-10-15",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "I regularly buy my tees from Jiffy.",
+          "text": "I regularly buy my tees from Jiffy. Quick shipping, speedy replies to problems. They fixed my issue immediately, some shirts were damaged but they were swapped out the next day. If I could give 100 stars, I would.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-08-24",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "They work hard to get things to you on time.",
+          "text": "They work hard to get things to you on time. While delays can happen, they always send notifications if there’s an issue. Sometimes, the items even arrive ahead of schedule. In my view, the quality, cost, and support are all good.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-08-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "I only get my shirts from Jiffy.",
+          "text": "I only get my shirts from Jiffy. Even though there was a mix-up and delay with my delivery, a team member quickly handled the issue via email. This is why I trust Jiffy; they genuinely value their customers!! My business can ALWAYS rely on Jiffy!! Thanks a lot!! Keep up the grat work!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-08-05",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The website was simple to navigate.",
+          "text": "The website was simple to navigate. My shirts arrived on time and they were of good quality. I will surely consider using Jiffy Shirts again.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-03-23",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "So, like, my shirts came",
+          "text": "So, like, my shirts came faster than they said! They're okay quality, but like, some of them had these thread things sticking out from the seams, but I could like, just snip them off, no biggie.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-03-19",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "I've bought hoodies, sweatshirts,",
+          "text": "I've bought hoodies, sweatshirts, and t-shirts from this company several times, and I really enjoy it. The delivery is quick, the quality is excellent, and I never encounter any problems.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-03-05",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Jiffy provided exceptional service, exceeding expectations with lightning-fast delivery",
+          "text": "Jiffy provided exceptional service, exceeding expectations with lightning-fast delivery. Despite a tight deadline, I received my order promptly, without paying extra for expedited shipping. This efficiency allowed me to complete my project well ahead of schedule, giving me peace of mind and ensuring its success. Thank you, Jiffy, for your reliability and commitment to customer satisfaction!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2024-02-09",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The shipping experience has deteriorated significantly",
+          "text": "The shipping experience has deteriorated significantly. Initially reliable, it's now plagued by delays and poor communication. Promised delivery dates are missed without notice until the last minute, causing frustration and inconvenience. This decline in service quality suggests a lack of concern on their part. Hopefully, they address these issues promptly to regain customer trust and satisfaction.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2024-02-09",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.sitelike.org/similar/jiffyshirts.com/",
+    "index": 67,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [
+        {
+          "type": "summary",
+          "title": "Overall Rating Summary",
+          "text": "JiffyShirts is an online retailer specializing in custom T-shirts, apparel, and accessories. They offer bulk ordering options, fast printing, and competitive pricing, catering to businesses, organizations, and individuals looking for personalized clothing solutions. Explore the full list below to compare features, reliability and popularity before choosing the best one for you.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "blankapparel.com",
+          "text": "Wholesale Blank Apparel including t-shirts, polo shirts, hoodies, tank tops and more - BlankApparel.com. Discover premium blank apparel for customization at BlankApparel.com. Shop a wide range of blank t-shirts, hoodies, and accessories perfect for your brand or personal projects. BlankApparel.com is your go-to online store for high-quality blank clothing essentials. We offer a diverse selection of blank t-shirts, hoodies, and accessories suitable for customization, bulk orders, and branding. Perfect for businesses, event organizers, and individuals seeking reliable and affordable blank apparel options.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "shirtspace.com",
+          "text": "Blank Wholesale Clothing & Bulk T Shirt Apparel | ShirtSpace. Find the largest selection of wholesale blank apparel at ShirtSpace! Shop now for blank t-shirts, sweatshirts & more at discounted prices! No order minimums! ShirtSpace.com is an online platform specializing in custom t-shirts and apparel printing services. They offer a wide variety of styles, colors, and sizes for bulk and individual orders, providing high-quality products at affordable prices with fast delivery.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "ssactivewear.com",
+          "text": "Wholesale Clothing at Case & Piece Pricing | S&S Activewear. Discover high-quality activewear at SS Activewear. Shop our collection of stylish and functional workout apparel designed to fit your active lifestyle. SS Activewear offers a wide range of premium workout and athletic clothing designed for comfort, performance, and style. Whether you're at the gym, running, or engaging in sports, our apparel helps you perform your best.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "blankstyle.com",
+          "text": "Blankstyle | Blank T-Shirts | Cheap Polo Shirts | Blank Clothing Apparel. Since 2004, Blankstyle has been a trusted source for wholesale blank t-shirts and wholesale apparel from top brands. Save on bulk orders & get free shipping without an account! Blank Style specializes in providing blank apparel and custom printing services, catering to individuals and businesses seeking personalized clothing options for branding, resale, or personal use.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "alphabroder.com",
+          "text": "alphabroder Wholesale Imprintable Apparel - Clothing & Promotional Products | alphabroder. alphabroder is the national wholesale imprintable apparel company that your company can trust. Purchase alphabroder clothing & promotional products for your screen printing and embroidery needs. alphabroder is a prominent distributor specializing in blank apparel and promotional products. They serve businesses, organizations, and individuals by providing a wide range of customizable clothing options, including t-shirts, jackets, hats, and accessories, with a focus on quality and customer satisfaction.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "bella+canvas.com",
+          "text": "Wholesale Blank T-Shirts, Polo Shirts, Hoodies, Tank Tops and more - BELLA+CANVAS ®. Wholesale blank tee shirts perfect for custom printing. T- Shirts, tanks, polo shirts, hoodies, fleece, tri blend, and Heathers in all popular colors. Bella+Canvas is a leading apparel manufacturer specializing in premium blank clothing such as t-shirts, hoodies, and accessories. Known for high-quality products, sustainable manufacturing practices, and a focus on modern fashion, they serve wholesale customers, brands, and print shops seeking reliable, stylish, and eco-conscious apparel options.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "tshirtwholesaler.com",
+          "text": "Wholesale Blank T-Shirts, Polo Shirts, Hoodies, Tank Tops and more - T-ShirtWholesaler.com. T-ShirtWholesaler.com has low wholesale prices on Blank T-Shirts, Polo Shirts, Hoodies and more, from manufacturers like Next Level, Gildan, and Comfort Colors. T-ShirtWholesaler.com is a leading supplier of wholesale T-shirts, offering a wide range of styles and sizes for bulk purchase. Ideal for businesses, artists, and events seeking quality T-shirts at competitive prices with fast worldwide shipping.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "tscapparel.com",
+          "text": "TSC Apparel - Custom Uniforms and Apparel for Workwear & Uniforms. Discover high-quality custom uniforms and workwear at TSC Apparel. We provide innovative, durable apparel solutions for various industries. Shop now for premium work uniforms! TSC Apparel specializes in providing custom work uniforms, promotional clothing, and industrial apparel designed for durability and style. Serving businesses across multiple industries, TSC Apparel ensures high-quality products tailored to each client's needs, delivering reliable and fashionable workwear solutions.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "clothingshoponline.com",
+          "text": "Clothing Shop Online - Fashion for Every Style. Discover the latest trends and timeless styles at ClothingShopOnline.com. Shop our wide selection of clothing for men, women, and kids with fast delivery and top quality. ClothingShopOnline.com is an e-commerce platform offering a diverse range of fashionable clothing for men, women, and children. Our collection features the latest trends, casual and formal wear, and accessories, ensuring every customer finds their perfect style with quick shipping and excellent customer service.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "jonesTshirts.com",
+          "text": "Wholesale T-Shirts | Blank Tees | Printable Shirts at wholesale prices — JonesTshirts. Wholesale t-shirts offered at great prices. Other shirts such as sweatshirts, polo shirts, tank tops and more. We offer quality t-shirts from hanes, fruit of the loom, gildan, jerzees, next level apparel, bayside, bella and more. JonesTShirts.com specializes in custom t-shirt printing, offering a wide range of styles and customizable options for individuals, events, and businesses. The platform provides an easy design process, fast turnaround, and premium quality materials to meet all your personalized apparel needs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "cheapeestees.com",
+          "text": "CheapEesTees - Affordable Custom T-Shirts & Apparel. Cheapest prices on Blank T-Shirts, Polo Shirts, Sweatshirts & Fleece from top brands. Fast delivery + FREE returns. Click now to browse our huge selection. CheapEesTees offers affordable custom t-shirts and apparel with a focus on quality and affordability. Ideal for businesses, events, and personal projects, providing customizable clothing options at competitive prices.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "apparelnbags.com",
+          "text": "Gildan 18500 Heavy Blend Hoodie. ApparelnBags.com is a full-service marketing company helping brands. Our full-service marketing agency is focused on digital & traditional marketing success. ApparelNbags.com specializes in custom-designed bags and apparel. Offering a variety of personalized products suitable for businesses, events, or individual style, the platform focuses on quality, customization options, and fast delivery to meet diverse customer needs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "blankshirts.com",
+          "text": "Blank T-Shirts, Polo Shirts, Hoodies, Tank Tops and more at Wholesale Prices - BlankShirts.com. Discover high-quality blank t-shirts, hoodies, and apparel at BlankShirts.com. Perfect for custom printing, bulk orders, and everyday wear. Shop now for quality you can trust! BlankShirts.com specializes in providing a wide range of high-quality blank garments including t-shirts, hoodies, and other apparel suitable for customization, bulk orders, or everyday use. Known for quality and affordability, the platform caters to individuals, designers, and businesses seeking reliable blank apparel for various purposes.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "wordans.com",
+          "text": "Wordans - Custom T-Shirts, Hoodies & Apparel | Personalized Clothing. Shop high-quality custom apparel at Wordans. Create unique T-shirts, hoodies, and clothing with your designs. Fast delivery and great prices! Wordans.com is an online platform offering customizable clothing including T-shirts, hoodies, and more. It caters to individuals and businesses looking for personalized apparel with a focus on quality and affordability. Customers can upload their designs or choose from a wide range of templates to create unique clothing items for any occasion.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "shirtmax.com",
+          "text": "Wholesale T-Shirts - Find the Best Prices on Wholesale Clothing | ShirtMax. Shop high-quality custom t-shirts, apparel, and merchandise at ShirtMax. Quick turnaround, competitive prices, and excellent print quality. Perfect for teams, events, and brands. ShirtMax specializes in custom t-shirt and apparel printing services for businesses, teams, and individuals. They offer a wide variety of clothing options, fast turnaround times, and high-quality printing methods such as screen printing and digital printing, making them a popular choice for bulk orders and personalized merchandise.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "stollersports.com",
+          "text": "Stoller Sports - Premium Sports Equipment & Apparel. Shop at Stoller Sports for a wide range of high-quality sports gear, apparel, and accessories. Elevate your game with our trusted brands and expert services. Stoller Sports is a leading retailer offering a comprehensive selection of sports equipment, apparel, and accessories for athletes of all levels. Committed to quality and customer satisfaction, we provide top brands and personalized service to help you perform your best.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "1stqualitytshirts.com",
+          "text": "T-Shirt - Printed T-Shirt Shopping - T-Shirts, tank-tops, pocket-tees and sweatshirts. Online t-shirt shopping at 1st quality t-shirts where you will find over 7000 graphic t-shirt designs along with some of the funniest t-shirts, tank tops, hoodies, pocket tees, sweatshirts and scoop neck tshirts anywhere. We carry first quality shirts from famous manufacturers like Gildan, Jerzees, Bella, Adidas, Champion, Dickies, Hanes, Outer Banks, Anvil, Tie-Dye, Fruit of the Loom, Izod and Cross Creek.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "geraldprinting.com",
+          "text": "Gerald Printing – Quality Printing Services for Businesses & Individuals. Gerald Printing offers top-quality printing solutions for businesses and individuals. From business cards to large-format banners, trust us for your printing needs. Gerald Printing is a premier printing service provider dedicated to delivering high-quality print products for various needs including business branding, marketing materials, and personal projects. We pride ourselves on fast turnaround times and exceptional customer service.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "campustshirt.com",
+          "text": "Campus T-Shirt | Trendy College and University Apparel. Shop Campus T-Shirt for stylish college and university apparel. Discover trendy t-shirts, hoodies, and accessories perfect for students and alumni. Wear your school pride! campustshirt.com offers a wide selection of trendy and comfortable t-shirts, hoodies, and accessories designed for students, alumni, and supporters of various colleges and universities. Showcase your school pride with our stylish campus wear.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "blankwear.com",
+          "text": "Wholesale Blank T-Shirts, Bulk T-Shirts | Blankwear.com. The largest supplier of quality wholesale t-shirts & apparel with no order minimum. Free shipping over $79. Shop premium bulk tees for men, women and kids at Blankwear. Blankwear.com specializes in providing high-quality custom apparel and merchandise. Customers can design and order personalized clothing, accessories, and promotional products, making it ideal for individuals, brands, and businesses seeking customized solutions.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "efxpromos.com",
+          "text": "Promotional Items Promotional Products Corporate Gifts Corporate Giveaways | EFXPromos.com. custom printing,recycled organic products,promotional products,wearables,uniforms,stationery,graphic design,signage,government agencies,corporations,businesses,non-profit,corporate branding,tees,t-shirts,brochures,tshirts,mugs,pens,clothing,custom,travel mug,water bottle,usb drives,sport shirt,dress shirt,jacket,sweatshirt,hoodie,lady tee,youth clothes,tank tops,nike,american apparel,OGIO,Champion,Ping,Adidas,Patagonia,postcards,flyers,business cards,post-its,posters,lanyards,totebags,drinkwear,pencils,notepads,binders,notebooks,journals,umbrellas,clocks,calculators,clips,portfolios,briefcases,letter opener,stapler,frisbee,key tags,key chains,pouch,bags,fleece,bottle openers,badge holders,key ring,tools,lights,knife,tape measure,caps,beenies,visors,trucker hat,flexfit,frames,tees. EFX Promos specializes in providing customizable promotional products and marketing gifts designed to help businesses enhance brand awareness and client engagement. Their offerings include a wide range of items tailored to promotional campaigns, with a focus on quality and client satisfaction.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "jedproducts.com",
+          "text": "JED Products, Embroidery, t-shirts, corporate promotions. Custom ebroidered shirts, hats, jackets, athletic wear for busisness, clubs, schools.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "uslogowear.com",
+          "text": "US Logo Wear - Custom Logo Apparel & Promotional Products. Discover high-quality custom logo apparel and promotional products at US Logo Wear. Perfect for businesses, teams, and events. Free quotes and fast shipping! US Logo Wear specializes in custom logo apparel and promotional products, offering businesses and organizations high-quality branded clothing solutions. With a focus on personalized service, fast turnaround times, and a wide range of apparel options, US Logo Wear is your go-to source for custom branded merchandise to elevate your brand and enhance team spirit.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "snapcustomclothing.com",
+          "text": "Snap Custom Clothing | Personalized and Custom Apparel Solutions. Discover high-quality custom clothing at Snap Custom Clothing. Design your own apparel with ease and enjoy fast, reliable service for all your personalized clothing needs. Snap Custom Clothing specializes in creating personalized and custom apparel for individuals and businesses. Offering a wide range of clothing options including t-shirts, shirts, and branded apparel, the company aims to provide high-quality, customized clothing solutions with easy design tools and fast turnaround times.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "promotionstore.com",
+          "text": "Promotion Store ® - Under $1 Custom Promotional Item Giveaways - Home. Discover a wide range of custom promotional products at PromotionStore. Boost your brand visibility with quality giveaways, apparel, and accessories tailored to your needs. PromotionStore.com is an online platform dedicated to providing businesses and organizations with a variety of promotional products. From custom giveaways and branded merchandise to marketing accessories, the site aims to help clients elevate their brand presence through high-quality, customized items designed for effective marketing and brand promotion.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "foreverdesign.com",
+          "text": "Forever Design: Advertising Specialties Distribution Center, Graphic Design, Color Copy Center, Website Design and more! Forever Design is a full-service design company. From concept to printing. Over 800,000 imprintable advertising specialty and promotional products and over 100,000 non-printed products. Call or email us today. sales@foreverdesign.com. Forever Design is a renowned brand specializing in handcrafted jewelry and accessories that combine modern aesthetics with timeless elegance. The brand offers a diverse collection suitable for any occasion, emphasizing quality craftsmanship and innovative design.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "xtrablanks.com",
+          "text": "Xtra Blanks Apparel, Your One-Stop Wearables Supplier. Xtra Blanks Apparel : - Golf Shirts masks gators Youth Fashion Fleece Outerwear T-Shirts Sweaters Ladies Fashion Tees Woven shirts Blankets Headwear Ladies Sportswear Bottoms Camo Neckwear, Ties American Made Eco-Friendly Tools Bags Sunglasses ASI, PPAI, sportswear, golf, polo, jacket, oxford, sweatshirt, polar, fleece, microfiber, mercerized, cotton, interlock, pique, jacquard, windshirt, vest, crew, henley, pullover, twill, sherpa, jersey, taslon, rip stop, nylon, microfibre, leather, shirt, sweat, tee, t-shirt, ladies, youth, denim, toddler, woven, pants, fashion, men, sweater, herringbone, button, pocket, placket, stripe, casual, sport, zip, neck, scarf, knit, texture, cap, Jack Murnan, lined, unlined, hood, hat, bib, custom, inventory, order, special, private label. XtraBlanks is a leading provider of custom t-shirts and apparel, offering customers the ability to design their own clothing for personal, promotional, or business use. Their services include high-quality printing, a wide selection of products, and fast turnaround times.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "tigersportsgear.com",
+          "text": "TigerSportsGear.com | 1-877-270-2695 | Free Shipping in USA On All Orders. Sporting goods and apparel for individuals, colleges, schools and teams. TigerSportsGear.com offers free shipping and same day shipping on most orders. Including t-shirts, sweatshirts, hoodies, jackets, uniforms, sport shirts, jerseys, caps, and bags. Bowling Balls, bowling bags, bowling shoes, bowling accessories. Tiger Sports Gear is an online retailer dedicated to providing high-quality sports equipment, apparel, and accessories for athletes of all levels. Our mission is to support and enhance sporting performance through reliable products and excellent customer service.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "minnesota-ts.com",
+          "text": "Custom t-shrits silk screen printed for schools sports Wholesale and retail Embroidery Cheap T-Shirts Printing Minnesota T's Discount Program Logo Embroidery Design Your Own Tee Shirt Online Design Screen Printing Shirts Silk Screen Printers Corporate A. Welcome to minnesota Ts your one stop shop for all your cusom printing and embroidery needs. Over 22 years in business find all you need for screen print, screenprinting, embroidery, embroidered, tshirt, t shirt, sweatshirt, football, basketball, volleyball, tennis, hockey, baseball, softball, school, athletic wear, custom printed apparel, custom printed screen printed clothing, Custom, t-shrits, tee shrits, t-shirts, designs, silk, screen, teeshirts, screen-printing, embroidery, printed tshirt, custom hats, shirt design, family reunions, Minnesota Ts Brainerd, MN Custom t-shrit printing, tee shrits, t-shirts, designs, silk, screen, teeshirts, screen-printing, embroidery, printed tshirt, custom hats, shirt design, online t shirt designsSanmar Corportate clothing, port authority, red house, sport-tek, district, districk made, port and company, precious cargo, corner stone workwear, nike golf, ogio, endurance eddie bauer, new era red kap, bulmark, russel outdoors, hanes, gildan, anvil, jersees, fruit of the loom, t-shirts, polos, wooven, performance wear, jackets, softshells, fleece, bags, accessories, sweatshirts, workwear, outerwear, caps, knits, knits, camp shirts, easy care, oxfords, soil resistant, big and tall, large sizes, corporate clothing scrubs, medical uniforms, cherokee, dickies. MNTShirt is an online retailer specializing in trendy and unique t-shirts. The store offers a variety of styles suitable for all personalities, focusing on quality, affordability, and contemporary fashion. Customers can browse and purchase the latest t-shirt designs to enhance their casual wardrobe.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "needen.com",
+          "text": "Needen.com - Your Ultimate Destination for Innovative Solutions. Discover innovative products and solutions at Needen.com. Your one-stop platform for technology, gadgets, and creative services tailored to meet your needs. Needen.com is an online platform dedicated to providing innovative products, cutting-edge technology, and creative services. It caters to users seeking reliable and modern solutions for personal and professional use.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "coloradoriverdesigns.com",
+          "text": "Colorado River Designs - Unique Custom Artwork & Functional Decor. Corporate/Advertising Specialties, Embroidery, Screen printing --providing over 120,000 items for corporate use or business promotions located in Denver, Colorado, serving the Front Range, Boulder, Westminster, Broomfield, Colorado Springs, Loveland, Longmont, Erie, Dacono, Berthoud, Centennial, Denver Tech Center & Evergreen. Colorado River Designs specializes in creating handcrafted artwork and functional decor inspired by the natural beauty of Colorado. Their collection includes custom pieces suitable for home and office, emphasizing quality craftsmanship and artistic expression.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "thedealrack.com",
+          "text": "The Deal Rack - Discounts, Offers & Deals on Products. Free Design & Shipping with Industry-Leading Delivery Speed. We're the Nation's Fastest T-Shirt Printer & Embroiderer. Call Now or Order Online! TheDealRack.com is an online platform dedicated to providing users with the latest deals, discounts, and promotional offers across various product categories. The website aims to help shoppers save money by aggregating the best sales and coupons from multiple retailers.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "ronjonsurfpark.com",
+          "text": "Ron Jon Surfpark | Ultimate Surfing and Waterpark Experience in Florida. Discover the thrill of surfing and water adventures at Ron Jon Surfpark in Florida. Enjoy world-class waves, water rides, and family fun at this premier waterpark destination. Ron Jon Surfpark located in Florida offers a unique combination of surfing experiences and waterpark attractions. It features wave pools, water slides, and surf lessons suitable for all ages, making it an ideal destination for water enthusiasts and families seeking a fun-filled day.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "logologic.com",
+          "text": "LogoLogic.com Quality Screen Printing, Embroidery, Promotional Products and Web Design; specialized in printed tshirts, tees, caps, jackets, sweatshirts, t-shirts, apparel, sportswear, outerwear and more. Custom Screenprinting and Commercial Embroidery one stop LOGO supply for all your promotional advertising needs; specialized in tshirts, golf shirts, tees, denim shirts, sweatshirts, jackets, sportswear and more. Logologic provides professional log analysis and management solutions designed to optimize system performance, improve security, and facilitate efficient troubleshooting for various organizations.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "screenprintingembroidery.com",
+          "text": "LogoLogic.com Quality Screen Printing, Embroidery, Promotional Products and Web Design; specialized in printed tshirts, tees, caps, jackets, sweatshirts, t-shirts, apparel, sportswear, outerwear and more. Custom Screenprinting and Commercial Embroidery one stop LOGO supply for all your promotional advertising needs; specialized in tshirts, golf shirts, tees, denim shirts, sweatshirts, jackets, sportswear and more. screenprintingembroidery.com specializes in custom screen printing and embroidery services for apparel and promotional items. Offering high-quality, durable, and vibrant printing solutions for businesses, teams, and individuals looking to personalize their products with unique designs and logos.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "advancedesigns.com",
+          "text": "Advance Designs Dubuque. Advance Designs Inc. screen printing, embroidery and promotional products - for over 30 years.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "unameitapparel.com",
+          "text": "UnameIt Apparel - Trendy and Unique Clothing for Every Occasion. Discover UnameIt Apparel's exclusive collection of trendy, stylish, and comfortable clothing. Perfect for expressing your unique personality. Shop now and stand out! UnameIt Apparel is an innovative clothing brand offering a wide range of trendy and unique apparel designed for individuals who want to express their personality through fashion. With a focus on comfort and style, UnameIt Apparel caters to a diverse customer base seeking distinctive clothing options for various occasions.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "cmpapparel.com",
+          "text": "CMP Apparel. T shirts, polo shirts, jackets, knit shirts, fleece pullovers, denim shirts, outerwear, headgear, embroidery, graphics, screen printing, sport shirts.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "nc-tees.com",
+          "text": "NC Tees of Raleigh. NC Tees of Raleigh.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "crittendencreative.com",
+          "text": "Embroidery Silk Screen Printing San Diego | Crittenden Creative. Crittenden Creative specializes in custom web development, branding, and digital marketing solutions to elevate your business online. Discover our innovative approach today. Crittenden Creative is a full-service digital agency offering web design, branding, and marketing solutions. Committed to delivering innovative and tailored strategies to help businesses succeed online.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "mphclothing.com",
+          "text": "MPH Clothing | Motorsport clothing | Team Shirts | Personal Embroidery | Embroidered Logos | printed logos - Homepage. MPH Clothing: Suppliers of Personalised clothing for motorsport, Workwear, schools, teams, clubs with embroidery and printing services. We can supply t-shirts, polo shirts, jackets, fleeces, Team Shirts, Caps and Bags. Clothing brands including Adidas, Callaway, Canterbury, Front Row, Regatta and Slazenger, to name but a few. MPH Clothing is an online retailer offering a wide range of trendy and affordable fashion apparel and accessories for men, women, and children. With a focus on style and quality, MPH Clothing aims to provide customers with the latest fashion at competitive prices, along with convenient shopping options and free shipping on qualifying orders.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "americanimageinc.com",
+          "text": "American Image Inc. | Premium Custom Printing and Signage Solutions. Discover high-quality custom printing, signage, and graphic solutions at American Image Inc. tailored to elevate your brand. Serving our community with exceptional service and innovative designs. American Image Inc. specializes in custom printing and signage solutions designed to enhance brand visibility. With a focus on quality and customer satisfaction, they provide a wide range of services including banners, decals, retail signage, and graphic design to meet diverse business needs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "johnwarnerstudios.com",
+          "text": "John Warner Studios - Rock and Roll Graphic Design and Printing Services. endless, delaware county, NYC, merch, nepa, New Jersey, fishtown, northern liberties, band, full color, offset, printing, screen printing, t-shirts, tshirts, apparel, embroibery, merch, silk screen printing, Philadelphia, Scranton, Binghamton, John Warner, j dub, jduballstar, molly hatchet, sly and the family stone, little river band, jerry garcia, creative, baby doll, tank top, tank, tanktop, new jersey, south jersey, john edward warner, designer, graphics, quality, logo, design, aramaj, blackfoot, vest, press, flyer, bella, poster, gig poster, rock, rock poster, best, buttons, button, uv coat, work, clothing line, school, event, type, graphic design, team, jdub, 6 color, 4 color, 1 color, 2 color, 3 color, 5 color, north, simulated process, sim process, new york, cental new york, jduballstars, fishtown, pennsylvania turn pike, pa turn pike, philly, nolibs, merchandise, posters, sports teams, band merch, bands, schools, austin, texas, schools, motorcycle clubs, postcards, stickers, Hanes, vinyl, decals, gilden, banners, die cut, die-cut, american apparel, templates, Pennsylvania, north eastern, jdub all stars, fruit of the loom, foil, rhinestone, rhinestones, ese, dave mason, zebra, mod, m.o.d., vast, union ink, screen, screenprint, screenprinter, screenprinting, services, phillies, teeshirts, custom hats, High quality silk screen printing, custom design, custom art, fast turnaround, hoodies, fraternity, contract screenprinting, sorority, retail, quality, sweatshirts, delaware county, philadelphia county, promotional items, illustration, great bend, susquehanna, pa, P.A., conklin, kirkwood, tee-shirts, johnson city, ny, t-shirt, tshirt, t shirts, shirt, tees, custom, custom T shirts, colors, 100% cotton, screen printings, sticker, heat press, print, prints, printer, ink, pressing, draw, drawing, free shipping, quote, polos, golf shirts, bags, digital printing, hats, logos, cd, cd cover, cd printing, creative art, artist, graphic artist, graphic designer, arts, grap. jDUB All-Stars is a premier basketball training organization dedicated to developing young athletes' skills through professional coaching, camps, and training programs. The website offers information on upcoming camps, training schedules, and registration details aimed at players seeking to improve their game.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "mojosportswear.com",
+          "text": "Mojosportswear - Premium Custom Sportswear & Apparel. Shop Mojosportswear for high-quality custom sportswear and athletic apparel. Perfect for teams, clubs, and individual athletes. Custom designs, fast delivery! Mojosportswear.com offers custom-designed sports clothing for teams and athletes. Their products include jerseys, shorts, hoodies, and accessories, crafted with high-quality materials and tailored to meet the specific needs of sports enthusiasts and organizations.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "techtomix.com",
+          "text": "TechTomix - Your Ultimate Technology News & Updates. Stay ahead with TechTomix, your trusted source for the latest technology news, reviews, and innovations. Discover the newest gadgets, software updates, and tech insights. TechTomix is a comprehensive technology website dedicated to providing up-to-date news, reviews, and insights on the latest gadgets, software, and emerging tech trends for enthusiasts and professionals alike.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "mgmfashiongroup.com",
+          "text": "MGM | Clothing Importer, Buyer & Wholesale Supplier in Europe. Discover MGMFashionGroup, your trusted partner in fashion wholesale and distribution. Offering latest trends, quality apparel, and seamless supply chain solutions. MGMFashionGroup is a leading apparel wholesale and distribution company specializing in the latest fashion trends. We provide high-quality clothing solutions for retailers worldwide, ensuring reliable supply chain management and innovative fashion products.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "logoapparelinc.com",
+          "text": "Logo Apparel Inc. - HOME. Your Better Branding Solution.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "imsingletshirt.com",
+          "text": "ImSingleShop.com is our official website. You are now redirected there from. Discover a wide range of custom and trendy T-shirts at IMSingleTshirt.com. Perfect for casual wear, gifts, or unique statements. Shop now for quality and style. IMSINGLETshirt.com specializes in offering a variety of stylish and customizable T-shirts suitable for all occasions. The platform focuses on quality, affordability, and unique designs to cater to diverse customer preferences.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "op-online.com",
+          "text": "OP Online - Premier Online Learning Platform. OP Online offers comprehensive courses and training programs to enhance your skills. Explore a wide range of online learning resources designed for professionals and students alike. OP Online is a leading online education platform providing diverse courses and training programs aimed at improving skills and knowledge for learners worldwide.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "sanmar.com",
+          "text": "SanMar: Wholesale Apparel & Accessories | Quality & Service. Discover SanMar's extensive selection of wholesale apparel, custom t-shirts, and accessories. Trusted by retailers and decorators for quality, service, and innovation. SanMar is a leading distributor of wholesale apparel and accessories, offering a wide range of customizable clothing options for retailers, promotional product companies, and decorators. Known for quality, innovation, and excellent customer service, SanMar supplies products such as t-shirts, polos, outerwear, and accessories designed to meet diverse branding and promotional needs. Military unit. The San Marco Marine Brigade (Italian: Brigata Marina San Marco) is an amphibious formation of the Italian Navy, has been brigade since 2013 but the amphibious corps existed since 1915, reorganizing the Navy Landing Force. It has its command in Brindisi. They are the marines of the Italian Navy. It is a joint formation, framed within the amphibious projection force, whose commander is the same admiral who serves as commander of the San Marco Brigade.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "nextlevelapparel.com",
+          "text": "Next Level Apparel | Premium Cotton T-Shirts, Hoodies & Blank Apparel. Next Level Apparel is a design innovator, industry leader and top supplier of promotional blank apparel. NLA is obsessed with keeping its customers shelves full of premium blank apparel that is thoughtfully designed with exceptional printability. NLA cares deeply about our environment is fueled by a purpose-driven lifestyle. Ready to ship and READY TO INSPIRE. Next Level Apparel specializes in premium blank clothing including t-shirts, hoodies, and accessories, ideal for customization and wholesale purchases. They focus on quality, comfort, and style, serving businesses, retailers, and individuals seeking versatile apparel options.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "tshirtforums.com",
+          "text": "T-Shirt Forums - Share, Discuss, and Explore Custom Tees. Join T-Shirt Forums to connect with fellow t-shirt enthusiasts, share ideas, discuss designs, and stay updated on the latest in custom t-shirt printing and fashion. T-Shirt Forums is an online community dedicated to discussion and sharing of information related to custom t-shirt design, printing techniques, and fashion trends. Members can exchange ideas, showcase their creations, and seek advice on various aspects of t-shirt customization.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "theadairgroup.com",
+          "text": "Buy Wholesale Clothing & Blank Apparel in Bulk | TheAdairGroup.com. The A.D.air Group offers professional HVAC installation, repair, and maintenance services. Trusted by homeowners and businesses for reliable climate control solutions. The A.D.air Group specializes in providing comprehensive HVAC services, including installation, repair, and maintenance. Committed to delivering quality and efficiency for residential and commercial clients.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "fullsource.com",
+          "text": "FullSource.com - Largest Supplier of Promotional Products and Custom Apparel. Shop FullSource.com for a wide selection of promotional products, custom logo apparel, safety gear, and corporate accessories. Quality, affordability, and fast shipping. FullSource.com is a leading online supplier specializing in promotional products, custom-branded apparel, safety gear, and corporate accessories. Offering a vast selection of products for businesses and organizations, the site emphasizes quality, customization options, and quick delivery to meet various branding and safety needs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "mygildan.com",
+          "text": "Gildan Official Site - Quality Custom Apparel and Clothing. Discover premium wholesale clothing and custom apparel solutions at mygildan.com. Explore our range of T-shirts, sweatshirts, and accessories for your brand or personal use. mygildan.com is the official website for Gildan, a leading manufacturer of high-quality wholesale apparel. The site offers a wide selection of customizable clothing products suitable for brands, businesses, and personal use, emphasizing durability, comfort, and affordability.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "anvilknitwear.com",
+          "text": "Anvil Knitwear - Comfortable & Sustainable Knitwear Clothing. Discover t-shirts for wholesale and other apparel from Gildan for high quality printing. We provide quality at every level, and the right apparel to fit every need. Anvil Knitwear is a leading brand known for its high-quality, sustainable knitwear clothing. Offering comfortable and stylish apparel, the company emphasizes eco-friendly production practices for fashionable, everyday wear.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "fmexpressions.com",
+          "text": "High Quality Custom Heat Transfers | FM Expressions. we create custom screen print transfers and dtf heat transfers. take advantage of our $0.15 one color heat transfers. all you need is a heat and pressure to get started! FM Expressions is an online fashion retailer offering a wide range of trendy clothing and accessories. The store aims to help customers express their unique style through fashionable and affordable apparel, keeping up with the latest trends in the fashion industry.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "gotapparel.com",
+          "text": "Blank Wholesale Apparel | Bulk T-Shirts & Clothing | GotApparel. Discover the latest in fashion with GotApparel. Shop trendy, high-quality clothing at affordable prices for men, women, and kids. Free shipping on orders over $50! GotApparel is an online retailer offering a wide range of trendy and affordable fashion clothing for men, women, and children. The store focuses on providing high-quality apparel with the latest styles, ensuring customers stay stylish at great prices. Free shipping is available on orders over $50, making shopping convenient and budget-friendly.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "nyfifth.com",
+          "text": "NYFIFTH - All things apparal: clothing,headwear,bags & custom printing. Retail and wholesale of name brand apparel including t-shirt, fleece, outerwear, pants, sweater, headwear, bags, and accessories with screenprinting and embroidery services. NYFifth is a fashion and lifestyle platform offering the latest news, trends, and style advice to keep you updated and inspired in your everyday life.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "heatpressnation.com",
+          "text": "HeatPressNation | Premium Heat Presses & Vinyl Cutters for DIY & Professional Use. HeatPressNation.com is a leader in Heat Press Equipment and Supplies. We specialize in heat press machines, vinyl cutters, sublimation systems, heat transfer paper, heat transfer vinyl, accessories and supplies! HeatPressNation is a leading online retailer specializing in heat presses, vinyl cutters, sublimation printers, and related accessories. Catering to DIY hobbyists, entrepreneurs, and professional print shops, the company offers a wide range of equipment and supplies with a focus on quality, affordability, and customer satisfaction.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "rgriley.com",
+          "text": "Buy in Bulk Tee Shirts and Sweatshirts at Wholesale Prices | RGRiley.com. Discover innovative web solutions, digital marketing, and development services at RGRiley. We help businesses grow online with customized strategies. RGRiley offers comprehensive web development and digital marketing services designed to boost your online presence. Our team specializes in creating tailored websites, improving search engine rankings, and delivering impactful digital strategies for businesses of all sizes.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "shirtsinbulk.com",
+          "text": "Shirts In Bulk | Wholesale Blank T-Shirts and Apparel. We're an online clothing store, offering DTF custom apparel design, blank t-shirts, polos, hoodies, hats, pants, outerwear, bags and more at wholesale prices. We have bulk apparel discounts. As a top shirt supplier, we have the best t-shirt brands at low prices - Gildan, Team 365, Next Level, Bella + Canvas, and more. ShirtsInBulk is an online retailer specializing in wholesale t-shirts and custom apparel. They offer bulk purchasing options, customizable designs, and competitive prices, making them ideal for businesses, organizations, and events looking for affordable, quality shirts in large quantities.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "apparel.com",
+          "text": "Blank Hoodies, T-Shirts, Tank Tops, Polo Shirts, and more at Wholesale Prices - Apparel.com. Discover the latest in fashion at Apparel.com. Shop a wide range of high-quality clothing, accessories, and footwear for men, women, and kids. Fast shipping and exclusive deals! Apparel.com is a leading online retailer offering a vast selection of trendy clothing, accessories, and footwear for men, women, and children. Committed to quality and customer satisfaction, it provides a seamless shopping experience with competitive prices and fast delivery.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "customink.com",
+          "text": "Custom T-shirts - Design T-shirts, Apparel & Promo Products Online. Design personalized t-shirts, hoodies, and apparel easily with Custom Ink. Create custom clothing for teams, events, and special occasions with high-quality printing and fast shipping. Custom Ink is an online platform specializing in custom apparel and merchandise. It allows users to design and order personalized t-shirts, hoodies, and other clothing items for teams, events, or personal use. Known for its user-friendly design tools, quality printing, and reliable service, Custom Ink caters to businesses, organizations, and individuals seeking unique, custom-made apparel delivered quickly and efficiently. This is a list of franchised businesses.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "printful.com",
+          "text": "Printful: Custom On-Demand Printing & Fulfillment. Discover Printful, your go-to print-on-demand and order fulfillment service for creating and selling custom apparel, accessories, and more. Hassle-free printing solutions for entrepreneurs and businesses. Printful is a leading print-on-demand and fulfillment platform that enables entrepreneurs and businesses to create, print, and ship custom products such as apparel, accessories, and home decor. It seamlessly integrates with popular ecommerce platforms, offering a hassle-free way to launch and scale online stores with personalized products.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "customcat.com",
+          "text": "Inspired Print-On-Demand Custom Product Fulfillment | CustomCat. Discover Custom Cat, the premier print-on-demand platform for creating personalized apparel, accessories, and products. Upload your designs and start selling today! Custom Cat is a leading print-on-demand service that allows users to create and sell customized clothing and accessories. With an easy-to-use interface, high-quality printing, and a wide range of products, it supports entrepreneurs and artists in turning their designs into market-ready products seamlessly.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "a2zclothing.com",
+          "text": "A2ZClothing | Custom Logo Corporate Apparel | Promotional Apparel Company. A2ZClothing is a Custom Corporate Apparel Leading Company in USA. Add your company Logo on Brands like Nike, Adidas, OGIO, The North Face, Under Armour & more. All USA-based work, Free Shipping available. A2Z Clothing offers a diverse selection of fashionable clothing for all ages, ensuring quality and style at competitive prices.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "shirtchamp.com",
+          "text": "ShirtChamp - Custom T-Shirts & Apparel for Every Occasion. Discover high-quality custom t-shirts and apparel at ShirtChamp. Design your own shirts or choose from our unique collection. Fast shipping & premium quality. ShirtChamp is an online platform specializing in custom t-shirts and apparel. Customers can create personalized designs or select from a curated collection. With an emphasis on quality and fast delivery, ShirtChamp caters to individuals, groups, and businesses looking for unique clothing options.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "gildan.com",
+          "text": "Just a moment... Just a moment... Gildan is a global manufacturer of high-quality apparel, including T-shirts, activewear, and foundational clothing for wholesale customers. Known for its commitment to quality, innovation, and sustainability, Gildan supplies a diverse range of affordable and reliable clothing options for brands and retailers worldwide.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "t-shirt.ca",
+          "text": "t-shirt.ca - Your Destination for Custom and Trending T-Shirts in Canada. Shop blank clothing at wholesale prices. We offer bulk pricing so the more you buy, the more you save. No minimum required. We carry a wide selection of brand name apparel. Free shipping over CAD $500 orders. Shop now! t-shirt.ca is an online platform dedicated to offering a vast collection of custom and trendy t-shirts in Canada. Whether you're looking for personalized designs, graphic tees, or stylish casual wear, t-shirt.ca provides quality options suitable for all ages and occasions, with easy ordering and fast delivery across the country. Pipe-based cannon. A potato cannon is a pipe-based cannon that uses air pressure (pneumatic), or combustion of a flammable gas (aerosol, propane, etc.), to launch projectiles at high speeds. They are built to fire chunks of potato, as a hobby, or to fire other sorts of projectiles, for practical use. Projectiles or failing guns can be dangerous and result in life-threatening injuries, including cranial fractures, enucleation, and blindness if a person is hit.The potato cannon can trace its origin to the World War II-era Holman Projector, which was a shipboard anti-aircraft weapon.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "printify.com",
+          "text": "Printify: Build your eCommerce business in minutes. Printify offers a comprehensive print-on-demand platform enabling entrepreneurs to create and sell custom-designed products effortlessly. Connect with a global network of print providers today. Printify is a leading print-on-demand platform that allows entrepreneurs and online store owners to design, sell, and ship custom products such as apparel, accessories, and home decor. By connecting users with a vast network of print providers worldwide, Printify streamlines the process of creating and managing personalized merchandise, making it easy to scale an e-commerce business without physical inventory.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "l-shop-team.de",
+          "text": "L-Shop Team - Ihr zuverlässiger Partner für hochwertige Produkte. Entdecken Sie bei L-Shop Team erstklassige Produkte und exzellenten Kundenservice. Wir stehen für Qualität, Kompetenz und Zuverlässigkeit. Jetzt mehr erfahren! L-Shop Team ist ein renommiertes Unternehmen, das sich auf den Verkauf hochwertiger Produkte und erstklassigen Kundenservice spezialisiert hat. Mit einem Fokus auf Qualität und Kundenzufriedenheit bieten wir eine breite Produktpalette und individuelle Beratung, um die Bedürfnisse unserer Kunden optimal zu erfüllen.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "deratex24.de",
+          "text": "Deratex24 - Ihr zuverlässiger Partner für Reinigungs- und Pflegeprodukte. Entdecken Sie hochwertige Reinigungs- und Pflegeprodukte bei Deratex24. Qualität, Nachhaltigkeit und bester Service für Ihre Bedürfnisse. Deratex24.de ist eine Plattform, die eine breite Palette an Reinigungs- und Pflegeprodukten anbietet. Das Unternehmen legt Wert auf Qualität und Nachhaltigkeit und richtet sich sowohl an Privathaushalte als auch an professionelle Anwender. Mit einem großen Sortiment und zuverlässigem Service bietet Deratex24 Lösungen für vielfältige Reinigungsanforderungen.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "desertskyembroidery.com",
+          "text": "Desert Sky Embroidery | Custom Embroidery & Apparel Services. Desert Sky Embroidery specializes in custom embroidery and apparel solutions, offering personalized clothing, patches, and branding services with professional craftsmanship and flexible options for individuals and businesses.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "tiger-team.cz",
+          "text": "Tiger Team - Profesionální IT a bezpečnostní služby v Česku. Tiger Team nabízí špičkové IT služby, kybernetickou bezpečnost, penetrační testy a řešení na míru pro firmy v Česku. Spolehněte se na zkušený tým expertů. Tiger Team je česká společnost specializující se na poskytování komplexních IT a bezpečnostních služeb. Nabízí penetrační testy, bezpečnostní audit, řešení na míru a konzultace s cílem chránit firmy před kybernetickými hrozbami a optimalizovat jejich IT infrastrukturu.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "youapparel.com",
+          "text": "Wholesale Blank Clothing & Bulk Custom Apparel - YouApparel. YouApparel - Where Premium Branded Apparel & Wholesale Prices meet together. Shop wholesale T-Shirts, polo T-Shirts, fleece, cropped hoodie & more spread across wide range of colors and styles at Lowest Prices.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": null,
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "https://www.sitelike.org/similar/nextlevelapparel.com/",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.sitelike.org/similar/nextlevelapparel.com/",
+    "index": 260,
+    "parent_url": "https://www.sitelike.org/similar/jiffyshirts.com/",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.7,
+      "items": [
+        {
+          "type": "review",
+          "title": "Blankstyle",
+          "text": "Blankstyle specializes in providing blank apparel and custom printing services, catering to individuals and businesses seeking personalized clothing options for branding, resale, or personal use.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "JiffyShirts",
+          "text": "JiffyShirts is an online retailer specializing in custom T-shirts, apparel, and accessories. They offer bulk ordering options, fast printing, and competitive pricing, catering to businesses, organizations, and individuals looking for personalized clothing solutions.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "ShirtSpace",
+          "text": "ShirtSpace.com is an online platform specializing in custom t-shirts and apparel printing services. They offer a wide variety of styles, colors, and sizes for bulk and individual orders, providing high-quality products at affordable prices with fast delivery.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "BlankApparel",
+          "text": "BlankApparel.com is your go-to online store for high-quality blank clothing essentials. We offer a diverse selection of blank t-shirts, hoodies, and accessories suitable for customization, bulk orders, and branding. Perfect for businesses, event organizers, and individuals seeking reliable and affordable blank apparel options.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "SS Activewear",
+          "text": "SS Activewear offers a wide range of premium workout and athletic clothing designed for comfort, performance, and style. Whether you're at the gym, running, or engaging in sports, our apparel helps you perform your best.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "https://www.sitelike.org/similar/nextlevelapparel.com/?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.sitelike.org/similar/nextlevelapparel.com/?page=2",
+    "index": 261,
+    "parent_url": "https://www.sitelike.org/similar/jiffyshirts.com/",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [
+        {
+          "type": "summary",
+          "title": "Overall Rating Summary",
+          "text": "Discover 54 top alternatives to nextlevelapparel.com and similar sites including blankstyle.com, jiffyshirts.com, shirtspace.com, blankapparel.com, ssactivewear.com, and more – ranked by our visitors and updated over time.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Blankstyle | Blank T-Shirts | Cheap Polo Shirts | Blank Clothing Apparel",
+          "text": "Since 2004, Blankstyle has been a trusted source for wholesale blank t-shirts and wholesale apparel from top brands. Save on bulk orders & get free shipping without an account! Blank Style specializes in providing blank apparel and custom printing services, catering to individuals and businesses seeking personalized clothing options for branding, resale, or personal use.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "JiffyShirts | Wholesale Clothing with Award Winning Service",
+          "text": "FREE Shipping at $59! Wholesale Apparel from Gildan, Bella, Hanes etc. - Bulk discount at $99 for Tshirts, Sweatshirts, Tank Tops, Polos, Jackets, Tees & more JiffyShirts is an online retailer specializing in custom T-shirts, apparel, and accessories. They offer bulk ordering options, fast printing, and competitive pricing, catering to businesses, organizations, and individuals looking for personalized clothing solutions.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Blank Wholesale Clothing & Bulk T Shirt Apparel | ShirtSpace",
+          "text": "Find the largest selection of wholesale blank apparel at ShirtSpace! Shop now for blank t-shirts, sweatshirts & more at discounted prices! No order minimums! ShirtSpace.com is an online platform specializing in custom t-shirts and apparel printing services. They offer a wide variety of styles, colors, and sizes for bulk and individual orders, providing high-quality products at affordable prices with fast delivery.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Wholesale Blank Apparel including t-shirts, polo shirts, hoodies, tank tops and more - BlankApparel.com",
+          "text": "Discover premium blank apparel for customization at BlankApparel.com. Shop a wide range of blank t-shirts, hoodies, and accessories perfect for your brand or personal projects. BlankApparel.com is your go-to online store for high-quality blank clothing essentials. We offer a diverse selection of blank t-shirts, hoodies, and accessories suitable for customization, bulk orders, and branding. Perfect for businesses, event organizers, and individuals seeking reliable and affordable blank apparel options.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Wholesale Clothing at Case & Piece Pricing | S&S Activewear",
+          "text": "Discover high-quality activewear at SS Activewear. Shop our collection of stylish and functional workout apparel designed to fit your active lifestyle. SS Activewear offers a wide range of premium workout and athletic clothing designed for comfort, performance, and style. Whether you're at the gym, running, or engaging in sports, our apparel helps you perform your best.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Wholesale Clothing Distributors | Bulk, Plain Blank T Shirts | Tee Shirts | BELLA+CANVAS ®",
+          "text": "Wholesale blank tee shirts perfect for custom printing. T- Shirts, tanks, polo shirts, hoodies, fleece, tri blend, and Heathers in all popular colors. Bella+Canvas is a leading apparel manufacturer specializing in premium blank clothing such as t-shirts, hoodies, and accessories. Known for high-quality products, sustainable manufacturing practices, and a focus on modern fashion, they serve wholesale customers, brands, and print shops seeking reliable, stylish, and eco-conscious apparel options.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "THML Clothing - Trendy Women's Fashion & Styles",
+          "text": "THML Clothing's creates fashion based on two seasonal concepts: 'flirty sophistication' for Spring, and 'edgy-chic' for Fall. A touch of vintage always inspires the tops and dresses that have become the focus of THML collection. THML Clothing is a fashion brand that offers trendy and stylish women's apparel, including dresses, tops, skirts, and accessories. Known for its chic designs and quality fabrics, it caters to women who want to express their unique style with confidence.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Stretch Text Fabrics - A large assortment of fabrics for all tastes and budget Stretch Text Stretch Text Fabrics - A large assortment of fabrics for all tastes and budget",
+          "text": "Discover premium stretch fabrics suitable for fashion, sportswear, and activewear at StretchTextFabrics.com. Wide selection, high quality, and innovative solutions for your textile needs. StretchTextFabrics.com specializes in providing a wide range of high-quality stretch fabrics tailored for fashion, sportswear, and activewear applications. Our innovative textiles offer excellent elasticity, durability, and comfort to meet the demands of modern designs and performance wear.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Couture T Tee Company - Custom High-Quality T-Shirts",
+          "text": "Discover premium custom T-shirts at Couture T Tee Company. Design your own unique tees with quality fabrics and expert craftsmanship. Perfect for personal style or branding. Couture T Tee Company specializes in designing and producing custom high-quality T-shirts. Offering personalized apparel for individuals, brands, and events, with a focus on craftsmanship and unique designs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Rajasthan Textiles | Traditional Fabric | Rajasthan Textiles Industries",
+          "text": "Rajasthan has a wide variety of textile traditions, most famous being the tie and dye or Bandhani and block printing method. Rajasthani textiles come in a fascinating color range of dyed and block-printed fabric which are further embroidered. Jaipur's quilts are a hot favorite with most tourists. Tie-and-dye textiles, called bandhej or bandhani are an important Rajasthani craft. Different methods are used to tie the fabric into small points and produce various patterns like lehariya, mothda, ekdali and shikari. Experience the colours in a new way with Rajasthan's famous tie-and-dye fabrics, world renowned for their intrinsic art forms. Visit the famous art and craft hubs in the rural towns of Rajasthan much known for their tie and dye art and block prints, you can shop for alluring pieces of bandhani and block prints that would make a perfect end of your vacation in India. Rajasthan Textiles is a prominent textile company specializing in the manufacturing and export of high-quality fabrics and textiles from Rajasthan. Committed to excellence, innovation, and sustainability, the company offers a wide range of products including traditional and modern textiles to serve global markets.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Vic Bay Appparel® | T-Shirts, Hoodies, Blank, Plain, Wholesale",
+          "text": "We manufacture T-shirts, Polos, Vests, Hoodies, and much more. Branding options available. Secure Online Payments. Nation wide. Delivery Nationwide. Vic Bay Apparel is an online fashion retailer offering trendy and affordable clothing for men and women. The brand focuses on providing stylish outfits suitable for various occasions, combining quality with affordable prices. Shop the latest fashion trends at Vic Bay Apparel to elevate your wardrobe effortlessly.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "ProClub T-Shirts | Quality Custom T-Shirts for Every Occasion",
+          "text": "Shop ProClub T-Shirts for high-quality, customizable t-shirts perfect for teams, brands, and events. Durable, comfortable, and easy to personalize. ProClub T-Shirts specializes in providing premium-quality customizable t-shirts suitable for teams, organizations, and events. Known for durability and comfort, their products are ideal for promotional purposes, sports teams, and personal use. They offer a wide range of styles, colors, and customization options to meet various needs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "GenerationTee - Unique Custom T-Shirts for Every Style",
+          "text": "Discover high-quality, custom-designed t-shirts at GenerationTee. Perfect for any occasion, express yourself with personalized apparel that stands out. GenerationTee offers a wide selection of customizable t-shirts featuring unique designs and high-quality prints. Ideal for self-expression, gift-giving, or branding, the platform provides easy design tools and fast delivery to bring your ideas to life.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "YOU ARE MY POISON | Alternative fashion streetwear shop from Japan.",
+          "text": "Discover exclusive poison-inspired gifts, jewelry, and accessories at YouAreMyPoison.com. Express your edgy style with our curated collection. YouAreMyPoison.com offers a range of poison-themed jewelry, gifts, and accessories designed for those with a bold and alternative style. Explore our curated collection to find unique and edgy items that make a statement.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "las vegas promotional products, las vegas promotional items, promotional products distributor in Las Vegas, custom imprinted items, promotional products with logo,",
+          "text": "las vegas promotional products, las vegas promotional items, promotional products distributor in Las Vegas, custom imprinted items, promotional products with logo, las vegas promotional products, las vegas promotional items, promotional products distributor in Las Vegas, custom imprinted items, promotional products with logo, lasvegaspromotionalproducts.com offers a wide selection of customizable promotional items perfect for businesses and events in Las Vegas. From branded giveaways to corporate merchandise, we help companies increase visibility and engagement through high-quality, personalized products.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Hoopsy Kids",
+          "text": "Hoopsy Kids - WHOLSALE KIDS CLOTHES STORE",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.5,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "imprinted promotional items, imprinted promotional item, promotional products, custom promotional product, buy, cheap, inexpensive, wholesale, discount, discounted, personalized, printed, golf items, promotional giveaways",
+          "text": "FREE GIFT. SHOPSITE. Imprinted promotional items, imprinted promotional item, promotional products, custom promotional product, buy, cheap, inexpensive, wholesale, discount, discounted, personalized, printed, golf items, promotional giveaways, promotional gifts, custom logo, promotional, gift baskets, mugs, pens, tshirts, buy cheap, cheap imprinted, lanyards, bags, mugs, holiday gifts, tradeshow giveaways, logo, corporate gifts, personalized, business, custom, customized, best, shopping, buy, shop, sales, promotion, promotions, screen printed, embroidered, t-shirts trade show giveaways, tradeshow promotions, schools, imprinted products, grocery bags, pencils, markers, highlighter, magnets, bags, totes, apparel, office products, travel accessories, brand names, advertising specialties, for oil companies, corporate, promotional products, wholesale, personalized, printed, golf items, custom t-shirts, personalized pens, customized apparel, trade show giveaways, marketing products, custom logo, imprintedpromotionalitems.com, imprintedpromotionalitems, brandcomet, imprinted promotional items Imprint Promotional Items offers a wide range of customizable promotional products designed to boost brand visibility and engagement. From corporate gifts to event giveaways, our high-quality merchandise helps businesses make a lasting impression.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Post Ads For Free in Nigeria ▷ Find Everything You Need: Cars,",
+          "text": "Discover a wide range of products at Sstore.ng, Nigeria's premier online store. Shop electronics, fashion, home appliances, and more with fast delivery, secure payment, and excellent customer service. Sstore.ng is a leading Nigerian e-commerce platform that offers a diverse selection of products including electronics, fashion, home appliances, and more. It aims to provide convenient, secure, and affordable online shopping experiences with reliable delivery services across Nigeria.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "USS Enterprise LLC. Closeouts, discount wholesale surplus and salvage store returns",
+          "text": "US Snow offers professional snow removal and ice management solutions for residential and commercial clients. Reliable, efficient, and safe winter services to keep your property accessible. US Snow specializes in comprehensive snow and ice management solutions, providing residential and commercial customers with dependable winter services designed to ensure safety and accessibility during harsh winter months.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "14U Fashion | Welcome",
+          "text": "The 1.4.U Fashion Official website. Great clothes at great value ! You can always find something only 4U!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.5,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "China Optical Frame, Sunglasses, Glasses, Eyeglasses, Eyewear, Spectacle Manufacturers, Suppliers, Price, Wholesale, Factory, Fashion, Company, Buy, Best, Cheap, For Sale, Customized, OEM, in stock - WENZHOU GRAND GLASSES CO.,LTD.",
+          "text": "WENZHOU GUANDE GLASSES CO.,LTD: We're professional Optical Frame, Sunglasses, Glasses, Eyeglasses, Eyewear, Spectacle manufacturers in China for 20 years, specialized in providing customized products with competitive price. We warmly welcome you to buy high quality products in stock here from our factory. For OEM service, contact us now. NC Glasses is an online retailer offering a diverse selection of eyewear, including prescription glasses and sunglasses. They focus on providing stylish, high-quality frames at affordable prices, catering to customers seeking both functionality and fashion.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "hop promotional products, shop promotional items, buy promotional products, buy promotional items, cheap promotional items, cheap promotional products, logo promotional item",
+          "text": "FREE GIFT. SHOPSITE. Shop promotional products, shop promotional items, buy promotional products, buy promotional items, cheap promotional items, cheap promotional products, logo promotional item, logo promotional products, personalized promotional item, personalized promotional product, printed promotional item, printed promotional product, custom promotional product, buy, cheap, inexpensive, wholesale, discount, discounted, personalized, printed, golf items, giveaways, promo gifts, custom logo, promotional, gift baskets, mugs, pens, tshirts, buy cheap, cheap imprinted, lanyards, bags, mugs, holiday gifts, tradeshow giveaways, logo, corporate gifts, personalized, business, custom, customized, best, shopping, buy, shop, sales, promotion, promotions, screen printed, embroidered, t-shirts trade show giveaways, tradeshow promotions, schools, imprinted products, grocery bags, pencils, markers, highlighter, magnets, bags, totes, apparel, office products, travel accessories, brand names, advertising specialties, for oil companies, corporate, promotional products, wholesale, personalized, printed, golf items, custom t-shirts, personalized pens, customized apparel, trade show giveaways, marketing products, custom logo, shoppromotionalproducts, shoppromotionalproducts.com shoppromotionalproducts.com offers a wide selection of customizable promotional items designed to enhance brand recognition and marketing efforts. From corporate gifts to branded merchandise, find solutions tailored to meet your promotional needs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "US Logo Wear - Custom Logo Apparel & Promotional Products",
+          "text": "Discover high-quality custom logo apparel and promotional products at US Logo Wear. Perfect for businesses, teams, and events. Free quotes and fast shipping! US Logo Wear specializes in custom logo apparel and promotional products, offering businesses and organizations high-quality branded clothing solutions. With a focus on personalized service, fast turnaround times, and a wide range of apparel options, US Logo Wear is your go-to source for custom branded merchandise to elevate your brand and enhance team spirit.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "美女看一级特黄黄片-www红色一级A后-一级a级无码成人毛片-日韩欧美一级片电影-亚洲欧美日韩港台三级黄电影-一级黄片435tCC-一级毛片A级无妈黄片-美国一级大片视频-一级黄片中文无码",
+          "text": "Discover top-quality electronic components, gadgets, and accessories at QTElite Electronics. Your trusted source for innovative and reliable electronics solutions. QTElite Electronics is a leading retailer specializing in high-quality electronic components, gadgets, and accessories. We cater to hobbyists, professionals, and businesses seeking reliable and innovative electronic solutions for various projects and applications.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "King Screen | Screen Printing | T-Shirts | Tee Shirts | Printed Shirts | Custom Logo Shirt Printing | Apparel | Promotio",
+          "text": "T-Shirt & Apparel Printing Get A Quote How our order process works: GET A QUOTE Fill out our online quote request form and we will get back to you with pricing. APPROVE YOUR ARTWORK Once your invoice has been paid, you will receive an artwork proof for your approval. GET AWESOME MERCH After you approve your artwork, we will start printing your order. Kingscreen.com is a leading provider of custom screen printing and apparel services, offering innovative solutions for branding, marketing, and personal use. They focus on delivering high-quality products with quick turnaround times for clients across various industries.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "KIME | KIME FASHION CENTER | Fashion | Latest Fashion Trends",
+          "text": "Discover innovative technology solutions and services at KIME Malaysia. Empower your business with our expertise in digital transformation, IT services, and more. KIME Malaysia specializes in providing advanced technology solutions and digital transformation services to empower businesses. With a focus on innovation and expertise, KIME helps organizations optimize operations and stay competitive in a rapidly evolving digital landscape.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "rush trade show items, fast rush turnaround, quick, tradeshow giveaways, rush tradeshow giveaways, rush giveaways, best, top, buy, cheap, wholesales, personalized trade show items,",
+          "text": "free gift. shopsite. rush trade show items, fast rush turnaround, quick, tradeshow giveaways, rush tradeshow giveaways, rush giveaways, best, top, buy, cheap, wholesales, personalized trade show items, imprinted trade show items, fast trade show items, quick trade show items, rush trade show giveaways, rush trade show items, trade show giveaways cheap, trade show giveaways, trade show promotions, promotional products, imprinted promotional items, imprinted promotional item, custom promotional pr RushTradeShowItems.com specializes in providing a wide range of trade show items including custom giveaways, promotional products, and event essentials designed to enhance brand exposure and attract visitors to your booth.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "JAMAICA PHARMACY, JAMAICA BEAUTY SUPPLIES, JAMAICA HEALTH, JAMAICAN PHARMACY- The unique shopping experience in Jamaica|Montego Bay Pharmacy|Savanna La Mar Pharmacy|Mandeville Pharmacy",
+          "text": "Visit Fontana Pharmacy for personalized healthcare services, prescription medications, and wellness products. Committed to your health and wellness in Fontana. Fontana Pharmacy is a local community pharmacy dedicated to providing personalized healthcare services, prescription management, and wellness products to residents of Fontana. Committed to quality care and customer satisfaction, they offer a range of pharmaceutical and health-related solutions.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Wholesale Clothing Canada | Blank Apparel Wholesaler - Tshirtideal.ca",
+          "text": "Discover high-quality custom T-shirts and apparel at Tshirt Ideal. Design your own shirts for personal or business use. Fast shipping across Canada! Tshirt Ideal is a Canadian-based company offering custom T-shirt printing services. Customers can personalize shirts for various occasions, businesses, or promotional events, with fast turnaround and bulk order options.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Catwalk Wholesale - Premium Wholesale Women's Fashion & Accessories",
+          "text": "Discover the latest in wholesale women's fashion at Catwalk Wholesale. Shop trendy clothing, accessories, and more at competitive prices. Perfect for retailers and boutiques. Catwalk Wholesale is a leading supplier of trendy women's fashion and accessories at wholesale prices. Catering to retailers and boutiques, they offer a wide selection of clothing, jewelry, and apparel essentials to help businesses stay stylish and competitive.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "FashionGo - Wholesale Fashion Marketplace for Retailers",
+          "text": "Discover top-quality wholesale fashion apparel, accessories, and trending styles at FashionGo. Your one-stop platform for stylish inventory and seamless ordering. FashionGo.net is a leading online wholesale marketplace connecting clothing suppliers with retailers. It offers a vast selection of trendy apparel, accessories, and fashion items, providing a convenient platform for ordering and sourcing fashion products at competitive prices.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Wholesale Fashion Town | Affordable Bulk Fashion Wholesale",
+          "text": "Discover the best deals on wholesale fashion at WholesaleFashionTown.com. Shop for trendy clothing and accessories in bulk prices for retail or business use. WholesaleFashionTown.com is an online platform that offers a wide selection of trendy clothing and accessories at wholesale prices. Catering to retailers, boutiques, and resellers, it provides bulk purchasing options for a variety of fashion items, ensuring quality and affordability.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Origami Apparel - Innovative Fashion & Sustainable Clothing",
+          "text": "Shop Origami Apparel’s Official Online Store featuring contemporary women’s clothing & apparel. Traditional and modern chic European style. Elegant, sophisticated modern edge. Origami Apparel is a forward-thinking clothing brand dedicated to combining innovative design with sustainability. Offering eco-friendly, fashionable, and customizable clothing options for trendsetters and eco-conscious consumers.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Jersey Shore Cosmetics - Natural Skincare & Beauty Products",
+          "text": "Jersey Shore Cosmetics team members expand on the JSC brand, creating Princeton Balm Company and its brands to offer a safe alternative to toxins in cosmetics and skincare, much like Jersey Shore Cosmetics. Inspired by the beauty of the Pine Lands and beaches in southern, New Jersey, where the original company was founded and developed. Jersey Shore Cosmetics offers a range of natural, cruelty-free skincare and beauty products designed to promote healthy and radiant skin. Committed to clean ingredients and ethical practices, their collections include moisturizers, serums, sunscreens, and more, inspired by the ocean and coastal beauty of the Jersey Shore.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "LatApparel - Trendy Fashion for Modern Women",
+          "text": "LAT Apparel offers the highest-quality blank products for men, women, teens, kids, babies, and even dogs. We focus on exceptional printability, incredible selection, and superior fit. LatApparel is an online fashion retailer specializing in trendy and stylish women's clothing. Offering a wide range of apparel from casual wear to chic outfits, LatApparel aims to provide fashionable options for modern women seeking comfort and style at affordable prices.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Food Closeouts Foods Liquidator Surplus Buyers and Sellers Overstocks Hollywood Florida",
+          "text": "Discover a wide range of authentic Mexican products, services, and resources at Mexmarts.com. Your gateway to everything Mexico has to offer. Mexmarts.com is an online platform dedicated to showcasing authentic Mexican products, services, and cultural resources. It aims to connect consumers with quality Mexican goods and promote Mexico's rich heritage globally.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "American Image Inc. | Premium Custom Printing and Signage Solutions",
+          "text": "Discover high-quality custom printing, signage, and graphic solutions at American Image Inc. tailored to elevate your brand. Serving our community with exceptional service and innovative designs. American Image Inc. specializes in custom printing and signage solutions designed to enhance brand visibility. With a focus on quality and customer satisfaction, they provide a wide range of services including banners, decals, retail signage, and graphic design to meet diverse business needs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Buy Printed Tees Online. Personalised Printed TShirts Bespoke Tees For Stag Hen Parties",
+          "text": "Discover a wide selection of custom printed t-shirts at BuyPrintedTees.com. Perfect for personal wear, events, or branding. Shop now for high-quality, unique designs! BuyPrintedTees.com offers a variety of custom printed t-shirts suitable for personal style, events, or business branding. Featuring high-quality fabrics and unique designs, the platform enables customers to create and purchase personalized tees easily and quickly.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Goddess on the Go | Stylish & Sustainable Women's Fashion Australia",
+          "text": "Goddess on the Go is about empowering women to feel comfortable in their own skin, and to be effortlessly elegant in eco-conscious clothing that celebrates their feminine curves! Goddess on the Go is an Australian-based online fashion retailer specializing in trendy and sustainable women's clothing. The brand focuses on empowering women with stylish, eco-friendly apparel that combines modern design with environmental consciousness.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "State Management New York, high fashion model management in New York",
+          "text": "Discover top talent and innovative modeling solutions at MSA Models. Connect with our professional agents for your fashion and commercial needs. MSA Models is a premier talent agency specializing in representing and managing top fashion and commercial models. With a focus on professionalism and client satisfaction, MSA Models connects brands with the best talent in the industry.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "POL | Wholesale Women's Clothing, Apparel Manufacturer",
+          "text": "FREE SHIPPING on first order POL Clothing is a wholesale supplier to boutiques all over the world. Our styles are for the whimsical, the fun-loving, the free-spirited. Ready-to-wear young contemporary and trend-driven fashion for women. Pol Clothing is an online fashion retailer offering a wide selection of trendy clothing and accessories for modern, style-conscious individuals. Committed to quality and latest trends, Pol Clothing aims to provide stylish outfit options for all occasions.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Savkam - Innovative Solutions for Business Growth",
+          "text": "Discover Savkam's comprehensive services designed to drive business success. From digital marketing to consulting, we empower your brand to thrive in today's competitive market. Savkam is a dynamic company offering a range of innovative solutions aimed at enhancing business performance. With expertise in digital marketing, consulting, and strategic planning, Savkam helps brands achieve sustainable growth and a strong market presence.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Miss Lulu - Wholesale Designer Fashion Handbags at Low Wholesale Prices",
+          "text": "UK based designer, manufacturer, distributor and wholesaler of Miss Lulu and Kono brands. Extensive range of premium quality handbags, backpacks, luggage and baby bags.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.5,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Toblek.com - Premium Custom T-Shirts and Apparel",
+          "text": "Discover high-quality custom T-shirts and apparel at Toblek.com. Personalize your clothing with unique designs and exceptional comfort. Shop now! Toblek.com specializes in customized T-shirts and apparel, offering personalized design options tailored to individual tastes. With a focus on quality and comfort, Toblek provides a platform for users to create and purchase unique clothing items for any occasion.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Wholesale T-Shirts - Find the Best Prices on Wholesale Clothing | ShirtMax",
+          "text": "Shop high-quality custom t-shirts, apparel, and merchandise at ShirtMax. Quick turnaround, competitive prices, and excellent print quality. Perfect for teams, events, and brands. ShirtMax specializes in custom t-shirt and apparel printing services for businesses, teams, and individuals. They offer a wide variety of clothing options, fast turnaround times, and high-quality printing methods such as screen printing and digital printing, making them a popular choice for bulk orders and personalized merchandise.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Custom Screen Printing and Apparel with Speedy Precision",
+          "text": "Foxtrot Custom helps bring your vision to life. Ordering quality custom screen printed apparel is easy and fun with our dedicated experts and high end fabrics. CoedMonkey.com is an adult entertainment platform offering live cam shows, dating options, and chat services. It connects singles and models for an engaging and erotic experience, emphasizing user interaction and entertainment.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "TSC Apparel - Custom Uniforms and Apparel for Workwear & Uniforms",
+          "text": "Discover high-quality custom uniforms and workwear at TSC Apparel. We provide innovative, durable apparel solutions for various industries. Shop now for premium work uniforms! TSC Apparel specializes in providing custom work uniforms, promotional clothing, and industrial apparel designed for durability and style. Serving businesses across multiple industries, TSC Apparel ensures high-quality products tailored to each client's needs, delivering reliable and fashionable workwear solutions.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Clothing Shop Online - Fashion for Every Style",
+          "text": "Discover the latest trends and timeless styles at ClothingShopOnline.com. Shop our wide selection of clothing for men, women, and kids with fast delivery and top quality. ClothingShopOnline.com is an e-commerce platform offering a diverse range of fashionable clothing for men, women, and children. Our collection features the latest trends, casual and formal wear, and accessories, ensuring every customer finds their perfect style with quick shipping and excellent customer service.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "MCCreary Strees - Quality Custom Strees and Apparel",
+          "text": "Discover premium custom strees and apparel at MCCreary Strees. Unique designs, top-quality materials, and fast shipping. Shop now! MCCreary Strees specializes in creating high-quality, custom streetwear and apparel. Offering unique designs and personalized options, the company caters to individuals seeking stylish and exclusive clothing options. Their focus is on quality materials, craftsmanship, and customer satisfaction.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Blank Wholesale Apparel | Bulk T-Shirts & Clothing | GotApparel",
+          "text": "Discover the latest in fashion with GotApparel. Shop trendy, high-quality clothing at affordable prices for men, women, and kids. Free shipping on orders over $50! GotApparel is an online retailer offering a wide range of trendy and affordable fashion clothing for men, women, and children. The store focuses on providing high-quality apparel with the latest styles, ensuring customers stay stylish at great prices. Free shipping is available on orders over $50, making shopping convenient and budget-friendly.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "FullSource.com - Largest Supplier of Promotional Products and Custom Apparel",
+          "text": "Shop FullSource.com for a wide selection of promotional products, custom logo apparel, safety gear, and corporate accessories. Quality, affordability, and fast shipping. FullSource.com is a leading online supplier specializing in promotional products, custom-branded apparel, safety gear, and corporate accessories. Offering a vast selection of products for businesses and organizations, the site emphasizes quality, customization options, and quick delivery to meet various branding and safety needs.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "CheapEesTees - Affordable Custom T-Shirts & Apparel",
+          "text": "Cheapest prices on Blank T-Shirts, Polo Shirts, Sweatshirts & Fleece from top brands. Fast delivery + FREE returns. Click now to browse our huge selection. CheapEesTees offers affordable custom t-shirts and apparel with a focus on quality and affordability. Ideal for businesses, events, and personal projects, providing customizable clothing options at competitive prices.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "T-Shirt & Apparel Printing | Underground Printing - UGP",
+          "text": "Affordable custom t-shirt printing from Underground Printing, offering online apparel printing with no minimums, no setup fees and no art fee with 100% satisfaction guarantee. Underground Shirts specializes in providing edgy and creative streetwear clothing, including graphic t-shirts and hoodies that cater to fashion-forward individuals seeking unique urban style.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Oh Boy! Print Shop",
+          "text": "We are passionate about using screen printing as a way to help people in Austin showcase their unique identities. Contact us today to learn more about our services, or stop by our shop so we can show you what we do. Oh Boy Print Shop specializes in creating personalized custom apparel and accessories. Offering high-quality printing services for T-shirts, hats, bags, and more, the shop caters to individuals, events, and businesses seeking unique printed products. Known for fast turnaround and excellent customer service, Oh Boy Print Shop is your go-to destination for custom printed merchandise.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Liberty Maniacs | Funny Political Shirts for Rebels & Liberty Lovers",
+          "text": "The official online store of the world's best political shirts, accessories, and products from a pro-liberty, libertarian point of view.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.5,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "OrderAcc - Reliable Order Management Solution",
+          "text": "OrderAcc offers efficient order management tools to streamline your business operations. Simplify your order processing today. OrderAcc is a comprehensive platform designed to optimize order management for businesses, providing tools for seamless order processing, tracking, and inventory control to enhance operational efficiency.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "CarolinaMade - Handmade Crafts & Unique Artisanal Products from North Carolina",
+          "text": "Discover one-of-a-kind handmade crafts and artisanal products crafted in North Carolina at CarolinaMade. Support local artisans and find unique gifts today. CarolinaMade is an online marketplace dedicated to showcasing and selling handmade crafts and artisanal products created by local artisans in North Carolina. The platform aims to promote local craftsmanship and provide customers with unique, high-quality items that reflect the rich cultural heritage of the region.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Blipshift - Unique and Limited Edition Car Tees & Apparel",
+          "text": "Discover exclusive automotive-themed t-shirts and apparel at Blipshift. Celebrate your passion for cars with limited edition designs, fast shipping, and quality gear. Blipshift specializes in creating unique, limited-edition t-shirts and apparel designed for car enthusiasts and motorsport fans. The brand offers a curated collection of automotive-themed clothing that appeals to passionate drivers and fans looking to showcase their love for cars. With a focus on quality and exclusivity, Blipshift frequently releases new designs and collaborates with artists to produce creative and eye-catching gear.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "T-shirts for the rest of us. Los Angeles East Hollywood Silver Lake and other Neighborhoods of LA t-shirt designs",
+          "text": "Descubre Yque.com, la plataforma que ofrece información, recursos y servicios para ayudarte en tu día a día. Explora nuestras secciones y mantente actualizado. Yque.com es un sitio web dedicado a proporcionar información útil, recursos y servicios en línea para usuarios que buscan mantenerse informados y facilitar sus tareas diarias. Con contenido actualizado y fácil de navegar, Yque.com es una herramienta integral para sus visitantes.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "欧美影院五月天欧美手机综合在线|国产精品1024中文一区日韩在线|日本男人天堂awww.一级视频|亚洲图片日韩版亚洲欧洲高清无码|亚洲色视频区aaaa片视频|日本一区高清日韩婷婷五月天|玖玖资源亚洲站h视频在线播放|午夜光棍福利av大片网站",
+          "text": "Annabelle is specified for the trendy, daily & must-have styles. Fast shipping from USA. Shop the latest and affordable wholesale women clothing tops, dresses, sweaters, jumpsuits & rompers, outerwear, bottoms and more! B2B Fashion basic top, maxi, tunics, at www.AnnabelleUSA.com. Annabelle USA is a fashion retailer offering a curated selection of women's clothing, jewelry, and accessories. The brand focuses on stylish and modern designs to help women look and feel their best. With an emphasis on quality and trends, Annabelle USA caters to fashion-forward individuals across the United States.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "GDS-Online - Ihr Spezialist für Gastrobedarf und Foodservice",
+          "text": "Entdecken Sie GDS-Online, Ihren zuverlässigen Partner für hochwertige Gastrobedarf, Küchenzubehör und Foodservice-Artikel. Schnelle Lieferung und erstklassiger Service. GDS-Online ist ein führender Anbieter von Gastronomiebedarf und Foodservice-Artikel. Das Unternehmen bietet ein breites Sortiment an hochwertigen Produkten für die Gastronomie, Catering und Hotellerie, mit Fokus auf Qualität, Zuverlässigkeit und erstklassigen Kundenservice.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "MISSUYA 美淑雅",
+          "text": "Fashion, Chinese clothing, K-Fashion, classic Cheongsam, modern Qipao, bridal qipao, Chinese dress, Chinese Tops, Mandarin Coat & Jacket, Tang suit, skirts & pants, Aromatherapy, Korean Fashion, K-Beauty, Cosmetic, Personal Care and lifestyle products. 美淑雅主要經營銷售時裝服飾，中式服裝，韓式時裝，經典旗袍，改良旗袍，新娘旗袍，漢服，唐裝，中式連衣裙、半身裙、褲子，香薰療法精油，韓式美容，化妝品和個人護理,生活精品等等。",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.5,
+          "date": null,
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "https://www.sitelike.org/similar/nextlevelapparel.com/?page=3",
+        "has_link": true
+      }
+    }
   }
 ]

@@ -3,13 +3,17 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
-export async function runInvestigation({ query, context = '', threadId = null, forceRoute = null, signal, onEvent, onError }) {
+export async function runInvestigation({ query, context = '', threadId = null, forceRoute = null, productId = null, displayText = null, signal, onEvent, onError }) {
   let res;
   try {
     res = await fetch(`${API_BASE}/api/investigate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, context, thread_id: threadId, force_route: forceRoute }),
+      // product_id (optional): the product the PM picked for this investigation in chat.
+      // display_text (optional): what the persisted user turn should read (the product NAME), so the
+      // thread shows their selection instead of re-printing the original question.
+      body: JSON.stringify({ query, context, thread_id: threadId, force_route: forceRoute,
+                             product_id: productId, display_text: displayText }),
       signal,                                  // user STOP button aborts the in-flight investigation
     });
   } catch (e) {
