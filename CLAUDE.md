@@ -1168,6 +1168,55 @@ Data section shows the ACTIVE workspace's KG, which is empty until the AI Brain 
 (it now spawns with `BRAIN_DB=active_kg_db`). The empty state says exactly that. A backfill (copy global
 atmos_kg → a workspace KG, or re-run the brain in-workspace) is the way to populate it; not done here.
 
+## 0ab. ADMIN CONTROL CENTER — standalone company back-office (BUILT 2026-06-19)
+
+A SEPARATE premium **admin portal** to manage the whole platform: every user, plan, discount, rate
+limit, workspace, and the audit trail. NEW Vite React app **`admin-portal/`** (runs on :5173, its own
+boxy editorial design system — Fraunces serif + Inter + IBM Plex Mono, cobalt accent, custom-themed
+Selects, dark+light, zero border-radius) + NEW backend package **`admin/`** (roles·schema·audit·deps·
+store·metrics·routes·grant_admin). All admin data is GLOBAL `atmos_auth` (via `auth/db.py` aq/ac,
+parameterized) — the per-workspace contextvar isolation does NOT apply to admin reads.
+
+- **Identity/gate:** a platform admin = `users.is_admin` + `admin_role` (super_admin/admin/billing/
+  support/analyst/read_only). Gate = `admin/deps.require_admin` / `require_perm(perm)` over the EXISTING
+  session (reuses the Argon2 login + opaque cookie). Bootstrap: `python3 -m admin.grant_admin <email>
+  [--role …]` (mirrors `billing/grant_internal.py`). Also `ADMIN_BOOTSTRAP_EMAILS` (verified email → super).
+  Wired in `server.py` ~L442 (mounted BEFORE the AuthMiddleware add); `/api/admin` added to middleware
+  `_allowed_without_workspace` (admins are unscoped); Vite :5173/:4173 added to CORS.
+- **RBAC:** 6 roles × 19 permissions (`admin/roles.py`, default matrix in code, super_admin=all, locked).
+- **Manages (all `/api/admin/*`, each audited):** user list (filter/sort/paginate in Python over a capped
+  fetch — fine for a single-company table) + **User 360**; profile edit; status **ban/suspend/activate**
+  (revokes sessions); **delete** (drops every owned workspace DB + billing/notes/credits); revoke-sessions;
+  reset-link; **plan assign**; **discounts** (%/fixed/duration); **credits** (ledger); **rate-limit
+  overrides** + feature overrides; notes/tags; grant/revoke admin; impersonate (one-time magic link →
+  `/impersonate/begin` sets the cookie + redirects; open in a separate profile — it swaps the shared
+  cookie); **plan-catalog edit** (`plan_overrides`, global); workspaces; audit feed; announcements; settings.
+- **Enforcement (load-bearing):** bans/suspensions rejected in `auth/deps.resolve` (session refused
+  platform-wide; expired suspension auto-clears). Per-account `subscriptions.overrides` (limits/features/
+  discount) + global `plan_overrides` are applied by `billing/entitlements._EffectivePlan` — an
+  attr-passthrough wrapper `plan_for` returns; the main app's billing/limit checks are unchanged (verified:
+  override max_seats 50→999→50; plan_for None for plan-less users; payload intact).
+- **Audit:** `admin/audit.py` → append-only `admin_audit`; every mutation records actor+role, target,
+  before/after diff, reason, IP/UA. Read newest-first, filterable, day-grouped, with a diff drawer.
+
+**TWO HARD GOTCHAS (both fixed + verified):**
+1. **ArcadeDB reserved keywords as SET columns** — `before`/`after`/`ok` misparse in `SET before=:before`
+   exactly like the §0z `:name`/`:desc` traps ("mismatched input ','"). Audit columns renamed to
+   `before_json`/`after_json`/`success`. (`key`/`value`/`status`/`active`/`level`/`tags` are FINE — tested.)
+2. **Every per-user mutating endpoint MUST call `_guard_target_admin`** (a non-super admin can't act on
+   ANOTHER admin) — a missing guard on `reset-link` was a CRITICAL privilege-escalation (a support admin
+   could mint a reset link for a super-admin and take over). Fixed; `_guard_billing_target` also blocks
+   SELF-dealing (can't grant yourself a discount/credit/plan/limit). Verified live: support→super = 403,
+   support→normal = 200.
+
+**Reviewed by a 4-dimension adversarial Workflow** (security · bugs · optimization · errors → verify):
+3 serious confirmed (the critical reset-link guard, missing billing guards, plan-override numeric coercion)
++ ~12 real minors all fixed (delete→close-drawer, reactivate-clears-suspension, audit receipts on notes/tags,
+delete_note IDOR scope, Select empty-guard + scroll-into-view, Overview refresh .catch, FeaturesModal inits
+from account overrides, list_workspaces N+1, impersonate-token GC, misleading session flag); 1 false-positive
+rejected. Verified live in the preview against the real 9 accounts (login both themes · plan change + discount
++ limit override all write + audit · all 8 sections · 0 console errors). `admin-portal/README.md` has run steps.
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

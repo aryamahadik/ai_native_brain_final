@@ -32,6 +32,7 @@ SNIPPET_MAX = int(os.environ.get("READ_WEB_SNIPPET_MAX", "500"))   # chars of ea
 READ_PAGE = _flag("READ_WEB_READ_PAGE", "1")                       # expose the read_page tool too
 READ_MAX_CHARS = int(os.environ.get("READ_WEB_READ_MAX_CHARS", "16000"))  # fetched-page text cap (big = real tables/schedules survive)
 REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "8"))   # TARGET # of SUCCESSFUL reads per round (we read past blocked pages to hit this)
+READ_POOL = int(os.environ.get("READ_WEB_READ_POOL", "20"))   # MAX candidate pages the selector hands the gatherer to read DOWN (skipping blocks) to hit REGULAR_READ_N; bigger pool = more distinct same-name candidates for ambiguous entity queries
 REGULAR_MAX_QUERIES = int(os.environ.get("READ_WEB_REGULAR_QUERIES", "8"))  # MAX queries per round (LLM decides how many it needs)
 WEB_MAX_ROUNDS = int(os.environ.get("READ_WEB_MAX_ROUNDS", "3"))       # agentic rounds: search→select→read, loop if the LLM wants more
 READ_CONCURRENCY = int(os.environ.get("READ_WEB_READ_CONCURRENCY", "10"))  # pages read in parallel (optimize wall-clock)

@@ -451,6 +451,18 @@ try:
         import traceback as _tb2
         _tb2.print_exc()
         print("billing NOT mounted:", _be)
+    # Platform admin / back-office (the company admin portal API). Additive; gated by a platform-admin
+    # session (admin/deps). Mounted BEFORE the auth middleware add so it sits inside the gate/CORS order.
+    try:
+        from admin.schema import ensure_admin_schema as _ensure_admin_schema
+        from admin.routes import router as _admin_router
+        print("admin: ensure_admin_schema ->", _ensure_admin_schema())
+        app.include_router(_admin_router)
+        print("admin: back-office routes mounted (/api/admin/*)")
+    except Exception as _ade:
+        import traceback as _tb3
+        _tb3.print_exc()
+        print("admin NOT mounted:", _ade)
     app.add_middleware(_AuthMiddleware)
     print("auth: routes + middleware mounted (AUTH_REQUIRED=%s)" % os.environ.get("AUTH_REQUIRED", "1"))
 except Exception as _ae:
@@ -463,6 +475,9 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:3007", "http://127.0.0.1:3007",
         "http://localhost:3000", "http://localhost:3001",
+        # Admin portal (Vite dev server + preview)
+        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:4173", "http://127.0.0.1:4173",
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],

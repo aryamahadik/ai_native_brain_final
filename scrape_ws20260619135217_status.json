@@ -1,0 +1,499 @@
+{
+  "total": 49,
+  "open": 44,
+  "partial": 4,
+  "blocked": 1,
+  "failed": 0,
+  "urls": {
+    "https://www.jiffy.com/": {
+      "status": "open",
+      "domain": "www.jiffy.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.resellerratings.com/store/JiffyShirts": {
+      "status": "open",
+      "domain": "www.resellerratings.com",
+      "pages_scraped": 10,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "10 page(s) fully accessible"
+    },
+    "https://www.bbb.org/us/fl/bradenton/profile/clothing/jiffyshirtscom-0653-90066158/complaints": {
+      "status": "open",
+      "domain": "www.bbb.org",
+      "pages_scraped": 3,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "3 page(s) fully accessible"
+    },
+    "https://www.bbb.org/us/fl/bradenton/profile/clothing/jiffyshirtscom-0653-90066158/complaints?page=4": {
+      "status": "open",
+      "domain": "www.bbb.org",
+      "pages_scraped": 5,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "5 page(s) fully accessible"
+    },
+    "https://www.reddit.com/r/frugalmalefashion/comments/14k0149/need_plain_tshirts_jiffyshirts_is_amazing/": {
+      "status": "open",
+      "domain": "www.reddit.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.trustpilot.com/review/jiffyshirts.com?page=10": {
+      "status": "partial",
+      "domain": "www.trustpilot.com",
+      "pages_scraped": 1,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": 1,
+      "block_reason": "blocked",
+      "note": "1 page(s) publicly available — blocked after page 1 (blocked)"
+    },
+    "https://www.jiffy.com/blog/": {
+      "status": "open",
+      "domain": "www.jiffy.com",
+      "pages_scraped": 3,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "3 page(s) fully accessible"
+    },
+    "https://www.jiffy.com/contactus": {
+      "status": "open",
+      "domain": "www.jiffy.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.jiffy.com/blog/best-wholesale-t-shirts-for-printing-in-2025-buying-guide/": {
+      "status": "open",
+      "domain": "www.jiffy.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.reddit.com/r/SCREENPRINTING/comments/bknjp1/has_anyone_ordered_from_jiffy_shirts_com_and_if/": {
+      "status": "open",
+      "domain": "www.reddit.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://compworth.com/company/jiffyshirts-com/alternatives": {
+      "status": "open",
+      "domain": "compworth.com",
+      "pages_scraped": 1,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://customerreviews.google.com/v/merchant?q=jiffy.com&c=US&v=19&hl=en": {
+      "status": "open",
+      "domain": "customerreviews.google.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://askmeoffers.com/users-review/jiffyshirts-com/": {
+      "status": "open",
+      "domain": "askmeoffers.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://fortune.com/company/jiffyshirts-com-us/": {
+      "status": "open",
+      "domain": "fortune.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.google.com/storepages?q=jiffyshirts.com&c=US&v=19&hl=en": {
+      "status": "open",
+      "domain": "www.google.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.complaintsboard.com/jiffyshirts-b135926": {
+      "status": "open",
+      "domain": "www.complaintsboard.com",
+      "pages_scraped": 3,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "3 page(s) fully accessible"
+    },
+    "https://www.cbinsights.com/company/jiffyshirts/alternatives-competitors": {
+      "status": "open",
+      "domain": "www.cbinsights.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://jiffygroup.com/sustainability-report/": {
+      "status": "open",
+      "domain": "jiffygroup.com",
+      "pages_scraped": 1,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://design.jiffyshirts.com/": {
+      "status": "open",
+      "domain": "design.jiffyshirts.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.sitesimilar.net/jiffyshirts.com": {
+      "status": "open",
+      "domain": "www.sitesimilar.net",
+      "pages_scraped": 2,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://ie.trustpilot.com/review/jiffyshirts.com": {
+      "status": "open",
+      "domain": "ie.trustpilot.com",
+      "pages_scraped": 4,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "4 page(s) fully accessible"
+    },
+    "https://ie.trustpilot.com/review/jiffy.com?page=5": {
+      "status": "partial",
+      "domain": "ie.trustpilot.com",
+      "pages_scraped": 6,
+      "captcha": true,
+      "captcha_bypassed": false,
+      "blocked_after_page": 6,
+      "block_reason": "captcha",
+      "note": "6 page(s) publicly available — captcha wall encountered after page 6, could not be solved"
+    },
+    "https://www.similarweb.com/website/jiffyshirts.com/": {
+      "status": "open",
+      "domain": "www.similarweb.com",
+      "pages_scraped": 2,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://www.pacermonitor.com/public/case/59429180/JiffyShirtscom_US_LP_v_Shirtwholesalercom,_Inc": {
+      "status": "open",
+      "domain": "www.pacermonitor.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://en-jiffy.com/": {
+      "status": "open",
+      "domain": "en-jiffy.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.smartcustomer.com/reviews/jiffy.com": {
+      "status": "open",
+      "domain": "www.smartcustomer.com",
+      "pages_scraped": 10,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "10 page(s) fully accessible"
+    },
+    "https://findbusinessaddress.com/jiffy-shirts-contact-number-138884": {
+      "status": "open",
+      "domain": "findbusinessaddress.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.apparelnbags.com/blog/jiffy-alternatives/": {
+      "status": "partial",
+      "domain": "www.apparelnbags.com",
+      "pages_scraped": 4,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": 4,
+      "block_reason": "bypass_ok_parse_failed",
+      "note": "4 page(s) publicly available — blocked after page 4 (bypass_ok_parse_failed)"
+    },
+    "https://www.t-shirtforums.com/threads/anyone-know-the-phone-number-to-jiffy-shirts.36831/": {
+      "status": "open",
+      "domain": "www.t-shirtforums.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.reddit.com/r/malefashionadvice/comments/16g4jxk/i_bought_every_white_tshirt_on_jiffyshirts_and/": {
+      "status": "open",
+      "domain": "www.reddit.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://ratingfacts.com/reviews/jiffyshirts.com": {
+      "status": "open",
+      "domain": "ratingfacts.com",
+      "pages_scraped": 10,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "10 page(s) fully accessible"
+    },
+    "https://www.bbb.org/us/de/wilmington/profile/clothing/jiffyshirtscom-us-lp-0251-7003259/customer-reviews": {
+      "status": "open",
+      "domain": "www.bbb.org",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://jiffyshirts.pissedconsumer.com/review.html": {
+      "status": "open",
+      "domain": "jiffyshirts.pissedconsumer.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://jiffyshirts.pissedconsumer.com/complaints/RT-P.html": {
+      "status": "open",
+      "domain": "jiffyshirts.pissedconsumer.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://jiffyshirts.pissedconsumer.com/reviews/RT-P.html": {
+      "status": "open",
+      "domain": "jiffyshirts.pissedconsumer.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.bbb.org/us/fl/bradenton/profile/clothing/jiffyshirtscom-0653-90066158": {
+      "status": "open",
+      "domain": "www.bbb.org",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.instya.com/site/jiffyshirts.com": {
+      "status": "blocked",
+      "domain": "www.instya.com",
+      "pages_scraped": 0,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": "blocked",
+      "note": "Blocked from the start — reason: blocked"
+    },
+    "https://dockets.justia.com/docket/ohio/ohndce/1:2025cv01660/319847": {
+      "status": "partial",
+      "domain": "dockets.justia.com",
+      "pages_scraped": 1,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": 1,
+      "block_reason": "blocked",
+      "note": "1 page(s) publicly available — blocked after page 1 (blocked)"
+    },
+    "https://www.retailcoupons.com/reviews/jiffyshirts.com": {
+      "status": "open",
+      "domain": "www.retailcoupons.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.greatplacetowork.com/certified-company/7079383": {
+      "status": "open",
+      "domain": "www.greatplacetowork.com",
+      "pages_scraped": 2,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://www.amazon.com/Jiffy-Tshirt-Funny-Desihn-T-shirt/dp/B07K87DXXG": {
+      "status": "open",
+      "domain": "www.amazon.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.jiffyshirtus.com/t-shirts/": {
+      "status": "open",
+      "domain": "www.jiffyshirtus.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.bbb.org/us/fl/bradenton/profile/clothing/jiffyshirtscom-0653-90066158/customer-reviews": {
+      "status": "open",
+      "domain": "www.bbb.org",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.crunchbase.com/organization/jiffyshirts": {
+      "status": "open",
+      "domain": "www.crunchbase.com",
+      "pages_scraped": 1,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://gripsintelligence.com/insights/retailers/jiffyshirts.com": {
+      "status": "open",
+      "domain": "gripsintelligence.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://findbusinessaddress.com/jiffy-shirts-contact-contact-number-160885": {
+      "status": "open",
+      "domain": "findbusinessaddress.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "http://jiffyshirts.com": {
+      "status": "open",
+      "domain": "jiffyshirts.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://www.scam-detector.com/validator/jiffyshirts-com-review/": {
+      "status": "open",
+      "domain": "www.scam-detector.com",
+      "pages_scraped": 2,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "2 page(s) fully accessible"
+    },
+    "https://notopening.com/site/jiffyshirts.com": {
+      "status": "open",
+      "domain": "notopening.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    }
+  }
+}

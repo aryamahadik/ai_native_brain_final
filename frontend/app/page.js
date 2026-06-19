@@ -74,7 +74,8 @@ export default function App() {
       try {
         const payload = await authApi.me();
         setSession(payload);   // null when not signed in
-        if (payload?.active_workspace_id) setEntered(true);   // a page refresh restores the entered workspace
+        // Always land on the workspace PICKER after sign-in / app-open — do NOT auto-enter the last
+        // workspace; the user explicitly chooses which workspace to open (WorkspaceSelect).
       } catch {
         setSession(null);
       } finally {

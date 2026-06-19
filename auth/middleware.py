@@ -64,9 +64,10 @@ def _is_public(path):
 
 
 def _allowed_without_workspace(path):
-    """Endpoints an authed user may call BEFORE picking a workspace (onboarding + plan selection)."""
+    """Endpoints an authed user may call BEFORE picking a workspace (onboarding + plan selection).
+    Admins manage the platform globally, so /api/admin is always allowed without an active workspace."""
     return (path.startswith("/api/auth/") or path.startswith("/api/workspaces")
-            or path.startswith("/api/billing"))
+            or path.startswith("/api/billing") or path.startswith("/api/admin"))
 
 
 def _cookie_token(scope):

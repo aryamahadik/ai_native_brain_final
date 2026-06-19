@@ -1,0 +1,558 @@
+"""/api/admin/* — the company back-office API.
+
+Every endpoint is gated by a platform-admin session (admin/deps) and the relevant permission; every
+mutation writes an immutable audit event with the actor, target, before/after, and reason. The router
+is mounted in server.py BEFORE the auth middleware add so it sits inside the same gate/CORS ordering.
+Admin data is GLOBAL (atmos_auth) — never workspace-scoped.
+"""
+import os
+import secrets
+import time
+
+from fastapi import APIRouter, Request, Depends
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel
+
+from auth import deps as auth_deps, store as auth_store
+from billing import plans as plans_mod
+from . import deps, store, metrics, audit, roles as admin_roles
+
+router = APIRouter()
+
+
+def _err(status, detail):
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
+def _audit(admin, request, action, **kw):
+    ip, ua = deps.client_meta(request)
+    audit.record(action, actor=admin, ip=ip, ua=ua, **kw)
+
+
+def _target_label(user_id):
+    u = auth_store.get_user_by_id(user_id) or {}
+    return u.get("email") or user_id
+
+
+def _guard_target_admin(admin, target_id, *, action="modify"):
+    """A non-super admin can't act on ANOTHER admin's account (protects fellow admins)."""
+    if admin["admin_role"] == "super_admin":
+        return None
+    t = auth_store.get_user_by_id(target_id) or {}
+    if t.get("is_admin") and t.get("id") != admin["id"]:
+        return _err(403, f"Only a Super Admin can {action} another admin's account.")
+    return None
+
+
+def _guard_billing_target(admin, target_id):
+    """Billing/limit/discount mutations: keep the fellow-admin guard AND forbid SELF-dealing (an admin
+    can't grant themselves a discount, credit, plan, or limit boost — use the normal flow / CLI)."""
+    g = _guard_target_admin(admin, target_id, action="change billing for")
+    if g:
+        return g
+    if target_id == admin["id"]:
+        return _err(400, "You can't change your own plan, discounts, credits, or limits here.")
+    return None
+
+
+# ── request models ───────────────────────────────────────────────────────────
+class ProfileReq(BaseModel):
+    name: str | None = None
+    email: str | None = None
+    email_verified: bool | None = None
+
+
+class StatusReq(BaseModel):
+    status: str                 # active | suspended | banned
+    reason: str | None = None
+    days: int | None = None     # suspension length (suspended only)
+
+
+class DeleteReq(BaseModel):
+    confirm: str | None = None  # must equal the user's email
+    reason: str | None = None
+
+
+class PlanReq(BaseModel):
+    plan: str
+    status: str | None = "active"
+    trial_days: int | None = None
+    reason: str | None = None
+
+
+class DiscountReq(BaseModel):
+    type: str = "percent"       # percent | fixed
+    value: float = 0
+    duration: str = "forever"   # forever | once | months
+    months: int | None = None
+    label: str | None = None
+    reason: str | None = None
+
+
+class LimitsReq(BaseModel):
+    max_workspaces: int | str | None = "__keep__"
+    max_seats: int | str | None = "__keep__"
+    signals_per_day: int | str | None = "__keep__"
+    reason: str | None = None
+
+
+class FeaturesReq(BaseModel):
+    scraping: str | None = None
+    custom_integrations: bool | None = None
+    sso: bool | None = None
+    reason: str | None = None
+
+
+class CreditReq(BaseModel):
+    amount_cents: int
+    reason: str | None = None
+
+
+class NoteReq(BaseModel):
+    body: str
+
+
+class TagsReq(BaseModel):
+    tags: list[str]
+
+
+class AdminReq(BaseModel):
+    is_admin: bool
+    admin_role: str | None = "support"
+
+
+class PlanOverrideReq(BaseModel):
+    patch: dict
+
+
+class AnnouncementReq(BaseModel):
+    title: str
+    body: str | None = ""
+    level: str | None = "info"
+    active: bool | None = True
+
+
+class SettingReq(BaseModel):
+    key: str
+    value: object
+
+
+# ── identity / catalogs ──────────────────────────────────────────────────────
+@router.get("/api/admin/me")
+def admin_me(admin=Depends(deps.require_admin)):
+    return {
+        "admin": {"id": admin["id"], "name": admin["name"], "email": admin["email"],
+                  "admin_role": admin["admin_role"], "permissions": admin["permissions"],
+                  "is_bootstrap": admin["is_bootstrap"], "avatar": (admin["user"] or {}).get("avatar")},
+        "roles": admin_roles.ADMIN_ROLES,
+        "permission_catalog": admin_roles.ADMIN_PERMISSIONS,
+        "role_matrix": admin_roles.effective_matrix(),
+        "plan_keys": list(plans_mod.PLANS.keys()),
+    }
+
+
+@router.get("/api/admin/overview")
+def overview(admin=Depends(deps.require_perm("view_analytics"))):
+    return metrics.overview()
+
+
+# ── users ────────────────────────────────────────────────────────────────────
+@router.get("/api/admin/users")
+def list_users(request: Request, admin=Depends(deps.require_perm("view_users"))):
+    qp = request.query_params
+    data = store.list_users(
+        q=qp.get("q"), status=qp.get("status"), plan=qp.get("plan"), role=qp.get("role"),
+        admins_only=(qp.get("admins_only") == "1"),
+        sort=qp.get("sort") or "created_desc",
+        page=int(qp.get("page") or 1), page_size=int(qp.get("page_size") or 25))
+    data["status_counts"] = store.status_counts()
+    return data
+
+
+@router.get("/api/admin/users/{user_id}")
+def user_detail(user_id: str, admin=Depends(deps.require_perm("view_users"))):
+    data = store.user_360(user_id)
+    if not data:
+        return _err(404, "User not found")
+    return data
+
+
+@router.post("/api/admin/users/{user_id}/profile")
+def update_profile(user_id: str, req: ProfileReq, request: Request,
+                   admin=Depends(deps.require_perm("edit_users"))):
+    g = _guard_target_admin(admin, user_id, action="edit");
+    if g: return g
+    before = store.user_360(user_id)
+    if not before:
+        return _err(404, "User not found")
+    try:
+        store.update_profile(user_id, name=req.name, email=req.email, email_verified=req.email_verified)
+    except ValueError as e:
+        return _err(400, str(e))
+    _audit(admin, request, "user.profile_updated", target_type="user", target_id=user_id,
+           target_label=_target_label(user_id), title="Updated profile",
+           before={"name": before["user"]["name"], "email": before["user"]["email"]},
+           after={"name": req.name, "email": req.email, "email_verified": req.email_verified})
+    return store.user_360(user_id)
+
+
+@router.post("/api/admin/users/{user_id}/status")
+def set_status(user_id: str, req: StatusReq, request: Request,
+               admin=Depends(deps.require_perm("suspend_users"))):
+    g = _guard_target_admin(admin, user_id, action="suspend or ban");
+    if g: return g
+    if req.status not in store.VALID_STATUSES:
+        return _err(400, "Invalid status")
+    if user_id == admin["id"]:
+        return _err(400, "You can't change your own account status.")
+    until = None
+    if req.status == "suspended" and req.days:
+        until = time.time() + int(req.days) * 86400
+    before = (auth_store.get_user_by_id(user_id) or {}).get("status") or "active"
+    store.set_user_status(user_id, req.status, reason=req.reason, until=until, actor=admin)
+    _audit(admin, request, f"user.{req.status}", target_type="user", target_id=user_id,
+           target_label=_target_label(user_id), title=f"Set status → {req.status}",
+           reason=req.reason, before={"status": before}, after={"status": req.status})
+    return store.user_360(user_id)
+
+
+@router.delete("/api/admin/users/{user_id}")
+def delete_user(user_id: str, req: DeleteReq, request: Request,
+                admin=Depends(deps.require_perm("delete_users"))):
+    if user_id == admin["id"]:
+        return _err(400, "You can't delete your own account here.")
+    g = _guard_target_admin(admin, user_id, action="delete");
+    if g: return g
+    u = auth_store.get_user_by_id(user_id)
+    if not u:
+        return _err(404, "User not found")
+    if (req.confirm or "").strip().lower() != (u.get("email") or "").strip().lower():
+        return _err(400, "Type the user's email to confirm deletion.")
+    result = store.delete_user(user_id)
+    _audit(admin, request, "user.deleted", target_type="user", target_id=user_id,
+           target_label=u.get("email"), title="Deleted account", reason=req.reason,
+           before={"email": u.get("email")}, after=result)
+    return {"ok": True, **result}
+
+
+@router.post("/api/admin/users/{user_id}/revoke-sessions")
+def revoke_sessions(user_id: str, request: Request,
+                    admin=Depends(deps.require_perm("manage_sessions"))):
+    g = _guard_target_admin(admin, user_id);
+    if g: return g
+    store.revoke_sessions(user_id)
+    _audit(admin, request, "user.sessions_revoked", target_type="user", target_id=user_id,
+           target_label=_target_label(user_id), title="Revoked all sessions")
+    return {"ok": True}
+
+
+@router.post("/api/admin/users/{user_id}/reset-link")
+def reset_link(user_id: str, request: Request,
+               admin=Depends(deps.require_perm("manage_sessions"))):
+    if not auth_store.get_user_by_id(user_id):
+        return _err(404, "User not found")
+    g = _guard_target_admin(admin, user_id, action="reset the password of")
+    if g: return g
+    link = store.issue_reset_link(user_id)
+    _audit(admin, request, "user.reset_link", target_type="user", target_id=user_id,
+           target_label=_target_label(user_id), title="Issued a password-reset link")
+    return {"ok": True, "reset_link": link}
+
+
+# ── plan / discounts / limits ────────────────────────────────────────────────
+@router.post("/api/admin/users/{user_id}/plan")
+def set_plan(user_id: str, req: PlanReq, request: Request,
+             admin=Depends(deps.require_perm("manage_plans"))):
+    if not auth_store.get_user_by_id(user_id):
+        return _err(404, "User not found")
+    g = _guard_billing_target(admin, user_id);
+    if g: return g
+    if req.plan not in plans_mod.PLANS:
+        return _err(400, "Unknown plan")
+    before = (store.user_360(user_id) or {}).get("subscription")
+    trial_ends = None
+    if req.trial_days:
+        trial_ends = time.time() + int(req.trial_days) * 86400
+    store.set_account_plan(user_id, req.plan, status=req.status or "active", trial_ends_at=trial_ends)
+    _audit(admin, request, "billing.plan_changed", category="billing", target_type="user",
+           target_id=user_id, target_label=_target_label(user_id),
+           title=f"Set plan → {req.plan}", reason=req.reason,
+           before=before, after={"plan": req.plan, "status": req.status})
+    return store.user_360(user_id)
+
+
+@router.post("/api/admin/users/{user_id}/discount")
+def set_discount(user_id: str, req: DiscountReq, request: Request,
+                 admin=Depends(deps.require_perm("manage_discounts"))):
+    if not auth_store.get_user_by_id(user_id):
+        return _err(404, "User not found")
+    g = _guard_billing_target(admin, user_id);
+    if g: return g
+    if req.type not in ("percent", "fixed"):
+        return _err(400, "type must be percent or fixed")
+    if req.type == "percent" and not (0 < req.value <= 100):
+        return _err(400, "percent must be 1-100")
+    store.set_discount(user_id, type=req.type, value=req.value, duration=req.duration,
+                       months=req.months, label=req.label, reason=req.reason)
+    _audit(admin, request, "billing.discount_granted", category="billing", target_type="user",
+           target_id=user_id, target_label=_target_label(user_id),
+           title=f"Granted discount ({req.value}{'%' if req.type=='percent' else ' off'})",
+           reason=req.reason, after={"type": req.type, "value": req.value, "duration": req.duration})
+    return store.user_360(user_id)
+
+
+@router.delete("/api/admin/users/{user_id}/discount")
+def clear_discount(user_id: str, request: Request,
+                   admin=Depends(deps.require_perm("manage_discounts"))):
+    g = _guard_billing_target(admin, user_id);
+    if g: return g
+    store.clear_discount(user_id)
+    _audit(admin, request, "billing.discount_cleared", category="billing", target_type="user",
+           target_id=user_id, target_label=_target_label(user_id), title="Cleared discount")
+    return store.user_360(user_id)
+
+
+@router.post("/api/admin/users/{user_id}/limits")
+def set_limits(user_id: str, req: LimitsReq, request: Request,
+               admin=Depends(deps.require_perm("manage_limits"))):
+    if not auth_store.get_user_by_id(user_id):
+        return _err(404, "User not found")
+    g = _guard_billing_target(admin, user_id);
+    if g: return g
+    limits = {}
+    for k in ("max_workspaces", "max_seats", "signals_per_day"):
+        v = getattr(req, k)
+        if v != "__keep__":
+            limits[k] = v
+    store.set_limit_overrides(user_id, {**store.get_overrides(user_id).get("limits", {}), **limits})
+    _audit(admin, request, "billing.limits_overridden", category="billing", target_type="user",
+           target_id=user_id, target_label=_target_label(user_id),
+           title="Overrode account limits", reason=req.reason, after=limits)
+    return store.user_360(user_id)
+
+
+@router.post("/api/admin/users/{user_id}/features")
+def set_features(user_id: str, req: FeaturesReq, request: Request,
+                 admin=Depends(deps.require_perm("manage_limits"))):
+    if not auth_store.get_user_by_id(user_id):
+        return _err(404, "User not found")
+    g = _guard_billing_target(admin, user_id);
+    if g: return g
+    feats = {}
+    if req.scraping is not None:
+        feats["scraping"] = req.scraping
+    if req.custom_integrations is not None:
+        feats["custom_integrations"] = req.custom_integrations
+    if req.sso is not None:
+        feats["sso"] = req.sso
+    store.set_feature_overrides(user_id, {**store.get_overrides(user_id).get("features", {}), **feats})
+    _audit(admin, request, "billing.features_overridden", category="billing", target_type="user",
+           target_id=user_id, target_label=_target_label(user_id),
+           title="Overrode account features", reason=req.reason, after=feats)
+    return store.user_360(user_id)
+
+
+@router.post("/api/admin/users/{user_id}/credits")
+def grant_credits(user_id: str, req: CreditReq, request: Request,
+                  admin=Depends(deps.require_perm("manage_discounts"))):
+    if not auth_store.get_user_by_id(user_id):
+        return _err(404, "User not found")
+    g = _guard_billing_target(admin, user_id);
+    if g: return g
+    bal = store.grant_credit(user_id, req.amount_cents, reason=req.reason, actor=admin)
+    _audit(admin, request, "billing.credit_granted", category="billing", target_type="user",
+           target_id=user_id, target_label=_target_label(user_id),
+           title=f"Granted ${req.amount_cents/100:.2f} credit", reason=req.reason,
+           after={"amount_cents": req.amount_cents, "balance_cents": bal})
+    return store.user_360(user_id)
+
+
+# ── notes / tags / admin ─────────────────────────────────────────────────────
+@router.post("/api/admin/users/{user_id}/notes")
+def add_note(user_id: str, req: NoteReq, request: Request,
+             admin=Depends(deps.require_perm("view_users"))):
+    if not (req.body or "").strip():
+        return _err(400, "Empty note")
+    notes = store.add_note(user_id, req.body, actor=admin)
+    _audit(admin, request, "user.note_added", target_type="user", target_id=user_id,
+           target_label=_target_label(user_id), title="Added an internal note")
+    return {"notes": notes}
+
+
+@router.delete("/api/admin/users/{user_id}/notes/{note_id}")
+def delete_note(user_id: str, note_id: str, request: Request, admin=Depends(deps.require_perm("view_users"))):
+    store.delete_note(note_id, user_id=user_id)   # scoped: a note id only deletes if it belongs to this user
+    _audit(admin, request, "user.note_deleted", target_type="user", target_id=user_id,
+           target_label=_target_label(user_id), title="Deleted an internal note")
+    return {"notes": store.list_notes(user_id)}
+
+
+@router.post("/api/admin/users/{user_id}/tags")
+def set_tags(user_id: str, req: TagsReq, request: Request, admin=Depends(deps.require_perm("edit_users"))):
+    tags = store.set_tags(user_id, req.tags)
+    _audit(admin, request, "user.tags_set", target_type="user", target_id=user_id,
+           target_label=_target_label(user_id), title="Updated tags", after={"tags": tags})
+    return {"tags": tags}
+
+
+@router.post("/api/admin/users/{user_id}/admin")
+def set_admin(user_id: str, req: AdminReq, request: Request,
+              admin=Depends(deps.require_perm("manage_admins"))):
+    if not auth_store.get_user_by_id(user_id):
+        return _err(404, "User not found")
+    if user_id == admin["id"] and not req.is_admin:
+        return _err(400, "You can't remove your own admin access.")
+    store.set_admin(user_id, is_admin=req.is_admin, admin_role=req.admin_role)
+    _audit(admin, request, "admin.access_changed", category="platform", target_type="user",
+           target_id=user_id, target_label=_target_label(user_id),
+           title=("Granted admin" if req.is_admin else "Revoked admin"),
+           after={"is_admin": req.is_admin, "admin_role": req.admin_role})
+    return store.user_360(user_id)
+
+
+# ── impersonation (magic link; super-admin / impersonate perm) ───────────────
+_IMPERSONATE = {}   # one-time token -> (session_token, expires)
+
+
+@router.post("/api/admin/users/{user_id}/impersonate")
+def impersonate(user_id: str, request: Request,
+                admin=Depends(deps.require_perm("impersonate_users"))):
+    u = auth_store.get_user_by_id(user_id)
+    if not u:
+        return _err(404, "User not found")
+    g = _guard_target_admin(admin, user_id, action="impersonate");
+    if g: return g
+    if store.effective_status(u) in ("banned",):
+        return _err(400, "Can't impersonate a banned user.")
+    default_ws = None
+    mems = auth_store.list_memberships(user_id)
+    if mems:
+        default_ws = mems[0][1]["id"]
+    session_token = auth_store.create_session(user_id, workspace_id=default_ws, ip="impersonation", ua="admin-impersonation")
+    ott = secrets.token_urlsafe(24)
+    now = time.time()
+    # GC expired one-time tokens so the map can't grow unbounded if a link is never opened.
+    for k in [k for k, (_, exp) in _IMPERSONATE.items() if exp < now]:
+        _IMPERSONATE.pop(k, None)
+    _IMPERSONATE[ott] = (session_token, now + 300)
+    base = os.environ.get("ADMIN_API_URL", "http://localhost:8000").rstrip("/")
+    _audit(admin, request, "user.impersonated", target_type="user", target_id=user_id,
+           target_label=u.get("email"), title="Started impersonation session")
+    return {"ok": True, "begin_url": f"{base}/api/admin/impersonate/begin?token={ott}"}
+
+
+@router.get("/api/admin/impersonate/begin")
+def impersonate_begin(token: str):
+    """Single-use: sets the session cookie to the impersonated session and redirects to the app.
+    Open in a SEPARATE browser profile/incognito — it replaces the shared API session cookie."""
+    rec = _IMPERSONATE.pop(token, None)
+    if not rec or rec[1] < time.time():
+        return _err(400, "This impersonation link has expired.")
+    from auth import security as sec
+    app_url = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
+    resp = RedirectResponse(url=app_url, status_code=302)
+    sec.set_session_cookie(resp, rec[0])
+    return resp
+
+
+# ── plan catalog ─────────────────────────────────────────────────────────────
+@router.get("/api/admin/plans")
+def get_plans(admin=Depends(deps.require_perm("view_billing"))):
+    return {"plans": store.effective_catalog(force=True),
+            "editable_fields": store.EDITABLE_PLAN_FIELDS}
+
+
+@router.post("/api/admin/plans/{plan_key}")
+def set_plan_override(plan_key: str, req: PlanOverrideReq, request: Request,
+                      admin=Depends(deps.require_perm("edit_catalog"))):
+    if plan_key not in plans_mod.PLANS:
+        return _err(404, "Unknown plan")
+    before = store.effective_plan(plan_key)
+    try:
+        after = store.set_plan_override(plan_key, req.patch)
+    except (ValueError, TypeError):
+        return _err(400, "Plan limits and prices must be numbers (or blank for unlimited).")
+    _audit(admin, request, "catalog.plan_edited", category="billing", target_type="plan",
+           target_id=plan_key, target_label=plan_key, title=f"Edited the {plan_key} plan",
+           before=before, after=after)
+    return {"plan": after}
+
+
+@router.delete("/api/admin/plans/{plan_key}")
+def reset_plan_override(plan_key: str, request: Request,
+                        admin=Depends(deps.require_perm("edit_catalog"))):
+    after = store.reset_plan_override(plan_key)
+    _audit(admin, request, "catalog.plan_reset", category="billing", target_type="plan",
+           target_id=plan_key, target_label=plan_key, title=f"Reset the {plan_key} plan to defaults")
+    return {"plan": after}
+
+
+# ── workspaces / admins / audit / announcements / settings ───────────────────
+@router.get("/api/admin/workspaces")
+def list_workspaces(request: Request, admin=Depends(deps.require_perm("view_users"))):
+    qp = request.query_params
+    return store.list_workspaces(q=qp.get("q"), page=int(qp.get("page") or 1),
+                                 page_size=int(qp.get("page_size") or 25),
+                                 sort=qp.get("sort") or "created_desc")
+
+
+@router.get("/api/admin/admins")
+def list_admins(admin=Depends(deps.require_perm("view_users"))):
+    return {"admins": store.list_admins(), "roles": admin_roles.ADMIN_ROLES,
+            "permission_catalog": admin_roles.ADMIN_PERMISSIONS,
+            "role_matrix": admin_roles.effective_matrix()}
+
+
+@router.get("/api/admin/audit")
+def audit_feed(request: Request, admin=Depends(deps.require_perm("view_audit"))):
+    qp = request.query_params
+    return audit.recent(limit=int(qp.get("limit") or 50), offset=int(qp.get("offset") or 0),
+                        category=qp.get("category"), q=qp.get("q"),
+                        target_id=qp.get("target_id"), actor_id=qp.get("actor_id"))
+
+
+@router.get("/api/admin/announcements")
+def get_announcements(admin=Depends(deps.require_perm("view_users"))):
+    return {"announcements": store.list_announcements()}
+
+
+@router.post("/api/admin/announcements")
+def create_announcement(req: AnnouncementReq, request: Request,
+                        admin=Depends(deps.require_perm("broadcast"))):
+    aid = store.create_announcement(title=req.title, body=req.body, level=req.level,
+                                    active=req.active, actor=admin)
+    _audit(admin, request, "platform.announcement", category="platform", target_type="announcement",
+           target_id=aid, target_label=req.title, title="Posted an announcement")
+    return {"ok": True, "id": aid, "announcements": store.list_announcements()}
+
+
+@router.post("/api/admin/announcements/{aid}/toggle")
+def toggle_announcement(aid: str, request: Request, admin=Depends(deps.require_perm("broadcast"))):
+    anns = {a["id"]: a for a in store.list_announcements()}
+    cur = anns.get(aid)
+    if not cur:
+        return _err(404, "Not found")
+    store.set_announcement_active(aid, not cur["active"])
+    return {"announcements": store.list_announcements()}
+
+
+@router.delete("/api/admin/announcements/{aid}")
+def delete_announcement(aid: str, request: Request, admin=Depends(deps.require_perm("broadcast"))):
+    store.delete_announcement(aid)
+    _audit(admin, request, "platform.announcement_deleted", category="platform",
+           target_type="announcement", target_id=aid, title="Deleted an announcement")
+    return {"announcements": store.list_announcements()}
+
+
+@router.get("/api/admin/settings")
+def get_settings(admin=Depends(deps.require_perm("view_users"))):
+    return {"settings": store.get_settings()}
+
+
+@router.post("/api/admin/settings")
+def set_setting(req: SettingReq, request: Request, admin=Depends(deps.require_perm("manage_settings"))):
+    settings = store.set_setting(req.key, req.value)
+    _audit(admin, request, "platform.setting_changed", category="platform", target_type="setting",
+           target_id=req.key, target_label=req.key, title=f"Changed setting: {req.key}",
+           after={req.key: req.value})
+    return {"settings": settings}

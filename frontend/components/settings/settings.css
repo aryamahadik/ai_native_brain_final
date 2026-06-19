@@ -100,7 +100,7 @@
   --on-dark: var(--ink); --on-dark-muted: var(--ink-3); --accent-on-dark: var(--accent);
   border-bottom: 1px solid var(--hairline);
 }
-.set-band-inner { max-width: 880px; margin: 0 auto; padding: var(--s-6) var(--s-7) var(--s-5); }
+.set-band-inner { max-width: none; margin: 0; padding: var(--s-6) var(--s-7) var(--s-5); }
 .set-band-top { display: flex; align-items: center; gap: 10px; margin-bottom: var(--s-5); }
 .set-band-eyebrow {
   font-family: var(--font-mono); font-size: var(--t-2xs, 11px); font-weight: 400;
@@ -130,7 +130,7 @@
 .set-band-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--on-dark-muted); flex: none; }
 
 /* ── pane / sections ───────────────────────────────────────────────────────── */
-.set-pane { max-width: 880px; margin: 0 auto; padding: var(--s-7) var(--s-7) var(--s-9); }
+.set-pane { max-width: none; margin: 0; padding: var(--s-7) var(--s-7) var(--s-9); }
 .set-section { display: flex; flex-direction: column; gap: var(--s-5); }
 
 /* ── pane header ───────────────────────────────────────────────────────────── */
@@ -352,15 +352,15 @@
 .set-theme-card--on:hover { border-color: var(--accent); }
 .set-theme-preview { display: block; height: 88px; padding: 15px; position: relative; }
 .set-theme-card--light .set-theme-preview { background: #ffffff; box-shadow: inset 0 0 0 1px var(--hairline); }
-.set-theme-card--dark .set-theme-preview { background: #0e1014; }
+.set-theme-card--dark .set-theme-preview { background: #22211e; }
 /* the accent stripe in the mini-preview = action-blue (per theme) */
 .set-theme-bar { display: block; height: 8px; width: 46px; border-radius: 2px; background: #1863dc; margin-bottom: 10px; }
-.set-theme-card--dark .set-theme-bar { background: #6f93ee; }
+.set-theme-card--dark .set-theme-bar { background: #7ba0f0; }
 .set-theme-line { display: block; height: 7px; border-radius: 2px; margin-bottom: 7px; }
 .set-theme-card--light .set-theme-line { background: #e5e7eb; width: 80%; }
 .set-theme-card--light .set-theme-line--short { width: 55%; background: #f0f1f3; }
-.set-theme-card--dark .set-theme-line { background: #2b2f38; width: 80%; }
-.set-theme-card--dark .set-theme-line--short { width: 55%; background: #20242c; }
+.set-theme-card--dark .set-theme-line { background: #3a362f; width: 80%; }
+.set-theme-card--dark .set-theme-line--short { width: 55%; background: #2c2924; }
 .set-theme-foot { display: flex; align-items: center; gap: 8px; padding: 11px 14px; font-size: 14px; font-weight: 600; color: var(--ink); border-top: 1px solid var(--hairline); }
 .set-theme-foot .ic { width: 15px; height: 15px; color: var(--ink-3); }
 .set-theme-check { margin-left: auto; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #fff; }

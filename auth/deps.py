@@ -43,6 +43,22 @@ def resolve(token):
         # orphaned session (user deleted) — clean it up
         store.delete_session(token)
         return None
+    # Platform ban/suspension is enforced at the gate: a banned (or actively-suspended) account's
+    # session is rejected everywhere, immediately. An expired suspension auto-clears (treated active).
+    status = user.get("status") or "active"
+    if status == "banned":
+        return None
+    if status == "suspended":
+        import time as _t
+        until = user.get("suspended_until")
+        suspended = True
+        try:
+            if until and float(until) < _t.time():
+                suspended = False
+        except Exception:
+            suspended = True
+        if suspended:
+            return None
     workspace_id = session.get("workspace_id")
     db_name, kg_db_name = _ws_db_names(workspace_id)
     if workspace_id and not db_name:

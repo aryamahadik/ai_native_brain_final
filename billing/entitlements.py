@@ -45,9 +45,72 @@ def is_bypass(user):
     return bool(sub and sub.get("plan") == "internal")
 
 
+import json as _json
+
+
+class _EffectivePlan:
+    """A plan whose limits/economics/features reflect the admin's GLOBAL catalog edits
+    (plan_overrides) AND this account's PER-ACCOUNT overrides (subscriptions.overrides.limits /
+    .features). Exposes the same attribute surface as billing.plans.Plan (attr access falls through
+    to the merged dict), so every existing check (`plan.max_seats`, `plan.scraping`, …) just works."""
+
+    def __init__(self, merged):
+        self._d = merged
+
+    def __getattr__(self, k):           # only called when normal lookup misses
+        return self._d.get(k)
+
+    def to_public(self):
+        return dict(self._d)
+
+    def limit(self, key):
+        return self._d.get(key)
+
+
+def _account_overrides(user_id):
+    sub = bstore.get_subscription(user_id)
+    raw = (sub or {}).get("overrides")
+    if not raw:
+        return {}
+    try:
+        return _json.loads(raw) if isinstance(raw, str) else (raw or {})
+    except Exception:
+        return {}
+
+
+def _global_plan_dict(key):
+    """The plan's public dict with any GLOBAL admin catalog edits merged in (lazy — admin is optional)."""
+    base_plan = plans.get(key)
+    if base_plan is None:
+        return None
+    try:
+        from admin import store as _admin_store
+        eff = _admin_store.effective_plan(key)
+        if eff:
+            return dict(eff)
+    except Exception:
+        pass
+    return base_plan.to_public()
+
+
+def _apply_account_overrides(merged, overrides):
+    lim = (overrides or {}).get("limits") or {}
+    for k in ("max_workspaces", "max_seats", "signals_per_day"):
+        if k in lim:
+            merged[k] = lim[k]
+    feat = (overrides or {}).get("features") or {}
+    if "scraping" in feat:
+        merged["scraping"] = feat["scraping"]
+    for k in ("custom_integrations", "sso"):
+        if k in feat:
+            merged[k] = bool(feat[k])
+    return merged
+
+
 def plan_for(user_or_id):
-    """The account's Plan object, or None when the account hasn't chosen a plan yet (→ picker).
-    Bypass accounts always resolve to the unlimited `internal` plan."""
+    """The account's effective Plan, or None when no plan is chosen yet (→ picker). Bypass accounts
+    resolve to the unlimited `internal` plan. The result reflects global catalog edits + per-account
+    limit/feature overrides set by an admin."""
     user = _resolve_user(user_or_id)
     if not user:
         return None
@@ -56,7 +119,11 @@ def plan_for(user_or_id):
     sub = bstore.get_subscription(user.get("id"))
     if not sub or not sub.get("plan"):
         return None
-    return plans.get(sub.get("plan")) or None
+    merged = _global_plan_dict(sub.get("plan"))
+    if merged is None:
+        return None
+    _apply_account_overrides(merged, _account_overrides(user.get("id")))
+    return _EffectivePlan(merged)
 
 
 def _owns_or_brand_new(user_id):
@@ -185,4 +252,15 @@ def entitlements_payload(user_id):
             "seats": _remaining(plan.max_seats, usage["seats"]),
             "signals_today": _remaining(plan.signals_per_day, usage["signals_today"]),
         }
+    # Surface any admin-granted discount + credit balance so the user's billing pane can show it.
+    try:
+        ov = _account_overrides(user_id)
+        if ov.get("discount"):
+            out["discount"] = ov["discount"]
+        from admin import store as _admin_store
+        bal = _admin_store.credit_balance(user_id)
+        if bal:
+            out["credits_cents"] = bal
+    except Exception:
+        pass
     return out

@@ -1,0 +1,103 @@
+// Thin API client for the Atmos admin backend. All requests carry the session cookie
+// (credentials:'include'); CORS for :5173 is allowlisted in server.py. The base is the FastAPI
+// server (default :8000); override with VITE_ADMIN_API in a .env if the backend runs elsewhere.
+
+export const API_BASE = (import.meta.env.VITE_ADMIN_API || 'http://localhost:8000').replace(/\/$/, '')
+
+async function req(method, path, body) {
+  const opts = {
+    method,
+    credentials: 'include',
+    headers: {},
+  }
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json'
+    opts.body = JSON.stringify(body)
+  }
+  let res
+  try {
+    res = await fetch(API_BASE + path, opts)
+  } catch (e) {
+    throw new ApiError(0, 'Network error — is the backend running on ' + API_BASE + '?')
+  }
+  let data = null
+  const text = await res.text()
+  if (text) {
+    try { data = JSON.parse(text) } catch { data = { detail: text } }
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, (data && (data.detail || data.message)) || `Request failed (${res.status})`, data)
+  }
+  return data
+}
+
+export class ApiError extends Error {
+  constructor(status, message, data) {
+    super(message)
+    this.status = status
+    this.data = data
+  }
+}
+
+const qs = (params) => {
+  const u = new URLSearchParams()
+  Object.entries(params || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') u.set(k, v)
+  })
+  const s = u.toString()
+  return s ? `?${s}` : ''
+}
+
+export const api = {
+  // ── auth (reuses the main app's auth) ──
+  login: (email, password) => req('POST', '/api/auth/login', { email, password }),
+  logout: () => req('POST', '/api/auth/logout'),
+  me: () => req('GET', '/api/admin/me'),
+
+  // ── overview ──
+  overview: () => req('GET', '/api/admin/overview'),
+
+  // ── users ──
+  users: (params) => req('GET', '/api/admin/users' + qs(params)),
+  user: (id) => req('GET', `/api/admin/users/${id}`),
+  updateProfile: (id, body) => req('POST', `/api/admin/users/${id}/profile`, body),
+  setStatus: (id, body) => req('POST', `/api/admin/users/${id}/status`, body),
+  deleteUser: (id, body) => req('DELETE', `/api/admin/users/${id}`, body),
+  revokeSessions: (id) => req('POST', `/api/admin/users/${id}/revoke-sessions`),
+  resetLink: (id) => req('POST', `/api/admin/users/${id}/reset-link`),
+  setPlan: (id, body) => req('POST', `/api/admin/users/${id}/plan`, body),
+  setDiscount: (id, body) => req('POST', `/api/admin/users/${id}/discount`, body),
+  clearDiscount: (id) => req('DELETE', `/api/admin/users/${id}/discount`),
+  setLimits: (id, body) => req('POST', `/api/admin/users/${id}/limits`, body),
+  setFeatures: (id, body) => req('POST', `/api/admin/users/${id}/features`, body),
+  grantCredits: (id, body) => req('POST', `/api/admin/users/${id}/credits`, body),
+  addNote: (id, body) => req('POST', `/api/admin/users/${id}/notes`, body),
+  deleteNote: (id, noteId) => req('DELETE', `/api/admin/users/${id}/notes/${noteId}`),
+  setTags: (id, tags) => req('POST', `/api/admin/users/${id}/tags`, { tags }),
+  setAdmin: (id, body) => req('POST', `/api/admin/users/${id}/admin`, body),
+  impersonate: (id) => req('POST', `/api/admin/users/${id}/impersonate`),
+
+  // ── plans ──
+  plans: () => req('GET', '/api/admin/plans'),
+  setPlanOverride: (key, patch) => req('POST', `/api/admin/plans/${key}`, { patch }),
+  resetPlanOverride: (key) => req('DELETE', `/api/admin/plans/${key}`),
+
+  // ── workspaces ──
+  workspaces: (params) => req('GET', '/api/admin/workspaces' + qs(params)),
+
+  // ── admins / roles ──
+  admins: () => req('GET', '/api/admin/admins'),
+
+  // ── audit ──
+  audit: (params) => req('GET', '/api/admin/audit' + qs(params)),
+
+  // ── announcements ──
+  announcements: () => req('GET', '/api/admin/announcements'),
+  createAnnouncement: (body) => req('POST', '/api/admin/announcements', body),
+  toggleAnnouncement: (id) => req('POST', `/api/admin/announcements/${id}/toggle`),
+  deleteAnnouncement: (id) => req('DELETE', `/api/admin/announcements/${id}`),
+
+  // ── settings ──
+  settings: () => req('GET', '/api/admin/settings'),
+  setSetting: (key, value) => req('POST', '/api/admin/settings', { key, value }),
+}

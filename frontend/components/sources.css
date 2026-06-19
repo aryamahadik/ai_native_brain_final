@@ -21,7 +21,7 @@
   padding: 40px 40px 34px;
 }
 .src-hero-grid {
-  max-width: 1320px; margin: 0 auto;
+  max-width: none; margin: 0;
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 44px;
   align-items: end;
 }
@@ -101,7 +101,7 @@
 
 /* ── status bar ── */
 .src-statusbar { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-3, #616161);
-  max-width: 1320px; margin: 0 auto; width: 100%; padding: 16px 40px;
+  max-width: none; margin: 0; width: 100%; padding: 16px 40px;
   border-bottom: 1px solid var(--hairline, #e5e7eb); }
 .src-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--ink-4, #93939f); }
 .src-dot--running { background: var(--accent, #1863dc); animation: src-pulse 1.1s ease-in-out infinite; }
@@ -115,7 +115,7 @@
 
 /* ── body: log | results ── */
 .src-body { display: grid; grid-template-columns: minmax(320px, 40%) 1fr; gap: 18px; flex: 1; min-height: 0;
-  max-width: 1320px; margin: 0 auto; width: 100%; padding: 24px 40px 40px; }
+  max-width: none; margin: 0; width: 100%; padding: 24px 40px 40px; }
 .src-logcol, .src-rescol { display: flex; flex-direction: column; min-height: 0;
   border: 1px solid var(--hairline, #e5e7eb); border-radius: var(--r-lg, 10px); overflow: hidden;
   background: var(--canvas, #fff); }
@@ -132,7 +132,7 @@
   background: #100f0c; color: #d6d2c4;
   font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.55;
 }
-[data-theme="dark"] .src-log { background: #08070a; }
+[data-theme="dark"] .src-log { background: #161310; }
 .src-log-line { white-space: pre-wrap; word-break: break-word; padding: 1px 0; }
 .src-log-empty { color: #6f6a5c; font-style: italic; }
 

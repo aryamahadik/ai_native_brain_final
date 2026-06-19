@@ -432,7 +432,7 @@ def _select_reads(wspec, query, results):
         # REGULAR_READ_N *successful* reads, skipping blocked pages (LinkedIn 999, login walls). We do
         # NOT pad it with arbitrary domain-order picks — that pulled in WRONG-person/off-target pages
         # and made the dossier noisy. Only fall back to domain-order if the LLM returned nothing.
-        pool = config.REGULAR_READ_N * 2
+        pool = config.READ_POOL
         if not picks:                                          # LLM returned nothing usable → safe fallback
             picks = _pick_read(results, config.REGULAR_READ_N)
         return picks[:pool], enough, more
@@ -582,7 +582,20 @@ def _synth_messages(msgs, dossier, reads=None):
     invented URL or an unread page."""
     if reads is None:
         reads = _read_pages(dossier)
-    data = ("\n\n---\n\n".join(dossier))[:config.DOSSIER_MAX_CHARS]
+    # SYNTH DATA = ONLY the read-page entries. The raw search-result lists (_fmt_search) carry their OWN
+    # [1]..[10] numbering, which collides with the read-page NUMBERED SOURCES [1..N] below and makes the model
+    # cite a search-result number OUTSIDE the closed read set (the ungrounded-[n] bug). Strip them here, and
+    # number each citable read [n] so the inline [n] anchors to the exact content block. Failed-read entries
+    # ('PAGE … COULD NOT BE READ … snippet:') survive as (uncitable) context. _factcheck keeps the FULL dossier.
+    _url_n = {r["url"]: i + 1 for i, r in enumerate(reads)}
+    _pages = []
+    for _d in dossier:
+        if not (isinstance(_d, str) and _d.startswith("PAGE ")):
+            continue
+        _m = _PAGE_RX.match(_d)
+        _n = _url_n.get(_m.group(1).strip()) if _m else None
+        _pages.append(f"[{_n}] {_d}" if _n else _d)
+    data = ("\n\n---\n\n".join(_pages or dossier))[:config.DOSSIER_MAX_CHARS]
     cite = ""
     if reads:
         # the model keeps its normal INLINE [n] citations in the body; only the appended end-of-answer
@@ -606,7 +619,7 @@ def _synth_messages(msgs, dossier, reads=None):
     for m in reversed(out):
         if m.get("role") == "user":
             m["content"] = (m["content"] + "\n\n" + today_line() + "\n\n"
-                            + SYNTH_DATA_INSTRUCTION + no_tools + cite + "\n\n" + data)
+                            + SYNTH_DATA_INSTRUCTION + no_tools + "\n\n" + data + cite)
             break
     return out
 

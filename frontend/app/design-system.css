@@ -145,43 +145,46 @@
 }
 
 [data-theme="dark"] {
-  /* Cohere dark = near-black / navy field, light primary, blue accent */
-  --primary: #f2f4f7;         /* on dark, the primary button inverts to light */
-  --on-primary: #14161b;
+  /* MILD "Claude" dark — a calm WARM CHARCOAL field (lifted well off OLED-black),
+     SOFTENED warm off-white ink (not pure white), low surface-to-surface contrast,
+     and gentle warm hairlines. Replaces the old near-black canvas + stark-white
+     text that read as harsh/high-contrast. Token-only → re-skins the ENTIRE app. */
+  --primary: #ece9e2;         /* warm near-white — primary button inverts to light on dark */
+  --on-primary: #221f1b;
   --coral: #ff8a70;
-  --accent: #6f93ee;          /* brighter action-blue for dark surfaces */
-  --accent-bright: #8aa6f5;
-  --accent-on-dark: #8aa6f5;
-  --accent-weak: #15203a;
-  --accent-weak-line: #243153;
-  --user-bubble: #15203a;     /* chat: USER bubble — pale-blue wash, elevated above the dark canvas */
-  --user-bubble-line: #243153;
+  --accent: #7ba0f0;          /* action-blue, gently brightened to read on the warm field */
+  --accent-bright: #97b3f6;
+  --accent-on-dark: #97b3f6;
+  --accent-weak: #1f2a40;     /* desaturated blue wash — selected rows / soft chips */
+  --accent-weak-line: #2d3b58;
+  --user-bubble: #1f2a40;     /* chat: USER bubble — pale-blue wash above the dark canvas */
+  --user-bubble-line: #2d3b58;
 
-  --success-weak: #11261b;
-  --warning-weak: #2a2310;
-  --danger-weak: #2e1414;
+  --success-weak: #1a2a1f;
+  --warning-weak: #2d2716;
+  --danger-weak: #321c19;
 
-  --ink: #f2f3f5;
-  --ink-2: #cdced4;
-  --ink-3: #9a9ba6;
-  --ink-4: #71727e;
-  --slate: #8a8b97;
-  --ink-disabled: #565862;
+  --ink: #e7e4dd;             /* soft warm off-white (was stark #f2f3f5) */
+  --ink-2: #c2bfb6;
+  --ink-3: #95918a;           /* body-muted / captions */
+  --ink-4: #6c6860;           /* metadata / placeholder */
+  --slate: #837e76;
+  --ink-disabled: #555149;
 
-  --canvas: #0e1014;          /* near-black canvas */
-  --parchment: #14161b;       /* sidebar / app chrome */
-  --pearl: #1a1d23;
-  --stone: #1a1d23;
-  --sunken: #181a1f;
+  --canvas: #22211e;          /* warm charcoal — main reading + card surface */
+  --parchment: #1c1b18;       /* sidebar / app chrome — slightly recessed below canvas */
+  --pearl: #2a2824;           /* raised panels / table heads / row hover (subtle lift) */
+  --stone: #2a2824;
+  --sunken: #1c1b18;          /* wells / code blocks / inputs (recessed) */
 
-  --hairline: #282b33;
-  --hairline-strong: #3a3e48;
-  --hairline-soft: rgba(255,255,255,.05);
-  --card-border: #22252c;
+  --hairline: #34312b;        /* gentle warm divider */
+  --hairline-strong: #453f38;
+  --hairline-soft: rgba(255,251,244,.05);
+  --card-border: #2c2924;
 
-  --shadow-pop: 0 4px 16px -2px rgba(0,0,0,.5), 0 2px 6px -2px rgba(0,0,0,.4);
-  --shadow-modal: 0 24px 60px -12px rgba(0,0,0,.6), 0 8px 22px -10px rgba(0,0,0,.5);
-  --ring: 0 0 0 3px rgba(111,147,238,.35);
+  --shadow-pop: 0 4px 16px -2px rgba(0,0,0,.42), 0 2px 6px -2px rgba(0,0,0,.32);
+  --shadow-modal: 0 24px 60px -12px rgba(0,0,0,.52), 0 8px 22px -10px rgba(0,0,0,.42);
+  --ring: 0 0 0 3px rgba(123,160,240,.32);
 
   color-scheme: dark;
 }

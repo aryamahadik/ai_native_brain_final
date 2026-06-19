@@ -19,7 +19,7 @@
 }
 /* Constrained, centered editorial column — the single biggest premium lever
    (the section mounts full-bleed; left to itself the table stretches thin). */
-.tm-inner { max-width: 1120px; margin: 0 auto; }
+.tm-inner { max-width: none; margin: 0; }
 
 /* Embedded inside the Settings section — Settings owns the page chrome + width. */
 .tm-page--embed { height: auto; overflow: visible; padding: 0; }
