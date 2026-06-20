@@ -953,6 +953,7 @@ def _investigate(query, context, em):
         "caveat": case.get("caveat"),
         "case_file": case.get("case_file"),
         "hypotheses": r8["hypotheses"],
+        "primary": r8.get("primary"),   # the LLM-chosen primary hypothesis ID (already in viz_result)
         "timeline": pack.get("timeline"),
         "graph_chains": pack.get("graph_chains"),
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},

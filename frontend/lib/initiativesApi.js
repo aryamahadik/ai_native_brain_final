@@ -43,6 +43,34 @@ export async function getInitiative(id) {
   return data.initiative;
 }
 
+// A page of a cluster's real signals (full detail + source_url). Returns the DataPage-style envelope:
+// { rows:[{id,integration,stream,route,external_id,label,fields:[{k,v}],facts:[{predicate,value}],source_url}],
+//   total, page, page_size, total_pages, has_more, ids_capped, cluster_title }.
+export async function getClusterRecords(iid, idx, { page = 1, size = 50 } = {}) {
+  const qs = `?page=${page}&size=${size}`;
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/cluster/${idx}/records${qs}`);
+}
+
+// Metric-level correlations for the Validate → Correlations sub-tab: cross-related KG metrics whose
+// daily activity moves together (Pearson r + lag), grounded by shared entities, LLM-explained. Returns
+// { ok, correlations:[...], intro:{method,window_days,timed_coverage,metrics,pairs}, note }.
+export async function getCorrelations(iid) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/correlations`);
+}
+
+// Validate → Hypotheses: the investigation's OWN hypotheses, lightly AI-touched, each with a grounded
+// confidence + band/status + anchor state. Built+cached on first view. Returns { ok, hypotheses:[...],
+// intro:{overall,threshold,count,anchored}, note }.
+export async function getHypotheses(iid) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/hypotheses`);
+}
+
+// Pin/unpin a hypothesis as a leading explanation (persists). Returns the same envelope as getHypotheses.
+export async function anchorHypothesis(iid, hid, anchored) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/hypotheses/${encodeURIComponent(hid)}/anchor`,
+    { method: 'POST', body: { anchored } });
+}
+
 export async function createInitiative({ result, product_id = null, thread_id = null, message_id = null }) {
   const data = await call('/api/initiatives', { method: 'POST', body: { result, product_id, thread_id, message_id } });
   if (!data?.ok || !data.initiative) throw new Error(data?.error || 'Could not create the initiative');
@@ -61,4 +89,4 @@ export async function deleteInitiative(id) {
   return true;
 }
 
-export default { listInitiatives, getInitiative, createInitiative, updateInitiative, deleteInitiative };
+export default { listInitiatives, getInitiative, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis, createInitiative, updateInitiative, deleteInitiative };

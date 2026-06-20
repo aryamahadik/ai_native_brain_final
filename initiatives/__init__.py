@@ -11,5 +11,6 @@ from .store import (  # noqa: F401
     list_with_counts,
     get_initiative,
     update_initiative,
+    set_hypotheses,
     delete_initiative,
 )

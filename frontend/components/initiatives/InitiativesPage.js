@@ -1,9 +1,50 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { listInitiatives, getInitiative, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
+import dynamic from 'next/dynamic';
+import { listInitiatives, getInitiative, getClusterRecords, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
 import { listProducts } from '@/lib/productsApi';
+import CorrelationsView from './CorrelationsView';
+import HypothesesView from './HypothesesView';
 import './initiatives.css';
+
+// react-force-graph is client-only (canvas/window) — load with SSR off, like the Graph section.
+const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
+
+// ── Validate graph color maps (mirror lib/graphApi so the whole app reads consistently) ──
+const FG_INTEGRATIONS = [
+  'jira', 'linear', 'github', 'gitlab', 'zendesk', 'intercom', 'slack', 'teams', 'notion',
+  'confluence', 'figma', 'gdrive', 'stripe', 'amplitude', 'mixpanel', 'posthog', 'datadog', 'sentry',
+];
+const FG_INTEGRATION_COLORS = Object.fromEntries(FG_INTEGRATIONS.map((s, i) => [s, `hsl(${Math.round((i * 137.508) % 360)} 47% 62%)`]));
+const FG_ENTITY_COLORS = {
+  person: '#e8835a', customer: '#e0a740', company: '#bd7d4c', product: '#5b9bd5', feature: '#52b86e',
+  service: '#23b0a0', version: '#9d7fd6', bug: '#e8593f', incident: '#cf3b32', metric: '#36bccf',
+  event: '#7d6cf2', file: '#9aa0a8', commit: '#8fa850', topic: '#f5a623', umbrella: '#f6c46a',
+};
+const fgHashHue = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; };
+const fgSignalColor = (ig) => (ig ? (FG_INTEGRATION_COLORS[ig] || `hsl(${fgHashHue(ig)} 47% 62%)`) : '#8a8680');
+const FG_THEME = {
+  light: { bg: '#ffffff', problem: '#1863dc', cluster: '#5c6b8c', label: '#212121', sub: '#8a8a93',
+    dim: 'rgba(120,120,130,0.16)', eMembership: 'rgba(120,120,130,0.26)', eSimilar: 'rgba(29,138,78,0.42)',
+    eShared: 'rgba(24,99,220,0.40)', eRef: 'rgba(184,134,47,0.62)', eFade: 'rgba(120,120,130,0.07)', eFocus: 'rgba(24,99,220,0.92)' },
+  dark: { bg: '#22211e', problem: '#7ba0f0', cluster: '#9099b3', label: '#e7e4dd', sub: '#95918a',
+    dim: 'rgba(140,142,150,0.16)', eMembership: 'rgba(140,142,150,0.18)', eSimilar: 'rgba(86,184,110,0.36)',
+    eShared: 'rgba(111,147,238,0.34)', eRef: 'rgba(214,180,120,0.55)', eFade: 'rgba(140,142,150,0.05)', eFocus: 'rgba(111,147,238,0.95)' },
+};
+const fgNodeColor = (n, t) => (
+  n.kind === 'problem' ? t.problem : n.kind === 'cluster' ? t.cluster
+    : n.kind === 'entity' ? (FG_ENTITY_COLORS[n.entity_type] || '#9d7fd6') : fgSignalColor(n.integration));
+const fgLinkColor = (e, t) => {
+  const k = e.kind || '';
+  if (k === 'similar') return t.eSimilar;
+  if (k === 'shared_entity') return t.eShared;
+  if (k === 'references') return t.eRef;
+  return t.eMembership;
+};
+const fgClean = (s) => (s || '').replace(/\*\*/g, '').replace(/`/g, '');
+const fgShort = (s, n = 28) => { s = fgClean(s); if (s.length <= n) return s; const cut = s.slice(0, n); const sp = cut.lastIndexOf(' '); return (sp > 12 ? cut.slice(0, sp) : cut).trimEnd() + '…'; };
+const EDGE_KIND_LABEL = { similar: 'Similar (measured)', shared_entity: 'Shared entity', references: 'References', in_cluster: 'In cluster', cluster_of: 'Cluster', relates: 'Relates to' };
 
 // ── real brand logos (Iconify `logos:` set — the verified map the rest of the app uses) ──
 const BRAND_ICON = {
@@ -108,6 +149,9 @@ const G = {
   dot: <circle cx="12" cy="12" r="3.2" />,
   back: <path d="M15 5l-7 7 7 7" strokeLinecap="round" strokeLinejoin="round" />,
   spark: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" strokeLinejoin="round" />,
+  fit: <><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M9 9h6v6H9z" /></>,
+  minus: <path d="M5 12h14" strokeLinecap="round" />,
+  arrowR: <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
 };
 function Ic({ k, size = 16, fill = false }) {
   return (
@@ -599,10 +643,11 @@ function InitiativeDetail({ id, onBack }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState('Identify');   // Overview is empty for now → open on Identify
+  const [openCluster, setOpenCluster] = useState(null);   // expanded cluster → its records table
 
   useEffect(() => {
     let live = true;
-    setData(null); setErr(null);
+    setData(null); setErr(null); setOpenCluster(null);
     getInitiative(id).then((it) => { if (live) setData(it); }).catch((e) => { if (live) setErr(e.message || 'Could not load the initiative'); });
     return () => { live = false; };
   }, [id]);
@@ -614,6 +659,11 @@ function InitiativeDetail({ id, onBack }) {
         <div className="iv-error" role="alert">{err}</div>
       ) : !data ? (
         <><div className="iv-skelrow" />{[...Array(4)].map((_, i) => <div key={i} className="iv-skel" />)}</>
+      ) : openCluster ? (
+        <>
+          <DetailHeader it={data} />
+          <ClusterRecordsView iid={id} cluster={openCluster} onClose={() => setOpenCluster(null)} />
+        </>
       ) : (
         <>
           <DetailHeader it={data} />
@@ -630,8 +680,9 @@ function InitiativeDetail({ id, onBack }) {
                 <p>A roll-up of this initiative will live here. For now, head to Identify.</p>
               </div>
             )}
-            {tab === 'Identify' && <IdentifyTab data={data} />}
-            {tab !== 'Overview' && tab !== 'Identify' && <ComingSoon label={tab} />}
+            {tab === 'Identify' && <IdentifyTab data={data} onOpenCluster={setOpenCluster} />}
+            {tab === 'Validate' && <ValidateTab data={data} />}
+            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && <ComingSoon label={tab} />}
           </div>
         </>
       )}
@@ -664,7 +715,7 @@ function DetailHeader({ it }) {
   );
 }
 
-function IdentifyTab({ data }) {
+function IdentifyTab({ data, onOpenCluster }) {
   const ps = data.problem_statement || {};
   const clusters = data.clusters || [];
   const total = data.signals_total || data.signals || 0;
@@ -694,21 +745,23 @@ function IdentifyTab({ data }) {
           <p>Grouped signals appear here once an investigation with telemetry produces them.</p>
         </div>
       ) : (
-        <div className="iv-clusters">{clusters.map((c, i) => <ClusterCard key={i} cluster={c} />)}</div>
+        <div className="iv-clusters">{clusters.map((c, i) => <ClusterCard key={i} cluster={c} onOpen={onOpenCluster} />)}</div>
       )}
     </div>
   );
 }
 
-function ClusterCard({ cluster }) {
+function ClusterCard({ cluster, onOpen }) {
   const mix = cluster.source_mix || [];
   const total = mix.reduce((a, m) => a + (m.count || 0), 0) || 1;
+  const count = cluster.ids_total || cluster.count || 0;
+  const canOpen = !!onOpen && count > 0;
   return (
     <section className="iv-cluster">
-      <div className="iv-cluster-head">
+      <button type="button" className="iv-cluster-head" onClick={() => canOpen && onOpen(cluster)} disabled={!canOpen} title={canOpen ? 'Open all signals' : undefined}>
         <span className="iv-cluster-name">{cluster.title}</span>
-        <span className="iv-cluster-n">{cluster.count} signals</span>
-      </div>
+        <span className="iv-cluster-n">{count.toLocaleString()} signals {canOpen && <Ic k="chev" size={13} />}</span>
+      </button>
       {mix.length > 0 && (
         <div className="iv-srcmix">
           <div className="iv-srcmix-bar">
@@ -723,6 +776,11 @@ function ClusterCard({ cluster }) {
       )}
       {(cluster.sample || []).length > 0 && (
         <div className="iv-sigs">{cluster.sample.map((s, i) => <SignalRow key={i} sig={s} />)}</div>
+      )}
+      {canOpen && (
+        <button type="button" className="iv-cluster-viewall" onClick={() => onOpen(cluster)}>
+          View all {count.toLocaleString()} signals <Ic k="chev" size={13} />
+        </button>
       )}
     </section>
   );
@@ -749,6 +807,445 @@ function ComingSoon({ label }) {
       <div className="iv-empty-ic"><Ic k="dot" size={20} fill /></div>
       <div className="iv-empty-title">{label}</div>
       <p>The {label} stage is coming next — Identify is live, so work through the signal clusters there first.</p>
+    </div>
+  );
+}
+
+// ── Cluster → full signal records (paginated table + detail drawer + source-record links) ──
+function ClusterRecordsView({ iid, cluster, onClose }) {
+  const [data, setData] = useState(null);
+  const [page, setPage] = useState(1);
+  const [err, setErr] = useState(null);
+  const [openRow, setOpenRow] = useState(null);
+  const SIZE = 50;
+
+  useEffect(() => {
+    let live = true; setData(null); setErr(null);
+    getClusterRecords(iid, cluster.idx, { page, size: SIZE })
+      .then((d) => { if (live) setData(d); })
+      .catch((e) => { if (live) setErr(e.message || 'Could not load signals'); });
+    return () => { live = false; };
+  }, [iid, cluster.idx, page]);
+
+  const rows = data?.rows || [];
+  const total = data?.total ?? cluster.ids_total ?? cluster.count ?? 0;
+  const totalPages = data?.total_pages || 1;
+
+  return (
+    <div className="iv-records">
+      <div className="iv-records-head">
+        <button className="iv-back" onClick={onClose}><Ic k="back" size={15} /> All clusters</button>
+        <div className="iv-records-title">
+          <h2>{cluster.title}</h2>
+          <span className="iv-records-sub">{total.toLocaleString()} signals{data?.ids_capped ? ' · capped' : ''}</span>
+        </div>
+      </div>
+      {err ? <div className="iv-error" role="alert">{err}</div> : !data ? (
+        <div>{[...Array(8)].map((_, i) => <div key={i} className="iv-skel" style={{ height: 46, marginBottom: 6 }} />)}</div>
+      ) : rows.length === 0 ? (
+        <div className="iv-empty" style={{ padding: '50px 20px' }}>
+          <div className="iv-empty-ic"><Ic k="flag" size={20} /></div>
+          <div className="iv-empty-title">No signal detail</div>
+          <p>The full records for this cluster aren’t available (it may predate the data-capture build — regenerate the initiative).</p>
+        </div>
+      ) : (
+        <>
+          <div className="iv-rectable">
+            <div className="iv-rec-tr iv-rec-tr--head">
+              <div className="iv-rec-th iv-rc-sig">Signal</div>
+              <div className="iv-rec-th iv-rc-route">Route</div>
+              <div className="iv-rec-th iv-rc-ext">Reference</div>
+              <div className="iv-rec-th iv-rc-src" aria-label="Source" />
+            </div>
+            {rows.map((r) => (
+              <div key={r.id} className="iv-rec-tr iv-rec-tr--row" onClick={() => setOpenRow(r)} role="button" tabIndex={0}
+                   onKeyDown={(e) => { if (e.key === 'Enter') setOpenRow(r); }}>
+                <div className="iv-rec-td iv-rc-sig">
+                  <Logo slug={r.integration} name={r.integration} size={24} />
+                  <div className="iv-rc-sigmain">
+                    <div className="iv-rc-label">{r.label}</div>
+                    <div className="iv-rc-sub">{INT_LABEL(r.integration)} · {r.stream}</div>
+                  </div>
+                </div>
+                <div className="iv-rec-td iv-rc-route"><span className={`iv-route iv-route--${(r.route || 'x').toLowerCase()}`}>{r.route || '—'}</span></div>
+                <div className="iv-rec-td iv-rc-ext"><span className="iv-recmono">{r.external_id || '—'}</span></div>
+                <div className="iv-rec-td iv-rc-src">
+                  {r.source_url ? (
+                    <a href={r.source_url} target="_blank" rel="noopener noreferrer" className="iv-rc-link" title="Open source record"
+                       onClick={(e) => e.stopPropagation()}><Ic k="external" size={15} /></a>
+                  ) : <span className="iv-rc-link iv-rc-link--off" title="No source link for this integration"><Ic k="external" size={15} /></span>}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="iv-rec-foot">
+            <span className="iv-rec-count">{((page - 1) * SIZE) + 1}–{Math.min(page * SIZE, total)} of {total.toLocaleString()} · Page {page} of {totalPages}</span>
+            <div className="iv-rec-pager">
+              <button className="iv-btn" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Prev</button>
+              <button className="iv-btn" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Next</button>
+            </div>
+          </div>
+        </>
+      )}
+      {openRow && <RecordDrawer row={openRow} onClose={() => setOpenRow(null)} />}
+    </div>
+  );
+}
+
+function RecordDrawer({ row, onClose }) {
+  useEffect(() => {
+    const k = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, [onClose]);
+  return (
+    <div className="iv-drawer-overlay" onClick={onClose} role="presentation">
+      <aside className="iv-drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Signal detail">
+        <div className="iv-drawer-head">
+          <span className="iv-drawer-id"><Logo slug={row.integration} name={row.integration} size={22} /> <span>{INT_LABEL(row.integration)} · {row.stream}</span></span>
+          <button className="iv-iconbtn" onClick={onClose} aria-label="Close"><Ic k="x" size={16} /></button>
+        </div>
+        <div className="iv-drawer-body">
+          <h3 className="iv-drawer-title">{row.label}</h3>
+          {row.source_url && (
+            <a href={row.source_url} target="_blank" rel="noopener noreferrer" className="iv-btn iv-btn--primary iv-drawer-open">
+              <Ic k="external" size={14} /> Open in {INT_LABEL(row.integration)}
+            </a>
+          )}
+          {(row.fields || []).length > 0 && (
+            <div className="iv-drawer-sec">
+              <div className="iv-drawer-sec-lbl">Fields</div>
+              <div className="iv-kv">{row.fields.map((f, i) => <div className="iv-kv-row" key={i}><span className="iv-kv-k">{f.k}</span><span className="iv-kv-v">{f.v}</span></div>)}</div>
+            </div>
+          )}
+          {(row.facts || []).length > 0 && (
+            <div className="iv-drawer-sec">
+              <div className="iv-drawer-sec-lbl">Facts</div>
+              <div className="iv-kv">{row.facts.map((f, i) => <div className="iv-kv-row" key={i}><span className="iv-kv-k">{f.predicate}</span><span className="iv-kv-v">{f.value}</span></div>)}</div>
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+// ════════════════════════ VALIDATE TAB ════════════════════════
+// A grounded validation surface: a half-gauge confidence read, a force graph of the real signals
+// correlated around the central problem, and a factor breakdown — all computed at create time.
+
+function ConfGauge({ pct, threshold = 60 }) {
+  const p = Math.max(0, Math.min(100, Math.round(pct || 0)));
+  const r = 52, cx = 64, cy = 62, circ = Math.PI * r;
+  const col = p >= threshold ? '#2f9e6b' : p >= 45 ? '#b8862f' : '#c0492b';
+  const d = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+  return (
+    <div className="iv-gauge">
+      <svg viewBox="0 0 128 72" className="iv-gauge-svg" aria-hidden="true">
+        <path d={d} className="iv-gauge-track" />
+        <path d={d} className="iv-gauge-fill" style={{ stroke: col, strokeDasharray: circ, strokeDashoffset: circ * (1 - p / 100) }} />
+      </svg>
+      <div className="iv-gauge-cen"><span className="iv-gauge-num" style={{ color: col }}>{p}</span><span className="iv-gauge-pct">%</span></div>
+      <div className="iv-gauge-cap">Confidence</div>
+    </div>
+  );
+}
+
+function FactorBar({ label, score, max }) {
+  const p = max ? Math.round((score / max) * 100) : 0;
+  return (
+    <div className="iv-fac">
+      <div className="iv-fac-top"><span className="iv-fac-lbl">{label}</span><span className="iv-fac-num">{score}/{max}</span></div>
+      <div className="iv-fac-track"><span className="iv-fac-fill" style={{ width: `${p}%` }} /></div>
+    </div>
+  );
+}
+
+function ValidateGraph({ graph, selectedId, onSelect }) {
+  const wrapRef = useRef(null);
+  const fgRef = useRef(null);
+  const fittedRef = useRef(false);
+  const [dims, setDims] = useState({ w: 800, h: 520 });
+  const [theme, setTheme] = useState('light');
+
+  useEffect(() => {
+    const read = () => setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => mo.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      if (w > 0 && h > 0) setDims((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    measure();
+    const raf = requestAnimationFrame(measure);
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('resize', measure); };
+  }, []);
+
+  const data = useMemo(() => ({
+    nodes: (graph?.nodes || []).map((n) => ({ ...n })),
+    links: (graph?.edges || []).map((e) => ({ ...e })),
+  }), [graph]);
+
+  useEffect(() => {
+    const fg = fgRef.current;
+    if (!fg || !data.nodes.length) return;
+    fittedRef.current = false;
+    const charge = fg.d3Force && fg.d3Force('charge');
+    if (charge) charge.strength(-150).distanceMax(620);
+    const link = fg.d3Force && fg.d3Force('link');
+    if (link) link.distance((l) => (l.kind === 'in_cluster' ? 34 : l.kind === 'cluster_of' ? 70 : 52));
+    import('d3-force-3d').then(({ forceCollide }) => {
+      if (!fgRef.current) return;
+      fgRef.current.d3Force('collide', forceCollide((n) => Math.sqrt(n.val || 3) * 4 + 3).iterations(2));
+      fgRef.current.d3ReheatSimulation && fgRef.current.d3ReheatSimulation();
+    }).catch(() => { fg.d3ReheatSimulation && fg.d3ReheatSimulation(); });
+  }, [data]);
+
+  const t = FG_THEME[theme];
+  const neighbors = useMemo(() => {
+    if (!selectedId) return null;
+    const s = new Set([selectedId]);
+    for (const l of data.links) {
+      const a = typeof l.source === 'object' ? l.source.id : l.source;
+      const b = typeof l.target === 'object' ? l.target.id : l.target;
+      if (a === selectedId) s.add(b);
+      if (b === selectedId) s.add(a);
+    }
+    return s;
+  }, [selectedId, data.links]);
+
+  const fit = useCallback(() => { fgRef.current?.zoomToFit(420, 56); }, []);
+  const zoomBy = useCallback((f) => { const fg = fgRef.current; if (fg) fg.zoom(fg.zoom() * f, 250); }, []);
+
+  if (!data.nodes.length) {
+    return (
+      <div className="iv-empty" style={{ padding: '60px 20px' }}>
+        <div className="iv-empty-ic"><Ic k="graph" size={20} /></div>
+        <div className="iv-empty-title">No graph yet</div>
+        <p>This initiative was created before the Validate build, or its investigation produced no signals. Generate a fresh one to populate it.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="iv-graph-canvas" ref={wrapRef}>
+      <div className="iv-graph-tools">
+        <button className="iv-gtool" onClick={() => zoomBy(1.3)} aria-label="Zoom in"><Ic k="plus" size={15} /></button>
+        <button className="iv-gtool" onClick={() => zoomBy(1 / 1.3)} aria-label="Zoom out"><Ic k="minus" size={15} /></button>
+        <button className="iv-gtool" onClick={fit} aria-label="Fit"><Ic k="fit" size={15} /></button>
+      </div>
+      {graph?.insight && (
+        <div className="iv-graph-insight">
+          <div className="iv-gi-eyebrow"><Ic k="spark" size={12} /> Root cause</div>
+          <div className="iv-gi-title">{graph.insight.title}</div>
+          {graph.insight.note && <div className="iv-gi-note">{graph.insight.note}</div>}
+        </div>
+      )}
+      <ForceGraph2D
+        ref={fgRef}
+        graphData={data}
+        width={dims.w}
+        height={dims.h}
+        backgroundColor={t.bg}
+        nodeRelSize={4}
+        nodeVal={(n) => n.val || 3}
+        nodeLabel={(n) => `${fgClean(n.label)}${n.kind === 'signal' && n.integration ? '  ·  ' + n.integration : n.kind === 'entity' ? '  ·  ' + (n.entity_type || 'entity') : ''}`}
+        nodeColor={(n) => (neighbors && !neighbors.has(n.id) ? t.dim : fgNodeColor(n, t))}
+        linkColor={(l) => {
+          if (neighbors) {
+            const a = typeof l.source === 'object' ? l.source.id : l.source;
+            const b = typeof l.target === 'object' ? l.target.id : l.target;
+            return (neighbors.has(a) && neighbors.has(b)) ? t.eFocus : t.eFade;
+          }
+          return fgLinkColor(l, t);
+        }}
+        linkWidth={(l) => {
+          const strong = l.kind === 'similar' || l.kind === 'shared_entity' || l.kind === 'references';
+          if (neighbors) {
+            const a = typeof l.source === 'object' ? l.source.id : l.source;
+            const b = typeof l.target === 'object' ? l.target.id : l.target;
+            return (neighbors.has(a) && neighbors.has(b)) ? 2 : 0.4;
+          }
+          return strong ? 1.5 : 0.8;
+        }}
+        linkDirectionalParticles={0}
+        onNodeHover={(n) => { if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default'; }}
+        onNodeClick={(n) => onSelect(n)}
+        onBackgroundClick={() => onSelect(null)}
+        cooldownTicks={220}
+        onEngineStop={() => { if (!fittedRef.current) { fgRef.current?.zoomToFit(440, 56); fittedRef.current = true; } }}
+        nodeCanvasObjectMode={() => 'after'}
+        nodeCanvasObject={(n, ctx, scale) => {
+          const inFocus = !neighbors || neighbors.has(n.id);
+          const important = n.kind === 'problem' || n.kind === 'cluster' || n.kind === 'entity';
+          const rad = Math.sqrt(n.val || 3) * 4;
+          if (n.kind === 'problem') {
+            ctx.beginPath(); ctx.arc(n.x, n.y, rad + 3, 0, 2 * Math.PI);
+            ctx.strokeStyle = t.problem; ctx.globalAlpha = 0.28; ctx.lineWidth = 1.4 / scale; ctx.stroke(); ctx.globalAlpha = 1;
+          }
+          if (neighbors && !inFocus) return;
+          if (!important && !neighbors && scale < 2) return;
+          const size = Math.max(3.5, (n.kind === 'problem' ? 13 : n.kind === 'cluster' ? 11 : 10) / scale);
+          ctx.font = `${n.kind === 'problem' ? 600 : 400} ${size}px ui-sans-serif, -apple-system, sans-serif`;
+          ctx.fillStyle = t.label; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+          ctx.fillText(fgShort(n.label, n.kind === 'problem' ? 38 : 26), n.x, n.y + rad + 2 / scale);
+        }}
+      />
+    </div>
+  );
+}
+
+const VKIND_META = { problem: 'Problem', cluster: 'Cluster', signal: 'Signal', entity: 'Shared entity' };
+
+function ValidateNodePanel({ node, graph, onClear }) {
+  const rel = useMemo(() => {
+    const out = [];
+    const byId = Object.fromEntries((graph?.nodes || []).map((n) => [n.id, n]));
+    for (const e of (graph?.edges || [])) {
+      const a = typeof e.source === 'object' ? e.source.id : e.source;
+      const b = typeof e.target === 'object' ? e.target.id : e.target;
+      let other = null;
+      if (a === node.id) other = b; else if (b === node.id) other = a; else continue;
+      const on = byId[other];
+      if (on) out.push({ node: on, kind: e.kind });
+    }
+    return out;
+  }, [node, graph]);
+  return (
+    <section className="iv-card iv-vpanel">
+      <div className="iv-vpanel-head">
+        <span className="iv-eyebrow" style={{ margin: 0 }}>Selected · {VKIND_META[node.kind] || node.kind}</span>
+        <button className="iv-iconbtn" onClick={onClear} aria-label="Clear selection"><Ic k="x" size={15} /></button>
+      </div>
+      <div className="iv-vpanel-name">
+        {node.kind === 'signal' && <Logo slug={node.integration} name={node.integration} size={22} />}
+        <span>{node.label}</span>
+      </div>
+      <div className="iv-vmeta">
+        {node.kind === 'signal' && <div className="iv-vmeta-row"><span>Source</span><b>{INT_LABEL(node.integration)}{node.stream ? ` · ${node.stream}` : ''}</b></div>}
+        {node.kind === 'signal' && node.outcome && <div className="iv-vmeta-row"><span>Outcome</span><b>{node.outcome}</b></div>}
+        {node.kind === 'cluster' && <div className="iv-vmeta-row"><span>Signals</span><b>{(node.count || 0).toLocaleString()}</b></div>}
+        {node.kind === 'entity' && <div className="iv-vmeta-row"><span>Type</span><b>{node.entity_type || '—'}</b></div>}
+        <div className="iv-vmeta-row"><span>Connections</span><b>{rel.length}</b></div>
+      </div>
+      {rel.length > 0 && (
+        <div className="iv-vrel">
+          <div className="iv-vrel-lbl">Correlated with</div>
+          {rel.slice(0, 8).map((r, i) => (
+            <div className="iv-vrel-row" key={i}>
+              {r.node.kind === 'signal' && <Logo slug={r.node.integration} name={r.node.integration} size={15} />}
+              <span className="iv-vrel-name">{fgShort(r.node.label, 32)}</span>
+              <span className="iv-vrel-kind">{EDGE_KIND_LABEL[r.kind] || r.kind}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+const VAL_SUBTABS = ['Graph', 'Correlations', 'Hypotheses'];
+
+function ValidateTab({ data }) {
+  const [sub, setSub] = useState('Graph');
+  const [selected, setSelected] = useState(null);
+  const [stage, setStage] = useState(data.stage);
+  const [moving, setMoving] = useState(false);
+
+  const validate = data.validate || {};
+  const graph = validate.graph || {};
+  const conf = validate.confidence || {};
+  const ps = data.problem_statement || {};
+  const problem = ps.what || data.name || 'Problem';
+  const overall = conf.overall != null ? conf.overall : (data.confidence_pct || 0);
+  const threshold = conf.threshold || 60;
+  const canProceed = overall >= threshold;
+  const decided = ['decided', 'acting', 'launched'].includes(stage);
+
+  const proceed = async () => {
+    if (!canProceed || moving || decided) return;
+    setMoving(true);
+    try { await updateInitiative(data.id, { stage: 'decided' }); setStage('decided'); }
+    catch { /* keep silent; non-blocking */ }
+    finally { setMoving(false); }
+  };
+
+  return (
+    <div className="iv-validate">
+      <div className="iv-val-main">
+        <header className="iv-card iv-val-head">
+          <div className="iv-val-head-l">
+            <div className="iv-eyebrow">Problem statement</div>
+            <h2 className="iv-val-problem">{problem}</h2>
+          </div>
+          <div className="iv-val-head-r">
+            <ConfGauge pct={overall} threshold={threshold} />
+            <div className="iv-val-proceed">
+              <button className="iv-btn iv-btn--primary" disabled={!canProceed || moving || decided} onClick={proceed}>
+                {decided ? 'Moved to Decide' : moving ? 'Moving…' : 'Proceed to Decide'} {!decided && <Ic k="arrowR" size={14} />}
+              </button>
+              <span className="iv-val-thresh">Threshold ≥ {threshold}%</span>
+            </div>
+          </div>
+        </header>
+
+        <div className="iv-card iv-val-graphcard">
+          <div className="iv-val-gtop">
+            <nav className="iv-subtabs" role="tablist">
+              {VAL_SUBTABS.map((s) => (
+                <button key={s} role="tab" aria-selected={sub === s} className={`iv-subtab${sub === s ? ' on' : ''}`} onClick={() => setSub(s)}>{s}</button>
+              ))}
+            </nav>
+            {sub === 'Graph' && graph.shown_signals != null && (
+              <span className="iv-val-gcount">{graph.shown_signals} of {(graph.total_signals || graph.shown_signals).toLocaleString()} signals · {graph.correlations || 0} correlations</span>
+            )}
+          </div>
+          <div className="iv-val-gbody">
+            {sub === 'Graph' && <ValidateGraph graph={graph} selectedId={selected?.id || null} onSelect={setSelected} />}
+            {sub === 'Graph' && (
+              <div className="iv-graph-legend">
+                <span className="iv-leg"><i style={{ background: '#1863dc' }} /> Problem</span>
+                <span className="iv-leg"><i style={{ background: '#5c6b8c' }} /> Cluster</span>
+                <span className="iv-leg"><i style={{ background: '#9d7fd6' }} /> Shared entity</span>
+                <span className="iv-leg"><i style={{ background: 'conic-gradient(hsl(0 47% 62%), hsl(120 47% 62%), hsl(240 47% 62%), hsl(0 47% 62%))' }} /> Signal · by source</span>
+                <span className="iv-leg iv-leg--edge"><i style={{ background: '#2f9e6b' }} /> Similarity</span>
+                <span className="iv-leg iv-leg--edge"><i style={{ background: '#3b7dd8' }} /> Shared entity</span>
+              </div>
+            )}
+            {sub === 'Correlations' && <CorrelationsView iid={data.id} />}
+            {sub === 'Hypotheses' && <HypothesesView iid={data.id} />}
+          </div>
+        </div>
+      </div>
+
+      <aside className="iv-val-rail">
+        {selected ? (
+          <ValidateNodePanel node={selected} graph={graph} onClear={() => setSelected(null)} />
+        ) : (
+          <section className="iv-card">
+            <div className="iv-eyebrow" style={{ margin: '0 0 4px' }}>Confidence breakdown</div>
+            <p className="iv-rail-sub">How the {overall}% score is built up — each factor’s earned score vs its max weight.</p>
+            <div className="iv-facs">
+              {(conf.factors || []).map((f, i) => <FactorBar key={i} label={f.label} score={f.score} max={f.max} />)}
+              {(conf.factors || []).length === 0 && <p className="iv-rail-empty">No confidence factors — this initiative predates the Validate build.</p>}
+            </div>
+          </section>
+        )}
+        <section className="iv-card">
+          <div className="iv-eyebrow" style={{ margin: '0 0 4px' }}>How to read this</div>
+          <p className="iv-rail-sub">Click any node to trace its correlations. The center is the problem; signals group into the clusters from Identify, and lines are <b>grounded</b> correlations — shared entities and references from the knowledge graph plus measured embedding similarity. Nothing here is inferred.</p>
+        </section>
+      </aside>
     </div>
   );
 }

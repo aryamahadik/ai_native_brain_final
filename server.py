@@ -56,6 +56,7 @@ import auth.context as _auth_ctx  # per-request active-workspace DB routing (set
 import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
 import products  # per-workspace Product entities (container that owns a product's data; coverage toggles)
 import initiatives  # per-workspace Initiative entities (created from a completed investigation)
+from initiatives import source_links as _source_links  # per-integration deep links for signal rows
 
 # ── Models ───────────────────────────────────────────────────────────────────
 SMALL_MODEL = "mistral-small-2506"    # reasoning / routing (chain-of-thought)
@@ -805,6 +806,10 @@ class InitiativeUpdate(BaseModel):
     product_id: str | None = None   # assign/change the bound product ("" to unbind)
 
 
+class HypothesisAnchor(BaseModel):
+    anchored: bool = True           # Validate → Hypotheses: pin/unpin a hypothesis as a leading explanation
+
+
 @app.get("/api/initiatives")
 def list_initiatives_ep(product_id: str | None = None):
     try:
@@ -826,6 +831,148 @@ def get_initiative_ep(iid: str):
     if not it:
         return {"ok": False, "error": "not found"}
     return {"ok": True, "initiative": it}
+
+
+# ── cluster → full signal records (paginated, on-demand; the LLM/doc never hold payloads) ──
+def _connections_auth():
+    """{integration_slug: {subdomain, cloud_id, cloud_domain, workspace}} from the GLOBAL connections
+    table — only the non-secret fields needed to build source URLs (never the credentials)."""
+    out = {}
+    try:
+        for r in _arcade_query_global("SELECT integration_slug, auth_config FROM connections") or []:
+            ac = r.get("auth_config")
+            if isinstance(ac, str):
+                try:
+                    ac = json.loads(ac)
+                except Exception:
+                    ac = {}
+            ac = ac if isinstance(ac, dict) else {}
+            out[r.get("integration_slug")] = {k: ac.get(k) for k in ("subdomain", "cloud_id", "cloud_domain", "workspace") if ac.get(k)}
+    except Exception as e:
+        print("connections auth fetch failed:", e)
+    return out
+
+
+def _scalar(v):
+    """Flatten any structured value to a display scalar (nested assignee/reporter objects → a name)."""
+    if isinstance(v, dict):
+        for k in ("displayName", "name", "key", "summary", "title", "value", "emailAddress", "login", "id"):
+            if v.get(k) is not None:
+                return str(v[k])[:200]
+        try:
+            return json.dumps(v)[:200]
+        except Exception:
+            return str(v)[:200]
+    if isinstance(v, list):
+        return ", ".join(_scalar(x) for x in v[:6])[:200]
+    return ("" if v is None else str(v))[:400]
+
+
+def _signal_label(sf, pl, ntext, stream):
+    for src in (sf, pl):
+        if not isinstance(src, dict):
+            continue
+        for k in ("summary", "title", "name", "subject", "message", "text", "key"):
+            v = src.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()[:200]
+            if isinstance(v, dict):
+                s = _scalar(v)
+                if s:
+                    return s[:200]
+    if isinstance(ntext, str) and ntext.strip():
+        return ntext.strip()[:200]
+    return stream or "signal"
+
+
+def _fetch_signal_rows(ids):
+    """Full per-signal rows for a PAGE of signal ids (≤200): signal_clean core + structured_fields +
+    integration_raw.payload + top facts + a source URL. Batched IN-list = bounded PK lookups (no scan,
+    no index — §0h). Preserves id order."""
+    ids = [str(i) for i in ids if i]
+    if not ids:
+        return []
+    inlist = ", ".join("'" + i.replace("'", "") + "'" for i in ids)
+    try:
+        sc = arcade_kg(f"SELECT signal_id, raw_id, external_id, integration, stream, route, "
+                       f"normalized_text, structured_fields FROM signal_clean WHERE signal_id IN [{inlist}]")
+    except Exception as e:
+        print("cluster rows: signal_clean failed:", e)
+        sc = []
+    by_sid, raw_ids = {}, []
+    for r in sc or []:
+        sf = r.get("structured_fields")
+        if isinstance(sf, str):
+            try:
+                sf = json.loads(sf)
+            except Exception:
+                sf = {}
+        r["_sf"] = sf if isinstance(sf, dict) else {}
+        by_sid[r.get("signal_id")] = r
+        if r.get("raw_id"):
+            raw_ids.append(r["raw_id"])
+    payloads = {}
+    if raw_ids:
+        rin = ", ".join("'" + str(x).replace("'", "") + "'" for x in raw_ids[:200])
+        try:
+            for rr in arcade_kg(f"SELECT raw_id, payload FROM integration_raw WHERE raw_id IN [{rin}]") or []:
+                p = rr.get("payload")
+                if isinstance(p, str):
+                    try:
+                        p = json.loads(p)
+                    except Exception:
+                        p = {}
+                payloads[rr.get("raw_id")] = p if isinstance(p, dict) else {}
+        except Exception as e:
+            print("cluster rows: payloads failed:", e)
+    facts_by = {}
+    try:
+        for f in arcade_kg(f"SELECT node_id, predicate, value FROM kg_node_facts WHERE node_id IN [{inlist}]") or []:
+            facts_by.setdefault(f.get("node_id"), []).append({"predicate": f.get("predicate"), "value": _scalar(f.get("value"))})
+    except Exception as e:
+        print("cluster rows: facts failed:", e)
+    auth = _connections_auth()
+    rows = []
+    for sid in ids:
+        r = by_sid.get(sid)
+        if not r:
+            continue
+        sf, pl, ig = r.get("_sf") or {}, payloads.get(r.get("raw_id")) or {}, r.get("integration")
+        rows.append({
+            "id": sid, "integration": ig, "stream": r.get("stream"), "route": r.get("route"),
+            "external_id": r.get("external_id"),
+            "label": _signal_label(sf, pl, r.get("normalized_text"), r.get("stream")),
+            "fields": [{"k": k, "v": _scalar(v)} for k, v in list(sf.items())[:24]],
+            "facts": (facts_by.get(sid) or [])[:6],
+            "source_url": _source_links.build_source_url(ig, r.get("stream"), r.get("external_id"), pl, auth.get(ig)),
+        })
+    return rows
+
+
+@app.get("/api/initiatives/{iid}/cluster/{idx}/records")
+def initiative_cluster_records_ep(iid: str, idx: int, page: int = 1, size: int = 50):
+    """A page of a cluster's REAL signals with full detail + source link. Pages the cluster's stored
+    (bounded) signal_id list in Python, then fetches only that page's full rows — never loads all."""
+    empty = {"rows": [], "total": 0, "page": 1, "page_size": size, "total_pages": 0, "has_more": False}
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:
+        print("cluster records: load failed:", e)
+        return empty
+    clusters = (it or {}).get("clusters") or []
+    if not it or idx < 0 or idx >= len(clusters):
+        return {**empty, "error": "not found"}
+    cl = clusters[idx]
+    sids = cl.get("signal_ids") or []
+    total = len(sids)
+    size = max(1, min(int(size or 50), 200))
+    page = max(1, int(page or 1))
+    start = (page - 1) * size
+    rows = _fetch_signal_rows(sids[start:start + size])
+    total_pages = (total + size - 1) // size if total else 0
+    return {"rows": rows, "total": total, "page": page, "page_size": size, "total_pages": total_pages,
+            "has_more": page < total_pages, "ids_capped": bool(cl.get("ids_capped")),
+            "cluster_title": cl.get("title"), "ids_total": cl.get("ids_total") or total}
 
 
 def _short_title(s, maxlen=80):
@@ -937,33 +1084,43 @@ def _generate_problem_statement(result):
     return fb
 
 
+def _cluster_dict(title, members):
+    """One cluster record: title, true count, source mix, a 5-row sample, AND the member SIGNAL IDS
+    (capped) — the bounded handle the paginated full-detail endpoint pages over. `idx` is stamped by
+    _reindex_clusters once the list is ordered."""
+    cap = int(os.environ.get("INITIATIVE_CLUSTER_IDS_CAP", "5000"))
+    ids = [str(m.get("id")) for m in members if m.get("id")]
+    cnt = {}
+    for m in members:
+        it = m.get("integration")
+        if it:
+            cnt[it] = cnt.get(it, 0) + 1
+    mix = [{"integration": k, "count": v} for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]]
+    return {"title": title, "count": len(members), "source_mix": mix, "sample": members[:5],
+            "signal_ids": ids[:cap], "ids_total": len(ids), "ids_capped": len(ids) > cap}
+
+
+def _reindex_clusters(clusters):
+    for i, c in enumerate(clusters):
+        c["idx"] = i
+    return clusters
+
+
 def _cluster_signals(signals_list):
-    """Group signals into named issue-clusters (AI), then compute each cluster's source mix + samples
-    DETERMINISTICALLY in Python. Falls back to grouping by integration. Always returns ≥1 cluster when
-    there are signals; never raises."""
+    """Group signals into named issue-clusters (AI), then compute each cluster's source mix + samples +
+    member ids DETERMINISTICALLY in Python. Falls back to grouping by integration. Always returns ≥1
+    cluster when there are signals; never raises."""
     sigs = [s for s in (signals_list or []) if isinstance(s, dict) and s.get("id")]
     if not sigs:
         return []
-
-    def _mix_sample(members):
-        cnt = {}
-        for m in members:
-            it = m.get("integration")
-            if it:
-                cnt[it] = cnt.get(it, 0) + 1
-        mix = [{"integration": k, "count": v} for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]]
-        return mix, members[:5]
 
     def _fallback():
         groups = {}
         for s in sigs:
             groups.setdefault(s.get("integration") or "other", []).append(s)
-        out = []
-        for key, members in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-            mix, sample = _mix_sample(members)
-            out.append({"title": f"{key.replace('_', ' ').title()} signals", "count": len(members),
-                        "source_mix": mix, "sample": sample})
-        return out
+        out = [_cluster_dict(f"{key.replace('_', ' ').title()} signals", members)
+               for key, members in sorted(groups.items(), key=lambda kv: -len(kv[1]))]
+        return _reindex_clusters(out)
 
     sample = sigs[:60]
     by_idx = {i: s for i, s in enumerate(sample)}
@@ -988,34 +1145,33 @@ def _cluster_signals(signals_list):
             idxs = [i for i in (c.get("ids") or []) if isinstance(i, int) and i in by_idx and i not in used]
             if not title or not idxs:
                 continue
-            members = [by_idx[i] for i in idxs]
             used.update(idxs)
-            mix, samp = _mix_sample(members)
-            res.append({"title": title, "count": len(members), "source_mix": mix, "sample": samp})
-        # every ungrouped signal (LLM-dropped or beyond the 60-sample cap) → an explicit Orphan
-        # cluster so nothing is lost and all signals are tracked
+            res.append(_cluster_dict(title, [by_idx[i] for i in idxs]))
+        # every ungrouped signal (LLM-dropped or beyond the 60-sample cap) → an explicit Orphan cluster
         leftover = [by_idx[i] for i in by_idx if i not in used] + sigs[60:]
         if leftover:
-            mix, samp = _mix_sample(leftover)
-            res.append({"title": "Orphan signals", "count": len(leftover), "source_mix": mix, "sample": samp})
+            res.append(_cluster_dict("Orphan signals", leftover))
         if res:
-            return res
+            return _reindex_clusters(res)
     except Exception as e:
         print("cluster signals failed:", e)
     return _fallback()
 
 
 def _signal_embeddings(ids):
-    """Precomputed EmbeddingGemma vectors (768-d, JSON-stringified in kg_nodes.embedding) for the
-    signal node ids, from the active workspace KG. Returns {id: [floats]} for those that resolve —
-    no embedder reload needed."""
+    """Precomputed 768-d EmbeddingGemma vectors per signal from signal_clean (JSON strings; guaranteed
+    for every scoped signal — signal_id == node_id). Batched IN-lists (≤200) = bounded PK lookups, no
+    scan, no index. Returns {id: [floats]}."""
     ids = [str(i) for i in ids if i]
-    if not ids:
-        return {}
     out = {}
-    try:
-        inlist = ", ".join("'" + i.replace("'", "") + "'" for i in ids[:200])
-        rows = arcade_kg(f"SELECT node_id, embedding FROM kg_nodes WHERE node_id IN [{inlist}]")
+    for i in range(0, len(ids), 200):
+        chunk = ids[i:i + 200]
+        inlist = ", ".join("'" + c.replace("'", "") + "'" for c in chunk)
+        try:
+            rows = arcade_kg(f"SELECT signal_id, embedding FROM signal_clean WHERE signal_id IN [{inlist}]")
+        except Exception as e:
+            print("signal embeddings fetch failed:", e)
+            continue
         for r in rows or []:
             emb = r.get("embedding")
             if isinstance(emb, str):
@@ -1024,9 +1180,7 @@ def _signal_embeddings(ids):
                 except Exception:
                     emb = None
             if isinstance(emb, list) and len(emb) >= 16:
-                out[r.get("node_id")] = emb
-    except Exception as e:
-        print("signal embeddings fetch failed:", e)
+                out[r.get("signal_id")] = emb
     return out
 
 
@@ -1093,23 +1247,207 @@ def _cluster_signals_embed(signals_list):
     if not groups:
         return _cluster_signals(signals_list)            # all noise → LLM grouping reads short labels better
     names = _name_clusters_ai({cid: [m.get("label") for m in members] for cid, members in groups.items()})
-
-    def _mix_sample(members):
-        cnt = {}
-        for m in members:
-            it = m.get("integration")
-            if it:
-                cnt[it] = cnt.get(it, 0) + 1
-        return [{"integration": k, "count": v} for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]], members[:5]
-
-    res = []
-    for cid, members in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-        mix, samp = _mix_sample(members)
-        res.append({"title": names.get(cid) or f"Cluster {cid + 1}", "count": len(members), "source_mix": mix, "sample": samp})
+    res = [_cluster_dict(names.get(cid) or f"Cluster {cid + 1}", members)
+           for cid, members in sorted(groups.items(), key=lambda kv: -len(kv[1]))]
     if orphans:
-        mix, samp = _mix_sample(orphans)
-        res.append({"title": "Orphan signals", "count": len(orphans), "source_mix": mix, "sample": samp})
-    return res
+        res.append(_cluster_dict("Orphan signals", orphans))
+    return _reindex_clusters(res)
+
+
+# ── Validate tab: a GROUNDED correlation graph (problem center · clusters · signals · entities) ──
+def _vsig_label(s, sg):
+    """Best label for a signal node: subgraph label → scoped label → stream."""
+    for src in (sg, s):
+        if isinstance(src, dict):
+            lab = src.get("label")
+            if isinstance(lab, str) and lab.strip():
+                return lab.strip()[:80]
+    st = (s or {}).get("stream") or (sg or {}).get("stream")
+    return (st or "signal")[:80]
+
+
+def _build_validate_graph(result, ident, clusters, name=None):
+    """A force-graph for the Validate tab, GROUNDED end-to-end — nothing invented:
+      • center = the PROBLEM (initiative root cause / query)
+      • cluster nodes = the real Identify clusters (named, sized by true count)
+      • signal nodes = real scoped signals (capped per cluster for readability)
+      • shared-entity hub nodes = real KG entities the investigation linked ≥2 signals through
+      • edges: problem→cluster, signal→cluster, and signal↔signal CORRELATIONS from the real KG
+        subgraph (shared_entity / references) PLUS measured EmbeddingGemma cosine (top-K per signal).
+    Bounded (cap nodes); reports how many of the total it shows."""
+    import math
+    result = result or {}
+    MAXN = int(os.environ.get("VALIDATE_GRAPH_MAX_NODES", "70"))
+    PER_CLUSTER = int(os.environ.get("VALIDATE_GRAPH_PER_CLUSTER", "14"))
+    COS = float(os.environ.get("VALIDATE_GRAPH_COSINE", "0.62"))
+    TOPK = int(os.environ.get("VALIDATE_GRAPH_TOPK", "3"))
+
+    sg = result.get("subgraph") if isinstance(result.get("subgraph"), dict) else {}
+    sg_nodes = sg.get("nodes") if isinstance(sg.get("nodes"), list) else []
+    sg_edges = sg.get("edges") if isinstance(sg.get("edges"), list) else []
+    sg_by_id = {str(n.get("id")): n for n in sg_nodes if isinstance(n, dict) and n.get("id")}
+    sg_signal_ids = {nid for nid, n in sg_by_id.items() if n.get("type") == "signal"}
+
+    scoped = ident.get("cluster_signals") or ident.get("signals_list") or []
+    scoped_by_id = {str(s["id"]): s for s in scoped if isinstance(s, dict) and s.get("id")}
+
+    # cluster membership + representative members (subgraph signals first → they're the key evidence)
+    sig_cluster, chosen, cluster_meta = {}, [], []
+    for c in (clusters or []):
+        idx = c.get("idx")
+        ids = [str(x) for x in (c.get("signal_ids") or [])]
+        for sid in ids:
+            sig_cluster.setdefault(sid, idx)
+        members = sorted(ids, key=lambda sid: (sid not in sg_signal_ids,))[:PER_CLUSTER]
+        chosen.extend(members)
+        cluster_meta.append({"idx": idx, "title": c.get("title") or f"Cluster {idx}",
+                             "count": c.get("ids_total") or c.get("count") or len(ids), "members": members})
+    seen = set()
+    chosen = [x for x in chosen if not (x in seen or seen.add(x))][:MAXN]
+    if not chosen and scoped_by_id:   # defensive: signals exist but clustering produced none → show them
+        chosen = list(scoped_by_id.keys())[:MAXN]
+    chosen_set = set(chosen)
+
+    PROBLEM = "__problem__"
+    center = ((name or "").strip() or result.get("root_cause") or result.get("query") or "Problem").strip()[:110]
+    nodes = [{"id": PROBLEM, "kind": "problem", "label": center, "val": 16}]
+    included_clusters = set()
+    for cm in cluster_meta:
+        if any(m in chosen_set for m in cm["members"]):
+            included_clusters.add(cm["idx"])
+            nodes.append({"id": f"__cluster_{cm['idx']}", "kind": "cluster", "label": cm["title"],
+                          "count": cm["count"], "cluster": cm["idx"], "val": 9})
+    for sid in chosen:
+        s, sgn = scoped_by_id.get(sid) or {}, sg_by_id.get(sid) or {}
+        nodes.append({"id": sid, "kind": "signal", "label": _vsig_label(s, sgn),
+                      "integration": s.get("integration") or sgn.get("integration"),
+                      "stream": s.get("stream") or sgn.get("stream"), "outcome": s.get("outcome") or "",
+                      "cluster": sig_cluster.get(sid), "val": 4})
+
+    edges, deg, pairs = [], {}, set()
+
+    def add_edge(a, b, kind, weight=1.0):
+        if a == b:
+            return
+        key = tuple(sorted((a, b)))
+        if key in pairs:
+            return
+        pairs.add(key)
+        edges.append({"source": a, "target": b, "kind": kind, "weight": round(float(weight), 3)})
+        deg[a] = deg.get(a, 0) + 1
+        deg[b] = deg.get(b, 0) + 1
+
+    for ci in included_clusters:
+        add_edge(PROBLEM, f"__cluster_{ci}", "cluster_of", 1.3)
+    for sid in chosen:
+        ci = sig_cluster.get(sid)
+        if ci is not None and ci in included_clusters:
+            add_edge(sid, f"__cluster_{ci}", "in_cluster", 0.8)
+        else:
+            add_edge(sid, PROBLEM, "relates", 0.6)
+
+    # GROUNDED correlations from the real KG subgraph: direct signal↔signal + shared-entity hubs
+    ent_sigs, ent_meta = {}, {}
+    for e in sg_edges:
+        if not isinstance(e, dict):
+            continue
+        a, b = str(e.get("from")), str(e.get("to"))
+        na, nb = sg_by_id.get(a), sg_by_id.get(b)
+        if not na or not nb:
+            continue
+        ta, tb = na.get("type"), nb.get("type")
+        if ta == "signal" and tb == "signal" and a in chosen_set and b in chosen_set:
+            add_edge(a, b, "references", e.get("confidence") or 1.0)
+        elif ta == "signal" and tb == "entity" and a in chosen_set:
+            ent_sigs.setdefault(b, set()).add(a)
+            ent_meta[b] = nb
+        elif tb == "signal" and ta == "entity" and b in chosen_set:
+            ent_sigs.setdefault(a, set()).add(b)
+            ent_meta[a] = na
+    # add the most-connective shared entities as hub nodes (cap), linking their signals
+    hub_entities = sorted(((eid, s) for eid, s in ent_sigs.items() if len(s) >= 2), key=lambda kv: -len(kv[1]))
+    for eid, sigset in hub_entities[: int(os.environ.get("VALIDATE_GRAPH_MAX_ENTITIES", "8"))]:
+        en = ent_meta.get(eid) or {}
+        nodes.append({"id": eid, "kind": "entity", "entity_type": en.get("entity_type") or "",
+                      "label": (en.get("label") or "entity")[:60], "val": 6})
+        for sid in sigset:
+            add_edge(eid, sid, "shared_entity", 1.1)
+
+    # MEASURED correlations: EmbeddingGemma cosine, top-K per signal (rank-not-assert, but grounded)
+    try:
+        emb = _signal_embeddings(chosen)
+        nv = {}
+        for sid, v in emb.items():
+            n = math.sqrt(sum(x * x for x in v)) or 1.0
+            nv[sid] = [x / n for x in v]
+        sids = list(nv.keys())
+        for sid in sids:
+            sims = []
+            for sid2 in sids:
+                if sid2 == sid:
+                    continue
+                cos = sum(x * y for x, y in zip(nv[sid], nv[sid2]))
+                if cos >= COS:
+                    sims.append((cos, sid2))
+            sims.sort(reverse=True)
+            for cos, sid2 in sims[:TOPK]:
+                add_edge(sid, sid2, "similar", cos)
+    except Exception as e:
+        print("validate graph cosine failed:", e)
+
+    for n in nodes:
+        if n["kind"] == "signal":
+            n["val"] = round(2 + math.sqrt(deg.get(n["id"], 0)), 2)
+
+    n_sig = sum(1 for n in nodes if n["kind"] == "signal")
+    corr = sum(1 for e in edges if e["kind"] in ("similar", "shared_entity", "references"))
+    insight = None
+    rc = (result.get("root_cause") or "").strip()
+    if rc:
+        insight = {"title": rc[:120],
+                   "note": f"{n_sig} signals across {len(included_clusters)} clusters · {corr} grounded correlations"}
+    return {"nodes": nodes, "edges": edges, "shown_signals": n_sig,
+            "total_signals": ident.get("signals_total") or len(scoped),
+            "clusters": len(included_clusters), "correlations": corr, "insight": insight}
+
+
+def _build_validate_confidence(result, ident):
+    """A GROUNDED confidence decomposition for the Validate gauge + breakdown — every factor scored
+    from real investigation numbers (no invented bars). overall = weighted sum, 0-100."""
+    result = result or {}
+    events = result.get("events") if isinstance(result.get("events"), dict) else {}
+    grounding = result.get("grounding") if isinstance(result.get("grounding"), dict) else {}
+    stats = result.get("stats") if isinstance(result.get("stats"), dict) else {}
+    bio = events.get("by_integration_outcome") if isinstance(events.get("by_integration_outcome"), list) else []
+
+    total_sig = _si(ident.get("signals_total")) or len(ident.get("cluster_signals") or [])
+    integs = {m.get("integration") for m in bio if isinstance(m, dict) and m.get("integration")}
+    if not integs:
+        integs = {s.get("integration") for s in (ident.get("cluster_signals") or []) if isinstance(s, dict) and s.get("integration")}
+    n_integ = len([x for x in integs if x])
+    pr = grounding.get("pass_rate")
+    gr = float(pr) if isinstance(pr, (int, float)) else 0.7
+    total_ev = _si(events.get("total_events"))
+    fail = _si(events.get("failure_events"))
+    fr = (fail / total_ev) if total_ev else 0.0
+    surv = _si(stats.get("survivors"))
+    sg = result.get("subgraph") if isinstance(result.get("subgraph"), dict) else {}
+    sg_edges = len(sg.get("edges") or []) if isinstance(sg.get("edges"), list) else 0
+
+    def f(label, frac, mx):
+        return {"label": label, "score": int(round(max(0.0, min(1.0, frac)) * mx)), "max": mx}
+
+    factors = [
+        f("Evidence volume", total_sig / 200.0, 25),
+        f("Source diversity", n_integ / 6.0, 15),
+        f("Grounding strength", gr, 25),
+        f("Outcome signal", fr * 2.0, 15),          # 50%+ failure rate = full signal
+        f("Internal corroboration", surv / 50.0, 10),
+        f("Graph connectivity", sg_edges / 40.0, 10),
+    ]
+    earned, possible = sum(x["score"] for x in factors), sum(x["max"] for x in factors)
+    overall = int(round(earned / possible * 100)) if possible else 0
+    return {"overall": overall, "threshold": int(os.environ.get("VALIDATE_CONF_THRESHOLD", "60")), "factors": factors}
 
 
 @app.post("/api/initiatives")
@@ -1120,12 +1458,20 @@ def create_initiative_ep(req: InitiativeCreate):
         # signals + source mix (deterministic; reads the popped scope_records from the per-thread cache)
         ident = initiatives.derive_identify(result, thread_id=req.thread_id)
         problem_statement = _generate_problem_statement(result)  # AI, fallback-safe
-        # HDBSCAN over EmbeddingGemma vectors (powerful), LLM grouping fallback, LLM-named, orphan-safe
-        clusters = _cluster_signals_embed(ident.get("signals_list") or [])
+        # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
+        # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
+        clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+        # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
+        validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
+                    "confidence": _build_validate_confidence(result, ident)}
         it = initiatives.create_from_investigation({
             "result": result, "product_id": req.product_id,
             "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
             "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
+            "validate": validate,
+            # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
+            "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
+            "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
         })
     except Exception as e:
         print("create_initiative failed:", e)
@@ -1165,6 +1511,894 @@ def delete_initiative_ep(iid: str):
     activity.record("initiative.deleted", title="Deleted an initiative", detail=label,
                     target_type="initiative", target_id=iid, target_label=label)
     return {"ok": True}
+
+
+# ── Validate → Hypotheses: the investigation's OWN hypotheses, lightly AI-touched, anchorable ──
+# We GRAB the hypotheses the investigation produced (R8 ledger: statement + assessment + cited evidence),
+# give the statement a light AI polish for readability (no invented numbers/causes), and attach a GROUNDED
+# per-hypothesis confidence — EVERY card is anchored to the investigation's measured verdict confidence and
+# scaled by each hypothesis's relative strength, so the leading hypothesis is always highest and none reads
+# higher than the verdict. Built + cached on first view (the AI touch runs once); anchoring persists. Pure read.
+_HYP_BUILD_VERSION = 2   # bump when the build/confidence model changes → stale caches rebuild, not serve old numbers
+
+
+def _normalize_raw_hyps(raw, cap=8):
+    """Shape the investigation's raw `hypotheses` list → a clean, capped list (LLM-free). Keeps the
+    statement, assessment, rationale, and evidence-for/against COUNTS (the grounded confidence inputs).
+    Ids are made UNIQUE (truncation/fallback collisions get a suffix) so a card maps to exactly one
+    hypothesis — anchoring + the AI-touch lookup are keyed on id."""
+    out, seen = [], set()
+    for i, h in enumerate(raw or []):
+        if not isinstance(h, dict):
+            continue
+        stmt = (h.get("statement") or h.get("text") or "").strip()
+        if not stmt:
+            continue
+        assess = str(h.get("assessment") or "").lower()
+        if assess not in ("likely", "possible", "ruled_out"):
+            assess = "possible"
+        # accept BOTH the raw investigation shape (evidence_for: [refs]) and the already-normalized
+        # hypotheses_src shape (evidence_for_n: int) so re-normalizing a stored src is idempotent.
+        ef, ea = h.get("evidence_for"), h.get("evidence_against")
+        ef_n = len(ef) if isinstance(ef, list) else _si(h.get("evidence_for_n"))
+        ea_n = len(ea) if isinstance(ea, list) else _si(h.get("evidence_against_n"))
+        hid = (str(h.get("id") or "").strip() or f"H{i + 1}")[:8]
+        if hid in seen:                       # de-collide truncated/duplicate ids
+            hid = f"{hid[:5]}_{i + 1}"
+        seen.add(hid)
+        out.append({
+            "id": hid,
+            "statement": stmt[:600],
+            "assessment": assess,
+            "rationale": (h.get("rationale") or "").strip()[:600],
+            "evidence_for_n": ef_n,
+            "evidence_against_n": ea_n,
+        })
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _recover_hypotheses(it):
+    """The investigation's hypotheses for an initiative as (normalized_list, primary_id), in descending
+    reliability: create-time capture (+ stored primary_hyp_id) → stored case file (payload hypotheses +
+    payload.primary) → the single primary-hypothesis snapshot. primary_id may be '' (then the build falls
+    back to the first hypothesis). Never raises."""
+    pid = (it.get("primary_hyp_id") or "").strip()
+    src = it.get("hypotheses_src")
+    if isinstance(src, list) and src:
+        return _normalize_raw_hyps(src), pid
+    tid = ((it.get("source") or {}).get("thread_id") or "").strip()
+    if tid:
+        try:
+            pin = memory.casefile.active_pin(tid)
+            if pin and pin.get("handle"):
+                payload = (memory.get_case_file(pin["handle"], pin.get("version")) or {}).get("payload") or {}
+                norm = _normalize_raw_hyps(payload.get("hypotheses"))
+                if norm:
+                    return norm, (pid or (payload.get("primary") or "").strip())
+        except Exception as e:
+            print("hypotheses case-file recover failed:", e)
+    primary = ((it.get("snapshot") or {}).get("primary_hypothesis") or "").strip()
+    if primary:
+        return ([{"id": "H1", "statement": primary[:600],
+                  "assessment": "likely" if it.get("confidence") in ("high", "medium") else "possible",
+                  "rationale": "", "evidence_for_n": 0, "evidence_against_n": 0}], "H1")
+    return [], ""
+
+
+def _ai_touch_hypotheses(norm, ctx):
+    """ONE cheap LLM call: lightly rewrite each hypothesis statement into a crisp, PM-ready one-liner —
+    same meaning, every concrete detail kept, NO invented numbers/causes/hypotheses. Returns {id:
+    statement}; the raw statement is the fallback for any id the model drops. Never raises (deterministic
+    fallback)."""
+    if not norm:
+        return {}
+    items = "\n".join(f'{h["id"]}: {h["statement"]}' for h in norm)
+    sys = ("You refine the hypotheses from a product investigation for a PM. For EACH hypothesis, lightly "
+           "rewrite its statement into ONE crisp, specific, plain-English sentence a PM can read at a glance. "
+           "KEEP the exact meaning and every concrete detail (versions, codes, services, integrations, error "
+           "names). Do NOT invent numbers, percentages, lift, timelines, or any cause not in the original; do "
+           "NOT add or drop hypotheses. Return ONLY JSON: {\"hypotheses\":[{\"id\":\"H1\",\"statement\":\"...\"}]}.")
+    user = f"Investigation: {ctx.get('query', '')}\nRoot cause: {ctx.get('root_cause', '')}\n\nHypotheses:\n{items}"
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
+                               max_tokens=1100, reasoning_effort="low", seed=7)
+        obj = _parse_json_obj(out) or {}
+        polished = {}
+        for h in (obj.get("hypotheses") or []):
+            if isinstance(h, dict) and h.get("id") and isinstance(h.get("statement"), str):
+                s = h["statement"].strip()
+                if 8 <= len(s) <= 600:
+                    polished[str(h["id"]).strip()] = s
+        return polished
+    except Exception as e:
+        print("hypotheses AI touch failed:", e)
+        return {}
+
+
+def _hyp_rel_strength(assess, ef, ea):
+    """A hypothesis's RELATIVE strength within the investigation (0.15–1.0) from its assessment + cited
+    evidence balance. The primary is pinned to 1.0 by the caller (it IS the verdict)."""
+    base = {"likely": 1.0, "possible": 0.72, "ruled_out": 0.30}.get(assess, 0.72)
+    return max(0.15, min(1.0, base + min(0.12, 0.04 * ef) - min(0.22, 0.08 * ea)))
+
+
+def _build_initiative_hypotheses(norm, overall_pct, threshold, ctx, primary_id=""):
+    """Raw investigation hypotheses → the Validate cards: an AI-touched statement + a GROUNDED confidence
+    + a band/status. Nothing fabricated. Returns the cards leading-first (no anchor state). primary_id =
+    the LLM-chosen primary hypothesis ID (falls back to the first hypothesis if absent).
+
+    CONFIDENCE MODEL: every card is anchored to the investigation's MEASURED verdict confidence
+    (`overall_pct`) and scaled DOWN by each hypothesis's relative strength — so the leading hypothesis is
+    always the highest and NO alternative ever reads higher than the verdict (a low-grounding investigation
+    can't surface a falsely-confident hypothesis). STATUS reflects the investigation's own RELATIVE ranking
+    (its `assessment`), independent of the absolute level — the gauge carries the (overall-anchored) number."""
+    if not norm:
+        return []
+    if primary_id and primary_id not in {h["id"] for h in norm}:
+        primary_id = ""   # stale/unmatched id → fall back to the first hypothesis
+    polished = _ai_touch_hypotheses(norm, ctx)
+    ov = max(1, int(overall_pct or 0))   # the verdict's measured confidence anchors every card
+    hi = max(int(threshold or 60), 70)
+    cards = []
+    for i, h in enumerate(norm):
+        hid, ef, ea, assess = h["id"], h["evidence_for_n"], h["evidence_against_n"], h["assessment"]
+        is_primary = (hid == primary_id) if primary_id else (i == 0)   # the investigation's chosen root cause
+        r = 1.0 if is_primary else _hyp_rel_strength(assess, ef, ea)
+        pct = max(6, min(ov, int(round(ov * r))))   # ≤ the verdict; primary (r=1) == the verdict
+        if assess == "ruled_out":
+            pct = min(pct, max(6, int(round(ov * 0.3))))
+        band = "high" if pct >= hi else "medium" if pct >= 50 else "low"
+        status = ("Ruled out" if assess == "ruled_out" else
+                  "Leading" if (is_primary or assess == "likely") else "Plausible")
+        cards.append({
+            "id": hid, "statement": polished.get(hid) or h["statement"], "statement_raw": h["statement"],
+            "assessment": assess, "rationale": h["rationale"], "evidence_count": ef, "counter_count": ea,
+            "confidence_pct": pct, "band": band, "status": status, "primary": is_primary, "anchored": False,
+        })
+    # the investigation's leading hypothesis first, then by confidence — never bury the chosen root cause.
+    cards.sort(key=lambda c: (not c["primary"], -c["confidence_pct"], c["id"]))
+    return cards
+
+
+def _hyp_overall(it):
+    """The initiative's measured confidence + threshold (from the stored Validate decomposition)."""
+    vconf = (it.get("validate") or {}).get("confidence") or {}
+    overall = vconf.get("overall")
+    if not isinstance(overall, (int, float)) or overall <= 0:
+        overall = _si(it.get("confidence_pct"))
+    threshold = _si(vconf.get("threshold")) or int(os.environ.get("VALIDATE_CONF_THRESHOLD", "60"))
+    return int(overall or 0), int(threshold or 60)
+
+
+def _hyp_envelope(cards, overall, threshold):
+    return {"ok": True, "hypotheses": cards,
+            "intro": {"overall": int(overall or 0), "threshold": int(threshold or 60),
+                      "count": len(cards), "anchored": sum(1 for c in cards if c.get("anchored"))},
+            "note": ("The investigation's own hypotheses, lightly refined for readability. Every confidence is "
+                     "anchored to the investigation's measured verdict confidence and scaled by each "
+                     "hypothesis's strength — so a low number means the investigation itself found weak or "
+                     "split evidence, not that a hypothesis is wrong. Nothing is invented.")}
+
+
+def _hyp_ctx(it):
+    return {"query": (it.get("source") or {}).get("query") or it.get("name") or "",
+            "root_cause": (it.get("snapshot") or {}).get("root_cause") or ""}
+
+
+def _current_hypothesis_cards(it, overall, threshold):
+    """The initiative's hypothesis cards as (cards, fresh). Serves the cache only when it exists AND was
+    built by the CURRENT model version — otherwise rebuilds (a model change must not serve stale numbers),
+    carrying the user's prior anchor flags across the rebuild."""
+    cached = it.get("hypotheses")
+    if isinstance(cached, list) and cached and _si(it.get("hypotheses_v")) == _HYP_BUILD_VERSION:
+        return cached, True
+    raw, pid = _recover_hypotheses(it)
+    built = _build_initiative_hypotheses(raw, overall, threshold, _hyp_ctx(it), primary_id=pid)
+    if isinstance(cached, list) and built:   # keep anchors when a stale cache is rebuilt
+        keep = {c.get("id") for c in cached if isinstance(c, dict) and c.get("anchored")}
+        for c in built:
+            if c["id"] in keep:
+                c["anchored"] = True
+    return built, False
+
+
+@app.get("/api/initiatives/{iid}/hypotheses")
+def initiative_hypotheses_ep(iid: str):
+    """Validate → Hypotheses: grab the investigation's hypotheses, lightly AI-touched, each with a grounded
+    confidence + anchor state. Built + cached on first view (AI touch runs once); legacy initiatives
+    reconstruct from the stored case file. PURE READ of the investigation — invents nothing."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:
+        print("get hypotheses failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    overall, threshold = _hyp_overall(it)
+    cards, fresh = _current_hypothesis_cards(it, overall, threshold)
+    if not fresh and cards:
+        try:
+            initiatives.set_hypotheses(iid, cards, version=_HYP_BUILD_VERSION)   # cache (no stale-clock bump)
+        except Exception as e:
+            print("cache hypotheses failed:", e)
+    return _hyp_envelope(cards, overall, threshold)
+
+
+@app.post("/api/initiatives/{iid}/hypotheses/{hid}/anchor")
+def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
+    """Pin/unpin a hypothesis as a leading explanation. Multiple may be anchored. Persists on the doc."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    overall, threshold = _hyp_overall(it)
+    cards, _fresh = _current_hypothesis_cards(it, overall, threshold)   # rebuilds a stale-model cache first
+    found = False
+    for c in cards:
+        if c.get("id") == hid:
+            c["anchored"] = bool(req.anchored)
+            found = True
+            break   # ids are unique → one match
+    if not found:
+        return {"ok": False, "error": "hypothesis not found"}
+    try:
+        initiatives.set_hypotheses(iid, cards, touch=True, version=_HYP_BUILD_VERSION)
+    except Exception as e:
+        print("anchor hypothesis failed:", e)
+        return {"ok": False, "error": str(e)}
+    activity.record("initiative.hypothesis_anchored" if req.anchored else "initiative.hypothesis_unanchored",
+                    title="Anchored a hypothesis" if req.anchored else "Un-anchored a hypothesis",
+                    detail=(next((c.get("statement") for c in cards if c.get("id") == hid), "") or "")[:160],
+                    target_type="initiative", target_id=iid, target_label=it.get("name") or "",
+                    meta={"hypothesis": hid})
+    return _hyp_envelope(cards, overall, threshold)
+
+
+# ── Validate → Correlations: metric pairs whose activity MOVES TOGETHER (grounded in the KG) ──
+# A complementary view to the Validate GRAPH (node↔node edges): the Correlations sub-tab surfaces
+# METRIC-level correlations — pairs of (integration·stream) activity series — quantified with a REAL
+# Pearson r + lead/lag on daily signal counts, GROUNDED by the KG entities the two metrics SHARE (the
+# "cross-relation" between nodes the user asked for), and explained by ONE cheap LLM call (prose only;
+# every number is computed, nothing invented). Read-only; never writes; fallback-safe end to end.
+def _corr_scope_cache(thread_id):
+    """The investigation's full timestamped scope records (~/.cache/atmos_kg/inv_events_<thread>.json) —
+    richer than the doc's capped signals_list for building a daily series."""
+    if not thread_id:
+        return []
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
+    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{safe}.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            recs = (json.load(fh).get("records")) or []
+        return recs if isinstance(recs, list) else []
+    except Exception:
+        return []
+
+
+def _corr_int_label(s):
+    return ((s or "").replace("_", " ").replace("-", " ").strip().title()) or "Source"
+
+
+def _corr_day(t):
+    from datetime import datetime
+    t = (t or "")[:10]
+    try:
+        return datetime.strptime(t, "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+
+def _pearson(xs, ys):
+    n = len(xs)
+    if n < 3:
+        return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    vx = sum((x - mx) ** 2 for x in xs)
+    vy = sum((y - my) ** 2 for y in ys)
+    if vx <= 1e-9 or vy <= 1e-9:    # a flat series has no correlation
+        return None
+    return cov / ((vx * vy) ** 0.5)
+
+
+def _best_lag(a, b, maxlag=3):
+    """Best (r, lag) over integer DAY shifts in [-maxlag, maxlag]; lag>0 ⇒ series A leads B."""
+    r0 = _pearson(a, b)
+    best = (r0 if r0 is not None else 0.0, 0)
+    for d in range(1, maxlag + 1):
+        if len(a) > d + 2:
+            r1 = _pearson(a[:-d], b[d:])     # A leads B by d days
+            if r1 is not None and abs(r1) > abs(best[0]):
+                best = (r1, d)
+            r2 = _pearson(a[d:], b[:-d])     # B leads A by d days
+            if r2 is not None and abs(r2) > abs(best[0]):
+                best = (r2, -d)
+    return best
+
+
+def _corr_signals(it):
+    """The investigation's REAL signals as {id, integration, stream, outcome, time}. Prefer the richer
+    timestamped scope cache; fall back to the stored (capped) signals_list. Deduped by id."""
+    recs = _corr_scope_cache((it.get("source") or {}).get("thread_id"))
+    out, seen = [], set()
+
+    def _add(sid, integration, stream, outcome, time):
+        sid = str(sid or "")
+        ig = (integration or "").strip()
+        if not sid or sid in seen or not ig:
+            return
+        seen.add(sid)
+        out.append({"id": sid, "integration": ig, "stream": (stream or "").strip(),
+                    "outcome": (outcome or "").strip().lower(), "time": (time or "")})
+
+    for r in (recs or []):
+        if isinstance(r, dict):
+            _add(r.get("id"), r.get("integration"), r.get("stream"), r.get("outcome"),
+                 r.get("time") or r.get("ts") or r.get("timestamp"))
+    if len(out) < 8:   # cache thin/absent → use the stored list (always present on the doc)
+        for s in (it.get("signals_list") or []):
+            if isinstance(s, dict):
+                _add(s.get("id"), s.get("integration"), s.get("stream"), s.get("outcome"), s.get("time"))
+    return out
+
+
+def _corr_metric_obj(key, ig, stream, members, outcome=None):
+    sids = {s["id"] for s in members}
+    streams = {}
+    for s in members:
+        if s["stream"]:
+            streams[s["stream"]] = streams.get(s["stream"], 0) + 1
+    dom = max(streams.items(), key=lambda kv: kv[1])[0] if streams else ""
+    label = _corr_int_label(ig)
+    if outcome:
+        label = f"{label} · {outcome}"
+    elif stream:
+        label = f"{label} · {stream}"
+    elif dom:
+        label = f"{label} · {dom}"
+    oc = {"success": 0, "failure": 0, "neutral": 0}
+    for s in members:
+        oc[s["outcome"] if s["outcome"] in oc else "neutral"] += 1
+    return {"key": key, "integration": ig, "stream": stream or dom, "label": label,
+            "sids": sids, "signals": members, "outcomes": oc, "count": len(members)}
+
+
+def _int_stream_metrics(by_int, integs):
+    """Cross-integration metrics: one per (integration · dominant stream); split an integration that spans
+    ≥2 real streams into a metric each."""
+    metrics = {}
+    for ig in sorted(integs):
+        xs = by_int[ig]
+        streams = {}
+        for s in xs:
+            if s["stream"]:
+                streams[s["stream"]] = streams.get(s["stream"], 0) + 1
+        big = sorted([st for st, c in streams.items() if c >= 2])
+        if len(big) >= 2:
+            for st in big:
+                members = [s for s in xs if s["stream"] == st]
+                metrics[f"{ig}|{st}"] = _corr_metric_obj(f"{ig}|{st}", ig, st, members)
+            rest = [s for s in xs if s["stream"] not in big]
+            if len(rest) >= 2:
+                metrics[f"{ig}|~other"] = _corr_metric_obj(f"{ig}|~other", ig, "", rest)
+        else:
+            metrics[ig] = _corr_metric_obj(ig, ig, (big[0] if big else ""), xs)
+    return metrics
+
+
+def _corr_entity_metric(eid, meta, sid_set, rec_by_id):
+    """A metric whose series is the activity of every signal that mentions a shared KG ENTITY — so two
+    cross-connected entity nodes can be correlated even INSIDE a single integration (the case the user
+    hit: one source, but real entity hubs linking its signals in the graph)."""
+    members = [rec_by_id[sid] for sid in sid_set if sid in rec_by_id]
+    ints = {}
+    for s in members:
+        if s["integration"]:
+            ints[s["integration"]] = ints.get(s["integration"], 0) + 1
+    dom_int = max(ints.items(), key=lambda kv: kv[1])[0] if ints else ""
+    oc = {"success": 0, "failure": 0, "neutral": 0}
+    for s in members:
+        oc[s["outcome"] if s["outcome"] in oc else "neutral"] += 1
+    return {"key": f"ent|{eid}", "integration": dom_int, "stream": (meta.get("type") or "entity"),
+            "label": (meta.get("label") or "entity"), "entity_id": eid, "sids": set(sid_set),
+            "signals": members, "outcomes": oc, "count": len(sid_set)}
+
+
+def _corr_metrics(sigs, sid_ents=None, ent_meta=None, rec_by_id=None, it=None):
+    """Pick the metric dimension that yields ≥2 measurable series, in priority order, so EVERY
+    investigation with cross-connected nodes produces correlations — not just multi-integration ones:
+      1. cross-integration  (≥2 integrations → the clearest cross-source story)
+      2. cross-CLUSTER      (≥2 named Identify clusters → grouped cross-relations, ideal single-source)
+      3. cross-ENTITY       (≥2 shared KG entity hubs → the cross-node connections the graph shows)
+      4. cross-stream       (a single source spanning ≥2 streams)
+      5. outcome split      (last resort within one source)
+    Returns (metrics, dimension)."""
+    sid_ents = sid_ents or {}
+    ent_meta = ent_meta or {}
+    rec_by_id = rec_by_id or {s["id"]: s for s in sigs}
+    by_int = {}
+    for s in sigs:
+        by_int.setdefault(s["integration"], []).append(s)
+    integs = [ig for ig, xs in by_int.items() if len(xs) >= 2]
+
+    if len(integs) >= 2:
+        m = _int_stream_metrics(by_int, integs)
+        if len(m) >= 2:
+            return m, "integration"
+
+    if it is not None:   # cross-CLUSTER: the named issue groups (grounded pair-wise by the graph cross-links)
+        m = _corr_cluster_metrics(it, rec_by_id)
+        if len(m) >= 2:
+            return m, "cluster"
+
+    if sid_ents:   # cross-ENTITY: entity hubs linking ≥2 signals (what the user sees connected in the graph)
+        ent_sids = {}
+        for sid, eids in sid_ents.items():
+            for eid in eids:
+                ent_sids.setdefault(eid, set()).add(sid)
+        total = len(sigs) or 1
+        cand = [(eid, ss) for eid, ss in ent_sids.items() if 2 <= len(ss) <= 0.95 * total]
+        cand.sort(key=lambda kv: -len(kv[1]))
+        m = {f"ent|{eid}": _corr_entity_metric(eid, ent_meta.get(eid) or {}, ss, rec_by_id)
+             for eid, ss in cand[:10]}
+        if len(m) >= 2:
+            return m, "entity"
+
+    by_stream = {}
+    for s in sigs:
+        by_stream.setdefault((s["integration"], s["stream"] or "—"), []).append(s)
+    m = {f"{ig}|{st}": _corr_metric_obj(f"{ig}|{st}", ig, (st if st != "—" else ""), xs)
+         for (ig, st), xs in by_stream.items() if len(xs) >= 2}
+    if len(m) >= 2:
+        return m, "stream"
+
+    if integs:
+        ig = integs[0]
+        m = {}
+        for oc in ("failure", "success", "neutral"):
+            members = [s for s in by_int[ig] if (s["outcome"] or "neutral") == oc]
+            if len(members) >= 2:
+                m[f"{ig}|{oc}"] = _corr_metric_obj(f"{ig}|{oc}", ig, "", members, outcome=oc)
+        if len(m) >= 2:
+            return m, "outcome"
+
+    return {}, "none"
+
+
+def _corr_shared_entities(sigs):
+    """The KG entities each signal MENTIONS (grouped per signal) — lets us GROUND a metric pair on the
+    REAL entities both sides share (the cross-relation between nodes). Best-effort: returns empty when
+    the active workspace KG has no edges. Drops noise entity-types that aren't meaningful glue."""
+    EXCLUDE = {"datetime", "money", "status", "location", "channel"}
+    ids = [s["id"] for s in sigs][:400]
+    if len(ids) < 2:
+        return {}, {}
+    inlist = ", ".join("'" + str(i).replace("'", "") + "'" for i in ids)
+    try:
+        rows = arcade_kg("SELECT outV().node_id as sid, inV().node_id as eid, inV().label as elabel, "
+                         "inV().entity_type as etype FROM kg_edges "
+                         f"WHERE edge_type='MENTIONS' AND outV().node_id IN [{inlist}] LIMIT 20000")
+    except Exception as e:
+        print("correlations: MENTIONS query failed:", e)
+        rows = []
+    sid_ents, ent_meta = {}, {}
+    for r in (rows or []):
+        sid, eid = r.get("sid"), r.get("eid")
+        et = (r.get("etype") or "").lower()
+        if not sid or not eid or et in EXCLUDE:
+            continue
+        sid_ents.setdefault(str(sid), set()).add(eid)
+        ent_meta[eid] = {"label": (r.get("elabel") or "entity")[:60], "type": r.get("etype") or "entity"}
+    return sid_ents, ent_meta
+
+
+def _corr_graph_entities(it):
+    """Shared-entity links from the STORED Validate graph (validate.graph) — the cross-node connections
+    the user is literally looking at. Works even when the live workspace KG is empty (the graph is built
+    once at create time from the investigation's subgraph, the same subgraph behind the Graph sub-tab).
+    Returns (sid_ents, ent_meta)."""
+    g = (it.get("validate") or {}).get("graph") or {}
+    nodes = g.get("nodes") if isinstance(g.get("nodes"), list) else []
+    edges = g.get("edges") if isinstance(g.get("edges"), list) else []
+    ent_ids, ent_meta = set(), {}
+    for n in nodes:
+        if isinstance(n, dict) and n.get("kind") == "entity" and n.get("id"):
+            ent_ids.add(n["id"])
+            ent_meta[n["id"]] = {"label": (n.get("label") or "entity")[:60],
+                                 "type": n.get("entity_type") or "entity"}
+    sid_ents = {}
+    for e in edges:
+        if not isinstance(e, dict) or e.get("kind") != "shared_entity":
+            continue
+        a, b = e.get("source"), e.get("target")
+        if a in ent_ids and b not in ent_ids:
+            sid_ents.setdefault(str(b), set()).add(a)
+        elif b in ent_ids and a not in ent_ids:
+            sid_ents.setdefault(str(a), set()).add(b)
+    return sid_ents, ent_meta
+
+
+def _corr_graph_xlinks(it):
+    """The signal↔signal CROSS-RELATION edges from the stored Validate graph — the literal lines the user
+    sees between signal nodes ('similar' = measured embedding cosine, 'references' = an explicit text
+    reference). Returns ({frozenset({a,b}): {kind, weight}}, {sid: {label, integration, stream}})."""
+    g = (it.get("validate") or {}).get("graph") or {}
+    nodes = g.get("nodes") if isinstance(g.get("nodes"), list) else []
+    edges = g.get("edges") if isinstance(g.get("edges"), list) else []
+    sig_meta = {n.get("id"): {"label": (n.get("label") or "")[:80], "integration": n.get("integration") or "",
+                              "stream": n.get("stream") or ""}
+                for n in nodes if isinstance(n, dict) and n.get("kind") == "signal" and n.get("id")}
+    xlinks = {}
+    for e in edges:
+        if not isinstance(e, dict) or e.get("kind") not in ("similar", "references"):
+            continue
+        a, b = e.get("source"), e.get("target")
+        if a not in sig_meta or b not in sig_meta or a == b:
+            continue
+        key = frozenset((str(a), str(b)))
+        w = float(e.get("weight") or 1.0)
+        if key not in xlinks or w > xlinks[key]["weight"]:
+            xlinks[key] = {"kind": e.get("kind"), "weight": w}
+    return xlinks, sig_meta
+
+
+def _corr_cluster_metrics(it, rec_by_id):
+    """Metrics = the named Identify CLUSTERS (the most meaningful grouping for a single-source
+    investigation). Two clusters correlate when the graph cross-links their signals, they share an entity,
+    or their activity co-moves."""
+    metrics = {}
+    for c in (it.get("clusters") or []):
+        if not isinstance(c, dict):
+            continue
+        title = (c.get("title") or "").strip()
+        if not title or title.lower() == "orphan signals":
+            continue
+        sids = [str(x) for x in (c.get("signal_ids") or []) if x]
+        if len(sids) < 2:
+            continue
+        members = [rec_by_id[s] for s in sids if s in rec_by_id]
+        ints = {}
+        for s in members:
+            if s["integration"]:
+                ints[s["integration"]] = ints.get(s["integration"], 0) + 1
+        dom = max(ints.items(), key=lambda kv: kv[1])[0] if ints else ""
+        oc = {"success": 0, "failure": 0, "neutral": 0}
+        for s in members:
+            oc[s["outcome"] if s["outcome"] in oc else "neutral"] += 1
+        key = f"cl|{c.get('idx')}"
+        metrics[key] = {"key": key, "integration": dom, "stream": "cluster", "label": title,
+                        "sids": set(sids), "signals": members, "outcomes": oc, "count": len(sids)}
+    return metrics
+
+
+def _oc1(rec):
+    oc = {"success": 0, "failure": 0, "neutral": 0}
+    o = (rec or {}).get("outcome") or "neutral"
+    oc[o if o in oc else "neutral"] = 1
+    return oc
+
+
+def _corr_signal_pairs(it, rec_by_id, xlinks, sig_meta):
+    """Fallback when no grouping yields ≥2 metrics: surface the graph's signal↔signal cross-relations
+    DIRECTLY as correlation rows (each blue line in the graph → one row). Guarantees that if the graph
+    shows cross-relations, the Correlations section shows them."""
+    rows = []
+    for key, info in sorted(xlinks.items(), key=lambda kv: -kv[1]["weight"]):
+        pair = list(key)
+        if len(pair) != 2:
+            continue
+        a_sid, b_sid = pair
+        na, nb = sig_meta.get(a_sid) or {}, sig_meta.get(b_sid) or {}
+        ra, rb = rec_by_id.get(a_sid) or {}, rec_by_id.get(b_sid) or {}
+        kind, w = info["kind"], info["weight"]
+        da, db = _corr_day(ra.get("time")), _corr_day(rb.get("time"))
+        lag_days, lead = 0, "sync"
+        if da and db:
+            diff = (db - da).days
+            lag_days, lead = abs(diff), ("a" if diff > 0 else "b" if diff < 0 else "sync")
+        if kind == "references":
+            r, band, cov = None, "high", "Explicit reference in the signal text"
+        else:
+            r = round(w, 2)
+            band = "high" if w >= 0.72 else "medium" if w >= 0.6 else "low"
+            cov = f"Embedding similarity {round(w, 2)} — near-identical issues"
+        la = na.get("label") or ra.get("stream") or "signal"
+        lb = nb.get("label") or rb.get("stream") or "signal"
+        rows.append({
+            "a": {"key": a_sid, "label": la, "integration": na.get("integration") or ra.get("integration") or "",
+                  "stream": na.get("stream") or ra.get("stream") or "", "outcomes": _oc1(ra), "count": 1},
+            "b": {"key": b_sid, "label": lb, "integration": nb.get("integration") or rb.get("integration") or "",
+                  "stream": nb.get("stream") or rb.get("stream") or "", "outcomes": _oc1(rb), "count": 1},
+            "r": r, "abs_r": round(w if kind == "similar" else 1.0, 3), "lag_days": lag_days, "lead": lead,
+            "band": band, "grounded": True, "co_count": 0, "shared_count": 0, "shared_entities": [],
+            "coverage_pct": int(round(w * 100)) if kind == "similar" else 100, "coverage_note": cov,
+            "cross_integration": (na.get("integration") or "") != (nb.get("integration") or ""),
+            "window_days": 0, "points": 0, "series": {"a": [], "b": []}, "kind": kind,
+        })
+    return rows[:int(os.environ.get("CORRELATIONS_MAX_PAIRS", "8"))]
+
+
+def _corr_axis(sigs):
+    """The daily date axis (≤45 most-recent days, inclusive of zero days) + the fraction of signals that
+    carry a usable timestamp."""
+    from datetime import timedelta
+    days = sorted({d for s in sigs if (d := _corr_day(s["time"]))})
+    timed = sum(1 for s in sigs if _corr_day(s["time"]))
+    cov = timed / max(1, len(sigs))
+    if len(days) < 2:
+        return [], cov
+    last = days[-1]
+    first = max(days[0], last - timedelta(days=44))
+    axis, d = [], first
+    while d <= last:
+        axis.append(d)
+        d = d + timedelta(days=1)
+    return axis, cov
+
+
+def _corr_series(metric, axis):
+    idx = {d: i for i, d in enumerate(axis)}
+    arr = [0] * len(axis)
+    for s in metric["signals"]:
+        d = _corr_day(s["time"])
+        if d in idx:
+            arr[idx[d]] += 1
+    return arr
+
+
+def _corr_pairs(metrics, axis, sid_ents, ent_meta, dim="integration", xlinks=None):
+    """All metric pairs that genuinely relate. Grounding, descending trust: (1) GRAPH cross-relation edges
+    that link the two groups' signals (the blue 'similar'/'references' lines the user sees); (2) signals
+    that involve BOTH sides directly (co-occurrence); (3) a third shared KG entity; (4) correlated daily
+    activity. Ranked (grounded + cross-source + |r| first), capped."""
+    xlinks = xlinks or {}
+    xpairs = [(tuple(k), v) for k, v in xlinks.items() if len(k) == 2]
+    keys = sorted(metrics.keys())
+    series = {k: _corr_series(metrics[k], axis) for k in keys} if axis else {k: [] for k in keys}
+    out = []
+    for i in range(len(keys)):
+        for j in range(i + 1, len(keys)):
+            mA, mB = metrics[keys[i]], metrics[keys[j]]
+            # (1) GRAPH cross-relation edges spanning the two groups (the lines the user sees)
+            xcount, xkind = 0, None
+            for (s1, s2), info in xpairs:
+                if (s1 in mA["sids"] and s2 in mB["sids"]) or (s2 in mA["sids"] and s1 in mB["sids"]):
+                    xcount += 1
+                    xkind = xkind or info.get("kind")
+            # (2) direct co-occurrence: signals belonging to BOTH metrics (entity metrics co-mention)
+            co_count = len(mA["sids"] & mB["sids"])
+            # (3) a THIRD entity both sides share (for disjoint integration/cluster/stream/outcome metrics)
+            ca, cb = {}, {}
+            for sid in mA["sids"]:
+                for eid in sid_ents.get(sid, ()):
+                    ca[eid] = ca.get(eid, 0) + 1
+            for sid in mB["sids"]:
+                for eid in sid_ents.get(sid, ()):
+                    cb[eid] = cb.get(eid, 0) + 1
+            shared_set = set(ca) & set(cb)
+            shared_set.discard(mA.get("entity_id"))   # not the two metric entities themselves
+            shared_set.discard(mB.get("entity_id"))
+            shared_ents = sorted(shared_set, key=lambda e: -(ca.get(e, 0) + cb.get(e, 0)))
+            shared_count = len(shared_set)
+            grounded = xcount > 0 or co_count > 0 or shared_count > 0
+            sa, sb = series[keys[i]], series[keys[j]]
+            r, lag = _best_lag(sa, sb) if axis else (None, 0)
+            abs_r = abs(r) if r is not None else 0.0
+            if not grounded and abs_r < 0.35:   # neither a graph link nor real co-movement → drop
+                continue
+            cross_integration = mA["integration"] != mB["integration"]
+            if xcount > 0:
+                noun = "link" if xcount == 1 else "links"
+                via = "shared references" if xkind == "references" else "near-identical signals"
+                cov_note = f"{xcount} graph cross-{noun} between the groups ({via})"
+                overlap = round(100 * xcount / max(1, min(mA["count"], mB["count"])))
+            elif co_count > 0:
+                denom = len(mA["sids"] | mB["sids"]) or 1
+                overlap = round(100 * co_count / denom)
+                noun = "signal" if co_count == 1 else "signals"
+                cov_note = f"{co_count} {noun} involve both nodes · {overlap}% of the combined set"
+            elif shared_count > 0:
+                a_g = sum(1 for sid in mA["sids"] if shared_set & sid_ents.get(sid, set()))
+                b_g = sum(1 for sid in mB["sids"] if shared_set & sid_ents.get(sid, set()))
+                overlap = round(100 * (a_g + b_g) / max(1, mA["count"] + mB["count"]))
+                noun = "entity" if shared_count == 1 else "entities"
+                cov_note = f"{shared_count} shared {noun} link the sources · {overlap}% of their signals"
+            else:
+                aset = {k for k, v in enumerate(sa) if v > 0}
+                bset = {k for k, v in enumerate(sb) if v > 0}
+                uni = aset | bset
+                overlap = round(100 * len(aset & bset) / max(1, len(uni)))
+                cov_note = f"co-active on {len(aset & bset)} of {len(uni)} active days"
+            ground_strong = xcount > 0 or co_count > 0 or shared_count > 0
+            if abs_r >= 0.7 and (ground_strong or sum(1 for x in sa if x) >= 5):
+                band = "high"
+            elif abs_r >= 0.45 or (ground_strong and abs_r >= 0.3) or xcount >= 2 or co_count >= 3:
+                band = "medium"
+            else:
+                band = "low"
+            lead = "a" if lag > 0 else ("b" if lag < 0 else "sync")
+            out.append({
+                "a": {"key": mA["key"], "label": mA["label"], "integration": mA["integration"],
+                      "stream": mA["stream"], "outcomes": mA["outcomes"], "count": mA["count"]},
+                "b": {"key": mB["key"], "label": mB["label"], "integration": mB["integration"],
+                      "stream": mB["stream"], "outcomes": mB["outcomes"], "count": mB["count"]},
+                "r": (round(r, 2) if r is not None else None), "abs_r": round(abs_r, 3),
+                "lag_days": abs(lag), "lead": lead, "band": band,
+                "grounded": grounded, "xcount": xcount, "co_count": co_count, "shared_count": shared_count,
+                "shared_entities": [{"label": ent_meta[e]["label"], "type": ent_meta[e]["type"]}
+                                    for e in shared_ents[:6] if e in ent_meta],
+                "coverage_pct": overlap, "coverage_note": cov_note,
+                "cross_integration": cross_integration, "window_days": len(axis),
+                "points": sum(1 for x in sa if x) + sum(1 for x in sb if x),
+                "series": {"a": sa, "b": sb},
+                "_score": (1.0 if grounded else 0) + xcount * 0.4 + (0.5 if cross_integration else 0) + abs_r
+                          + min(max(co_count, shared_count), 5) * 0.1,
+            })
+    out.sort(key=lambda p: -p["_score"])
+    return out[:int(os.environ.get("CORRELATIONS_MAX_PAIRS", "8"))]
+
+
+def _corr_fallback_summary(p):
+    if p.get("kind") == "references":
+        return f"{p['a']['label']} explicitly references {p['b']['label']}."
+    if p.get("kind") == "similar":
+        return f"{p['a']['label']} and {p['b']['label']} describe near-identical issues (similarity {p['r']})."
+    if p["r"] is not None:
+        dirn = "rise and fall together" if p["r"] >= 0 else "move in opposite directions"
+        return f"{p['a']['label']} and {p['b']['label']} {dirn} (r {p['r']})."
+    if p.get("xcount"):
+        noun = "cross-link" if p["xcount"] == 1 else "cross-links"
+        return f"{p['a']['label']} and {p['b']['label']} are joined by {p['xcount']} graph {noun}."
+    if p.get("co_count"):
+        noun = "signal" if p["co_count"] == 1 else "signals"
+        return f"{p['a']['label']} and {p['b']['label']} co-occur in {p['co_count']} {noun}."
+    noun = "entity" if p["shared_count"] == 1 else "entities"
+    return f"{p['a']['label']} and {p['b']['label']} share {p['shared_count']} knowledge-graph {noun}."
+
+
+def _corr_fallback_how(p):
+    bits = []
+    if p["lead"] != "sync" and p["lag_days"]:
+        leader = p["a"]["label"] if p["lead"] == "a" else p["b"]["label"]
+        bits.append(f"{leader} moves first, by about {p['lag_days']} day(s)")
+    if p["shared_entities"]:
+        bits.append("linked through " + ", ".join(e["label"] for e in p["shared_entities"][:3]))
+    return ("They " + "; ".join(bits) + ".") if bits else p.get("coverage_note", "")
+
+
+def _corr_enrich(it, pairs):
+    """ONE cheap LLM call to write per-pair prose (summary / how / mechanism / confounders / verdict),
+    GROUNDED only in the facts we pass (shared entities, direction, outcomes, root cause). Deterministic
+    per-pair fallback on any failure — never raises, never invents a number."""
+    band_verdict = {"high": "strong", "medium": "moderate", "low": "weak"}
+
+    def _fb():
+        for p in pairs:
+            p["summary"] = _corr_fallback_summary(p)
+            p["how_they_relate"] = _corr_fallback_how(p)
+            p["mechanism"] = ""
+            p["confounders"] = "None detected in this window."
+            p["verdict"] = band_verdict[p["band"]]
+
+    if not pairs:
+        return
+    snap = it.get("snapshot") or {}
+    q = (it.get("source") or {}).get("query") or snap.get("query") or it.get("name") or ""
+    rc = (snap.get("root_cause") or "")[:300]
+    primary = (snap.get("primary_hypothesis") or "")[:300]
+    lines = []
+    for i, p in enumerate(pairs):
+        if p.get("kind"):
+            rel = ("explicit reference link" if p["kind"] == "references"
+                   else f"near-identical signals (embedding similarity {p['abs_r']})")
+        elif p["r"] is not None:
+            rel = f"Pearson r {p['r']} on daily activity"
+        elif p.get("xcount"):
+            rel = f"{p['xcount']} graph cross-link(s) between the groups"
+        else:
+            rel = "shared-entity co-occurrence"
+        lag = ""
+        if p["lead"] != "sync" and p["lag_days"]:
+            leader = p["a"]["label"] if p["lead"] == "a" else p["b"]["label"]
+            lag = f"; {leader} leads by {p['lag_days']}d"
+        ents = ", ".join(e["label"] for e in p["shared_entities"][:4]) or "none recorded"
+        lines.append(
+            f"{i}. {p['a']['label']} <-> {p['b']['label']} | {rel}{lag} | shared entities: {ents} | "
+            f"{p['a']['label']}: {p['a']['outcomes']['failure']} fail/{p['a']['outcomes']['success']} ok; "
+            f"{p['b']['label']}: {p['b']['outcomes']['failure']} fail/{p['b']['outcomes']['success']} ok")
+    ctx = (f"Investigation question: {q}\nRoot cause: {rc}\nPrimary hypothesis: {primary}\n\n"
+           "Correlated metric pairs (REAL numbers — never change or invent them):\n" + "\n".join(lines))
+    sys = ("You explain GROUNDED metric correlations for a product manager. For EACH numbered pair, write "
+           "a short, concrete explanation USING ONLY the facts given (shared entities, direction/lag, "
+           "outcomes, root cause) — never invent a number, tool, or event. Return ONLY JSON: "
+           "{\"pairs\":[{\"i\":<n>,\"summary\":\"one line on what moves together\",\"how\":\"1-2 sentences "
+           "on how the two relate\",\"mechanism\":\"1-2 sentences on the likely SHARED DRIVER grounded in "
+           "the entities/root cause\",\"confounders\":\"a caveat, or 'None detected' if the window is "
+           "clean\",\"verdict\":\"strong|moderate|weak\"}]}. Be specific and brief; no markdown, no prose "
+           "outside the JSON.")
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
+                               max_tokens=1600, reasoning_effort="low", seed=7)
+        data = _parse_json_obj(out) or {}
+        by_i = {e["i"]: e for e in (data.get("pairs") or []) if isinstance(e, dict) and isinstance(e.get("i"), int)}
+        if not by_i:
+            return _fb()
+        for i, p in enumerate(pairs):
+            e = by_i.get(i) or {}
+            p["summary"] = (e.get("summary") or "").strip()[:220] or _corr_fallback_summary(p)
+            p["how_they_relate"] = (e.get("how") or "").strip()[:400] or _corr_fallback_how(p)
+            p["mechanism"] = (e.get("mechanism") or "").strip()[:400]
+            p["confounders"] = (e.get("confounders") or "").strip()[:300] or "None detected in this window."
+            v = (e.get("verdict") or "").strip().lower()
+            p["verdict"] = v if v in ("strong", "moderate", "weak") else band_verdict[p["band"]]
+    except Exception as ex:
+        print("correlations enrich failed:", ex)
+        _fb()
+
+
+@app.get("/api/initiatives/{iid}/correlations")
+def initiative_correlations_ep(iid: str):
+    """Metric-level correlations for the Validate → Correlations sub-tab: cross-related KG metrics whose
+    daily activity moves together, with a real Pearson r + lag, grounded by shared entities, explained
+    by one LLM call. Computed on demand (read-only) so it always reflects the latest cache + KG."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:
+        print("correlations: load failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    try:
+        sigs = _corr_signals(it)
+        rec_by_id = {s["id"]: s for s in sigs}
+        # shared-entity cross-links: the STORED Validate graph (always available, what the user sees) +
+        # the live workspace KG (when it has data); graph labels win on overlap.
+        gsid, gmeta = _corr_graph_entities(it)
+        ksid, kmeta = _corr_shared_entities(sigs)
+        sid_ents = {}
+        for src in (ksid, gsid):
+            for sid, eids in src.items():
+                sid_ents.setdefault(sid, set()).update(eids)
+        ent_meta = {**kmeta, **gmeta}
+        # the signal↔signal cross-relation EDGES the user sees in the graph (similar / references)
+        xlinks, gsig_meta = _corr_graph_xlinks(it)
+        axis, cov = _corr_axis(sigs)
+        # grouped correlations (integration / cluster / entity / stream / outcome), grounded by the graph
+        # cross-links + shared entities + co-movement
+        metrics, dim = _corr_metrics(sigs, sid_ents, ent_meta, rec_by_id, it=it)
+        pairs = _corr_pairs(metrics, axis, sid_ents, ent_meta, dim, xlinks) if len(metrics) >= 2 else []
+        # GUARANTEE: if no grouping pairs up but the graph shows signal↔signal cross-relations, surface
+        # those edges directly as correlation rows (each blue line in the graph → one row).
+        if not pairs:
+            sig_pairs = _corr_signal_pairs(it, rec_by_id, xlinks, gsig_meta)
+            if sig_pairs:
+                pairs, dim = sig_pairs, "signal"
+        if not pairs:
+            return {"ok": True, "correlations": [], "intro": {"metrics": len(metrics), "pairs": 0, "dimension": dim},
+                    "note": "No cross-relations to correlate yet — this initiative’s graph has no linked "
+                            "nodes (regenerate it from a richer investigation to populate them)."}
+        _corr_enrich(it, pairs)
+        for p in pairs:
+            p.pop("_score", None)
+        dim_method = {"integration": "Pearson r on daily activity across sources",
+                      "cluster": "graph cross-relations + Pearson r across issue clusters",
+                      "entity": "Pearson r + co-occurrence across cross-connected KG entities",
+                      "stream": "Pearson r on daily activity across streams",
+                      "outcome": "Pearson r on daily activity by outcome",
+                      "signal": "direct knowledge-graph cross-relations between signals"}
+        method = dim_method.get(dim, "graph cross-relations") if (axis or dim == "signal") else "shared-entity co-occurrence"
+        return {"ok": True, "correlations": pairs,
+                "intro": {"method": method, "dimension": dim, "window_days": len(axis),
+                          "timed_coverage": round(cov, 2), "metrics": (len(metrics) if dim != "signal" else len(pairs)),
+                          "pairs": len(pairs), "days": [d.isoformat() for d in axis]},
+                "note": ""}
+    except Exception as e:
+        print("correlations failed:", e)
+        return {"ok": False, "error": str(e)}
 
 
 # ── Chat completion — NVIDIA open models + Gemini, model selector + live reasoning ──
@@ -1374,9 +2608,11 @@ def chat_prompts():
 
 @app.post("/api/chat/extract")
 async def chat_extract(file: UploadFile = File(...)):
-    """Extract plain text from an uploaded attachment (Kreuzberg v4) so the chat model can read it.
-    Returns {ok, name, text, chars, tokens, truncated, mime} or {ok:False, name, error}. The blocking
-    extraction runs in a threadpool so it doesn't stall the event loop. Never raises."""
+    """Extract plain text from an uploaded attachment so the chat model can read it. Engine: PP-OCRv5
+    (images + scanned PDFs, isolated PaddleOCR venv subprocess) → Kreuzberg + Tesseract (CSV/Excel/Office/
+    HTML/EPUB/text + digital PDFs). Returns {ok, name, text, chars, tokens, truncated, mime, engine} or
+    {ok:False, name, error}. The blocking extraction runs in a threadpool so it doesn't stall the event
+    loop. Never raises."""
     import chat_files
     import chat_meta
     try:

@@ -245,8 +245,10 @@ def derive_identify(result, thread_id=None):
         if isinstance(n, dict) and n.get("type") == "signal":
             _add(n.get("id"), n.get("label"), n.get("integration"), n.get("stream"), "", "")
     signals_total = len(signals)
-    cap = int(os.environ.get("INITIATIVE_SIGNALS_CAP", "120"))
-    signals = signals[:cap]
+    # cluster over the FULL scoped set (capped at CLUSTER_MAX, the cache cap) — not the 120 display cap,
+    # so clusters reflect the real population; full per-signal detail is fetched on demand by id later.
+    cluster_signals = signals[:int(os.environ.get("INITIATIVE_CLUSTER_MAX", "5000"))]
+    signals = signals[:int(os.environ.get("INITIATIVE_SIGNALS_CAP", "120"))]   # compact display + source-mix
 
     # source mix — prefer the investigation's ranked by_integration_outcome, else count the signals
     bio = events.get("by_integration_outcome")
@@ -256,15 +258,16 @@ def derive_identify(result, thread_id=None):
             if isinstance(m, dict) and m.get("integration"):
                 source_mix.append({"integration": m.get("integration"), "total": _int(m.get("total")),
                                    "success": _int(m.get("success")), "failure": _int(m.get("failure"))})
-    if not source_mix and signals:
+    if not source_mix and cluster_signals:
         cnt = {}
-        for s in signals:
+        for s in cluster_signals:
             it = s.get("integration")
             if it:
                 cnt[it] = cnt.get(it, 0) + 1
         source_mix = [{"integration": k, "total": v, "success": 0, "failure": 0}
                       for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:12]]
-    return {"signals_list": signals, "signals_total": signals_total, "source_mix": source_mix}
+    return {"signals_list": signals, "signals_total": signals_total, "source_mix": source_mix,
+            "cluster_signals": cluster_signals}
 
 
 def _shape(r, detail=False):
@@ -294,6 +297,13 @@ def _shape(r, detail=False):
         out["source_mix"] = r.get("source_mix") if isinstance(r.get("source_mix"), list) else []
         out["signals_list"] = r.get("signals_list") if isinstance(r.get("signals_list"), list) else []
         out["signals_total"] = _int(r.get("signals_total"))
+        out["validate"] = r.get("validate") if isinstance(r.get("validate"), dict) else {}
+        # Validate → Hypotheses: the AI-touched + confidence-scored cards (built/cached on first view,
+        # carries each card's anchor toggle) + the raw investigation hypotheses captured at create time.
+        out["hypotheses"] = r.get("hypotheses") if isinstance(r.get("hypotheses"), list) else []
+        out["hypotheses_src"] = r.get("hypotheses_src") if isinstance(r.get("hypotheses_src"), list) else []
+        out["primary_hyp_id"] = r.get("primary_hyp_id") or ""
+        out["hypotheses_v"] = _int(r.get("hypotheses_v"))
     return out
 
 
@@ -312,6 +322,7 @@ def create_from_investigation(payload, target=None):
     ident = payload.get("identify") if isinstance(payload.get("identify"), dict) else derive_identify(result, thread_id=payload.get("thread_id"))
     problem_statement = payload.get("problem_statement") if isinstance(payload.get("problem_statement"), dict) else {}
     clusters = payload.get("clusters") if isinstance(payload.get("clusters"), list) else []
+    validate = payload.get("validate") if isinstance(payload.get("validate"), dict) else {}
     now = _now()
     doc = {
         "id": f"in_{uuid.uuid4().hex[:12]}",
@@ -338,6 +349,12 @@ def create_from_investigation(payload, target=None):
         "snapshot": d["snapshot"],
         "problem_statement": problem_statement,
         "clusters": clusters,
+        "validate": validate,
+        # raw investigation hypotheses captured at create (LLM-free) so the Hypotheses tab works even if
+        # the case file is later evicted; the AI-touched cards are built + cached lazily on first view.
+        "hypotheses_src": payload.get("hypotheses_src") if isinstance(payload.get("hypotheses_src"), list) else [],
+        "primary_hyp_id": (payload.get("primary_hyp_id") or "")[:16],
+        "hypotheses": [],
         "signals_list": ident.get("signals_list") or [],
         "source_mix": ident.get("source_mix") or [],
         "signals_total": ident.get("signals_total") or 0,
@@ -430,6 +447,30 @@ def update_initiative(iid, patch, target=None):
         print("[initiatives] update failed:", e)
         return existing
     return get_initiative(iid, target)
+
+
+def set_hypotheses(iid, hyps, target=None, touch=False, version=None):
+    """Persist the BUILT Validate→Hypotheses cards (AI-touched statement + confidence + per-card anchor
+    flag). Used for both the lazy first-view cache (touch=False — don't disturb the stale clock) and a
+    user anchor toggle (touch=True — a real edit). `version` stamps the build model so a cache built by an
+    older model is rebuilt, not served stale. Single-field SET with neutral params; ArcadeDB stores the
+    list-of-objects natively (verified). Returns the fresh detail row."""
+    target = ensure_schema(target)
+    if not isinstance(hyps, list):
+        return None
+    sets, params = ["hypotheses=:phyps"], {"id": iid, "phyps": hyps}
+    if version is not None:
+        sets.append("hypotheses_v=:phver")
+        params["phver"] = int(version)
+    if touch:
+        sets.append("updated_at=:pup")
+        params["pup"] = _now()
+    try:
+        _arcade(f"UPDATE {_TYPE} SET {', '.join(sets)} WHERE id=:id", params, target, kind="command")
+    except Exception as e:
+        print("[initiatives] set_hypotheses failed:", e)
+        return None
+    return get_initiative(iid, target, detail=True)
 
 
 def delete_initiative(iid, target=None):
