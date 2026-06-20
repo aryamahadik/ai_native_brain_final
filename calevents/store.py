@@ -1,0 +1,248 @@
+"""calevents.store — ArcadeDB CRUD for per-workspace Calendar events.
+
+A calendar event = {title, starts_at, ends_at, all_day, color, location, description, guests,
+notifications, busy, visibility, recurrence, meet_link}. Stored per workspace (auth.context
+contextvar → active DB, else global `atmos`). No index (calendars are small → scan+sort).
+
+ArcadeDB gotchas honored (same as products/store, admin/audit):
+  · column names avoid reserved words → `starts_at`/`ends_at` (NOT `start`/`end`), `recurrence`
+    (NOT `repeat`); `title`/`location`/`description`/`color`/`busy`/`visibility` are safe.
+  · UPDATE … SET uses NEUTRAL param names (`:p_title` etc.) — a placeholder literally named
+    `:name`/`:desc` misparses / collides with the DESC keyword.
+  · list-of-objects (guests/notifications) persist natively via SET (verified in the codebase).
+  · create = INSERT … CONTENT :doc; update = UPDATE … SET; delete = DELETE … WHERE.
+"""
+import os
+import uuid
+import threading
+from pathlib import Path
+from datetime import datetime, timezone
+
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
+ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
+ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+
+try:
+    from auth import context as _ws_context
+except Exception:  # pragma: no cover
+    _ws_context = None
+
+_TYPE = "calendar_events"
+_RECUR = ("none", "daily", "weekly", "monthly", "yearly")
+_VIS = ("default", "public", "private")
+_CAP = 2000  # safety cap on a workspace's events returned (a personal calendar is small)
+
+
+def _active_db():
+    try:
+        return _ws_context.active_db() if _ws_context else None
+    except Exception:
+        return None
+
+
+def _active_workspace_id():
+    try:
+        return (_ws_context.active_workspace_id() if _ws_context else "") or ""
+    except Exception:
+        return ""
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _arcade(sql, params, target, kind="query"):
+    body = {"command": sql, "language": "sql"}
+    if params:
+        body["params"] = params
+    verb = "command" if kind == "command" else "query"
+    r = httpx.post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body, auth=ARCADE_AUTH, timeout=20)
+    r.raise_for_status()
+    return r.json().get("result", [])
+
+
+_ready = set()
+_lock = threading.Lock()
+
+
+def ensure_schema(target=None):
+    target = target or _active_db() or ARCADE_DB
+    if target in _ready:
+        return target
+    with _lock:
+        if target in _ready:
+            return target
+        try:
+            _arcade(f"CREATE DOCUMENT TYPE {_TYPE} IF NOT EXISTS", None, target, kind="command")
+            _ready.add(target)
+        except Exception as e:
+            print("[calevents] ensure_schema failed:", e)
+    return target
+
+
+# ── normalizers ─────────────────────────────────────────────────────────────────
+def _clean_recur(v):
+    return v if v in _RECUR else "none"
+
+
+def _clean_vis(v):
+    return v if v in _VIS else "default"
+
+
+def _norm_guests(raw):
+    out = []
+    if isinstance(raw, list):
+        for g in raw[:100]:
+            if isinstance(g, dict):
+                email = (g.get("email") or "").strip()[:200]
+                name = (g.get("name") or "").strip()[:160]
+                if email or name:
+                    out.append({"email": email, "name": name})
+            elif isinstance(g, str) and g.strip():
+                out.append({"email": g.strip()[:200], "name": ""})
+    return out
+
+
+def _norm_notifications(raw):
+    out = []
+    if isinstance(raw, list):
+        for n in raw[:10]:
+            if not isinstance(n, dict):
+                continue
+            method = n.get("method") if n.get("method") in ("notification", "email") else "notification"
+            try:
+                minutes = max(0, min(40320, int(n.get("minutes", 30))))  # ≤ 4 weeks
+            except Exception:
+                minutes = 30
+            out.append({"method": method, "minutes": minutes})
+    return out
+
+
+def _shape(r):
+    return {
+        "id": r.get("id"),
+        "title": r.get("title") or "",
+        "start": r.get("starts_at"),     # ISO; date-only string when all_day
+        "end": r.get("ends_at"),
+        "all_day": bool(r.get("all_day")),
+        "color": r.get("color") or "#1a73e8",
+        "location": r.get("location") or "",
+        "description": r.get("description") or "",
+        "guests": r.get("guests") if isinstance(r.get("guests"), list) else [],
+        "notifications": r.get("notifications") if isinstance(r.get("notifications"), list) else [],
+        "busy": r.get("busy") if isinstance(r.get("busy"), bool) else True,
+        "visibility": r.get("visibility") or "default",
+        "recurrence": r.get("recurrence") or "none",
+        "meet_link": r.get("meet_link") or "",
+        "created_at": r.get("created_at"),
+        "updated_at": r.get("updated_at"),
+    }
+
+
+def _meet_code():
+    a = uuid.uuid4().hex
+    return f"https://meet.google.com/{a[:3]}-{a[3:7]}-{a[7:10]}"
+
+
+# ── CRUD ────────────────────────────────────────────────────────────────────────
+def list_events(target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_TYPE} ORDER BY starts_at ASC LIMIT {_CAP}", None, target)
+        return [_shape(r) for r in rows]
+    except Exception as e:
+        print("[calevents] list failed:", e)
+        return []
+
+
+def get_event(eid, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_TYPE} WHERE id=:id LIMIT 1", {"id": eid}, target)
+        return _shape(rows[0]) if rows else None
+    except Exception as e:
+        print("[calevents] get failed:", e)
+        return None
+
+
+def _payload(data, want_meet):
+    return {
+        "title": (data.get("title") or "").strip()[:300],
+        "starts_at": (data.get("start") or "").strip()[:40],
+        "ends_at": (data.get("end") or "").strip()[:40],
+        "all_day": bool(data.get("all_day")),
+        "color": (data.get("color") or "#1a73e8").strip()[:16] or "#1a73e8",
+        "location": (data.get("location") or "").strip()[:400],
+        "description": (data.get("description") or "").strip()[:6000],
+        "guests": _norm_guests(data.get("guests")),
+        "notifications": _norm_notifications(data.get("notifications")),
+        "busy": data.get("busy") if isinstance(data.get("busy"), bool) else True,
+        "visibility": _clean_vis(data.get("visibility")),
+        "recurrence": _clean_recur(data.get("recurrence")),
+        "meet_link": (data.get("meet_link") or "").strip()[:200] or (_meet_code() if want_meet else ""),
+    }
+
+
+def create_event(data, target=None):
+    target = ensure_schema(target)
+    now = _now()
+    want_meet = bool(data.get("meet"))
+    doc = {
+        "id": data.get("id") or f"ev_{uuid.uuid4().hex[:12]}",
+        "workspace_id": _active_workspace_id(),
+        **_payload(data, want_meet),
+        "created_at": now,
+        "updated_at": now,
+    }
+    if not doc["title"]:
+        doc["title"] = "(no title)"
+    _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
+    return _shape(doc)
+
+
+def update_event(eid, data, target=None):
+    target = ensure_schema(target)
+    existing = get_event(eid, target)
+    if not existing:
+        return None
+    # keep an existing meet link unless explicitly toggled (meet flag) or replaced
+    want_meet = bool(data.get("meet")) or bool(existing.get("meet_link"))
+    if data.get("meet") is False:
+        want_meet = False
+    p = _payload({**data, "meet_link": data.get("meet_link", existing.get("meet_link"))}, want_meet)
+    if not p["title"]:
+        p["title"] = existing.get("title") or "(no title)"
+    params = {
+        "p_title": p["title"], "p_start": p["starts_at"], "p_end": p["ends_at"],
+        "p_allday": p["all_day"], "p_color": p["color"], "p_loc": p["location"],
+        "p_descr": p["description"], "p_guests": p["guests"], "p_notif": p["notifications"],
+        "p_busy": p["busy"], "p_vis": p["visibility"], "p_recur": p["recurrence"],
+        "p_meet": p["meet_link"] if want_meet else "", "p_up": _now(), "id": eid,
+    }
+    try:
+        _arcade(
+            f"UPDATE {_TYPE} SET title=:p_title, starts_at=:p_start, ends_at=:p_end, all_day=:p_allday, "
+            f"color=:p_color, location=:p_loc, description=:p_descr, guests=:p_guests, "
+            f"notifications=:p_notif, busy=:p_busy, visibility=:p_vis, recurrence=:p_recur, "
+            f"meet_link=:p_meet, updated_at=:p_up WHERE id=:id",
+            params, target, kind="command",
+        )
+    except Exception as e:
+        print("[calevents] update failed:", e)
+        return existing
+    return get_event(eid, target)
+
+
+def delete_event(eid, target=None):
+    target = ensure_schema(target)
+    try:
+        _arcade(f"DELETE FROM {_TYPE} WHERE id=:id", {"id": eid}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[calevents] delete failed:", e)
+        return False

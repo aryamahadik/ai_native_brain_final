@@ -55,6 +55,7 @@ import webtool  # web-search tool for the picked chat model (SearXNG; new self-c
 import auth.context as _auth_ctx  # per-request active-workspace DB routing (set by AuthMiddleware)
 import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
 import products  # per-workspace Product entities (container that owns a product's data; coverage toggles)
+import calevents  # per-workspace Calendar events (Google-Calendar-style; NOT activity-logged by design)
 import initiatives  # per-workspace Initiative entities (created from a completed investigation)
 import pages as pages_store  # per-workspace user-authored Notion-like pages (block tree in ArcadeDB)
 from initiatives import source_links as _source_links  # per-integration deep links for signal rows
@@ -594,9 +595,7 @@ def create_thread(req: ThreadCreate = ThreadCreate()):
             pass
     arcade_command("INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c", {"id": tid, "t": title, "c": ts})
     _backup_conv(tid, title, ts, ts)
-    activity.record("chat.thread.created", title="Started a new chat",
-                    detail=title if title != "New chat" else "",
-                    target_type="thread", target_id=tid, target_label=title)
+    # AI chat section is not logged to the activity feed (per product decision).
     return {"id": tid, "title": title, "created_at": ts, "updated_at": ts}
 
 
@@ -646,28 +645,17 @@ def rename_thread(tid: str, req: ThreadRename):
     except Exception as e:
         print("rename_thread failed:", e)
         return {"ok": False, "error": str(e)}
-    activity.record("chat.thread.renamed", title="Renamed a chat",
-                    detail=f"to “{title}”", target_type="thread", target_id=tid, target_label=title)
     return {"ok": True, "id": tid, "title": title}
 
 
 @app.delete("/api/chat/threads/{tid}")
 def delete_thread(tid: str):
-    _label = ""
-    try:
-        _r = arcade_query("SELECT title FROM chat_conversations WHERE id=:cid", {"cid": tid})
-        _label = (_r[0].get("title") if _r else "") or ""
-    except Exception:
-        pass
     try:
         arcade_command("DELETE FROM chat_messages WHERE conversation_id=:cid", {"cid": tid})
         arcade_command("DELETE FROM chat_conversations WHERE id=:cid", {"cid": tid})
         _backup_delete(tid)  # tombstone so a restore never resurrects a user-deleted thread
     except Exception as e:
         print("delete_thread failed:", e)
-    activity.record("chat.thread.deleted", title="Deleted a chat",
-                    detail=(f"“{_label}”" if _label else ""), target_type="thread",
-                    target_id=tid, target_label=_label)
     return {"ok": True}
 
 
@@ -784,6 +772,66 @@ def delete_product_ep(pid: str):
         return {"ok": False, "error": str(e)}
     activity.record("product.deleted", title="Deleted a product", detail=label,
                     target_type="product", target_id=pid, target_label=label)
+    return {"ok": True}
+
+
+# ── Calendar — per-workspace events (Google-Calendar-style). NOT activity-logged (by design). ─────
+class CalEventIn(BaseModel):
+    id: str | None = None
+    title: str = ""
+    start: str = ""           # ISO datetime, or 'YYYY-MM-DD' when all_day
+    end: str = ""
+    all_day: bool = False
+    color: str = "#1a73e8"
+    location: str = ""
+    description: str = ""
+    guests: list = []          # [{email, name}]
+    notifications: list = []   # [{method:'notification'|'email', minutes:int}]
+    busy: bool = True          # busy vs free (transparency)
+    visibility: str = "default"  # default | public | private
+    recurrence: str = "none"   # none | daily | weekly | monthly | yearly
+    meet: bool = False         # add a Google-Meet link
+    meet_link: str = ""
+
+
+@app.get("/api/calendar/events")
+def list_cal_events_ep():
+    try:
+        return {"events": calevents.list_events()}
+    except Exception as e:
+        print("list_cal_events failed:", e)
+        return {"events": []}
+
+
+@app.post("/api/calendar/events")
+def create_cal_event_ep(req: CalEventIn):
+    try:
+        ev = calevents.create_event(req.dict())
+    except Exception as e:
+        print("create_cal_event failed:", e)
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "event": ev}
+
+
+@app.post("/api/calendar/events/{eid}")
+def update_cal_event_ep(eid: str, req: CalEventIn):
+    try:
+        ev = calevents.update_event(eid, req.dict())
+    except Exception as e:
+        print("update_cal_event failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not ev:
+        return {"ok": False, "error": "not found"}
+    return {"ok": True, "event": ev}
+
+
+@app.delete("/api/calendar/events/{eid}")
+def delete_cal_event_ep(eid: str):
+    try:
+        calevents.delete_event(eid)
+    except Exception as e:
+        print("delete_cal_event failed:", e)
+        return {"ok": False, "error": str(e)}
     return {"ok": True}
 
 
@@ -4572,21 +4620,8 @@ def chat_complete(req: CompleteReq):
     if route_investigation or is_dl or route_web or route_agent:
         spec = _apply_thinking(req.model, spec, True, "high")
 
-    # ── Activity log: record the user's chat turn. Skip (a) investigation escalations — the
-    # /api/investigate route logs those; (b) scrape-flow control turns ("Skip", "5 pages medium") —
-    # the scrape start is logged on its own, and these sub-answers aren't standalone events.
-    try:
-        _mid_scrape = CHAT_AGENT_LANE and (_scrape_get_phase(req.thread_id) or route.get("force_scrape")
-                                           or route.get("intent") == "scrape")
-        if not route_investigation and not _mid_scrape and (last_user or "").strip():
-            _lane = route.get("intent") or "chat"
-            _lane_label = {"chat": "Asked a question", "lookup": "Ran a data lookup",
-                           "web": "Asked a question (web)", "agent": "Asked the AI agent"}.get(_lane, "Asked a question")
-            activity.record("chat.message", title=_lane_label,
-                            detail=(last_user or "").strip(), category="chat",
-                            target_type="thread", target_id=req.thread_id, meta={"lane": _lane})
-    except Exception:
-        pass
+    # ── Activity log: the AI chat section is INTENTIONALLY NOT logged (no per-turn entries). The only
+    # chat-originated event recorded is creating an initiative (logged in the initiatives endpoint).
     # The router (max-reasoning LLM) owns BOTH intent and scope, and emits a DECONTEXTUALIZED standalone
     # restatement in `query` — it inlines every referent from the conversation, so a contextual fresh
     # follow-up like "now give me 10" becomes "latest 10 jira issues related to checkouts". We USE that

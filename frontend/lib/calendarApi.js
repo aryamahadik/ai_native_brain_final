@@ -1,0 +1,49 @@
+// Calendar API client — per-workspace events (workspace-scoped via the session cookie).
+// An event = { id, title, start, end, all_day, color, location, description,
+//   guests:[{email,name}], notifications:[{method,minutes}], busy, visibility, recurrence, meet_link }.
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+
+async function call(path, { method = 'GET', body = null } = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: 'include',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) {
+    const detail = (data && (data.detail || data.error || data.message)) || `Request failed (${res.status})`;
+    const err = new Error(detail); err.status = res.status; throw err;
+  }
+  return data;
+}
+
+export async function listEvents() {
+  const data = await call('/api/calendar/events');
+  return (data && data.events) || [];
+}
+
+export async function createEvent(fields) {
+  const data = await call('/api/calendar/events', { method: 'POST', body: fields });
+  if (!data?.ok || !data.event) throw new Error(data?.error || 'Could not create the event');
+  return data.event;
+}
+
+export async function updateEvent(id, fields) {
+  const data = await call(`/api/calendar/events/${encodeURIComponent(id)}`, { method: 'POST', body: fields });
+  if (!data?.ok || !data.event) throw new Error(data?.error || 'Could not update the event');
+  return data.event;
+}
+
+export async function deleteEvent(id) {
+  const data = await call(`/api/calendar/events/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!data?.ok) throw new Error(data?.error || 'Could not delete the event');
+  return true;
+}

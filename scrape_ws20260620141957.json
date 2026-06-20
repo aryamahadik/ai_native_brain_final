@@ -6546,5 +6546,1953 @@
         "has_link": true
       }
     }
+  },
+  {
+    "url": "https://towardsdev.com/this-is-how-i-scrape-99-of-websites-step-by-step-guide-40356d673d73",
+    "index": 79,
+    "parent_url": null,
+    "bypassed": true,
+    "data": {
+      "page_type": "article",
+      "overall_sentiment": "positive",
+      "overall_confidence": 0.85,
+      "items": [
+        {
+          "type": "article",
+          "title": "This Is How I Scrape 99% of Websites (Step-by-Step Guide)",
+          "text": "Web scraping is like a treasure hunt for valuable data — but the path to success isn’t always straightforward. Dynamically loaded content, anti-bot protections, and hidden APIs can turn a simple task into a frustrating ordeal. However, with the right techniques, you can extract even the most elusive information effectively and ethically. In this article, we’ll dive into common challenges of web scraping and how to solve them using Python. Whether you’re gathering data for analysis or building a robust scraping pipeline, these tips will set you up for success. The Challenges of Web Scraping Dynamic Content: Many websites rely on JavaScript to load data asynchronously, making it difficult to find the desired information in the HTML source. Example: Product prices or availability that only appear after interacting with the page. Anti-Bot Protections: Sites often block automated requests using CAPTCHA, IP bans, or TLS fingerprinting to identify bots. Hidden APIs: Websites often fetch data via backend APIs. While they can simplify scraping, finding and understanding these APIs requires skill. Pagination: Extracting data across multiple pages often involves manipulating query parameters or navigating tricky AJAX requests. Data Structure Variability: Inconsistent data formats between different products or pages can make it hard to extract and organize information. The Solutions: How to Scrape Like a Pro 1. Leverage Backend APIs Instead of parsing the HTML, target the APIs that populate the website’s content. This is often faster and more reliable. How to Identify APIs: Open the browser’s developer tools (press F12 in Chrome). Use the Network tab and filter by XHR or Fetch. Interact with the page to capture API requests, such as scrolling or clicking buttons. Example: Accessing product details via an API. import requests url = \"https://example.com/api/products\" headers = {\"User-Agent\": \"Mozilla/5.0\"} response = requests.get(url, headers=headers) if response.status_code == 200: data = response.json() print(data) else: print(f\"Error: {response.status_code}\") 2. Bypass Anti-Bot Protections Websites often block scraping attempts using TLS fingerprinting or IP monitoring. To avoid these roadblocks: Use rotating proxies to mimic real users. Set headers, such as a custom User-Agent, to make requests look like they come from a browser. Leverage libraries like curl_cffi to impersonate browsers effectively. Example: Bypassing TLS fingerprinting with curl_cffi. from curl_cffi.requests import get url = \"https://example.com/api/products\" response = get(url, impersonate=\"chrome\") print(response.json()) 3. Handle Pagination Gracefully Pagination is a common pattern for organizing large datasets. Look for query parameters like start or page in the API URLs to scrape data from multiple pages. Example: Scraping paginated data. base_url = \"https://example.com/api/products\" headers = {\"User-Agent\": \"Mozilla/5.0\"} for page in range(1, 6): # Scrape 5 pages params = {\"page\": page} response = requests.get(base_url, headers=headers, params=params) if response.status_code == 200: data = response.json() print(data[\"products\"]) 4. Structure Your Data with Pydantic A well-structured data model makes your code easier to manage and debug. Using a library like pydantic helps enforce data consistency. Example: Creating a data model for products. from pydantic import BaseModel class Product(BaseModel): id: int name: str price: float availability: str response = requests.get(\"https://example.com/api/products\") data = response.json() products = [Product(**item) for item in data[\"products\"]] print(products) 5. Ethical and Efficient Scraping Scraping should always respect the website’s terms of service and avoid overwhelming their servers. Throttle requests with delays to prevent bans. Collect only the data you need and avoid “hammering” servers. Use tools like DataCamp to sharpen your Python skills and handle complex data pipelines more effectively. Pro Tip: If you’re looking to master web scraping and data analysis in Python, DataCamp offers hands-on courses that can help you turn raw data into actionable insights. Conclusion: Scrape Smarter, Not Harder Web scraping is a powerful tool when done right. By understanding backend APIs, handling anti-bot measures, and structuring data effectively, you can extract valuable information efficiently and ethically. “In God we trust; all others must bring data.” — W. Edwards Deming If you’re ready to take your data skills to the next level, consider exploring advanced tools and courses. A world of insights is just a scrape away! 🚀 Automate Web Scraping with Octoparse Looking for an easy way to extract data from websites? Octoparse lets you scrape data without coding, even from complex sites. ✅ No coding required ✅ Handles dynamic and paginated content ✅ Exports data in Excel, CSV, or via API 🔥 Try it for free here 👉 Octoparse Datacamp Platform Follow me on Linkedin https://www.linkedin.com/in/kevin-meneses-897a28127/ Medium https://medium.com/@kevinmenesesgonzalez/subscribe Subscribe to the Data Pulse Newsletter https://www.linkedin.com/newsletters/datapulse-python-finance-7208914833608478720 Join my Patreon Community https://patreon.com/user?u=29567141&utm_medium=unknown&utm_source=join_link&utm_campaign=creatorshare_creator&utm_content=copyLink",
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-01-15"
+        }
+      ],
+      "pagination": {
+        "type": "none",
+        "href": null,
+        "has_link": false
+      }
+    }
+  },
+  {
+    "url": "https://www.smartcustomer.com/reviews/jiffy.com",
+    "index": 80,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.95,
+      "items": [
+        {
+          "type": "review",
+          "title": "Wrong item sent 3 times",
+          "text": "I have ordered here multiple times with no issue. This time I ordered and did the exact same thing as before and three times the wrong item was sent! I asked for a cash refund, and simply received website credit to which I don't plan to use! I am more disappointed in the last transaction than all the previous ones that were good.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-06-17",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Zero Customer Service",
+          "text": "Chat bots only. You can submit a ticket, but it takes over a week to hear back (even though the auto response email says 24 hours). No phone number. Literally the worst customer service.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-06-07",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Good quality merchandise and Great service",
+          "text": "Always a great experience when working with Jiffy as a supplier. Great customer service with good quality products. Thanks again for being a great supplier!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-06-05",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "MISSING THOUSANDS OF DOLLARS",
+          "text": "I have emailed jiffy multiple times regarding several missing refunds totaling thousands of dollars on my account. They do not respond and I am about to report them with my bank. Chat gets you nowhere and the contact page is completely pointless.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-06-01",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Good luck if you live in the USA",
+          "text": "I ordered my product and paid for it on April 30th. According to where I ordered the product from, shipping was \"expedited\". Not sure what that is supposed to mean, as I just got a notification on the 20th of May that my product was to be delivered. Later the same day on May the 20th it said my product was delivered. And much to my surprise, (not really), absolutely nothing was delivered to me. I am so aggravated and frustrated. I waited 31 days for my product, only to be let down once again. I wish the story ended here. I then did as they requested and reached out to both the shipper and the company and have still, at this time, (and today is May 21st) not received the first response to any email or phone call that I have made. This is about what I expected with this whole entire experience. Now I'm out money that I'm sure I'll never get back, and I also have no product! Buyer Beware!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-31",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "2 weeks and no return label",
+          "text": "I've tried to get help and no one is helping me. Your site does not allow access to a human. The AI just runs you circles. I need a return label sent ASAP Order# *******948 Submitted MAY, 6 $177.91 return I tried the chat and it doesn't help I went back to last year to when I actually had a real person help and he said he submitted a support ticket twice in the past 2 weeks and no one has contacted me. Please help",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-31",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Pretty sure all printing is done with ZERO human involvement",
+          "text": "Do your artists look at images before printing? Like, wonky send something that has a bunch of lines through it? When printing a replacement, why take liberties to edit beyond what the error was? I got a bad replacement, but you do sent shipping emails or include them in your order lists anymore, so I can't tell you that this shirt, for a customer is now going to exceed my 2 week turnaround time. A long turnaround time considering one of those weeks is added as safety in case you send me ANOTHER $#*!ty print. Now I have 2. And if I had to refund this order, I'm looking to you for the $31.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-29",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Jiffy is the best",
+          "text": "I've never been let down by jiffy. Customers service is top tier. Their app is so easy to use and the system they use is so great. Shipping is super quick too which is nice. Only downside it the threshold to hit free shipping otherwise you're paying $11 for shipping but it's not that big of a deal.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-29",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Great customer service!",
+          "text": "My order came damaged due to the carrier company, the customer service team sent replacement very quickly to rectify the issue.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-29",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Wrong order",
+          "text": "I placed an order 3 weeks ago, and received the wrong prints. I was able to request a replacement but I have yet to hear or see any tracking for that order. Normally Jiffy is on the ball, but the last few orders have taken longer and this is the first time I get someone elses prints.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-29",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Won't purchase again",
+          "text": "There's not customer service I tried to change and cancel my order because i didn't known it wasn't going to ask print color. But the site would not allow me and the ai support could not figure it out even after sending screenshots. I put in a ticket and still haven't received a reply.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-28",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "I did not receive all of my stickers I ordered.",
+          "text": "I did not receive all of my order. I had to ask for each piece and I really needed it at a certain time. Deadline missed. I have lost $8.88 because I never got it.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-28",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Love the fast shipping and shirt prices hate the min order needed for spangles",
+          "text": "I had planned on purchasing transfers specifically the holographic spangles but you have to order a minimum of 10 of the same design. That stinks! So I just continue to get shirts from you and purchase my transfer elsewhere",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-28",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Iron On Transfers Rock 💥",
+          "text": "I am always pleased with Jiffy! I'm in Canada and they come so fast and the quality is fantastic! I will always recommend them with 5 Thanks Jiffy! 🙌🏼",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-28",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Once again, shipping delays",
+          "text": "This is the second order this month that I've had to go out and purchase Shirts due to shipping delays from your warehouse. I have an order that was supposed to be here on Friday so I can work on it through the weekend and it is Monday, It is still not here and the customer needs it for a school event.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-28",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Lightning fast",
+          "text": "Easy to send designs for DTF sheets. Crazy fast shipping and I will definitely be ordering more. I was actually confused how they showed up in less than 24hrs. Very high quality DTF, so far holding up durring testing In a high temp wash and dryer.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-28",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "DTF SERVICE SUCKS",
+          "text": "Don't order prints you'll get what you didn't ask for…. It's been horrible experience with Jiffy and I've been getting shirts with holes",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-28",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "BAD PRINT",
+          "text": "The print that I got was unusable. The print was doubled on it self. I tested the file and another printer printed it with no problem. You can not talk with anyone and the AI help desk is useless. I still have not received a reply after 3 days. I have lost confidence in Jiffy and will not trust them with my projects anymore.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-28",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Great products. Great customer service.",
+          "text": "Ordered some UV-DTF stickers. They arrived quickly. All were great except one. Contacted customer service, they replaced it immediately, even though it was my fault. I have placed 2 orders already and plan to order more.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-27",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews/jiffy.com?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.smartcustomer.com/reviews/jiffy.com?page=2",
+    "index": 402,
+    "parent_url": "https://www.smartcustomer.com/reviews/jiffy.com",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.95,
+      "items": [
+        {
+          "type": "review",
+          "title": "Love the quality of the items i recieve",
+          "text": "At first shipping was quick, im talking like two days after an order was placed i have my order. Its taking a big longer now and I can't find an option to pay for faster shipping",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-17",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "I love my products",
+          "text": "All of the images I had printed were perfect. Everything I made was exactly what I wanted. I will be using Jiffy again and again!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-17",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Such great quality and in little time!",
+          "text": "I was soo happy with all of the shirts, and those who had got their shirts loved them and I received many compliments on them! They arrived right on time which is something I was so worried about!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-07",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Very fast turnaround and reliable",
+          "text": "I have been consistently ordering for 3 years for my small business. My turnaround is dast because I can rely on your warehouse for the items I need to keep my business going.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-10",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Very satisfied",
+          "text": "I was very pleased how fast my order arrived to me and that's what kind of service I'm looking for for my business and the shirts was my first time using A4 ultra club shirts and definitely would and will be ordering more in the next few days working on putting order together now for my customer",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-17",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Missing items",
+          "text": "I was missing items when I notified company they said will send out but did not send all so I had to reorder what was missing and pay for shipping",
+          "rating": 3.0,
+          "scale": "5-star",
+          "sentiment": "neutral",
+          "confidence": 0.95,
+          "date": "2026-04-27",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Poor service",
+          "text": "The previous order I have place with yall has been very poor customer service. My items was late from when I placed order. I supposed to have two order by this weekend it stating it was delayed and I was doing my customer items and doesn't need the items anymore. So the 2 customers that placed the order with me have left my business do to poor service and not being able to receive items on time. So the customers I did have have currently left my business because of you all not sending my items and me not being able to met there need. I don't need the items that was delayed anymore the order that I supposed to have received on Friday 5/15",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Updated review",
+          "text": "As a new business person, I found great and fast feedback with jiffy. I like the prices and I will continue ordering from them! Place your order today",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Love low prices for good quality material",
+          "text": "Love low prices for good quality material",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-06-07",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "A real wake up call.",
+          "text": "Last year I placed an order with Jiffy for 15 tee shirts for a special family occasion. The product was amazing as was the pricing. This year, the price more the doubled and the product is just okay.",
+          "rating": 2.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Another satisfied customer",
+          "text": "I made a mistake and ordered the wrong type of shirts but the way they handled my refund in a timely manner was great. I was very satisfied and will continue to order from Jiffy",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Integrity",
+          "text": "My overall experience with the were great 👍🏾. Even though I had issues 1 time with my order, when I notified them about it, they resolved it immediately with no problems. I'll continue to use them in the future.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "My Products have not arrived as scheduled but they have delivered people that I referred to this company. I paid for shipping to be here on time and note it's time for the Products to be woren and no product. I had to pay someone else to get it done. I want a full refund",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Super fast!",
+          "text": "Saved my tail! I'm making shorts for daughters dance team and messed a few up thry had my back with new shirts in 48 hours! Thank you!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Perfect",
+          "text": "The transfers I've ordered have always been great. Beautiful colors. Easy to transfer and peel. Hold up great with wash and drying. And ship super fast! I can't tell you how many I've ordered at this point! They will always be my go to!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Per usual excellent service!",
+          "text": "I would love to say that Jiffy is exactly what they say they are, Jiffy! They were able to get me my images the next day(expeditiously) and the we're beautiful!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-16",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Blue Sox t-shirts",
+          "text": "Placed an order for navy blue T-shirts and transfers for both the front and each sleeve. Everything was none perfectly on the transfers and they arrived very quickly. As always, the T-shirts were top quality and the order was exactly perfect. It's amazing to me the turnaround time on processing the order shipping and delivery. There are plenty of options out there when ordering apparel Jiffy has always done right by me and I'll continue to stay very loyal to them.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-01",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "UVDTF Stickers",
+          "text": "The stickers were really nice but some of them don't stick well & it messed up multiple of my $#*! glasses forcing me to order more to replace the messed up ones and these are not sticking properly either",
+          "rating": 3.0,
+          "scale": "5-star",
+          "sentiment": "neutral",
+          "confidence": 0.95,
+          "date": "2026-05-15",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Satisfied with my order",
+          "text": "The order arrived quickly and the crew shirts were good quality. The v-neck are a little thin in my opinion but they'll work for the purpose.",
+          "rating": 4.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-15",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Ok",
+          "text": "The direct transfers were almost perfect there were some light spots within the transfer that should not have been there but I just dealt with it I wish it would have been more like the design that was added but it wasn't horrible",
+          "rating": 4.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-15",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Ordered 20 shirts with an estimated delivery date of Tuesday, they came on Saturday! Clean, well folded and exactly what I ordered!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-15",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "A little confusing but simle",
+          "text": "A little confusing but simle",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "So far so good",
+          "text": "So far so good. Easy to use",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Help chat was awesome!",
+          "text": "Help chat was awesome!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Everything was pretty easy",
+          "text": "Everything was pretty easy. I am very nervous about placing a last-minute order. Check back with me after my delivery on Thursday.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Quick and easy just like I like it",
+          "text": "Quick and easy just like I like it",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The app is not user friendly",
+          "text": "The app is not user friendly. I kept with it for the pricing, but the free shipping is manipulative, the graphics are awful. Just overall seems like a scam. If I didn't personally know other people who have ordered from here I would not have completed the purchase",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Easy and fast",
+          "text": "Easy and fast",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Great very very good",
+          "text": "Great very very good",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "This is the first time I've ordered T-shirts from here",
+          "text": "This is the first time I've ordered T-shirts from here. I just ordered DTF transfers yesterday. Ordering process was easy",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews/jiffy.com?page=3",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.smartcustomer.com/reviews/jiffy.com?page=3",
+    "index": 403,
+    "parent_url": "https://www.smartcustomer.com/reviews/jiffy.com",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.85,
+      "items": [
+        {
+          "type": "review",
+          "title": "Lifesavers & Timesavers",
+          "text": "I've had a few custom orders that had really tight timelines recently and jiffy has always come through with my product getting to me within 48 hours and my transfers are exactly what I ordered, with artist edits and requests",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Not what I ordered",
+          "text": "Not what I ordered for the second time my order was wrong printed in another color other than what I wanted and there's no service or anything to contact and because it's a transfer, it will not allow you to return or refund I think this is what I've been ordering For years and last 2 orders are not what I ordered",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The shirts were very nice and very comfortable that I ordered and the transfers were awesome oh my goodness I don't know what else to say",
+          "text": "The shirts were very nice and very comfortable that I ordered and the transfers were awesome oh my goodness I don't know what else to say",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Never received my delivery",
+          "text": "You need to find a different delivery service one that can find my address and make the delivery. The latest delivery I never received and the delivery prior to that your driver got lost. I had to go out and rescue him. Find a different delivery service.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Delayed order",
+          "text": "I placed two orders in one day to have in time for Mother's Day. The first order did not arrive until the Monday after while the second order arrived on the Friday before. $220 of prints I can't use. I've put in several support tickets with zero response.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Perfect!",
+          "text": "This was my first time ordering custom shirts from Jiffy. I've ordered dtf prints and blank shirts for my own crafting needs in the past and always been thoroughly satisfied with the delivery speed and quality of everything! This custom order was for a fundraiser for a coworker battling breast cancer and the volume wasn't something I was comfortable with doing on my own as I'm just a part time amateur crafter. This was by far the best option and everyone was thoroughly impressed with the delivery speed and the quality of the shirts that we received! I'd HIGHLY recommend Jiffy to anyone looking for blanks, dtf prints or if you don't have the equipment to do it yourself their custom print option!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-05-23",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Awesome Quality and Super Quick!",
+          "text": "I've purchased numerous times. Always super quick shipping for a custom printed transfer. I have a cricut that I can throw away. Jiffy's reasonable transfers are outstanding!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-05-23",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Color was off",
+          "text": "Color was off attempted to request a reprint twice and never received a response but received multiple requests to submit a review so here it is. Sent pictures with my request to replace and never received any response. Should have just ordered from another company when I received the bad colors and moved on but expected quick response now my customer is even more delayed",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "They always drop prints off to ship at the UPS store",
+          "text": "Updated review I've said this to them a million times to whomever is shipping orders from their myrtle beach, sc print shop to have them stop taking it to a ups store. I live in a small town is NW Pennsylvania we have a UPS hub thatvthings can be dropped off directly at. So if i have one here in my tiny town I know they have one in that town that is much much bigger than mine. It will sit there for 2 extra days no matter how big or small the order is. I have placed hundreds of orders to the point where someone from customer service called me over another issue and I told them about this and hia response was wow I've never seen someone's account that has placed this many orders I am in the 450 range now. I think after that call I got my prints in a timely fashion twice and now we are right back to dropping them atvthe UPS Store again. Other than that jiffy is amazing. If they could just get their Myrtle Beach printing branch to stop dropping atvthe UPS store everytime it would be even more amazing.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Always Great Selection and Service",
+          "text": "Previous review I am always able to find what i need on Jiffy. If I ever have an issue with an order they are always quick to rectify it.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-10-09",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Eh!",
+          "text": "I suppose it happens once in a while you'll get a defective item, I don't hold fault with Jiffy however they've always been great, my issue was with the shirt manufacturer and the fact that the bottom seam of the shirt was completely unseen I can't even tell it was even attempted it's just missing. I messaged Jiffy regarding it and requested a replacement I'm still waiting to hear from them.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Awful prints",
+          "text": "My prints were double printed on top of themselves and look awful. I have deadlines to meet. I already failed an order over the weekend due to this issue. I have several large orders needing filled in 24 hours and I have yet to hear back. I filed a claim immediately, upon receiving my product. Your claim department said I would hear back within 24 business hours. I have yet to hear anything. At this point I would be better off requesting a refund and resubmitting but your chat bot told me that was not an option.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Horrible communication",
+          "text": "I have been trying to reach someone for support for a week now tried at least 3-4 times many different ways - there is no phone number the AI bot sends you to put in a ticket I put in a ticket 2 different ways and still have not gotten communication from anyone. My order was shipped before I approved the edits. I dont like the DTF's I received I will need to order again but hesitant as I am not getting communication in any way shape or form!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Super speedy delivery!",
+          "text": "Some of the moms at my daughter's youth sports tournament were talking about fun things to do for the following Mother's Day weekend. We settled on the idea to have shirts made, but weren't sure it could get pulled off because it was so last minute. I took charge of the project and quickly uploaded our pictures with design into the website by Monday evening. The website said it would have delivery by Friday - amazing and absolutely perfect! The shirts arrived just as promised and everyone loved them.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Worse Experience Ever",
+          "text": "I several custom shirts. There was an error on the printing side and they sent a replacement that arrived 3 days after the event. Once I saw it would be late I ordered dtf transfers that were suppose to be next day and they showed up two days later. Horrible customer service as there is none other than a bot.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Easy to order, reasonable delivery times",
+          "text": "The Jiffy website is very easy to use, with a large product offering. Ordering products was easy, as were returns. Returns made are not a reflection of Jiffy or the products that they offer.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The tape used",
+          "text": "Updated review The tape used to close them after you rolled them up ruined the iron-ons! I've never had them taped before I was extremely disappointed. No returns allowed so in the trash they went!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Disappointed this time",
+          "text": "Previous review For the first time since I've started using Jiffy. Many of my prints arrived bent with creases as well as the color was off and ruined the print completely. No returns so I was stuck with about 10 prints I had to throw away",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2025-08-08",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "I order alot from Jiffy, mainly with great satisfaction. But this order was unsatisfactory",
+          "text": "I ordered the UV stickers and the cut. The cut was all off, the cut was leading into the design leaving the design half cut off, uneven and made some of the labels unusable.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Quick, simple, damn near perfect!",
+          "text": "I think the sweatshirt i ordered seems a little big for an XL. Besides that, the quality of the material and more importantly the image is perfect! Will be ordering in the future!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Poor Delivery",
+          "text": "My tee shirts were stolen after they were delivered after hours at a clearly marked business. I still have not heard back from jiffy about my claim.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Great transfers.",
+          "text": "I started out having my transfers cut before shipping. Now I'm into the gang buying. I just recived my first 20' roll. Very nice! Great colors. They transfer very easy. Cutting the hang transfer roll wasn't to bed. Kind of enjoyed it really. I recommend this company for all your printing needs. Thank you! Getting my next gang pictures ready for another 20ft'er.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "A little confusing but simle",
+          "text": "A little confusing but simle",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "So far so good",
+          "text": "So far so good. Easy to use",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Help chat was awesome!",
+          "text": "Help chat was awesome!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Everything was pretty easy",
+          "text": "Everything was pretty easy. I am very nervous about placing a last-minute order. Check back with me after my delivery on Thursday.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Quick and easy just like I like it",
+          "text": "Quick and easy just like I like it",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The app is not user friendly",
+          "text": "The app is not user friendly. I kept with it for the pricing, but the free shipping is manipulative, the graphics are awful. Just overall seems like a scam. If I didn't personally know other people who have ordered from here I would not have completed the purchase",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Easy and fast",
+          "text": "Easy and fast",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Great very very good",
+          "text": "Great very very good",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "This is the first time I've ordered T-shirts from here",
+          "text": "This is the first time I've ordered T-shirts from here. I just ordered DTF transfers yesterday. Ordering process was easy",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.9,
+          "date": "2025-10-25",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews/jiffy.com?page=4",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.smartcustomer.com/reviews/jiffy.com?page=4",
+    "index": 404,
+    "parent_url": "https://www.smartcustomer.com/reviews/jiffy.com",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.85,
+      "items": [
+        {
+          "type": "review",
+          "title": "Ordered stickers for hard hats and when I ordered them they looked great I get them in the mail whole background missing so I emailed them got nothing back so waited couple days did it again now I'm on a week with no response on refund or anything",
+          "text": "Ordered stickers for hard hats and when I ordered them they looked great I get them in the mail whole background missing so I emailed them got nothing back so waited couple days did it again now I'm on a week with no response on refund or anything",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Always on time",
+          "text": "Jiffy has the fastest service I have ever experienced. I normally receive my order within 24 hours of placing my order. Some items take a bit longer but when I say a bit longer, I mean 2-3 days.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Returning Customer",
+          "text": "I absolutely love and enjoy the accuracy and speed of the package!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-04-17",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "No updates on unshipped items",
+          "text": "When I placed my order of 4 t-shirts, I was given one expected shipping date. A few days later I was notified just 1 of my 4 t-shirts had shipped, with no information when the others would ship. When I contacted support, I was told they could not provide me with any updates on when my next 3 t-shirts would ship. I still have not received any updates on the rest of my order.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Bad DTFs",
+          "text": "I ordered a gang sheet of DTFs and when I received the order the prints were backwards and couldn't be used. I reached out to customer service in 5/6 and I still haven't heard a response. I order frequently from Jiffy but this last order is unacceptable!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Items wasn't correct sizing / had background",
+          "text": "Jiffy is a good website i just feel like my transfers wasn't the correct sizing. Also, for some of my transfers it had outlines around it wasn't all the way clear very dissatisfied about this.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Good quality clothing at a reasonable price",
+          "text": "I have always had an excellent experience with Jiffy. Their clothing is good quality and prices are very reasonable. Delivery is also very fast!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Loved it",
+          "text": "They did an awesome job on my DTF stickers and my iron prints. They got the to in a day and I asked for a couple of edits and they came out picture perfect. I will definitely be buying from Jiffy again. Thanks everyone for the great service!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Great product",
+          "text": "Product delivered correctly and quickly. The tape used on the box broke loose allowing the box to open, fortunately the shirts which were now exposed did not get dirty. Perhaps a box liner or a bax for the shirts would be a good idea.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Wrong color.",
+          "text": "I specially asked for a white graphic. I chatted for 20 minutes before I ordered to make sure. They came black. I need these Wednesday for a fund raiser. I am pissed! My invoice says please print in white! Any you people can send a survey but not answer emails! Terrible. I need to complete t-shirts for WEDNESDAY!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Transfers",
+          "text": "I ordered transfers and they were sent wrong color issued replacements and they were sent wrong also and I have not heard back from anyone out money on 18 transfers",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Gang Sheet mishap",
+          "text": "I really wish I had really known how to build a gang sheet or there was more help building one. I spent soooooo much money on this tnat I don't have to not be able to use it. I think if there were questions leading up to the build part like is this your first gang sheet etc I wouldn't be throwing a whole sheet away. I am heartbroken and left with 100 plus dollars of nothing I can use. I also couldn't attach the order to my normal acct so that wasn't great either.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Best service out there",
+          "text": "I've been using them for over a year and they are hands down the easiest to work with. I've tried a couple others and none hold a candle to the ease of service with returns and refunds. Better pricing most times as well. Have spent thousands here and plan to keep doing so.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "They made it right",
+          "text": "I had an issue with an order not arriving on time. Not only did they replace the order but I recieved a full refund. I still had to get the shirts done locally since the first order didn't arrive when it was needed but they did what they could to make it right.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Excellent customer service from Jiffy",
+          "text": "I purchase mainly two specific groups of t shirts. Normally they all fit well however on occasion a few may not fit properly. If this happens Jiffy's customer service handles the issue quickly.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Shipping delays and qualitiy issues",
+          "text": "On my last 2 orders i had shipping delays because it was dropped off at the UPS store after there cutoff and this caused me to not hit my deadline. The prints are very very thing compared to the other places online and thats causes them to crack and rip while applying.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Happy, would use again",
+          "text": "The prices were great. The shirts are great. Lots of color options. Best thing, they arrived quickly. I was able to finish my project early.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Second time, second disappointment",
+          "text": "This is the second poor experience with jiffy transfers. The transfers I received were blurry images. Some of the prints did not have white ink or adhesive powder applied to the back. Reached out and have yet to hear back about the order other than an automated \"we will look into it\" email.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-06",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "We will be ordering again",
+          "text": "Our experience was great with jiffy. It was our first large job and our order was not right. Jiffy was great to contact us and credit the mistake and get it fixed quickly.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-11",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Size /delayed delivery issues",
+          "text": "I placed an order went by your full front size for youth shirts and they were more pocket size than full front. I have reached out over 6'times and have no resolution. I had to pay a local vendor $83 to correct your error and I still have not been updated.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-10",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "AI DTF Adjustments",
+          "text": "I wanted a color matched on several transfers. The shades are not even close. I entered my phone number for review, but never received a text. I did not get an opportunity to review.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-10",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "A little confusing but simle",
+          "text": "A little confusing but simle",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.75,
+          "date": "2025-10-15",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "So far so good",
+          "text": "So far so good. Easy to use",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Help chat was awesome!",
+          "text": "Help chat was awesome!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Everything was pretty easy",
+          "text": "Everything was pretty easy. I am very nervous about placing a last-minute order. Check back with me after my delivery on Thursday.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Quick and easy just like I like it",
+          "text": "Quick and easy just like I like it",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The app is not user friendly",
+          "text": "The app is not user friendly. I kept with it for the pricing, but the free shipping is manipulative, the graphics are awful. Just overall seems like a scam. If I didn't personally know other people who have ordered from here I would not have completed the purchase",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Easy and fast",
+          "text": "Easy and fast",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Great very very good",
+          "text": "Great very very good",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "This is the first time I've ordered T-shirts from here",
+          "text": "This is the first time I've ordered T-shirts from here. I just ordered DTF transfers yesterday. Ordering process was easy",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-14",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews/jiffy.com?page=5",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.smartcustomer.com/reviews/jiffy.com?page=5",
+    "index": 405,
+    "parent_url": "https://www.smartcustomer.com/reviews/jiffy.com",
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.85,
+      "items": [
+        {
+          "type": "review",
+          "title": null,
+          "text": "I'm very happy with all of my orders with jiffy.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-21",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I'm sold on being a jiffy customer, there's really no reason for me to shop anywhere else. Great prices and product plus great customer service. I do wish I could use a different carrier UPS in my area is not what it used to be.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-03-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I took a chance a while back and placed an order with Jiffy not knowing much about the company. I couldn't be happier with everything that I've received customer service is great prompt service great turnaround I won't go anywhere else",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-03-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Products matched descriptions of sizing, color, quality of fabric and fit. Delivery time and method accurate. I would definitely make future purchases with this company.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-21",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Orders ship super fast and mine have always arrived within 48hours of placing my order. I have ordered multiple times and been happy with the products each time. Only once one shirt had some dirty marks in it, but it came out with a damp cloth.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-21",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I placed an order on April 30th and received an email that my order had been processed to be shipped. The company provided a tracking number and everything. I followed up a few days later only to find out more order was \"lost\" even though the label's tracking shows no items were ever picked up or sent. There's no contact information to reach the company in an emergency situation. You have the option of AI generation chat or waiting 12 hours for someone to email you back. I would not recommend unless you have time to allow for mistakes because a refund or store credit does not satisfy an issue when you're depending on something that helps celebrate a milestone.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-21",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I never received my items. UPS says delivered, but they never made it. I have had other items from different companies also lost in the mail from UPS. Please consider sticking to FedEx and USPS.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Great DTF stickers, quality of apparel, DTF transfers, the only issue that I had was there was not attention paid to the detailed request for my printed logo.",
+          "rating": 4.0,
+          "scale": "5-star",
+          "sentiment": "neutral",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Very disappointed in my last order. My order before was perfect this one a lot of the inside vinyl was missing pieces of it and now full.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "The custom logo was printed upside-down. I notified Customer Service but all I've heard back is a promise that they'll look into it within 12 hrs, and that was on May 5th. Nothing so far",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I have previously had great experiences with Jiffy's speed and service, so when the promised date on my order was the day I needed the shirts, I wasn't worried about it. However, the shirts didn't begin processing until about 36 hours before I needed them to arrive, and I woke up the day before to an alert that shipping had been delayed. I spent 4 hours that morning trying to get a hold of a human being to figure out what was going on and if the shirts could still arrive in time. I tried live chat, email, and I scoured the site for a phone number, but I received no responses from anyone. I finally gave up and ordered the shirts from another supplier so I could ensure I would have them in on time. Because of the lack of communication, I had to spend an additional $225 on the same shirts I already ordered,. The worst part is that I still have received NO communication from anyone at Jiffy. Such a completely unacceptable experience top to bottom.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "It's been 4 weeks now since I have had a full conversation with a representative on questions I have that I need to speak to someone for answers to meet my questions. You need a full team on board to handle the volume of that is necessary especially for those purchasing from you that is running a business.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I ordered 2 different sizes of the sweatshirts for a special event. One shirt they sent was NOT the size I ordered. They resent the correct size AND got it to me before the event I needed it for. VERY PLEASED.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I have contacted by email as I was supposed to about my order being incorrect and have not received a response yet. I had to cancel customers orders and lose out on money because I was sent black shirts instead of the Martin shirts I paid for. And guess what it has been more than two days and still no answer back to fix this problem!",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I wanted to return t shirt which was mis-sized. It said medium but was much bigger than a medium. The money was refunded but what I wanted was the same tshirt replaced. Now I would have to buy it again and pay another shipping charge! There is no phone number to be able to talk with anyone.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "The ordering process was easy. I was able to order my transfer and got exactly what I ordered. The onesies were really nice and my client really enjoyed it!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Ordered stickers. Got my product back and the color was not what I picked. Reached out for a solution and didn't get a response, a refund or a replacement.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I have been using jiffy for some time now and I love their products from their shirts to their transfers... Now I placed an order on May 4th paid the extra shipping fee that showed my order would be here by May 6th... May 6th arrives no shirts May 7th arrives no shirts May 8th arrives no shirts and here we are May 9th and I still have no shirts. I reached out to them they refunded my shipping fee, but I'm still out $50 worth of shirts and I have lost a customer due to this. The one star rating on product it's just that because I have yet to receive the product I ordered",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I usually love ordering from Jiffy. I've only had one issue prior to my most recent one and customer service had that problem fixed and new products shipped within a couple hours. I recently placed several large orders for a fundraiser shirt and one of them I received a completely wrong color. I'm talking 15+ shirts that were supposed to be red and ended up with charcoal gray. I contacted customer service as soon as I opened my box and it's been 2 days and I still haven't received a response.",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-20",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "My transfers look great. Unfortunately, this was my first time using them. I found a tutorial from Jiffy on YouTube. It said 270 degrees and to press for 10 seconds. I followed the instructions exactly as stated. The following day when my daughter was wearing her rash guard to Jiu-Jitsu practice, the transfer started coming off. When we got home, I googled why that would happen. It lead me to another video, again from Jiffy. This one said I should have set the temperature to 300-320 and to press it for 20 seconds. I re-pressed it and it seems to be staying ok. I think a link to correct instructions would be very helpful for first timers.",
+          "rating": 4.0,
+          "scale": "5-star",
+          "sentiment": "neutral",
+          "confidence": 0.95,
+          "date": "2026-05-19",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I have ordered shirts for our staff more than one time. And I will continue to order when we are in need of shirts. Quick, fast, speedy turnaround and great quality shirts.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-19",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "This was my first time ordering I did have to order transfers twice. I love the quality of the transfer however, my transfers was delayed. And the website told me to use a code to get a discount in the code did not work so that kind of rubbed me the wrong way I am going to look into different sites to do my transfers because when my customers are expecting their T-shirts a certain day. I need to receive my transfers at the time that you guys say it will be delivered.",
+          "rating": 3.0,
+          "scale": "5-star",
+          "sentiment": "neutral",
+          "confidence": 0.95,
+          "date": "2026-05-19",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "A little confusing but simle",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "So far so good",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Help chat was awesome!",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Everything was pretty easy. I am very nervous about placing a last-minute order. Check back with me after my delivery on Thursday.",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Quick and easy just like I like it",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "The app is not user friendly. I kept with it for the pricing, but the free shipping is manipulative, the graphics are awful. Just overall seems like a scam. If I didn't personally know other people who have ordered from here I would not have completed the purchase",
+          "rating": 1.0,
+          "scale": "5-star",
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Easy and fast",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "Great very very good",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "This is the first time I've ordered T-shirts from here. I just ordered DTF transfers yesterday. Ordering process was easy",
+          "rating": 5.0,
+          "scale": "5-star",
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-25",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews/jiffy.com?page=6",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://github.com/dcaley5005/JiffyShirts",
+    "index": 83,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.95,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "/dcaley5005/JiffyShirts?page=2",
+        "has_link": true
+      }
+    }
+  },
+  {
+    "url": "https://www.sitejabber.com/reviews/jiffy.com?page=3",
+    "index": 86,
+    "parent_url": null,
+    "data": {
+      "page_type": "product_reviews",
+      "overall_sentiment": "negative",
+      "overall_confidence": 0.85,
+      "items": [
+        {
+          "type": "review",
+          "title": "Lifesavers & Timesavers",
+          "text": "I've had a few custom orders that had really tight timelines recently and jiffy has always come through with my product getting to me within 48 hours and my transfers are exactly what I ordered, with artist edits and requests",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Not what I ordered",
+          "text": "Not what I ordered for the second time my order was wrong printed in another color other than what I wanted and there's no service or anything to contact and because it's a transfer, it will not allow you to return or refund I think this is what I've been ordering For years and last 2 orders are not what I ordered",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "The shirts were very nice and very comfortable that I ordered and the transfers were awesome oh my goodness I don't know what else to say",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Never received my delivery",
+          "text": "You need to find a different delivery service one that can find my address and make the delivery. The latest delivery I never received and the delivery prior to that your driver got lost. I had to go out and rescue him. Find a different delivery service.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Delayed order",
+          "text": "I placed two orders in one day to have in time for Mother's Day. The first order did not arrive until the Monday after while the second order arrived on the Friday before. $220 of prints I can't use. I've put in several support tickets with zero response.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-25",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Perfect!",
+          "text": "This was my first time ordering custom shirts from Jiffy. I've ordered dtf prints and blank shirts for my own crafting needs in the past and always been thoroughly satisfied with the delivery speed and quality of everything! This custom order was for a fundraiser for a coworker battling breast cancer and the volume wasn't something I was comfortable with doing on my own as I'm just a part time amateur crafter. This was by far the best option and everyone was thoroughly impressed with the delivery speed and the quality of the shirts that we received! I'd HIGHLY recommend Jiffy to anyone looking for blanks, dtf prints or if you don't have the equipment to do it yourself their custom print option!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-23",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Awesome Quality and Super Quick!",
+          "text": "I've purchased numerous times. Always super quick shipping for a custom printed transfer. I have a cricut that I can throw away. Jiffy's reasonable transfers are outstanding!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-23",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Color was off",
+          "text": "Color was off attempted to request a reprint twice and never received a response but received multiple requests to submit a review so here it is. Sent pictures with my request to replace and never received any response. Should have just ordered from another company when I received the bad colors and moved on but expected quick response now my customer is even more delayed",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "They always drop prints off to ship at the UPS store",
+          "text": "Updated review I've said this to them a million times to whomever is shipping orders from their myrtle beach, sc print shop to have them stop taking it to a ups store. I live in a small town is NW Pennsylvania we have a UPS hub thatvthings can be dropped off directly at. So if i have one here in my tiny town I know they have one in that town that is much much bigger than mine. It will sit there for 2 extra days no matter how big or small the order is. I have placed hundreds of orders to the point where someone from customer service called me over another issue and I told them about this and hia response was wow I've never seen someone's account that has placed this many orders I am in the 450 range now. I think after that call I got my prints in a timely fashion twice and now we are right back to dropping them atvthe UPS Store again. Other than that jiffy is amazing. If they could just get their Myrtle Beach printing branch to stop dropping atvthe UPS store everytime it would be even more amazing.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Always Great Selection and Service",
+          "text": "Previous review I am always able to find what i need on Jiffy. If I ever have an issue with an order they are always quick to rectify it.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2025-10-09",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Eh!",
+          "text": "I suppose it happens once in a while you'll get a defective item, I don't hold fault with Jiffy however they've always been great, my issue was with the shirt manufacturer and the fact that the bottom seam of the shirt was completely unseen I can't even tell it was even attempted it's just missing. I messaged Jiffy regarding it and requested a replacement I'm still waiting to hear from them.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Awful prints",
+          "text": "My prints were double printed on top of themselves and look awful. I have deadlines to meet. I already failed an order over the weekend due to this issue. I have several large orders needing filled in 24 hours and I have yet to hear back. I filed a claim immediately, upon receiving my product. Your claim department said I would hear back within 24 business hours. I have yet to hear anything. At this point I would be better off requesting a refund and resubmitting but your chat bot told me that was not an option.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Horrible communication",
+          "text": "I have been trying to reach someone for support for a week now tried at least 3-4 times many different ways - there is no phone number the AI bot sends you to put in a ticket I put in a ticket 2 different ways and still have not gotten communication from anyone. My order was shipped before I approved the edits. I dont like the DTF's I received I will need to order again but hesitant as I am not getting communication in any way shape or form!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Super speedy delivery!",
+          "text": "Some of the moms at my daughter's youth sports tournament were talking about fun things to do for the following Mother's Day weekend. We settled on the idea to have shirts made, but weren't sure it could get pulled off because it was so last minute. I took charge of the project and quickly uploaded our pictures with design into the website by Monday evening. The website said it would have delivery by Friday - amazing and absolutely perfect! The shirts arrived just as promised and everyone loved them.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Worse Experience Ever",
+          "text": "I several custom shirts. There was an error on the printing side and they sent a replacement that arrived 3 days after the event. Once I saw it would be late I ordered dtf transfers that were suppose to be next day and they showed up two days later. Horrible customer service as there is none other than a bot.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Easy to order, reasonable delivery times",
+          "text": "The Jiffy website is very easy to use, with a large product offering. Ordering products was easy, as were returns. Returns made are not a reflection of Jiffy or the products that they offer.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "The tape used",
+          "text": "Updated review The tape used to close them after you rolled them up ruined the iron-ons! I've never had them taped before I was extremely disappointed. No returns allowed so in the trash they went!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Disappointed this time",
+          "text": "Previous review For the first time since I've started using Jiffy. Many of my prints arrived bent with creases as well as the color was off and ruined the print completely. No returns so I was stuck with about 10 prints I had to throw away",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2025-08-08",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I order alot from Jiffy, mainly with great satisfaction. But this order was unsatisfactory",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": null,
+          "text": "I ordered the UV stickers and the cut. The cut was all off, the cut was leading into the design leaving the design half cut off, uneven and made some of the labels unusable.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Quick, simple, damn near perfect!",
+          "text": "I think the sweatshirt i ordered seems a little big for an XL. Besides that, the quality of the material and more importantly the image is perfect! Will be ordering in the future!",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Poor Delivery",
+          "text": "My tee shirts were stolen after they were delivered after hours at a clearly marked business. I still have not heard back from jiffy about my claim.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "negative",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        },
+        {
+          "type": "review",
+          "title": "Great transfers.",
+          "text": "I started out having my transfers cut before shipping. Now I'm into the gang buying. I just recived my first 20' roll. Very nice! Great colors. They transfer very easy. Cutting the hang transfer roll wasn't to bed. Kind of enjoyed it really. I recommend this company for all your printing needs. Thank you! Getting my next gang pictures ready for another 20ft'er.",
+          "rating": null,
+          "scale": null,
+          "sentiment": "positive",
+          "confidence": 0.95,
+          "date": "2026-05-22",
+          "time": null
+        }
+      ],
+      "pagination": {
+        "type": "next_page",
+        "href": "/reviews/jiffy.com?page=4",
+        "has_link": true
+      }
+    }
   }
 ]

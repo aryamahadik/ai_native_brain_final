@@ -1,6 +1,6 @@
 {
-  "total": 57,
-  "open": 48,
+  "total": 61,
+  "open": 52,
   "partial": 4,
   "blocked": 4,
   "failed": 1,
@@ -575,6 +575,46 @@
       "blocked_after_page": null,
       "block_reason": null,
       "note": "2 page(s) fully accessible"
+    },
+    "https://towardsdev.com/this-is-how-i-scrape-99-of-websites-step-by-step-guide-40356d673d73": {
+      "status": "open",
+      "domain": "towardsdev.com",
+      "pages_scraped": 1,
+      "captcha": true,
+      "captcha_bypassed": true,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) accessible — captcha was present but bypassed"
+    },
+    "https://www.smartcustomer.com/reviews/jiffy.com": {
+      "status": "open",
+      "domain": "www.smartcustomer.com",
+      "pages_scraped": 5,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "5 page(s) fully accessible"
+    },
+    "https://github.com/dcaley5005/JiffyShirts": {
+      "status": "open",
+      "domain": "github.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
+    },
+    "https://www.sitejabber.com/reviews/jiffy.com?page=3": {
+      "status": "open",
+      "domain": "www.sitejabber.com",
+      "pages_scraped": 1,
+      "captcha": false,
+      "captcha_bypassed": false,
+      "blocked_after_page": null,
+      "block_reason": null,
+      "note": "1 page(s) fully accessible"
     }
   }
 }
