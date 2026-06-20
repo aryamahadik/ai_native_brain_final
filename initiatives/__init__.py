@@ -12,5 +12,7 @@ from .store import (  # noqa: F401
     get_initiative,
     update_initiative,
     set_hypotheses,
+    apply_file_update,
     delete_initiative,
 )
+from . import files  # noqa: F401 — per-initiative attached files stored as Notion-like pages

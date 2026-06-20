@@ -24,6 +24,7 @@ export const NAV_GROUPS = [
     { id: 'initiatives',  label: 'Initiatives',       icon: 'i-star' },
     { id: 'launches',     label: 'Launches',          icon: 'i-rocket' },
     { id: 'livechat',     label: 'Live chat',         icon: 'i-users' },
+    { id: 'pages',        label: 'Pages',             icon: 'i-file' },
   ] },
   { title: 'Knowledge', items: [
     { id: 'sources',      label: 'Sources & scrapes', icon: 'i-layers' },

@@ -13,6 +13,7 @@ import TeamPage from '@/components/team/TeamPage';
 import ActivityLog from '@/components/activity/ActivityLog';
 import ProductsPage from '@/components/products/ProductsPage';
 import InitiativesPage from '@/components/initiatives/InitiativesPage';
+import PagesPage from '@/components/pages/PagesPage';
 import DataPage from '@/components/data/DataPage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
@@ -307,6 +308,7 @@ export default function App() {
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
     else if (activeSection === 'initiatives') content = <InitiativesPage workspaceId={activeWorkspaceId} onNavigate={setActiveSection} />;
+    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} />;
     else if (activeSection === 'data') content = <DataPage />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage

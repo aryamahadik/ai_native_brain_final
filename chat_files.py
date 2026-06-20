@@ -29,6 +29,14 @@ import subprocess
 MAX_BYTES = int(os.environ.get("CHAT_ATTACH_MAX_BYTES", str(25 * 1024 * 1024)))   # 25 MB upload cap
 MAX_CHARS = int(os.environ.get("CHAT_ATTACH_MAX_CHARS", str(120_000)))            # ~30k tokens cap
 
+# Make Kreuzberg's Tesseract OCR backend functional: point TESSDATA_PREFIX at an installed tessdata dir
+# (Kreuzberg's bundled binary otherwise looks for a build-time CI path that doesn't exist → OCR fails).
+if not os.environ.get("TESSDATA_PREFIX"):
+    for _td in ("/opt/homebrew/share/tessdata", "/usr/local/share/tessdata", "/usr/share/tessdata"):
+        if os.path.isfile(os.path.join(_td, "eng.traineddata")):
+            os.environ["TESSDATA_PREFIX"] = _td
+            break
+
 # ── PP-OCRv5 (isolated PaddleOCR venv + subprocess) ──────────────────────────────────────────────────
 _PPOCR_VENV = os.path.expanduser(os.environ.get("CHAT_PPOCR_VENV", "~/.ppocr-venv"))
 _PPOCR_PY = os.path.join(_PPOCR_VENV, "bin", "python")

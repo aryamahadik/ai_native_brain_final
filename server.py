@@ -56,6 +56,7 @@ import auth.context as _auth_ctx  # per-request active-workspace DB routing (set
 import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
 import products  # per-workspace Product entities (container that owns a product's data; coverage toggles)
 import initiatives  # per-workspace Initiative entities (created from a completed investigation)
+import pages as pages_store  # per-workspace user-authored Notion-like pages (block tree in ArcadeDB)
 from initiatives import source_links as _source_links  # per-integration deep links for signal rows
 
 # ── Models ───────────────────────────────────────────────────────────────────
@@ -808,6 +809,26 @@ class InitiativeUpdate(BaseModel):
 
 class HypothesisAnchor(BaseModel):
     anchored: bool = True           # Validate → Hypotheses: pin/unpin a hypothesis as a leading explanation
+
+
+# ── Pages (Notion-like) ──
+class PageCreate(BaseModel):
+    title: str | None = ""
+    icon: str | None = ""
+    parent_id: str | None = None
+
+
+class PageMetaUpdate(BaseModel):
+    title: str | None = None
+    icon: str | None = None
+    archived: bool | None = None
+    order: float | None = None
+    parent_id: str | None = None
+
+
+class BlocksSave(BaseModel):
+    blocks: list = []
+    rev: int | None = None          # optimistic-concurrency token (reject a stale full-array save)
 
 
 @app.get("/api/initiatives")
@@ -1756,6 +1777,235 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
                     target_type="initiative", target_id=iid, target_label=it.get("name") or "",
                     meta={"hypothesis": hid})
     return _hyp_envelope(cards, overall, threshold)
+
+
+# ── Initiative FILES → attach a file, store it as a NOTION-LIKE PAGE, let it UPDATE the initiative ──
+# The user attaches a file to an initiative (which was created from an investigation). The file is read
+# in FULL (PP-OCRv5 / Kreuzberg), turned into Notion-style blocks (no raw bytes stored), and an LLM judges
+# whether it brings FRESH, RELEVANT evidence — if so it UPDATES the initiative it came from (confidence,
+# problem statement, a recorded insight). Conservative + grounded: bounded confidence delta, only on
+# relevant+fresh, every change logged on both the file and the initiative.
+def _assess_initiative_file(it, filename, text):
+    """LLM: does this attached file bring FRESH, RELEVANT evidence to the initiative, and how should it
+    shift confidence? Conservative + grounded; deterministic JSON fallback on any failure (never raises)."""
+    snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
+    ps = it.get("problem_statement") if isinstance(it.get("problem_statement"), dict) else {}
+    hyps = (it.get("hypotheses") or it.get("hypotheses_src") or [])
+    hyp_lines = "; ".join((h.get("statement") or "")[:120] for h in hyps[:4] if isinstance(h, dict))
+    ctx = (f"INITIATIVE\nName: {it.get('name', '')}\n"
+           f"Problem: {ps.get('what') or snap.get('root_cause', '')}\n"
+           f"Root cause (from the investigation): {snap.get('root_cause', '')}\n"
+           f"Investigation question: {(it.get('source') or {}).get('query', '')}\n"
+           f"Current confidence: {_si(it.get('confidence_pct'))}%\n"
+           f"Key hypotheses: {hyp_lines}\n\n"
+           f"ATTACHED FILE ({filename}):\n{(text or '')[:8000]}")
+    sys = ("You decide whether a newly ATTACHED FILE brings FRESH, RELEVANT evidence to a product initiative "
+           "(created from an investigation) and whether it should shift the initiative's confidence in its "
+           "root cause. Be CONSERVATIVE and grounded — only fresh=true when the file adds NEW information "
+           "about THIS initiative's problem that isn't already reflected. Never invent. Return ONLY JSON: "
+           "{\"relevant\":bool,\"fresh\":bool,\"reason\":\"one sentence\",\"summary\":\"1-2 sentences on the "
+           "file's relevant content\",\"confidence_delta\":int(-25..25; how the new evidence shifts confidence "
+           "in the root cause, 0 if none/irrelevant),\"confidence_reason\":\"why\",\"problem_refinement\":\"\" "
+           "or a refined one-sentence problem statement,\"insight\":\"\" or a one-sentence finding worth "
+           "recording on the initiative}.")
+    fb = {"relevant": False, "fresh": False, "reason": "Could not assess the file.", "summary": "",
+          "confidence_delta": 0, "confidence_reason": "", "problem_refinement": "", "insight": ""}
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
+                               max_tokens=1400, reasoning_effort="low", seed=7)
+        obj = _parse_json_obj(out)
+        if not isinstance(obj, dict):
+            return fb
+        obj["relevant"] = bool(obj.get("relevant"))
+        obj["fresh"] = bool(obj.get("fresh")) and obj["relevant"]
+        obj["confidence_delta"] = max(-25, min(25, _si(obj.get("confidence_delta"))))
+        for k in ("reason", "summary", "confidence_reason", "problem_refinement", "insight"):
+            obj[k] = str(obj.get(k) or "")
+        return obj
+    except Exception as e:                                    # noqa: BLE001
+        print("assess initiative file failed:", e)
+        return fb
+
+
+def _process_initiative_file(iid, filename, data):
+    """Sync pipeline (runs in a threadpool): extract → Notion blocks → LLM freshness → apply update →
+    store the page. Returns {ok, file, applied, initiative} or {ok:False, error}. Never raises."""
+    import chat_files
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "initiative not found"}
+    ext = os.path.splitext(filename or "")[1].lower().lstrip(".")
+    res = chat_files.extract_text(filename, data)
+    if not res.get("ok") or not (res.get("text") or "").strip():
+        return {"ok": False, "error": res.get("error") or "could not read any text from the file"}
+    text = res["text"]
+    # For authored TEXT/MARKDOWN, parse the RAW bytes (preserves # headings / - lists / | tables that
+    # Kreuzberg flattens); for binary docs (pdf/image/docx/xlsx) use the extracted text.
+    block_text = text
+    if ext in ("md", "markdown", "txt", "text", "rst", "mdown", "markdn"):
+        raw = chat_files._as_plain_text(data)
+        if raw:
+            block_text = raw
+    blocks = initiatives.files.markdown_to_blocks(block_text)
+
+    assess = _assess_initiative_file(it, res.get("name") or filename, text)
+    applied = {"updated": False, "changes": [], "summary": assess.get("summary", ""),
+               "confidence_reason": assess.get("confidence_reason", "")}
+    out_it = it
+    if assess.get("relevant") and assess.get("fresh"):
+        changes = {}
+        delta = _si(assess.get("confidence_delta"))
+        if delta:
+            changes["confidence_pct"] = max(0, min(100, _si(it.get("confidence_pct")) + max(-25, min(25, delta))))
+        pr = (assess.get("problem_refinement") or "").strip()
+        if pr:
+            changes["problem_statement"] = {"what": pr[:280]}
+        ins = (assess.get("insight") or "").strip()
+        if ins:
+            changes["insight"] = {"text": ins[:280], "file": (res.get("name") or filename)[:120],
+                                  "at": initiatives.store._now()}
+        if changes:
+            try:
+                new_it, diff = initiatives.apply_file_update(iid, changes)
+            except Exception as e:                            # noqa: BLE001
+                new_it, diff = None, []
+                print("apply_file_update failed:", e)
+            if diff:
+                applied = {"updated": True, "changes": diff, "summary": assess.get("summary", ""),
+                           "confidence_reason": assess.get("confidence_reason", "")}
+                out_it = new_it or it
+
+    freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
+                 "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
+    try:
+        file_rec = initiatives.files.create_file(iid, {
+            "name": res.get("name") or filename, "ext": ext, "mime": res.get("mime"),
+            "engine": res.get("engine"), "size_bytes": len(data),
+            "chars": res.get("chars") or len(text), "blocks": blocks,
+            "excerpt": initiatives.files.blocks_excerpt(blocks), "freshness": freshness, "applied": applied,
+        })
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": f"could not store the file: {e}"}
+
+    activity.record("initiative.file_attached", title="Attached a file to an initiative",
+                    detail=(res.get("name") or filename), target_type="initiative", target_id=iid,
+                    target_label=it.get("name") or "",
+                    meta={"updated": applied["updated"], "engine": res.get("engine"), "chars": res.get("chars")})
+    return {"ok": True, "file": file_rec, "applied": applied, "initiative": out_it}
+
+
+@app.post("/api/initiatives/{iid}/files")
+async def initiative_upload_file_ep(iid: str, file: UploadFile = File(...)):
+    """Attach a file to an initiative: read it in full (PP-OCRv5/Kreuzberg) → Notion-like page → LLM
+    freshness check → update the initiative if the evidence is fresh. Heavy work runs in a threadpool."""
+    try:
+        data = await file.read()
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": f"upload read failed: {e}"}
+    if not data:
+        return {"ok": False, "error": "empty file"}
+    return await run_in_threadpool(_process_initiative_file, iid, file.filename, data)
+
+
+@app.get("/api/initiatives/{iid}/files")
+def initiative_list_files_ep(iid: str):
+    try:
+        return {"ok": True, "files": initiatives.files.list_files(iid)}
+    except Exception as e:                                    # noqa: BLE001
+        print("list initiative files failed:", e)
+        return {"ok": False, "error": str(e), "files": []}
+
+
+@app.get("/api/initiatives/{iid}/files/{fid}")
+def initiative_get_file_ep(iid: str, fid: str):
+    try:
+        f = initiatives.files.get_file(iid, fid)
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "file": f} if f else {"ok": False, "error": "not found"}
+
+
+@app.delete("/api/initiatives/{iid}/files/{fid}")
+def initiative_delete_file_ep(iid: str, fid: str):
+    label = ""
+    try:
+        existing = initiatives.files.get_file(iid, fid)
+        label = (existing or {}).get("name", "") or ""
+        initiatives.files.delete_file(iid, fid)
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    activity.record("initiative.file_removed", title="Removed a file from an initiative", detail=label,
+                    target_type="initiative", target_id=iid)
+    return {"ok": True}
+
+
+# ── Pages — user-authored Notion-like pages (block tree in ArcadeDB, per-workspace) ──
+@app.get("/api/pages")
+def list_pages_ep():
+    try:
+        return {"ok": True, "pages": pages_store.list_pages()}
+    except Exception as e:                                    # noqa: BLE001
+        print("list pages failed:", e)
+        return {"ok": False, "error": str(e), "pages": []}
+
+
+@app.post("/api/pages")
+def create_page_ep(req: PageCreate):
+    try:
+        pg = pages_store.create_page(title=req.title or "", icon=req.icon or "", parent_id=req.parent_id)
+    except Exception as e:                                    # noqa: BLE001
+        print("create page failed:", e)
+        return {"ok": False, "error": str(e)}
+    activity.record("page.created", title="Created a page", detail=pg.get("title") or "Untitled",
+                    target_type="page", target_id=pg.get("id"), target_label=pg.get("title") or "Untitled")
+    return {"ok": True, "page": pg}
+
+
+@app.get("/api/pages/{pid}")
+def get_page_ep(pid: str):
+    try:
+        pg = pages_store.get_page(pid)
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "page": pg} if pg else {"ok": False, "error": "not found"}
+
+
+@app.post("/api/pages/{pid}")
+def update_page_ep(pid: str, req: PageMetaUpdate):
+    patch = {k: v for k, v in req.dict().items() if v is not None}
+    try:
+        pg = pages_store.update_page_meta(pid, patch)
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "page": pg} if pg else {"ok": False, "error": "not found"}
+
+
+@app.post("/api/pages/{pid}/blocks")
+def save_page_blocks_ep(pid: str, req: BlocksSave):
+    """Persist the whole block array (autosave target). POST not PUT — the hardened CORS has no PUT.
+    Returns {ok, rev, blocks} on success or {conflict, rev, blocks} on a stale optimistic-concurrency token."""
+    try:
+        res = pages_store.save_blocks(pid, req.blocks or [], rev=req.rev)
+    except Exception as e:                                    # noqa: BLE001
+        print("save page blocks failed:", e)
+        return {"ok": False, "error": str(e)}
+    return res
+
+
+@app.delete("/api/pages/{pid}")
+def delete_page_ep(pid: str):
+    label = ""
+    try:
+        existing = pages_store.get_page(pid)
+        label = (existing or {}).get("title", "") or "Untitled"
+        pages_store.delete_page(pid)
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    activity.record("page.deleted", title="Deleted a page", detail=label, target_type="page", target_id=pid)
+    return {"ok": True}
 
 
 # ── Validate → Correlations: metric pairs whose activity MOVES TOGETHER (grounded in the KG) ──

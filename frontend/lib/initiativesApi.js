@@ -71,6 +71,45 @@ export async function anchorHypothesis(iid, hid, anchored) {
     { method: 'POST', body: { anchored } });
 }
 
+// ── Initiative FILES (attached → stored as Notion-like pages; may UPDATE the initiative) ──
+// List returns lean file cards: { ok, files:[{id,name,ext,mime,engine,size_bytes,chars,block_count,
+//   excerpt,freshness:{relevant,fresh,reason,summary},applied:{updated,changes,summary},created_at}] }.
+export async function getInitiativeFiles(iid) {
+  const d = await call(`/api/initiatives/${encodeURIComponent(iid)}/files`);
+  return (d && d.files) || [];
+}
+
+// The full file incl. its `blocks` (the Notion page).
+export async function getInitiativeFile(iid, fid) {
+  const d = await call(`/api/initiatives/${encodeURIComponent(iid)}/files/${encodeURIComponent(fid)}`);
+  if (!d?.ok || !d.file) throw new Error(d?.error || 'Could not load the file');
+  return d.file;
+}
+
+// Upload a file (multipart). Returns { ok, file, applied:{updated,changes,summary,confidence_reason},
+// initiative } — `initiative` is the (possibly updated) initiative. Long-running (extract + LLM).
+export async function uploadInitiativeFile(iid, file, signal) {
+  const fd = new FormData();
+  fd.append('file', file, file.name);
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/api/initiatives/${encodeURIComponent(iid)}/files`,
+      { method: 'POST', credentials: 'include', body: fd, signal });
+  } catch {
+    throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok || !data?.ok) throw new Error((data && (data.error || data.detail)) || `Upload failed (${res.status})`);
+  return data;
+}
+
+export async function deleteInitiativeFile(iid, fid) {
+  const d = await call(`/api/initiatives/${encodeURIComponent(iid)}/files/${encodeURIComponent(fid)}`, { method: 'DELETE' });
+  if (!d?.ok) throw new Error(d?.error || 'Could not delete the file');
+  return true;
+}
+
 export async function createInitiative({ result, product_id = null, thread_id = null, message_id = null }) {
   const data = await call('/api/initiatives', { method: 'POST', body: { result, product_id, thread_id, message_id } });
   if (!data?.ok || !data.initiative) throw new Error(data?.error || 'Could not create the initiative');
@@ -89,4 +128,8 @@ export async function deleteInitiative(id) {
   return true;
 }
 
-export default { listInitiatives, getInitiative, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis, createInitiative, updateInitiative, deleteInitiative };
+export default {
+  listInitiatives, getInitiative, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
+  getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
+  createInitiative, updateInitiative, deleteInitiative,
+};

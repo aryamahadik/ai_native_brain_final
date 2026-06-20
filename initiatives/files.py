@@ -1,0 +1,243 @@
+"""initiatives.files — per-initiative attached files, stored as NOTION-LIKE PAGES (not raw bytes).
+
+A file the user attaches to an initiative is extracted to text (PP-OCRv5 / Kreuzberg, in the server),
+parsed into a list of structured BLOCKS (headings / paragraphs / lists / tables / code / quote / divider
+— the "page" Notion renders), and stored in ArcadeDB. The raw file bytes are NEVER persisted — only the
+rendered page + metadata + the LLM's freshness verdict + whatever initiative update it triggered.
+
+Per-workspace isolation via the same auth.context contextvar the initiatives store uses (we reuse its
+low-level arcade helper). ArcadeDB DOCUMENT type `initiative_files` (no index — small per initiative).
+"""
+import re
+import uuid
+
+from .store import _arcade, _active_db, _active_workspace_id, _now, ensure_schema as _ensure_init_schema, ARCADE_DB  # noqa: F401
+
+_TYPE = "initiative_files"
+_ready = set()
+
+
+def ensure_schema(target=None):
+    target = target or _active_db() or ARCADE_DB
+    if target in _ready:
+        return target
+    try:
+        _arcade(f"CREATE DOCUMENT TYPE {_TYPE} IF NOT EXISTS", None, target, kind="command")
+        _ready.add(target)
+    except Exception as e:  # pragma: no cover
+        print("[initiative_files] ensure_schema failed:", e)
+    return target
+
+
+# ── Markdown / plain text → Notion-like blocks ───────────────────────────────────────────────────────
+_MAX_BLOCKS = 4000
+_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
+_BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
+_NUMBERED = re.compile(r"^\s*\d+[.)]\s+(.*)$")
+_QUOTE = re.compile(r"^>\s?(.*)$")
+_HR = re.compile(r"^\s*([-*_])\1{2,}\s*$")
+_FENCE = re.compile(r"^\s*```(.*)$")
+_TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
+_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}.*$")
+
+
+def _split_row(line):
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def markdown_to_blocks(text):
+    """Parse extracted text/markdown → a Notion-like block list. Robust to PLAIN text (OCR output, no
+    markdown): consecutive non-empty lines fold into a paragraph; blank lines break paragraphs. Markdown
+    cues (#, -, 1., >, ```, ---, | tables) are recognised when present."""
+    blocks = []
+    lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    i, n = 0, len(lines)
+    para = []
+
+    def flush_para():
+        nonlocal para
+        if para:
+            joined = " ".join(s.strip() for s in para if s.strip()).strip()
+            if joined:
+                blocks.append({"type": "paragraph", "text": joined[:4000]})
+        para = []
+
+    while i < n and len(blocks) < _MAX_BLOCKS:
+        line = lines[i]
+        stripped = line.strip()
+
+        # code fence
+        m = _FENCE.match(line)
+        if m:
+            flush_para()
+            lang = (m.group(1) or "").strip()
+            buf = []
+            i += 1
+            while i < n and not _FENCE.match(lines[i]):
+                buf.append(lines[i])
+                i += 1
+            i += 1  # consume closing fence
+            blocks.append({"type": "code", "language": lang, "text": "\n".join(buf)[:8000]})
+            continue
+
+        # markdown table (a row line followed by a separator row)
+        if _TABLE_ROW.match(line) and i + 1 < n and _TABLE_SEP.match(lines[i + 1]):
+            flush_para()
+            header = _split_row(line)
+            i += 2  # header + separator
+            rows = []
+            while i < n and _TABLE_ROW.match(lines[i]):
+                rows.append(_split_row(lines[i]))
+                i += 1
+            blocks.append({"type": "table", "header": header[:12], "rows": [r[:12] for r in rows[:200]]})
+            continue
+
+        if not stripped:
+            flush_para()
+            i += 1
+            continue
+
+        if _HR.match(line):
+            flush_para()
+            blocks.append({"type": "divider"})
+            i += 1
+            continue
+
+        m = _HEADING.match(line)
+        if m:
+            flush_para()
+            lvl = min(len(m.group(1)), 3)
+            blocks.append({"type": f"heading_{lvl}", "text": m.group(2).strip()[:400]})
+            i += 1
+            continue
+
+        m = _BULLET.match(line)
+        if m:
+            flush_para()
+            blocks.append({"type": "bulleted_list_item", "text": m.group(1).strip()[:2000]})
+            i += 1
+            continue
+
+        m = _NUMBERED.match(line)
+        if m:
+            flush_para()
+            blocks.append({"type": "numbered_list_item", "text": m.group(1).strip()[:2000]})
+            i += 1
+            continue
+
+        m = _QUOTE.match(line)
+        if m:
+            flush_para()
+            blocks.append({"type": "quote", "text": m.group(1).strip()[:2000]})
+            i += 1
+            continue
+
+        para.append(line)
+        i += 1
+
+    flush_para()
+    if not blocks:
+        blocks = [{"type": "paragraph", "text": "(no readable content)"}]
+    return blocks[:_MAX_BLOCKS]
+
+
+def blocks_excerpt(blocks, limit=240):
+    """A short plain-text preview from the first text-bearing blocks (for the file list card)."""
+    out = []
+    for b in blocks or []:
+        t = b.get("text") or (" ".join(b.get("header") or []) if b.get("type") == "table" else "")
+        if t:
+            out.append(t)
+        if sum(len(x) for x in out) > limit:
+            break
+    return (" ".join(out))[:limit].strip()
+
+
+# ── CRUD ─────────────────────────────────────────────────────────────────────────────────────────────
+def _shape(r, full=False):
+    out = {
+        "id": r.get("id"),
+        "initiative_id": r.get("initiative_id"),
+        "name": r.get("name") or "",
+        "ext": r.get("ext") or "",
+        "mime": r.get("mime") or "",
+        "engine": r.get("engine") or "",
+        "size_bytes": int(r.get("size_bytes") or 0),
+        "chars": int(r.get("chars") or 0),
+        "block_count": int(r.get("block_count") or 0),
+        "excerpt": r.get("excerpt") or "",
+        "freshness": r.get("freshness") if isinstance(r.get("freshness"), dict) else {},
+        "applied": r.get("applied") if isinstance(r.get("applied"), dict) else {},
+        "created_at": r.get("created_at"),
+    }
+    if full:
+        out["blocks"] = r.get("blocks") if isinstance(r.get("blocks"), list) else []
+    return out
+
+
+def create_file(initiative_id, payload, target=None):
+    """Persist an attached file as a Notion-like page. payload = {name, ext, mime, engine, size_bytes,
+    chars, blocks, excerpt, freshness, applied}. Returns the lean shape (no blocks)."""
+    target = ensure_schema(target)
+    blocks = payload.get("blocks") if isinstance(payload.get("blocks"), list) else []
+    doc = {
+        "id": f"if_{uuid.uuid4().hex[:12]}",
+        "initiative_id": initiative_id,
+        "workspace_id": _active_workspace_id(),
+        "name": (payload.get("name") or "attachment")[:200],
+        "ext": (payload.get("ext") or "")[:16],
+        "mime": (payload.get("mime") or "")[:120],
+        "engine": (payload.get("engine") or "")[:24],
+        "size_bytes": int(payload.get("size_bytes") or 0),
+        "chars": int(payload.get("chars") or 0),
+        "block_count": len(blocks),
+        "blocks": blocks,
+        "excerpt": (payload.get("excerpt") or blocks_excerpt(blocks))[:240],
+        "freshness": payload.get("freshness") if isinstance(payload.get("freshness"), dict) else {},
+        "applied": payload.get("applied") if isinstance(payload.get("applied"), dict) else {},
+        "created_at": _now(),
+    }
+    _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
+    return _shape(doc)
+
+
+def list_files(initiative_id, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_TYPE} WHERE initiative_id=:iid ORDER BY created_at DESC",
+                       {"iid": initiative_id}, target)
+        return [_shape(r) for r in rows]
+    except Exception as e:
+        print("[initiative_files] list failed:", e)
+        return []
+
+
+def get_file(initiative_id, fid, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_TYPE} WHERE id=:fid AND initiative_id=:iid LIMIT 1",
+                       {"fid": fid, "iid": initiative_id}, target)
+        return _shape(rows[0], full=True) if rows else None
+    except Exception as e:
+        print("[initiative_files] get failed:", e)
+        return None
+
+
+def delete_file(initiative_id, fid, target=None):
+    target = ensure_schema(target)
+    try:
+        _arcade(f"DELETE FROM {_TYPE} WHERE id=:fid AND initiative_id=:iid",
+                {"fid": fid, "iid": initiative_id}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[initiative_files] delete failed:", e)
+        return False
+
+
+def count_files(initiative_id, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT count(*) as c FROM {_TYPE} WHERE initiative_id=:iid", {"iid": initiative_id}, target)
+        return int((rows[0] or {}).get("c") or 0) if rows else 0
+    except Exception:
+        return 0

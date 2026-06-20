@@ -6,6 +6,7 @@ import { listInitiatives, getInitiative, getClusterRecords, createInitiative, up
 import { listProducts } from '@/lib/productsApi';
 import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
+import FilesView from './FilesView';
 import './initiatives.css';
 
 // react-force-graph is client-only (canvas/window) — load with SSR off, like the Graph section.
@@ -682,7 +683,8 @@ function InitiativeDetail({ id, onBack }) {
             )}
             {tab === 'Identify' && <IdentifyTab data={data} onOpenCluster={setOpenCluster} />}
             {tab === 'Validate' && <ValidateTab data={data} />}
-            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && <ComingSoon label={tab} />}
+            {tab === 'Files' && <FilesView iid={id} onInitiativeUpdated={setData} />}
+            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && tab !== 'Files' && <ComingSoon label={tab} />}
           </div>
         </>
       )}

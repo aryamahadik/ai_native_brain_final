@@ -79,6 +79,9 @@ def _arcade(sql, params, target, kind="query"):
 
 _ready = set()
 _lock = threading.Lock()
+# a SEPARATE lock for read-modify-write updates (apply_file_update) — must NOT reuse _lock, which
+# ensure_schema/get_initiative acquire (threading.Lock is non-reentrant → would deadlock).
+_update_lock = threading.Lock()
 
 
 def ensure_schema(target=None):
@@ -304,6 +307,7 @@ def _shape(r, detail=False):
         out["hypotheses_src"] = r.get("hypotheses_src") if isinstance(r.get("hypotheses_src"), list) else []
         out["primary_hyp_id"] = r.get("primary_hyp_id") or ""
         out["hypotheses_v"] = _int(r.get("hypotheses_v"))
+        out["file_insights"] = r.get("file_insights") if isinstance(r.get("file_insights"), list) else []
     return out
 
 
@@ -471,6 +475,60 @@ def set_hypotheses(iid, hyps, target=None, touch=False, version=None):
         print("[initiatives] set_hypotheses failed:", e)
         return None
     return get_initiative(iid, target, detail=True)
+
+
+def apply_file_update(iid, changes, target=None):
+    """Apply a file-driven update to an initiative (an attached file brought FRESH evidence). Keeps every
+    confidence read consistent: sets `confidence_pct` + the `confidence` label AND `validate.confidence.
+    overall`, and CLEARS the hypotheses cache (they re-anchor to the new confidence on next view). Can also
+    refine `problem_statement` and append to the `file_insights` log. `changes` =
+    {confidence_pct?, problem_statement?(dict), insight?(dict)}. Returns (fresh_detail_row, applied_diff).
+    Serialized under _update_lock so two concurrent uploads to the SAME initiative can't lose an update."""
+    target = ensure_schema(target)
+    with _update_lock:
+        return _apply_file_update_locked(iid, changes, target)
+
+
+def _apply_file_update_locked(iid, changes, target):
+    existing = get_initiative(iid, target, detail=True)
+    if not existing:
+        return None, []
+    sets, params = [], {"id": iid, "pup": _now()}
+    diff = []
+    if "confidence_pct" in changes and changes.get("confidence_pct") is not None:
+        new_pct = max(0, min(100, _int(changes.get("confidence_pct"), existing.get("confidence_pct"))))
+        if new_pct != _int(existing.get("confidence_pct")):
+            lbl = "high" if new_pct >= 75 else "medium" if new_pct >= 50 else "low" if new_pct >= 30 else "none"
+            sets.append("confidence_pct=:pcpct"); params["pcpct"] = new_pct
+            sets.append("confidence=:pclbl"); params["pclbl"] = lbl
+            diff.append({"field": "confidence", "from": _int(existing.get("confidence_pct")), "to": new_pct})
+            # keep the Validate gauge + hypotheses anchored to the same number
+            val = existing.get("validate") if isinstance(existing.get("validate"), dict) else {}
+            vconf = dict(val.get("confidence") or {})
+            if vconf:
+                vconf["overall"] = new_pct
+                val = {**val, "confidence": vconf}
+                sets.append("validate=:pcval"); params["pcval"] = val
+            sets.append("hypotheses=:pchyp"); params["pchyp"] = []   # rebuild anchored to the new confidence
+    if isinstance(changes.get("problem_statement"), dict) and changes["problem_statement"]:
+        ps = {**(existing.get("problem_statement") or {}), **{k: v for k, v in changes["problem_statement"].items() if v}}
+        if ps != (existing.get("problem_statement") or {}):
+            sets.append("problem_statement=:pcps"); params["pcps"] = ps
+            diff.append({"field": "problem_statement", "to": "refined"})
+    if isinstance(changes.get("insight"), dict) and changes["insight"]:
+        log = existing.get("file_insights") if isinstance(existing.get("file_insights"), list) else []
+        log = (log + [changes["insight"]])[-50:]
+        sets.append("file_insights=:pcfi"); params["pcfi"] = log
+        diff.append({"field": "insight", "to": (changes["insight"].get("text") or "")[:120]})
+    if not sets:
+        return existing, []
+    sets.append("updated_at=:pup")
+    try:
+        _arcade(f"UPDATE {_TYPE} SET {', '.join(sets)} WHERE id=:id", params, target, kind="command")
+    except Exception as e:
+        print("[initiatives] apply_file_update failed:", e)
+        return existing, []
+    return get_initiative(iid, target, detail=True), diff
 
 
 def delete_initiative(iid, target=None):
