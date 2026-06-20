@@ -13,6 +13,7 @@ import {
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
 } from '@/lib/initiativesApi';
 import { fileKind, shortFileName } from '@/lib/chatFiles';
+import { confirmDialog, toast } from '@/lib/notify';
 
 // ── inline icons (stroke, currentColor) ──
 const G = {
@@ -116,7 +117,6 @@ function FreshBadge({ freshness, applied, compact }) {
 
 function NotionPage({ iid, file, onBack, onDelete }) {
   const [full, setFull] = useState(file.blocks ? file : null);
-  const [del, setDel] = useState(false);
   useEffect(() => {
     let live = true;
     if (!file.blocks) getInitiativeFile(iid, file.id).then((f) => { if (live) setFull(f); }).catch(() => { if (live) setFull({ ...file, blocks: [] }); });
@@ -130,8 +130,8 @@ function NotionPage({ iid, file, onBack, onDelete }) {
     <div className="iv-fz-page">
       <div className="iv-fz-page-top">
         <button className="iv-fz-back" onClick={onBack}><Ic k="back" size={15} /> All files</button>
-        <button className="iv-fz-del" onClick={() => (del ? onDelete(file) : setDel(true))} onBlur={() => setDel(false)}>
-          <Ic k="trash" size={14} /> {del ? 'Confirm delete' : 'Delete'}
+        <button className="iv-fz-del" onClick={() => onDelete(file)}>
+          <Ic k="trash" size={14} /> Delete
         </button>
       </div>
       <header className="iv-fz-page-head">
@@ -172,7 +172,6 @@ function ChangeList({ changes, reason }) {
 
 function FileCard({ f, onOpen, onDelete }) {
   const k = fileKind(f.name);
-  const [del, setDel] = useState(false);
   return (
     // a div (not <button>) so the nested delete control is valid interactive content
     <div className="iv-fz-card" role="button" tabIndex={0} onClick={() => onOpen(f)}
@@ -186,9 +185,8 @@ function FileCard({ f, onOpen, onDelete }) {
       <span className="iv-fz-card-right">
         <FreshBadge freshness={f.freshness} applied={f.applied} compact />
         <span className="iv-fz-card-del" role="button" tabIndex={-1}
-          onClick={(e) => { e.stopPropagation(); del ? onDelete(f) : setDel(true); }}
-          onMouseLeave={() => setDel(false)} title={del ? 'Confirm' : 'Delete'}>
-          <Ic k={del ? 'check' : 'trash'} size={14} />
+          onClick={(e) => { e.stopPropagation(); onDelete(f); }} title="Delete">
+          <Ic k="trash" size={14} />
         </span>
       </span>
     </div>
@@ -249,9 +247,13 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
   };
 
   const onDelete = async (f) => {
+    const ok = await confirmDialog(`Delete “${f.name}”? This removes the file from this initiative.`,
+      { title: 'Delete file', confirmLabel: 'Delete' });
+    if (!ok) return;
     setFiles((prev) => (prev || []).filter((x) => x.id !== f.id));
     if (open?.id === f.id) setOpen(null);
-    try { await deleteInitiativeFile(iid, f.id); } catch { load(); }
+    try { await deleteInitiativeFile(iid, f.id); toast('File deleted'); }
+    catch (e) { toast(e?.message || 'Could not delete the file', { type: 'error' }); load(); }
   };
 
   if (open) return <div className="iv-files"><NotionPage iid={iid} file={open} onBack={() => setOpen(null)} onDelete={onDelete} /></div>;

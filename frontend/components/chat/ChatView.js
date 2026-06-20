@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
 import ContextMeter from './ContextMeter';
@@ -63,58 +64,119 @@ function turnSources(m) {
   for (const s of steps) {
     (s.sources || []).forEach((src) => {
       const key = src.url || src.domain;
-      if (key && !seen.has(key)) seen.set(key, { url: src.url, domain: src.domain, favicon: src.favicon, title: src.title });
+      if (key && !seen.has(key)) seen.set(key, { url: src.url, domain: src.domain, favicon: src.favicon, title: src.title, snippet: src.snippet });
     });
     if (s.kind === 'web_read' && (s.url || s.domain)) {
       const key = s.url || s.domain;
-      if (key && !seen.has(key)) seen.set(key, { url: s.url, domain: s.domain, favicon: s.favicon, title: s.detail || s.domain });
+      if (key && !seen.has(key)) seen.set(key, { url: s.url, domain: s.domain, favicon: s.favicon, title: s.detail || s.domain, read: true });
     }
   }
   return [...seen.values()];
 }
 
-// The "N sources" pill — a favicon stack + count, click to expand the source list (Claude/GPT style).
-function SourcesPill({ sources }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [open]);
+// The "N sources" pill — a favicon stack + count. Click TOGGLES the right-side Sources panel (ChatGPT/
+// Claude style): opens it, or closes it if it's already showing this turn's sources (active). The full
+// list lives in <SourcesPanel>, not a cramped inline popover.
+function SourcesPill({ sources, onToggle, active }) {
   if (!sources || !sources.length) return null;
   const favs = []; const seen = new Set();
   for (const s of sources) { const d = s.domain || s.url; if (d && !seen.has(d)) { seen.add(d); favs.push(s); } if (favs.length >= 3) break; }
   return (
-    <div className="cw-srcpill-wrap" ref={ref}>
-      <button type="button" className="cw-srcpill" onClick={() => setOpen((o) => !o)} title="Sources">
-        <span className="cw-srcpill-favs">{favs.map((s, i) => <Favicon key={i} src={s.favicon} domain={s.domain} />)}</span>
-        <span className="cw-srcpill-n">{sources.length} sources</span>
-      </button>
-      {open ? (
-        <div className="cw-srcpill-pop" role="dialog">
-          <div className="cw-srcpill-head">{sources.length} sources</div>
-          <div className="cw-srcpill-list">
-            {sources.map((s, i) => (
-              <a key={i} href={s.url} target="_blank" rel="noopener noreferrer" className="cw-srcpill-row">
-                <Favicon src={s.favicon} domain={s.domain} />
-                <span className="cw-srcpill-row-main">
-                  <span className="cw-srcpill-row-title">{s.title || s.domain}</span>
-                  <span className="cw-srcpill-row-dom">{s.domain}</span>
-                </span>
-              </a>
-            ))}
-          </div>
+    <button type="button" className={`cw-srcpill${active ? ' cw-srcpill--active' : ''}`} aria-pressed={active}
+      onClick={() => onToggle && onToggle()} title={active ? 'Hide sources' : 'View sources'}>
+      <span className="cw-srcpill-favs">{favs.map((s, i) => <Favicon key={i} src={s.favicon} domain={s.domain} />)}</span>
+      <span className="cw-srcpill-n">{sources.length} sources</span>
+    </button>
+  );
+}
+
+// The right-side SOURCES PANEL (ChatGPT/Claude style): SLIDES in/out smoothly from the right, full
+// height, lists every web source the turn used — favicon · publisher · title · snippet — each a
+// clickable card that opens the page in a new tab. Closed ONLY via the ✕ button or Escape (NOT by
+// clicking outside — there is no scrim, so the chat behind stays readable/interactive).
+function SourcesPanel({ sources, onClose }) {
+  const ref = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;                 // always the latest, without re-running the mount effect
+  const closingRef = useRef(false);
+  const [topOffset, setTopOffset] = useState(60);   // sit BELOW the top command bar, not over it
+  // close = slide OUT (Web Animations API), THEN unmount — symmetrical with the slide-in. Guarded so a
+  // double trigger (Escape + ✕) can't fire twice; a setTimeout backstops the onfinish in case it's missed.
+  const close = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    const el = ref.current;
+    let fired = false;
+    const done = () => { if (fired) return; fired = true; onCloseRef.current && onCloseRef.current(); };  // fire ONCE
+    if (el && el.animate) {
+      const a = el.animate(
+        [{ transform: 'translateX(0)', opacity: 1 }, { transform: 'translateX(100%)', opacity: 0.2 }],
+        { duration: 230, easing: 'cubic-bezier(.4,0,.7,1)', fill: 'forwards' });
+      a.onfinish = done;
+      setTimeout(done, 280);   // backstop if onfinish is missed (no-op once `fired`)
+    } else { done(); }
+  }, []);
+  // a content switch (clicking a DIFFERENT turn's pill while open) re-arms the close guard
+  useEffect(() => { closingRef.current = false; }, [sources]);
+  useEffect(() => {
+    // offset the panel below the top command bar (.topbar, ~60px) so it doesn't cover the nav/search.
+    const tb = document.querySelector('.topbar');
+    if (tb) setTopOffset(Math.max(0, Math.round(tb.getBoundingClientRect().bottom)));
+    // Web Animations API for the slide-IN — reliable regardless of paint timing / stale CSS bundle (a
+    // CSS-transition-from-initial-state was jumping instead of animating; a keyframe would need chat.css
+    // which doesn't reload in the preview). Plays once on mount; the panel rests at translateX(0).
+    if (ref.current && ref.current.animate) {
+      ref.current.animate(
+        [{ transform: 'translateX(100%)', opacity: 0.3 }, { transform: 'translateX(0)', opacity: 1 }],
+        { duration: 280, easing: 'cubic-bezier(.32,.72,0,1)' });
+    }
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);   // added ONCE (empty deps) — no per-render churn
+    return () => document.removeEventListener('keydown', onKey);
+  }, [close]);
+  if (!sources) return null;
+  const pretty = (d) => (d || '').replace(/^www\./, '');
+  if (typeof document === 'undefined') return null;   // SSR guard (portal needs a real body)
+  // PORTAL to <body>: a parent with `transform`/`filter`/`will-change` makes `position:fixed` resolve
+  // against THAT ancestor (not the viewport), which pushed the panel's header — and its ✕ — off-screen.
+  // Rendering into <body> makes the panel truly viewport-fixed, so the header + ✕ are always visible.
+  return createPortal(
+    <aside ref={ref} className="cw-srcpanel" role="dialog" aria-label="Sources"
+      style={{ position: 'fixed', top: topOffset, right: 0, bottom: 0, width: 'min(400px, 92vw)', zIndex: 100,
+        background: 'var(--canvas)', borderLeft: '1px solid var(--hairline-strong)', borderTop: '1px solid var(--hairline)',
+        boxShadow: '-18px 0 50px rgba(0,0,0,0.22)', display: 'flex', flexDirection: 'column' }}>
+      <div className="cw-srcpanel-head"
+        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 14px 12px', borderBottom: '1px solid var(--hairline)', flex: 'none', background: 'var(--canvas)' }}>
+          <span className="cw-srcpanel-title" style={{ fontWeight: 600, fontSize: 'var(--t-md, 16px)', color: 'var(--ink)' }}>Sources</span>
+          <span className="cw-srcpanel-count" style={{ fontSize: 'var(--t-xs, 12px)', color: 'var(--ink-4)', background: 'var(--sunken, var(--pearl))', borderRadius: 20, padding: '1px 8px' }}>{sources.length}</span>
+          <button type="button" className="cw-srcpanel-x" onClick={close} aria-label="Close sources" title="Close"
+            style={{ marginLeft: 'auto', border: '1px solid var(--hairline-strong)', background: 'var(--sunken, var(--pearl))', color: 'var(--ink-2, var(--ink))', cursor: 'pointer', display: 'grid', placeItems: 'center', width: 30, height: 30, borderRadius: 8 }}>
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
         </div>
-      ) : null}
-    </div>
+        <div className="cw-srcpanel-list"
+          style={{ flex: 1, overflowY: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {sources.map((s, i) => (
+            <a key={`${s.url || s.domain}-${i}`} href={s.url} target="_blank" rel="noopener noreferrer" className="cw-srccard"
+              style={{ display: 'block', textDecoration: 'none', padding: '11px 12px', border: '1px solid var(--hairline)', borderRadius: 'var(--r-sm, 10px)' }}>
+              <div className="cw-srccard-top" style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 5 }}>
+                <Favicon src={s.favicon} domain={s.domain} />
+                <span className="cw-srccard-dom" style={{ fontSize: 'var(--t-xs, 12px)', color: 'var(--ink-4)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pretty(s.domain) || 'source'}</span>
+                {s.read ? <span className="cw-srccard-read" style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--accent)', border: '1px solid var(--accent-weak-line, var(--hairline))', borderRadius: 5, padding: '0 5px' }}>read</span> : null}
+              </div>
+              <div className="cw-srccard-title" style={{ fontSize: 'var(--t-sm, 14px)', fontWeight: 550, color: 'var(--ink)', lineHeight: 1.35, marginBottom: s.snippet ? 4 : 0 }}>{s.title || pretty(s.domain)}</div>
+              {s.snippet ? <div className="cw-srccard-snip" style={{ fontSize: 'var(--t-xs, 12px)', color: 'var(--ink-3, var(--ink-4))', lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{s.snippet}</div> : null}
+            </a>
+          ))}
+        </div>
+    </aside>,
+    document.body,
   );
 }
 
 // Toolbar under a completed assistant answer: copy · like · dislike · regenerate, plus the sources
 // pill when the turn used the web. Like/dislike are local UI state for now (no backend wired).
-function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback, onGenerateInitiative }) {
+function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback, onGenerateInitiative, onToggleSources, sourcesActive }) {
   const [copied, setCopied] = useState(false);
   const doCopy = async () => {
     try { await navigator.clipboard.writeText(copyText || ''); } catch { /* clipboard blocked */ }
@@ -127,7 +189,7 @@ function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback,
       <button type="button" className={`cw-act${feedback === 'down' ? ' cw-act--on cw-act--down' : ''}`} title="Bad response" onClick={() => onFeedback(feedback === 'down' ? null : 'down')}><ActIcon k="down" /></button>
       {onRegenerate ? <button type="button" className="cw-act" title="Regenerate response" onClick={onRegenerate}><ActIcon k="regen" /></button> : null}
       {onGenerateInitiative ? <button type="button" className="cw-act cw-act--initiative" title="Generate initiative" onClick={onGenerateInitiative}><ActIcon k="initiative" /><span className="cw-act-label">Generate initiative</span></button> : null}
-      {sources && sources.length ? <SourcesPill sources={sources} /> : null}
+      {sources && sources.length ? <SourcesPill sources={sources} onToggle={() => onToggleSources(sources)} active={sourcesActive} /> : null}
     </div>
   );
 }
@@ -977,8 +1039,8 @@ function SlashMenu({ items, active, onPick }) {
   );
 }
 
-// Claude-style "+" menu in the composer — groups Attach file + Deep research + AI Web scraping into
-// one tidy popover instead of loose inline pills.
+// "+" tools dropdown in the composer (Attach file · lanes · Deep research · AI Web scraping). All tools
+// live IN the menu; the SELECTED one renders as a pill at the bottom of the bar (see ToolChip below).
 function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane, setForceLane, onAttach, disabled }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -1028,6 +1090,18 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
   );
 }
 
+// The SELECTED tool rendered as a pill at the BOTTOM of the bar, next to "+" (Gemini-style). Click × to
+// turn it off. Only the active tool(s) show — nothing when none is selected.
+function ToolChip({ icon, label, onClear }) {
+  return (
+    <span className="cw-toolchip">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
+      <span className="cw-toolchip-lbl">{label}</span>
+      <button type="button" className="cw-toolchip-x" onClick={onClear} aria-label={`Turn off ${label}`}>×</button>
+    </span>
+  );
+}
+
 export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, userName, onElicitAnswered, onInvestigateProduct, onGenerateInitiative }) {
   const messages = thread?.messages || [];
   // a widget click or an elicit choice feeds the SAME composer send path (just a normal chat turn)
@@ -1058,6 +1132,17 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   const [forceLane, setForceLane] = useState(null);
   const [slashIdx, setSlashIdx] = useState(0);               // active item in the / command palette
   const [cmdChip, setCmdChip] = useState(null);              // a picked /command shown as a blue token in the input
+  const [srcPanel, setSrcPanel] = useState(null);            // { id, sources } of the open Sources panel, or null
+  const srcPanelRef = useRef(null); srcPanelRef.current = srcPanel;   // latest, for the toggle callback
+  // clicking a turn's pill TOGGLES the panel: close it if it's already showing THIS turn, else open it
+  // (or swap to a different turn's sources). Toggle-close is instant — the ✕/Escape carry the slide-out.
+  const toggleSources = useCallback((id, sources) => {
+    const cur = srcPanelRef.current;
+    setSrcPanel(cur && cur.id === id ? null : { id, sources });
+  }, []);
+  // the Sources panel is scoped to the CURRENT thread — close it when the user switches threads (its
+  // contents belong to a specific turn, so it shouldn't linger over a different conversation).
+  useEffect(() => { setSrcPanel(null); }, [thread?.id]);
   const fileRef = useRef(null);                              // hidden <input type=file> for Attach file
   const fileIdRef = useRef(0);                               // stable per-chip id
   const [files, setFiles] = useState([]);                    // attachments: {id,name,size,status,text,tokens,chars,truncated,error}
@@ -1205,22 +1290,6 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       <div className="cw-composer-inner">
         <input ref={fileRef} type="file" multiple style={{ display: 'none' }}
           onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) addFiles(fs); e.target.value = ''; }} />
-        {(deepResearch || scrape || forceLane) && (
-          <div className="cw-cchips">
-            {forceLane && (
-              <span className="cw-cchip cw-cchip--tool">
-                {forceLane === 'investigation' ? 'Investigation' : forceLane === 'lookup' ? 'Data lookup' : 'Web search'}
-                <button type="button" onClick={() => setForceLane(null)} aria-label="Clear lane">×</button>
-              </span>
-            )}
-            {deepResearch && (
-              <span className="cw-cchip cw-cchip--tool">Deep research<button type="button" onClick={() => setDeepResearch(false)} aria-label="Turn off Deep research">×</button></span>
-            )}
-            {scrape && (
-              <span className="cw-cchip cw-cchip--tool">AI Web scraping<button type="button" onClick={() => setScrape(false)} aria-label="Turn off AI Web scraping">×</button></span>
-            )}
-          </div>
-        )}
         {files.length > 0 && (
           <div className="cw-fcards">
             {files.map((f) => (
@@ -1251,12 +1320,32 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           />
         </div>
         <div className="cw-composer-row">
+          {/* the "+" holds ALL tools in a dropdown; the SELECTED one shows as a pill at the bottom next
+              to it (left). Model picker sits on the right. */}
           <PlusMenu deepResearch={deepResearch} setDeepResearch={setDeepResearch}
             scrape={scrape} setScrape={setScrape} forceLane={forceLane} setForceLane={setForceLane}
             onAttach={() => fileRef.current?.click()} disabled={busy} />
+          {forceLane && (
+            <ToolChip onClear={() => setForceLane(null)}
+              label={forceLane === 'investigation' ? 'Investigation' : forceLane === 'lookup' ? 'Data lookup' : 'Web search'}
+              icon={forceLane === 'web'
+                ? <><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.9 1.7 1.9 9.3 0 11M8 2.5c-1.9 1.7-1.9 9.3 0 11" /></>
+                : forceLane === 'lookup'
+                  ? <><path d="M2.8 4h10.4M2.8 8h10.4M2.8 12h6.4" /></>
+                  : <><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
+          )}
+          {deepResearch && (
+            <ToolChip label="Deep research" onClear={() => setDeepResearch(false)}
+              icon={<><path d="M3 2.5h7l3 3v8H3z" /><path d="M10 2.5V6h3" /></>} />
+          )}
+          {scrape && (
+            <ToolChip label="AI Web scraping" onClear={() => setScrape(false)}
+              icon={<><rect x="2.5" y="2.5" width="11" height="11" rx="1.6" /><path d="M2.5 6h11M6 13.5V6" /></>} />
+          )}
+          {/* right group: model selector · token meter (between) · send */}
+          <span className="cw-composer-spacer" />
           <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models}
             thinking={thinking} effort={effort} onThinkingChange={onThinkingChange} onEffortChange={onEffortChange} />
-          <span className="cw-composer-spacer" />
           <ContextMeter meter={meter} model={model} models={models} />
           {busy ? (
             <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
@@ -1449,6 +1538,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                   ) : null}
                   {!m.streaming && m.text ? (
                     <MessageActions copyText={m.text} sources={turnSources(m)}
+                      onToggleSources={(srcs) => toggleSources(m.id, srcs)} sourcesActive={srcPanel?.id === m.id}
                       onRegenerate={onRegenerate ? () => onRegenerate(m.id) : null}
                       feedback={feedback[m.id]} onFeedback={(v) => onFeedback && onFeedback(m.id, v)} />
                   ) : null}
@@ -1461,6 +1551,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           {composerEl}
         </>
       )}
+      {srcPanel ? <SourcesPanel key={srcPanel.id} sources={srcPanel.sources} onClose={() => setSrcPanel(null)} /> : null}
     </main>
   );
 }

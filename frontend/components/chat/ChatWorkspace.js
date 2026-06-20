@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import './chat.css';
 import ChatThreadPanel from './ChatThreadPanel';
 import ChatView from './ChatView';
+import ScrapeDock from './ScrapeDock';
 import { listThreads, createThread, getThreadMessages, addMessage, deleteThread, deleteMessages, renameThread } from '@/lib/chatThreadsApi';
 import { streamChat } from '@/lib/chatComplete';
 import { runInvestigation } from '@/lib/investigateStream';
@@ -28,6 +29,22 @@ function titleFrom(text) {
 }
 
 const HISTORY_TURNS = 20; // how much prior conversation to send the model
+const ATT_TEXT_CAP = 120000; // per-file extracted-text cap when persisting/re-sending (keeps context sane)
+
+// The extracted text of any files attached to a message, formatted as the model-facing FILE block(s).
+// Works in-session (m._attachments holds the full payload) AND after a reload (the text is persisted
+// into m.attachments[].text). This is what makes an attached file READABLE on every follow-up turn —
+// the file stays in the conversation context (like Claude), instead of only existing on the upload turn.
+function msgFileBlock(m) {
+  if (!m) return '';
+  const src = (Array.isArray(m._attachments) && m._attachments.length)
+    ? m._attachments
+    : (Array.isArray(m.attachments) ? m.attachments.filter((a) => a && a.text) : []);
+  if (!src || !src.length) return '';
+  return src
+    .map((a) => `===== ATTACHED FILE: ${a.name} =====\n${(a.text || '').slice(0, ATT_TEXT_CAP)}\n===== END FILE: ${a.name} =====`)
+    .join('\n\n');
+}
 
 // NO client-side routing heuristic. The frontend does NOT guess the lane from keywords — every plain
 // turn is sent to the SERVER's pure-LLM router (streamChat), which UNDERSTANDS the message in context
@@ -172,6 +189,23 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     setLoadingId((cur) => (cur === id ? null : cur));
   }, []);
 
+  // ── persist & restore the open thread across section switches ──────────────────────────────────────
+  // Leaving the Chat section unmounts this workspace; returning should reopen the SAME thread (not drop to
+  // a new-chat page). Save the open thread id, and once threads load, reopen it if it's still present (the
+  // thread list is workspace-scoped via the session cookie, so a stale id from elsewhere just won't match).
+  useEffect(() => {
+    try { if (activeId) localStorage.setItem('atmos_chat_active', activeId); } catch { /* ignore */ }
+  }, [activeId]);
+
+  const didRestoreRef = useRef(false);
+  useEffect(() => {
+    if (didRestoreRef.current || activeId || threads.length === 0) return;
+    didRestoreRef.current = true;                 // restore at most ONCE per mount (don't fight a new chat)
+    let saved = null;
+    try { saved = localStorage.getItem('atmos_chat_active'); } catch { /* ignore */ }
+    if (saved && threads.some((t) => t.id === saved)) handleSelect(saved);
+  }, [threads, activeId, handleSelect]);
+
   const handleDelete = useCallback((id) => {
     deleteThread(id);
     loadedRef.current.delete(id);
@@ -250,7 +284,10 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
 
     // The model-facing content carries the extracted file text; the DISPLAYED user text stays clean
     // (just what they typed) and the file shows as a chip (userMsg.attachments).
-    const attMeta = atts.map((a) => ({ name: a.name, chars: a.chars || (a.text || '').length, tokens: a.tokens }));
+    // attMeta is the chip (name/chars/tokens) AND now carries the extracted `text` so the file is
+    // PERSISTED with the message — it survives a reload and stays readable on every follow-up turn
+    // (was in-memory only, which is why follow-ups lost the file and the model said "I can't read it").
+    const attMeta = atts.map((a) => ({ name: a.name, chars: a.chars || (a.text || '').length, tokens: a.tokens, text: (a.text || '').slice(0, ATT_TEXT_CAP) }));
     const fileBlock = atts
       .map((a) => `===== ATTACHED FILE: ${a.name} =====\n${a.text}\n===== END FILE: ${a.name} =====`)
       .join('\n\n');
@@ -276,13 +313,15 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     // priorOverride lets edit/regenerate pass the TRUNCATED history (the closure's `active` is stale
     // right after the in-memory truncation), so the model never sees the superseded turn.
     const prior = (priorOverride || active?.messages || []).slice(-HISTORY_TURNS)
-      .filter((m) => !m.streaming && (m.text || m.kind === 'investigation'))
-      .map((m) => ({
-        role: m.role,
-        content: m.kind === 'investigation'
-          ? '[An investigation was run here — its full findings, steps, and numbers are provided in the PRIOR INVESTIGATION context.]'
-          : m.text,
-      }));
+      .filter((m) => !m.streaming && (m.text || m.kind === 'investigation' || msgFileBlock(m)))
+      .map((m) => {
+        if (m.kind === 'investigation') {
+          return { role: m.role, content: '[An investigation was run here — its full findings, steps, and numbers are provided in the PRIOR INVESTIGATION context.]' };
+        }
+        // re-attach any file(s) this turn carried so the model can still READ them on follow-ups
+        const fb = msgFileBlock(m);
+        return { role: m.role, content: fb ? `${m.text || 'Please review the attached file(s).'}\n\n${fb}` : m.text };
+      });
     const history = [...prior, { role: 'user', content: modelContent }];
 
     // resolve the thread, drop in the user message + a streaming assistant placeholder
@@ -580,6 +619,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         onInvestigateProduct={handleInvestigateProduct}
         onGenerateInitiative={handleGenerateInitiative}
       />
+      {/* live AI-web-scrape view: a background-task chip + a right-docked panel (Claude-Code style) */}
+      <ScrapeDock />
       {initiativeBusy && (
         <div className="cw-genoverlay" role="status" aria-live="polite">
           <div className="cw-gencard">

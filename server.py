@@ -2694,6 +2694,15 @@ CHAT_SYSTEM_PROMPT = (
     "NEVER fall back to generic advice when such data is present. When the user comments on, refers to, "
     "or asks about data already shown ('but we have these events', 'so the issue is the promo bug?'), "
     "respond naturally USING those shown numbers — do NOT claim you don't have the data.\n"
+    "ATTACHED FILES: when the user attaches a file, its FULL extracted text is included in this "
+    "conversation inside `===== ATTACHED FILE: <name> =====` … `===== END FILE: <name> =====` blocks — "
+    "and it STAYS there for the whole conversation, so you can read it on the very first turn AND on "
+    "every follow-up. Treat that text as fully readable content you already have. Answer any question "
+    "about the file from it — summarize, explain, quote, pull figures, compare. NEVER say you can't read "
+    "or open the file, never say the file/context was lost, and NEVER ask the user to re-upload, re-paste, "
+    "or re-share a file they already attached — its content is right here in the conversation. If a "
+    "specific detail genuinely isn't in the file text, say what the file DOES cover and ask a precise "
+    "follow-up — don't claim you lack the file.\n"
     "WHAT YOU MUST NOT DO: invent data that has never been computed or shown. You have no direct access "
     "to the user's live integrations. If the user asks for a NEW number / slice / rate / date / trend "
     "that is NOT in the context or the conversation, do not guess — say you'll look it up (a fresh "
@@ -3393,7 +3402,13 @@ def _route_chat_turn(msgs, last_user, thread_id):
     lines = []
     for m in convo:
         who = "User" if m["role"] == "user" else "Assistant"
-        txt = re.sub(r"\s+", " ", (m["content"] or "")).strip()
+        content = m["content"] or ""
+        # collapse any attached-file block to a short marker so the router KNOWS a file is in the
+        # conversation (→ route a question about it to chat) without ingesting the whole file dump.
+        content = re.sub(r"===== ATTACHED FILE: (.*?) =====.*?===== END FILE: .*? =====",
+                         r"[attached file: \1 — its full content is in the assistant's context]",
+                         content, flags=re.DOTALL)
+        txt = re.sub(r"\s+", " ", content).strip()
         if who == "Assistant" and len(txt) > 600:   # keep enough of the prior answer that a follow-up's
             txt = txt[:600] + "…"                     # referent ('those 180') stays visible to the model
         if txt:
@@ -3440,6 +3455,11 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "'locate the initiative for …'. The assistant is GIVEN an [INITIATIVES IN THIS WORKSPACE] list (relevance-"
         "ranked) and answers from it — these are NOT a fresh causal investigation (NOT investigation) and NOT a "
         "slice of raw event data (NOT lookup).\n"
+        "  ALSO chat — ANY question about a FILE the user ATTACHED in this conversation (you'll see "
+        "`[attached file: …]` markers in the transcript): summarize it, explain it, ask what it says, pull "
+        "a figure FROM it, compare it, follow up on it. The full file text is already in the assistant's "
+        "context, so it answers from the file directly — this is NOT a fresh data lookup (NOT lookup), NOT "
+        "an external web search (NOT web), and NEVER a refusal to read the file.\n"
         "  - lookup: a specific number / count / list / breakdown / slice of THEIR OWN connected data "
         "not already shown. NOT a causal 'why' (-> investigation); NOT an external/world fact (-> web); "
         "NOT a number already on screen (-> chat).\n"
@@ -3990,7 +4010,13 @@ def _agent_tool_names():
               "external_scrape_search"]
     if AGENT_DEEP_INVESTIGATE:
         names += ["deep_investigate"]
-    return [n for n in names if reg.has(n)]
+    out = [n for n in names if reg.has(n)]
+    # While a scrape is ALREADY RUNNING the agent must NOT be able to start/search a duplicate — drop those
+    # tools so a "what's the status?" turn (e.g. after a page reload) can only CHECK/stop the running scrape,
+    # never kick off a second one. The live view stays in the ScrapeDock; the running task keeps going.
+    if _WEBSCRAPE.get("status") == "running":
+        out = [n for n in out if n not in ("web_scrape_start", "web_scrape_search")]
+    return out
 
 
 _VISUAL_RX = re.compile(
@@ -4780,8 +4806,12 @@ def chat_complete(req: CompleteReq):
                                             "intensity": _pend.get("intensity") or "med",
                                             "match_keywords": _pend.get("match_keywords") or [],
                                             "include_paid": _inc}, []):
-                            if isinstance(_ev, dict):
+                            if isinstance(_ev, dict) and _ev.get("type") != "widget":
                                 yield sse(_ev)
+                        # the deterministic path has no model text → emit the one-line confirmation ourselves
+                        # (the live view lives in the ScrapeDock panel, not an in-chat dashboard)
+                        yield sse({"type": "content", "delta": "Starting web scraping now — you can watch it "
+                                   "live in the panel on the right."})
                         _scrape_set_phase(req.thread_id, None)
                     _scrape_handled = True
 
@@ -6250,7 +6280,81 @@ def investigate(req: InvestigateReq):
 # you see in the terminal). One run at a time (the scraper uses module globals).
 # ─────────────────────────────────────────────────────────────────────────────
 _WEBSCRAPE = {"id": None, "status": "idle", "query": "", "output": None, "error": None, "task": None,
-              "search_query": "", "public_urls": [], "paid": [], "paid_sources": []}
+              "search_query": "", "public_urls": [], "paid": [], "paid_sources": [],
+              # detached-mode fields (only set when SCRAPE_DETACHED): the OS subprocess + its files
+              "pid": None, "log_file": None, "stop_file": None, "done_file": None}
+
+# When SCRAPE_DETACHED=1 the scrape runs as a DETACHED OS subprocess (start_new_session) instead of an
+# in-process asyncio task, so it SURVIVES a server restart/deploy — on startup the server reconnects to a
+# still-alive scrape (PID check) and keeps streaming its file-based logs/results. Default OFF keeps the
+# proven in-process path byte-identical. A browser reload never killed the in-process task either; this
+# only adds resilience to the SERVER process restarting.
+SCRAPE_DETACHED = os.environ.get("SCRAPE_DETACHED", "0") == "1"
+_WEBSCRAPE_STATE_FILE = Path(os.path.expanduser("~/.cache/atmos_kg")) / "webscrape_state.json"
+
+
+def _webscrape_persist():
+    """Persist the detached scrape's reconnect info so a server restart can re-attach to a live subprocess."""
+    try:
+        _WEBSCRAPE_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        keep = {k: _WEBSCRAPE.get(k) for k in
+                ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file")}
+        _WEBSCRAPE_STATE_FILE.write_text(json.dumps(keep), encoding="utf-8")
+    except Exception as e:
+        print(f"[scrape] state persist failed: {e}")
+
+
+def _webscrape_reconcile():
+    """Resolve a detached scrape's CURRENT status. The subprocess owns the truth, and it writes its done-file
+    BEFORE exiting — so CHECK THE DONE-FILE FIRST (it's authoritative and immune to PID reuse), and only treat
+    a live PID as 'running' when no done-file exists yet."""
+    pid = _WEBSCRAPE.get("pid")
+    if not pid:
+        return
+    # 1) authoritative: the subprocess wrote its final status before exiting
+    df = _WEBSCRAPE.get("done_file")
+    if df and os.path.exists(df):
+        final = None
+        try:
+            final = json.loads(Path(df).read_text(encoding="utf-8"))
+        except Exception:
+            final = None
+        if isinstance(final, dict) and final.get("status"):
+            _WEBSCRAPE["status"] = final["status"]
+            _WEBSCRAPE["error"] = final.get("error") or _WEBSCRAPE.get("error")
+        elif _WEBSCRAPE.get("status") == "running":
+            _WEBSCRAPE["status"] = "done" if _webscrape_items() else "stopped"
+        _WEBSCRAPE["pid"] = None
+        _webscrape_persist()
+        return
+    # 2) no done-file yet → a live PID means it's still running; a dead PID (crash/SIGKILL) → infer
+    if _pid_alive(pid):
+        _WEBSCRAPE["status"] = "running"
+        return
+    if _WEBSCRAPE.get("status") == "running":
+        _WEBSCRAPE["status"] = "done" if _webscrape_items() else "stopped"
+    _WEBSCRAPE["pid"] = None
+    _webscrape_persist()
+
+
+def _webscrape_restore():
+    """On server startup, RECONNECT to a detached scrape that outlived the previous process (the whole point
+    of SCRAPE_DETACHED). Reads the persisted state, then reconciles via the live PID."""
+    try:
+        if not _WEBSCRAPE_STATE_FILE.exists():
+            return
+        d = json.loads(_WEBSCRAPE_STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(d, dict) or not d.get("id"):
+        return
+    for k in ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file"):
+        if k in d:
+            _WEBSCRAPE[k] = d[k]
+    if d.get("status") == "running":
+        _webscrape_reconcile()      # live PID → keep running (reconnected); dead → done/stopped
+    print(f"[scrape] restored state: id={_WEBSCRAPE.get('id')} status={_WEBSCRAPE.get('status')} "
+          f"pid={_WEBSCRAPE.get('pid')}")
 
 # CONFIRM-FIRST gate (agent lane only): the chat agent must STOP after a /search and let the user decide on
 # paid sources — it may NOT /start a scrape in the SAME turn it searched. Implemented as a PER-THREAD,
@@ -6575,6 +6679,8 @@ async def webscrape_start(req: WebScrapeReq):
     """Kick off a scrape (in-process background task). Returns immediately with the scrape id."""
     import asyncio
     import ai_web_scraper as aws
+    if SCRAPE_DETACHED and _WEBSCRAPE.get("pid"):
+        _webscrape_reconcile()                            # refresh from the subprocess PID before guarding
     if _WEBSCRAPE["status"] == "running":
         return {"ok": False, "error": "A scrape is already running — stop it first."}
     q = (req.query or "").strip()
@@ -6607,42 +6713,89 @@ async def webscrape_start(req: WebScrapeReq):
     preset = list(dict.fromkeys([u for u in preset if u]))
     # start committed → CONSUME the pending search state (so no later turn can re-search/re-show the paid
     # question from these now-used results, and a stale flow can't leak into another conversation's confirm).
-    _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
-                       "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
+    if SCRAPE_DETACHED:
+        # DETACHED OS SUBPROCESS — survives a server restart/deploy (the server reconnects on startup via
+        # PID). Replicates the in-process call via a JSON args file (incl. preset URLs + "all" pages);
+        # logs stream to a file, stop is a sentinel file, the final status lands in a done-file.
+        import subprocess
+        import sys as _sys
+        _base = Path(__file__).parent
+        log_file = str(_base / f"scrape_{sid}.log")
+        stop_file = str(_base / f"scrape_{sid}.stop")
+        done_file = str(_base / f"scrape_{sid}.done")
+        args_file = str(_base / f"scrape_{sid}_args.json")
+        try:
+            # sweep stale scrape_* temp files from prior runs (logs/sentinels/args/output) so the repo dir
+            # doesn't accumulate them; keep anything from the run we're about to start.
+            import time as _time
+            _cut = _time.time() - 6 * 3600
+            for _old in _base.glob("scrape_*"):
+                try:
+                    if not _old.name.startswith(f"scrape_{sid}") and _old.stat().st_mtime < _cut:
+                        _old.unlink()
+                except Exception:
+                    pass
+            for _p in (stop_file, done_file):
+                if os.path.exists(_p):
+                    os.remove(_p)
+            Path(args_file).write_text(json.dumps({
+                "query": q, "output": out, "max_pages": _mp, "intensity": (req.intensity or "low"),
+                "match_keywords": list(req.match_keywords or []), "preflight_urls": preset or None,
+                "headless": _webscrape_headless(), "done_file": done_file,
+            }), encoding="utf-8")
+            Path(log_file).write_text("", encoding="utf-8")
+            _env = {**os.environ, "SCRAPE_LOG_FILE": log_file, "SCRAPE_STOP_FILE": stop_file,
+                    "SCRAPE_HEADLESS": "1" if _webscrape_headless() else "0"}
+            _py = os.environ.get("BRAIN_PYTHON", _sys.executable)
+            _proc = subprocess.Popen(
+                [_py, str(_base / "ai_web_scraper.py"), "--args-file", args_file],
+                cwd=str(_base), env=_env, start_new_session=True,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:                                    # noqa: BLE001
+            return {"ok": False, "error": f"could not start detached scrape: {e}"}
+        _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
+                           "task": None, "pid": _proc.pid, "log_file": log_file, "stop_file": stop_file,
+                           "done_file": done_file,
+                           "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
+        _webscrape_persist()
+    else:
+        _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
+                           "task": None, "pid": None, "log_file": None, "stop_file": None, "done_file": None,
+                           "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
+
+        async def _run():
+            try:
+                await aws.ai_web_scraper(
+                    query=q,
+                    output_filename=out,
+                    max_pages=_mp,
+                    headless=_webscrape_headless(),
+                    use_filters=True,
+                    intensity=(req.intensity or "low"),
+                    match_keywords=list(req.match_keywords or []),      # RELEVANCE GATE
+                    preflight_urls=preset or None,                      # scrape these exact URLs when provided
+                    product_id=None, scrape_id=None, dedup_exclude_seen=False,   # no Supabase — file output only
+                )
+                _WEBSCRAPE["status"] = "stopped" if aws.is_stopped() else "done"
+            except asyncio.CancelledError:                            # the user pressed Stop → hard-cancel
+                _WEBSCRAPE["status"] = "stopped"
+                try:
+                    await aws._reset_driver()                         # close the Chrome the scrape was using
+                except Exception:
+                    pass
+                raise
+            except Exception as e:                                   # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+                _WEBSCRAPE["status"] = "error"
+                _WEBSCRAPE["error"] = str(e)[:300]
+            finally:
+                _WEBSCRAPE["task"] = None
+
+        _WEBSCRAPE["task"] = asyncio.create_task(_run())              # keep a handle so Stop can cancel it
     _scrape_gate_reset(_AGENT_TURN.get("thread_id"))      # start committed → clear this turn's gate
     _scrape_flow_clear(_AGENT_TURN.get("thread_id"))      # confirm window consumed
     _scrape_set_phase(_AGENT_TURN.get("thread_id"), None) # scrape flow complete
-
-    async def _run():
-        try:
-            await aws.ai_web_scraper(
-                query=q,
-                output_filename=out,
-                max_pages=_mp,
-                headless=_webscrape_headless(),
-                use_filters=True,
-                intensity=(req.intensity or "low"),
-                match_keywords=list(req.match_keywords or []),      # RELEVANCE GATE
-                preflight_urls=preset or None,                      # scrape these exact URLs when provided
-                product_id=None, scrape_id=None, dedup_exclude_seen=False,   # no Supabase — file output only
-            )
-            _WEBSCRAPE["status"] = "stopped" if aws.is_stopped() else "done"
-        except asyncio.CancelledError:                            # the user pressed Stop → hard-cancel
-            _WEBSCRAPE["status"] = "stopped"
-            try:
-                await aws._reset_driver()                         # close the Chrome the scrape was using
-            except Exception:
-                pass
-            raise
-        except Exception as e:                                   # noqa: BLE001
-            import traceback
-            traceback.print_exc()
-            _WEBSCRAPE["status"] = "error"
-            _WEBSCRAPE["error"] = str(e)[:300]
-        finally:
-            _WEBSCRAPE["task"] = None
-
-    _WEBSCRAPE["task"] = asyncio.create_task(_run())              # keep a handle so Stop can cancel it
     activity.record("scrape.started", title="Started a web scrape", category="scrape",
                     detail=q, target_type="scrape", target_id=sid, target_label=q,
                     meta={"pages": req.max_pages, "intensity": req.intensity or "low",
@@ -6666,6 +6819,21 @@ async def webscrape_start(req: WebScrapeReq):
 def webscrape_status():
     """Live status + the scraper's log lines (the UI polls this while running)."""
     import ai_web_scraper as aws
+    # detached: the run is a separate process — read logs from its file (the in-process buffer belongs to
+    # another process), and reconcile status via PID only WHILE a pid is set. Gating on log_file (not pid)
+    # keeps serving the final log tail after the run finishes and pid is cleared. Same response shape.
+    if SCRAPE_DETACHED and _WEBSCRAPE.get("log_file"):
+        if _WEBSCRAPE.get("pid") is not None:
+            _webscrape_reconcile()
+        logs = []
+        lf = _WEBSCRAPE.get("log_file")
+        if lf and os.path.exists(lf):
+            try:
+                logs = Path(lf).read_text(encoding="utf-8", errors="ignore").splitlines()[-500:]
+            except Exception:
+                logs = []
+        return {"ok": True, "status": _WEBSCRAPE["status"], "query": _WEBSCRAPE["query"],
+                "scrape_id": _WEBSCRAPE["id"], "error": _WEBSCRAPE["error"], "logs": logs}
     return {"ok": True, "status": _WEBSCRAPE["status"], "query": _WEBSCRAPE["query"],
             "scrape_id": _WEBSCRAPE["id"], "error": _WEBSCRAPE["error"], "logs": aws.get_logs(500)}
 
@@ -6733,6 +6901,24 @@ def webscrape_stop():
     the next await (Chrome nav / sleep / Mistral) instead of only between URLs — the old flag-only stop
     could take 30s+ when a slow page or captcha-bypass was mid-flight."""
     import ai_web_scraper as aws
+    # detached: signal the subprocess via its stop-sentinel file, then SIGTERM it (it aborts at the next
+    # await — Chrome nav / sleep / Mistral). The partial scraped data already written stays available.
+    if SCRAPE_DETACHED and _WEBSCRAPE.get("pid"):
+        import signal
+        sf = _WEBSCRAPE.get("stop_file")
+        if sf:
+            try:
+                Path(sf).write_text("stop", encoding="utf-8")
+            except Exception:
+                pass
+        try:
+            os.kill(int(_WEBSCRAPE["pid"]), signal.SIGTERM)
+        except Exception:
+            pass
+        _WEBSCRAPE["status"] = "stopped"
+        _WEBSCRAPE["pid"] = None
+        _webscrape_persist()
+        return {"ok": True}
     aws.request_stop()
     t = _WEBSCRAPE.get("task")
     if t is not None and not t.done():
@@ -6740,6 +6926,15 @@ def webscrape_stop():
     if _WEBSCRAPE["status"] == "running":
         _WEBSCRAPE["status"] = "stopped"
     return {"ok": True}
+
+
+# Detached scrape: reconnect to a run that outlived the previous server process. Done at module END so
+# every webscrape helper it touches (_webscrape_items, etc.) is already defined.
+if SCRAPE_DETACHED:
+    try:
+        _webscrape_restore()
+    except Exception as _e:
+        print(f"[scrape] restore failed: {_e}")
 
 
 if __name__ == "__main__":

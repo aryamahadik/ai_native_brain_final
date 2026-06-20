@@ -174,32 +174,12 @@ def _h_start(args, trace):
     if not d.get("ok"):
         yield ("__result__", f"web_scrape_start error: {d.get('error')}")
         return
-    kw = body["match_keywords"]
-    # "scrape started" plan widget (premium confirmation of what's running)
-    n_public = d.get("public_count") or 0
-    yield _widget({
-        "title": f"🌐 Web scrape started — {q}",
-        "subtitle": "Running in the background",
-        "kpis": [
-            {"label": "Status", "value": "RUNNING", "tone": "accent"},
-            {"label": "Pages / site", "value": str(body["max_pages"])},
-            {"label": "Public URLs", "value": n_public or "—"},
-            {"label": "Paid included", "value": "Yes" if body["include_paid"] else "No",
-             "tone": "warn" if body["include_paid"] else ""},
-        ],
-        "table": {"columns": ["Setting", "Value"], "rows": [
-            ["Relevance keywords", ", ".join(kw) if kw else "semantic only"],
-            ["Variation intensity", body["intensity"]],
-            ["Scrape id", str(d.get("scrape_id"))],
-        ]},
-        "note": "Say “status” for live progress or “stop the web search” to halt.",
-    })
-    res = (f"Web scrape STARTED (id {d.get('scrape_id')}). It is now opening each public URL one-by-one, "
-           f"applying the relevance gate ({'keywords: ' + ', '.join(kw) if kw else 'semantic only'}) before "
-           f"extracting, capped at {body['max_pages']} page(s)/site. A 'scrape started' dashboard is shown "
-           f"above. Tell the user it's running and they can ask for 'status' or say 'stop the web search' "
-           f"anytime. Do NOT call web_scrape_status repeatedly in this same turn — it takes minutes; report "
-           f"that it started.")
+    # NO in-chat dashboard — the live view lives in the ScrapeDock (a background-task chip + a right
+    # panel that streams status/items live). The model just confirms it started in one short line.
+    res = (f"Web scrape STARTED (id {d.get('scrape_id')}) for \"{q}\" — running in the background, capped at "
+           f"{body['max_pages']} page(s)/site. Reply with ONE short line: that web scraping is starting now "
+           f"and they can watch it live in the panel on the right (or say 'stop the web search' to halt). "
+           f"Do NOT render a dashboard and do NOT call web_scrape_status repeatedly — it takes minutes.")
     trace.append(("web_scrape_start", d.get("scrape_id")))
     yield ("__result__", res)
 
@@ -212,12 +192,12 @@ def _h_status(args, trace):
     except Exception as e:
         yield ("__result__", f"[TOOL ERROR] status check failed ({type(e).__name__}).")
         return
-    yield _widget(_status_spec(s, r))                       # premium live-status dashboard
+    # no status dashboard in chat — the ScrapeDock panel shows live status/items; just report briefly
     logs = s.get("logs") or []
     recent = [l for l in logs if any(k in l for k in ("Navigating", "Extracting", "extracted", "Skipping",
               "IRRELEVANT", "Duplicate", "Searching", "After AI filter", "COMPLETE"))][-6:]
     res = (f"Scrape status: {s.get('status')} — {r.get('item_count', 0)} item(s) extracted from "
-           f"{r.get('page_count', 0)} page(s) so far. (A live status dashboard is shown above.)\n"
+           f"{r.get('page_count', 0)} page(s) so far. (Live progress is in the panel on the right.)\n"
            f"Recent activity:\n  " + "\n  ".join(recent or ["(starting…)"]))
     yield ("__result__", res)
 

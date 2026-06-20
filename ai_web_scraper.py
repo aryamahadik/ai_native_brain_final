@@ -125,7 +125,12 @@ def clear_stop():
     _stop_requested = False
 
 def is_stopped():
-    return _stop_requested
+    # in-process: the module flag. Detached subprocess: a sentinel file (SCRAPE_STOP_FILE) the server
+    # writes to request a stop (the subprocess can't see the server's in-process flag).
+    if _stop_requested:
+        return True
+    _sf = os.environ.get("SCRAPE_STOP_FILE")
+    return bool(_sf and os.path.exists(_sf))
 
 def get_logs(max_lines: int = 200) -> list:
     return _logs[-max_lines:] if _logs else []
@@ -137,6 +142,14 @@ def _add_log(msg: str):
     _logs.append(line)
     if len(_logs) > 2000:
         _logs = _logs[-1500:]
+    # detached subprocess: also stream every line to a file the server tails for live /status logs
+    _lf = os.environ.get("SCRAPE_LOG_FILE")
+    if _lf:
+        try:
+            with open(_lf, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except Exception:
+            pass
     return line
 
 
@@ -1431,9 +1444,15 @@ async def scrape_multiple_urls_to_file(
         urls = heuristic_filter(urls)
         print(f"After heuristic filter: {len(urls)} URLs")
 
-        # Step 2: AI filter — relevance scoring + pagination dedup in one call
+        # Step 2: AI filter — relevance scoring + pagination dedup in one call (timeout → fail-open so the
+        # scrape never freezes on a hung/slow Mistral call; keep the heuristic-filtered URLs)
         if query:
-            urls = await _to_thread(ai_filter_urls, urls, query, score_threshold=0.6)
+            try:
+                urls = await asyncio.wait_for(
+                    _to_thread(ai_filter_urls, urls, query, score_threshold=0.6),
+                    timeout=float(os.environ.get("SCRAPER_AI_FILTER_TIMEOUT", "60")))
+            except (asyncio.TimeoutError, Exception):
+                pass
             print(f"After AI filter (relevance + pagination dedup): {len(urls)} URLs")
 
     print(f"{'='*60}")
@@ -3015,7 +3034,17 @@ async def ai_web_scraper(
         unique_urls = heuristic_filter(unique_urls)
         _add_log(f"After heuristic filter: {len(unique_urls)} URLs")
         kws = [k for k in keywords if k and str(k).strip()] if keywords else []
-        unique_urls = await _to_thread(ai_filter_urls, unique_urls, query, 0.6, kws or None)
+        # FAIL-OPEN with a TIMEOUT: the AI filter is one big Mistral call over the whole URL list — if it
+        # hangs (large list / slow model), the scrape would freeze right here ("stuck after heuristic
+        # filter"). Cap it; on timeout, keep the heuristic-filtered URLs (already quality seeds) and move on.
+        _ai_to = float(os.environ.get("SCRAPER_AI_FILTER_TIMEOUT", "60"))
+        try:
+            unique_urls = await asyncio.wait_for(
+                _to_thread(ai_filter_urls, unique_urls, query, 0.6, kws or None), timeout=_ai_to)
+        except asyncio.TimeoutError:
+            _add_log(f"AI filter timed out after {int(_ai_to)}s — keeping the heuristic-filtered URLs")
+        except Exception as _e:
+            _add_log(f"AI filter error ({type(_e).__name__}) — keeping the heuristic-filtered URLs")
         _add_log(f"After AI filter: {len(unique_urls)} URLs")
         if progress_callback:
             await progress_callback({"event": "filter_complete", "filtered_urls": len(unique_urls)})
@@ -3147,7 +3176,40 @@ async def main():
     parser.add_argument("--output", default="output.json")
     parser.add_argument("--max-pages", type=int, default=12)
     parser.add_argument("--intensity", default="low", choices=["none", "low", "med", "high"])
+    # detached-scrape entry: a JSON config file lets the server pass everything the in-process call uses
+    # (preset URLs, keywords, "all" pages) + a done-file the server reads to learn the final status.
+    parser.add_argument("--args-file", default=None)
     args = parser.parse_args()
+
+    if args.args_file:
+        cfg = json.loads(Path(args.args_file).read_text(encoding="utf-8"))
+        if cfg.get("headless") or os.environ.get("SCRAPE_HEADLESS") == "1":
+            HEADLESS = True
+        done_file = cfg.get("done_file")
+        final = {"status": "done", "error": None}
+        try:
+            await ai_web_scraper(
+                query=cfg.get("query") or DEFAULT_URL,
+                output_filename=cfg.get("output") or "output.json",
+                max_pages=cfg.get("max_pages", 5),
+                headless=HEADLESS,
+                use_filters=True,
+                intensity=cfg.get("intensity") or "low",
+                match_keywords=cfg.get("match_keywords") or [],
+                preflight_urls=cfg.get("preflight_urls") or None,
+                product_id=None, scrape_id=None, dedup_exclude_seen=False,
+            )
+            final["status"] = "stopped" if is_stopped() else "done"
+        except Exception as e:                                   # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            final = {"status": "error", "error": str(e)[:300]}
+        if done_file:
+            try:
+                Path(done_file).write_text(json.dumps(final), encoding="utf-8")
+            except Exception:
+                pass
+        return
 
     if args.headless:
         HEADLESS = True
