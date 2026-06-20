@@ -5,6 +5,7 @@ import './team.css';
 import teamApi from '@/lib/teamApi';
 import workspaceApi from '@/lib/workspaceApi';
 import { confirmDialog } from '@/lib/notify';
+import Dropdown from '@/components/ui/Dropdown';
 
 // Avatar palette — deterministic per person, gives the roster a designed feel (action-blue led, Cohere editorial).
 const AVATAR_COLORS = ['#1863dc', '#0e8a9b', '#2f9e6b', '#7a59c0', '#b8862f', '#3b7dd8', '#0d7a6a', '#9b5bb0'];
@@ -320,21 +321,13 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                       <div className="tm-row">
                         <div className="tm-field">
                           <label className="tm-field-label">Role</label>
-                          <div className="tm-select-wrap is-block">
-                            <select className="tm-select" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
-                              {(data.assignable_roles || []).map((rk) => (<option key={rk} value={rk}>{roleMeta[rk]?.label || rk}</option>))}
-                            </select>
-                            <svg className="ic tm-select-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
-                          </div>
+                          <Dropdown className="tm-dd is-block" value={inviteRole} onChange={setInviteRole} ariaLabel="Role"
+                            options={(data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk }))} />
                         </div>
                         <div className="tm-field">
                           <label className="tm-field-label">Seat</label>
-                          <div className="tm-select-wrap is-block">
-                            <select className="tm-select" value={inviteSeat} onChange={(e) => setInviteSeat(e.target.value)}>
-                              {seatTypes.map((s) => (<option key={s.key} value={s.key}>{s.label}</option>))}
-                            </select>
-                            <svg className="ic tm-select-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
-                          </div>
+                          <Dropdown className="tm-dd is-block" value={inviteSeat} onChange={setInviteSeat} ariaLabel="Seat"
+                            options={seatTypes.map((s) => ({ value: s.key, label: s.label }))} />
                         </div>
                       </div>
                       <div className="tm-hint">
@@ -364,20 +357,12 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                           <label className="tm-field-label">New members join as</label>
                           <div className="tm-defaults">
                             <div className="tm-field">
-                              <div className="tm-select-wrap is-block">
-                                <select className="tm-select" value={codeRole} onChange={(e) => setCodeRole(e.target.value)}>
-                                  {(data.assignable_roles || []).map((rk) => (<option key={rk} value={rk}>{roleMeta[rk]?.label || rk}</option>))}
-                                </select>
-                                <svg className="ic tm-select-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
-                              </div>
+                              <Dropdown className="tm-dd is-block" value={codeRole} onChange={setCodeRole} ariaLabel="Default role"
+                                options={(data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk }))} />
                             </div>
                             <div className="tm-field">
-                              <div className="tm-select-wrap is-block">
-                                <select className="tm-select" value={codeSeat} onChange={(e) => setCodeSeat(e.target.value)}>
-                                  {seatTypes.map((s) => (<option key={s.key} value={s.key}>{s.label}</option>))}
-                                </select>
-                                <svg className="ic tm-select-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
-                              </div>
+                              <Dropdown className="tm-dd is-block" value={codeSeat} onChange={setCodeSeat} ariaLabel="Default seat"
+                                options={seatTypes.map((s) => ({ value: s.key, label: s.label }))} />
                             </div>
                             <button type="button" className="tm-btn tm-btn--primary tm-btn--sm" disabled={!dirty || codeBusy} onClick={saveJoinDefaults}>
                               {codeBusy ? 'Saving…' : codeSaved ? 'Saved ✓' : 'Save'}
@@ -461,26 +446,18 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                     </div>
                     <div className="tm-td tm-col-role">
                       {isOwner && !m.is_owner ? (
-                        <div className="tm-select-wrap is-block">
-                          <select className="tm-select tm-select--sm" value={m.role} disabled={busyUser === m.user_id}
-                                  onChange={(e) => changeRole(m.user_id, e.target.value)}>
-                            {(data.assignable_roles || []).map((rk) => (<option key={rk} value={rk}>{roleMeta[rk]?.label || rk}</option>))}
-                          </select>
-                          <svg className="ic tm-select-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
-                        </div>
+                        <Dropdown className="tm-dd is-block tm-dd--sm" value={m.role} disabled={busyUser === m.user_id} ariaLabel="Role"
+                          onChange={(v) => changeRole(m.user_id, v)}
+                          options={(data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk }))} />
                       ) : (
                         <RoleBadge role={m.role} meta={roleMeta} />
                       )}
                     </div>
                     <div className="tm-td tm-col-seat">
                       {canInvite && !m.is_owner ? (
-                        <div className="tm-select-wrap is-block">
-                          <select className="tm-select tm-select--sm" value={m.seat_type || 'chat'} disabled={seatBusy === m.user_id}
-                                  onChange={(e) => changeSeat(m.user_id, e.target.value)}>
-                            {seatTypes.map((s) => (<option key={s.key} value={s.key}>{s.label}</option>))}
-                          </select>
-                          <svg className="ic tm-select-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
-                        </div>
+                        <Dropdown className="tm-dd is-block tm-dd--sm" value={m.seat_type || 'chat'} disabled={seatBusy === m.user_id} ariaLabel="Seat"
+                          onChange={(v) => changeSeat(m.user_id, v)}
+                          options={seatTypes.map((s) => ({ value: s.key, label: s.label }))} />
                       ) : (
                         <span className={`tm-seatbadge${(m.seat_type || 'chat') === 'chat' ? ' tm-seatbadge--chat' : ''}`}>{seatLabel(m.seat_type)}</span>
                       )}

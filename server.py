@@ -3090,10 +3090,18 @@ def _thread_investigation_context(thread_id, max_chars=None):
     return "\n\n".join(parts)[:max_chars]
 
 
-def _initiatives_chat_context(thread_id):
-    """A compact INITIATIVES block for the chat, so the AI has full lookup access: (a) whether THIS
-    investigation already produced an initiative (the investigation→initiative mapping) + how to locate it,
-    and (b) the list of the workspace's initiatives. Workspace-scoped. '' when there's nothing to say."""
+_INIT_STOP = {"the", "any", "are", "there", "for", "about", "regarding", "initiative", "initiatives",
+              "can", "you", "tell", "show", "list", "what", "which", "have", "did", "make", "made",
+              "create", "created", "find", "locate", "related", "drop", "drops", "issue", "issues", "with",
+              "and", "that", "this", "from", "our", "all", "give", "want"}
+
+
+def _initiatives_chat_context(thread_id, query=""):
+    """The INITIATIVES lookup the AI uses in chat: (a) whether THIS investigation already produced an
+    initiative (the investigation→initiative mapping); (b) the workspace's initiatives with their FULL
+    fields (type/category/impact/product/stage/signals/confidence/owner/updated/root-cause), RELEVANCE-
+    RANKED to the user's question by real term overlap (not cosine) so 'any initiative about checkout drop'
+    surfaces the checkout ones first. Workspace-scoped. '' when there's nothing to say."""
     parts = []
     try:
         mine = initiatives.find_by_thread(thread_id) if thread_id else None
@@ -3112,17 +3120,41 @@ def _initiatives_chat_context(thread_id):
             "[THIS INVESTIGATION'S INITIATIVE] No initiative has been created from this investigation yet — the "
             "user can click \"Generate initiative\" under the answer to create one (one per investigation).")
     try:
-        items = (initiatives.list_initiatives() or [])[:20]
+        items = initiatives.list_initiatives() or []
     except Exception:
         items = []
     if items:
+        terms = [w for w in re.findall(r"[a-z0-9]+", (query or "").lower()) if len(w) >= 3 and w not in _INIT_STOP]
+
+        def _score(it):
+            snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
+            hay = " ".join([it.get("name") or "", (it.get("source") or {}).get("query") or "",
+                            snap.get("root_cause") or "", it.get("product_name") or "",
+                            it.get("category") or "", it.get("impact") or "", it.get("type") or ""]).lower()
+            return sum(hay.count(t) for t in terms)
+
+        if terms:
+            items = sorted(items, key=lambda it: (-_score(it), it.get("name") or ""))
+        items = items[:40]
         lines = []
         for it in items:
-            q = ((it.get("source") or {}).get("query") or "")[:90]
-            lines.append(f"- \"{it.get('name')}\" — {it.get('confidence_pct')}% confidence, stage "
-                         f"{it.get('stage')}, impact {it.get('impact')}" + (f", from investigation: \"{q}\"" if q else ""))
-        parts.append("[INITIATIVES IN THIS WORKSPACE — use to answer 'what initiatives do I have', 'did I create "
-                     "one for X', 'locate the initiative for …']\n" + "\n".join(lines))
+            snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
+            q = ((it.get("source") or {}).get("query") or "")[:110]
+            owner = (it.get("owner") or {}).get("name") or "—"
+            rc = (snap.get("root_cause") or "")[:130]
+            lines.append(
+                f"- \"{it.get('name')}\" | type {it.get('type')} | category {it.get('category')} | impact "
+                f"{it.get('impact')} | product {it.get('product_name') or '—'} | stage {it.get('stage')} | "
+                f"signals {it.get('signals')} | confidence {it.get('confidence_pct')}% | owner {owner} | "
+                f"updated {it.get('updated_at')}"
+                + (f" | from investigation: \"{q}\"" if q else "")
+                + (f" | root cause: {rc}" if rc else ""))
+        parts.append(
+            "[INITIATIVES IN THIS WORKSPACE — your initiatives LOOKUP. The user's roadmap items, RELEVANCE-RANKED "
+            "to their question (most-relevant first). Answer 'what initiatives do I have', 'any initiative about "
+            "X / regarding checkouts', 'which is highest confidence', 'filter by impact/stage/owner/product', "
+            "'locate the one for …' by reading + reasoning over THIS list. Cite real names + the exact fields; "
+            "never invent an initiative. If none match, say so plainly.]\n" + "\n".join(lines))
     return "\n\n".join(parts)
 
 
@@ -3401,7 +3433,13 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "how many USERS / MEMBERS / PEOPLE are in or have ACCESS to this WORKSPACE / TEAM (and their roles), "
         "the workspace's name / plan, or what this assistant can DO. The "
         "assistant is GIVEN a live [PLATFORM STATE] snapshot and answers these by reading it — they are NOT "
-        "a slice of the user's event/record DATA (so NOT lookup) and NOT an external web fact (NOT web).\n"
+        "a slice of the user's event/record DATA (so NOT lookup) and NOT an external web fact (NOT web). ALSO "
+        "chat — any question about the user's INITIATIVES (their roadmap items in the Initiatives section): "
+        "'what initiatives do I have', 'any initiative about/regarding checkouts', 'which initiative has the "
+        "highest confidence', 'list initiatives by impact/stage/owner', 'did I create an initiative for X', "
+        "'locate the initiative for …'. The assistant is GIVEN an [INITIATIVES IN THIS WORKSPACE] list (relevance-"
+        "ranked) and answers from it — these are NOT a fresh causal investigation (NOT investigation) and NOT a "
+        "slice of raw event data (NOT lookup).\n"
         "  - lookup: a specific number / count / list / breakdown / slice of THEIR OWN connected data "
         "not already shown. NOT a causal 'why' (-> investigation); NOT an external/world fact (-> web); "
         "NOT a number already on screen (-> chat).\n"
@@ -4577,7 +4615,7 @@ def chat_complete(req: CompleteReq):
                 print("platform knowledge error:", e); plat = ""
         init_ctx = ""
         try:
-            init_ctx = _initiatives_chat_context(req.thread_id)   # full initiatives lookup + this thread's initiative
+            init_ctx = _initiatives_chat_context(req.thread_id, query=last_user)   # relevance-ranked initiatives lookup
         except Exception as e:
             print("initiatives context error:", e)
         extra = "\n\n".join(x for x in (plat, init_ctx, inv_ctx, mem) if x)

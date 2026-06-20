@@ -5,6 +5,7 @@ import { listProducts, createProduct, updateProduct, deleteProduct as apiDeleteP
 import { listInitiatives } from '@/lib/initiativesApi';
 import './products.css';
 import { confirmDialog } from '@/lib/notify';
+import Dropdown from '@/components/ui/Dropdown';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — for the product's Initiatives tab.
 const INITIATIVE_STAGE = {
@@ -566,12 +567,8 @@ function ProductModal({ mode, initial, busy, error, onSave, onClose }) {
           <div className="pr-field-row">
             <label className="pr-field">
               <span className="pr-field-label">Status</span>
-              <div className="pr-select-wrap">
-                <select className="pr-input pr-select" value={status} onChange={(e) => setStatus(e.target.value)}>
-                  {Object.entries(PRODUCT_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-                </select>
-                <svg className="ic pr-select-chev" aria-hidden="true"><use href="#i-chev-down" /></svg>
-              </div>
+              <Dropdown className="pr-dd" value={status} onChange={setStatus} ariaLabel="Status"
+                options={Object.entries(PRODUCT_STATUS).map(([k, v]) => ({ value: k, label: v.label }))} />
             </label>
             <div className="pr-field">
               <span className="pr-field-label">Color</span>

@@ -9,6 +9,7 @@ import {
   connectIntegration, testConnection, disconnectIntegration, purgeIntegrationData,
 } from '@/lib/integrationsApi';
 import { listProducts, createProduct, setProductIntegration } from '@/lib/productsApi';
+import Dropdown from '@/components/ui/Dropdown';
 
 const fmt = (n) => (n == null ? '—' : n.toLocaleString());
 const initials = (name) => (name || '?').slice(0, 2).toUpperCase();
@@ -760,13 +761,8 @@ function Detail({ slug, onBack, toast, connectedCount }) {
             <div className="ig-ov-stat ig-ov-stat--freq">
               <div className="ig-ov-k">Sync frequency</div>
               <div className="ig-ov-freqrow">
-                <select className="ig-select" value={interval} onChange={(e) => setIntervalVal(e.target.value)}>
-                  <option value="off">Manual</option>
-                  <option value="15m">Every 15 min</option>
-                  <option value="1h">Every hour</option>
-                  <option value="6h">Every 6 hours</option>
-                  <option value="24h">Daily</option>
-                </select>
+                <Dropdown className="ig-dd" value={interval} onChange={setIntervalVal} ariaLabel="Sync frequency"
+                  options={[{ value: 'off', label: 'Manual' }, { value: '15m', label: 'Every 15 min' }, { value: '1h', label: 'Every hour' }, { value: '6h', label: 'Every 6 hours' }, { value: '24h', label: 'Daily' }]} />
                 <span className={`ig-live ${paused ? 'ig-live--off' : ''}`}><I name="bolt" size={11} />{paused ? 'Paused' : 'Live'}</span>
               </div>
             </div>

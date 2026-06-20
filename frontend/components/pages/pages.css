@@ -88,9 +88,12 @@
 .pg-divider { height: 1px; background: var(--hairline); margin: 10px 0; }
 
 /* table */
-.pg-table-wrap { margin: 6px 0; }
-.pg-table { border-collapse: collapse; width: 100%; font-size: var(--t-sm); }
-.pg-table th, .pg-table td { border: 1px solid var(--hairline); padding: 0; position: relative; }
+.pg-table-wrap { margin: 6px 0; overflow-x: auto; max-width: 100%; }
+/* Notion behavior: fill the column when there are few columns (min-width:100%), but once the columns
+   pass the available width each keeps a readable min-width and the wrap scrolls horizontally — instead
+   of crushing every column into the narrow centered text column. */
+.pg-table { border-collapse: collapse; min-width: 100%; font-size: var(--t-sm); }
+.pg-table th, .pg-table td { border: 1px solid var(--hairline); padding: 0; position: relative; min-width: 132px; }
 .pg-table th { background: var(--pearl); }
 .pg-table input { width: 100%; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--t-sm); padding: 7px 10px; }
 .pg-table th input { font-weight: 600; }

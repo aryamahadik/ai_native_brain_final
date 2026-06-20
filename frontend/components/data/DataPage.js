@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import './data.css';
 import { getDataFacets, getDataRows, getGraphNode } from '@/lib/dataApi';
+import Dropdown from '@/components/ui/Dropdown';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    Data — a full-screen, premium browser over ALL knowledge-graph nodes for the
@@ -204,10 +205,8 @@ export default function DataPage() {
 
         <label className="data-sort">
           <span className="data-sort-lbl">Sort</span>
-          <select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}>
-            {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-          </select>
-          <Icon id="i-chev-down" className="ic data-sort-chev" />
+          <Dropdown className="data-dd" value={sort} onChange={(v) => { setSort(v); setPage(1); }} ariaLabel="Sort"
+            options={SORTS.map((s) => ({ value: s.id, label: s.label }))} />
         </label>
       </div>
 

@@ -1,0 +1,23 @@
+/* Themed dropdown (replaces native <select>). Token-driven, dark + light. */
+
+.ui-dd { position: relative; display: inline-flex; }
+.ui-dd-btn { display: inline-flex; align-items: center; gap: 8px; width: 100%; border: 1px solid var(--hairline-strong); background: var(--canvas); color: var(--ink); font: inherit; font-size: var(--t-sm); padding: 7px 10px 7px 12px; border-radius: var(--r-sm); cursor: pointer; transition: border-color var(--dur-1) var(--ease); }
+.ui-dd-btn:hover { border-color: var(--ink-4); }
+.ui-dd.open .ui-dd-btn { border-color: var(--accent-bright, var(--accent)); box-shadow: var(--ring); }
+.ui-dd-val { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-dd-chev { flex: none; color: var(--ink-4); transition: transform var(--dur-1) var(--ease); }
+.ui-dd.open .ui-dd-chev { transform: rotate(180deg); }
+
+.ui-dd-menu { position: absolute; top: calc(100% + 5px); z-index: 1000; min-width: 100%; width: max-content; max-width: 280px; max-height: 320px; overflow-y: auto; background: var(--canvas); border: 1px solid var(--hairline-strong); border-radius: var(--r-sm); box-shadow: 0 12px 34px rgba(0,0,0,0.22); padding: 5px; animation: uiDdIn 0.13s var(--ease); }
+.ui-dd-menu--left { left: 0; } .ui-dd-menu--right { right: 0; }
+@keyframes uiDdIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.ui-dd-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--t-sm); padding: 7px 9px; border-radius: var(--r-xs); cursor: pointer; white-space: nowrap; }
+.ui-dd-item.active, .ui-dd-item:hover { background: var(--accent-weak); color: var(--accent); }
+.ui-dd-item.sel { font-weight: 500; }
+.ui-dd-item:disabled { opacity: 0.45; cursor: default; }
+.ui-dd-check { width: 14px; flex: none; display: inline-flex; color: var(--accent); }
+.ui-dd-label { flex: 1; min-width: 0; }
+
+/* layout variants used by converted selects */
+.ui-dd.is-block { display: flex; width: 100%; }
+.ui-dd--sm .ui-dd-btn, .tm-dd--sm .ui-dd-btn { padding: 5px 8px 5px 10px; font-size: var(--t-xs); }

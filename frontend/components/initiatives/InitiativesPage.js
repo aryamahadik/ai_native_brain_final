@@ -7,6 +7,7 @@ import { listProducts } from '@/lib/productsApi';
 import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
 import FilesView from './FilesView';
+import Dropdown from '@/components/ui/Dropdown';
 import './initiatives.css';
 import { confirmDialog } from '@/lib/notify';
 
@@ -198,16 +199,9 @@ function TcSnapshot({ tc }) {
   );
 }
 
-// ── a small themed select ─────────────────────────────────────────────────────
+// ── a small themed select (custom dropdown — native <select> popups can't be themed) ──
 function Select({ value, onChange, options, label }) {
-  return (
-    <div className="iv-select">
-      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
-        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
-      <Ic k="chev" size={14} />
-    </div>
-  );
+  return <Dropdown className="iv-dd" value={value} onChange={onChange} options={options} ariaLabel={label} />;
 }
 
 export default function InitiativesPage({ workspaceId, onNavigate }) {
@@ -603,28 +597,19 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
           </label>
           <label className="iv-field">
             <span>Product</span>
-            <div className="iv-select iv-select--block">
-              <select value={productId} onChange={(e) => setProductId(e.target.value)}>
-                <option value="">No product</option>
-                {products.map(([id, nm]) => <option key={id} value={id}>{nm}</option>)}
-              </select>
-              <Ic k="chev" size={14} />
-            </div>
+            <Dropdown className="iv-dd is-block" value={productId} onChange={setProductId} ariaLabel="Product"
+              options={[{ value: '', label: 'No product' }, ...products.map(([id, nm]) => ({ value: id, label: nm }))]} />
           </label>
           <div className="iv-field-row">
             <label className="iv-field">
               <span>Type</span>
-              <div className="iv-select iv-select--block">
-                <select value={type} onChange={(e) => setType(e.target.value)}>{TYPES.map((t) => <option key={t} value={t}>{TYPE_META[t].label}</option>)}</select>
-                <Ic k="chev" size={14} />
-              </div>
+              <Dropdown className="iv-dd is-block" value={type} onChange={setType} ariaLabel="Type"
+                options={TYPES.map((t) => ({ value: t, label: TYPE_META[t].label }))} />
             </label>
             <label className="iv-field">
               <span>Impact</span>
-              <div className="iv-select iv-select--block">
-                <select value={impact} onChange={(e) => setImpact(e.target.value)}>{IMPACTS.map((im) => <option key={im} value={im}>{IMPACT_META[im].label}</option>)}</select>
-                <Ic k="chev" size={14} />
-              </div>
+              <Dropdown className="iv-dd is-block" value={impact} onChange={setImpact} ariaLabel="Impact"
+                options={IMPACTS.map((im) => ({ value: im, label: IMPACT_META[im].label }))} />
             </label>
           </div>
           {err && <div className="iv-error" role="alert">{err}</div>}

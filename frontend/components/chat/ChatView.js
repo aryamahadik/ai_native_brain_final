@@ -937,6 +937,46 @@ function FileCard({ f, onRemove }) {
   );
 }
 
+// Claude-style slash commands — typing "/" at the start of the message opens this command palette.
+// EVERY command attaches as a blue /command token in the input (a one-shot directive for THIS message),
+// like Claude. `apply` carries what the token does: lane/scrape/deep routing, an optional `prefix`
+// (prepended to what the user types), or a canned `text` (sent as the message when nothing else is typed).
+const SLASH_COMMANDS = [
+  { cmd: 'investigate', label: 'Investigate', hint: 'Deep root-cause analysis over your data', icon: '🔍', apply: { lane: 'investigation' } },
+  { cmd: 'lookup', label: 'Look up data', hint: 'A count, slice or breakdown of your data', icon: '📊', apply: { lane: 'lookup' } },
+  { cmd: 'web', label: 'Web search', hint: 'Search the public web', icon: '🌐', apply: { lane: 'web' } },
+  { cmd: 'scrape', label: 'Web scrape', hint: 'Scrape the web for data, then ask about it', icon: '🕸️', apply: { scrape: true } },
+  { cmd: 'research', label: 'Deep research', hint: 'Multi-source web research with citations', icon: '📚', apply: { deep: true, lane: 'web' } },
+  { cmd: 'initiatives', label: 'My initiatives', hint: 'Ask about your initiatives (roadmap items)', icon: '⭐', apply: { prefix: 'Regarding my initiatives: ' } },
+  { cmd: 'help', label: 'Help', hint: 'What can I ask, and which lane to use?', icon: '❓', apply: { text: 'What can you do, and when should I use investigation vs lookup vs web vs scrape?' } },
+];
+function slashMatches(draft) {
+  if (!draft || draft[0] !== '/' || /\s/.test(draft)) return null;   // only while typing a single /command token
+  const q = draft.slice(1).toLowerCase();
+  const items = SLASH_COMMANDS.filter((c) => !q || c.cmd.startsWith(q) || c.label.toLowerCase().includes(q));
+  return items.length ? items : null;
+}
+function SlashMenu({ items, active, onPick }) {
+  // inline-styled (bundle-independent) so the palette always renders themed
+  return (
+    <div className="cw-slash" role="listbox"
+      style={{ margin: '2px 4px 8px', maxHeight: 300, overflowY: 'auto', background: 'var(--canvas)', border: '1px solid var(--hairline-strong)', borderRadius: 'var(--r-sm, 8px)', boxShadow: '0 -8px 30px rgba(0,0,0,0.16)', padding: 5 }}>
+      <div className="cw-slash-hd" style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-4)', padding: '4px 8px 6px' }}>Commands</div>
+      {items.map((c, i) => (
+        <button type="button" key={c.cmd} role="option" aria-selected={i === active}
+          className={`cw-slash-item${i === active ? ' active' : ''}`} onMouseDown={(e) => { e.preventDefault(); onPick(c); }}
+          style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', border: 0, background: i === active ? 'var(--accent-weak)' : 'transparent', color: 'var(--ink)', font: 'inherit', padding: '7px 9px', borderRadius: 'var(--r-xs, 6px)', cursor: 'pointer' }}>
+          <span className="cw-slash-ic" style={{ width: 26, height: 26, flex: 'none', display: 'grid', placeItems: 'center', fontSize: 15, border: '1px solid var(--hairline)', borderRadius: 'var(--r-xs, 6px)', background: 'var(--canvas)' }}>{c.icon}</span>
+          <span className="cw-slash-main" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            <span className="cw-slash-lbl" style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 'var(--t-sm, 14px)', fontWeight: 600, color: i === active ? 'var(--accent)' : 'var(--ink)' }}>/{c.cmd}</span>
+            <span className="cw-slash-hint" style={{ fontSize: 'var(--t-xs, 12px)', color: 'var(--ink-4)' }}>{c.hint}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // Claude-style "+" menu in the composer — groups Attach file + Deep research + AI Web scraping into
 // one tidy popover instead of loose inline pills.
 function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane, setForceLane, onAttach, disabled }) {
@@ -1016,6 +1056,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   // Manual LANE OVERRIDE button: forces this turn's lane past the auto-router. One at a time
   // ('investigation' | 'lookup' | 'web' | null); selecting one also clears deep/scrape (see PlusMenu).
   const [forceLane, setForceLane] = useState(null);
+  const [slashIdx, setSlashIdx] = useState(0);               // active item in the / command palette
+  const [cmdChip, setCmdChip] = useState(null);              // a picked /command shown as a blue token in the input
   const fileRef = useRef(null);                              // hidden <input type=file> for Attach file
   const fileIdRef = useRef(0);                               // stable per-chip id
   const [files, setFiles] = useState([]);                    // attachments: {id,name,size,status,text,tokens,chars,truncated,error}
@@ -1082,21 +1124,44 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
 
   const extracting = files.some((f) => f.status === 'extracting');
   const readyFiles = files.filter((f) => f.status === 'ready' && f.text);
-  const canSend = !busy && !extracting && (!!draft.trim() || readyFiles.length > 0);
+  const chipText = cmdChip?.apply?.text;   // a /command (e.g. /help) that can send on its own
+  const canSend = !busy && !extracting && (!!draft.trim() || readyFiles.length > 0 || !!chipText);
 
   const submit = () => {
     if (!canSend) return;
-    const v = draft.trim();
     const attachments = readyFiles.map((f) => ({ name: f.name, text: f.text, chars: f.chars, tokens: f.tokens }));
-    // the "AI Web scraping" toggle forces the deterministic scrape flow (lane = 'scrape'); otherwise the
-    // selected lane button (investigation/lookup/web) or the auto-router.
-    onSend(v, deepResearch, attachments, null, scrape ? 'scrape' : forceLane);
+    // an attached /command token directs THIS message (one-shot): a lane (investigation/lookup/web),
+    // scrape/deep, a `prefix` folded into what the user typed, or a canned `text` when nothing was typed.
+    const ap = cmdChip?.apply || {};
+    let v = draft.trim();
+    if (ap.prefix) v = (ap.prefix + draft).trim();
+    else if (ap.text && !v) v = ap.text;
+    const useDeep = ap.deep || deepResearch;
+    const useScrape = ap.scrape || scrape;
+    const useLane = ap.lane || forceLane;
+    onSend(v, useDeep, attachments, null, useScrape ? 'scrape' : useLane);
     setSent(true);  // keep the chips hidden through the send→render gap (see `sent`)
     setDraft('');
     setFiles([]);
+    setCmdChip(null);   // a /command is one-shot — applies to this message, then clears
     requestAnimationFrame(() => { if (taRef.current) taRef.current.style.height = 'auto'; });
   };
+  const slashItems = slashMatches(draft);
+  const runSlash = (c) => {
+    // every command attaches as a blue /command token (Claude-style); it never dumps text into the input
+    setCmdChip(c); setForceLane(null); setScrape(false); setDeepResearch(false); setDraft('');
+    setSlashIdx(0); requestAnimationFrame(() => taRef.current?.focus());
+  };
+  const removeChip = () => { setCmdChip(null); requestAnimationFrame(() => taRef.current?.focus()); };
   const onKeyDown = (e) => {
+    if (slashItems) {   // the / command palette is open
+      if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIdx((i) => Math.min(slashItems.length - 1, i + 1)); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIdx((i) => Math.max(0, i - 1)); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); runSlash(slashItems[Math.min(slashIdx, slashItems.length - 1)] || slashItems[0]); return; }
+      if (e.key === 'Escape') { e.preventDefault(); setDraft(''); return; }
+    }
+    // backspace at the very start of an empty-ish input removes the command token
+    if (e.key === 'Backspace' && cmdChip && (!draft || taRef.current?.selectionStart === 0)) { e.preventDefault(); removeChip(); return; }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
   };
 
@@ -1163,16 +1228,28 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
             ))}
           </div>
         )}
-        <textarea
-          ref={taRef}
-          className="cw-textarea"
-          rows={1}
-          value={draft}
-          placeholder="Message Atmosphor…"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          aria-label="Message"
-        />
+        {slashItems && <SlashMenu items={slashItems} active={Math.min(slashIdx, slashItems.length - 1)} onPick={runSlash} />}
+        <div className="cw-input-line" style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+          {cmdChip && (
+            <span className="cw-cmdchip" title={cmdChip.hint}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flex: 'none', marginTop: 6, fontFamily: 'var(--font-mono, monospace)', fontSize: 'var(--t-sm, 14px)', fontWeight: 600, color: 'var(--accent)', background: 'var(--accent-weak)', border: '1px solid var(--accent-weak-line)', borderRadius: 'var(--r-xs, 6px)', padding: '2px 4px 2px 8px', lineHeight: 1.4, whiteSpace: 'nowrap' }}>
+              <span className="cw-cmdchip-txt">/{cmdChip.cmd}</span>
+              <button type="button" className="cw-cmdchip-x" onClick={removeChip} aria-label="Remove command"
+                style={{ border: 0, background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: '0 2px', opacity: 0.6 }}>×</button>
+            </span>
+          )}
+          <textarea
+            ref={taRef}
+            className="cw-textarea"
+            style={{ flex: 1, width: 'auto', minWidth: 0 }}
+            rows={1}
+            value={draft}
+            placeholder={cmdChip ? (chipText ? 'Press Enter to send, or type to refine…' : 'Ask your question…') : 'Message Atmosphor…  (type / for commands)'}
+            onChange={(e) => { setDraft(e.target.value); setSlashIdx(0); }}
+            onKeyDown={onKeyDown}
+            aria-label="Message"
+          />
+        </div>
         <div className="cw-composer-row">
           <PlusMenu deepResearch={deepResearch} setDeepResearch={setDeepResearch}
             scrape={scrape} setScrape={setScrape} forceLane={forceLane} setForceLane={setForceLane}

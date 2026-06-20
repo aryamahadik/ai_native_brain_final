@@ -1529,3 +1529,21 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-elicit-next:disabled { opacity: 0.45; cursor: default; }
 .cw-elicit--wizard .cw-elicit-go { margin-left: auto; align-self: auto; margin-top: 0; }
 .cw-w-svg svg { width: 100%; height: auto; }
+
+/* Slash command palette (typing "/" in the composer) */
+.cw-slash { margin: 2px 4px 8px; max-height: 300px; overflow-y: auto; background: var(--canvas); border: 1px solid var(--hairline-strong); border-radius: var(--r-sm, 8px); box-shadow: 0 -8px 30px rgba(0,0,0,0.16); padding: 5px; }
+.cw-slash-hd { font-family: var(--font-mono, monospace); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-4); padding: 4px 8px 6px; }
+.cw-slash-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); font: inherit; padding: 7px 9px; border-radius: var(--r-xs, 6px); cursor: pointer; }
+.cw-slash-item.active, .cw-slash-item:hover { background: var(--accent-weak, var(--sunken)); }
+.cw-slash-ic { width: 26px; height: 26px; flex: none; display: grid; place-items: center; font-size: 15px; border: 1px solid var(--hairline); border-radius: var(--r-xs, 6px); background: var(--canvas); }
+.cw-slash-main { display: flex; flex-direction: column; min-width: 0; }
+.cw-slash-lbl { font-family: var(--font-mono, monospace); font-size: var(--t-sm, 14px); font-weight: 600; color: var(--ink); }
+.cw-slash-item.active .cw-slash-lbl { color: var(--accent); }
+.cw-slash-hint { font-size: var(--t-xs, 12px); color: var(--ink-4); }
+
+/* the input line: an optional blue /command token + the textarea on one row */
+.cw-input-line { display: flex; align-items: flex-start; gap: 6px; }
+.cw-input-line .cw-textarea { flex: 1; width: auto; }
+.cw-cmdchip { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-top: 6px; font-family: var(--font-mono, monospace); font-size: var(--t-sm, 14px); font-weight: 600; color: var(--accent, #2a40d0); background: var(--accent-weak, rgba(42,64,208,0.12)); border: 1px solid var(--accent-weak-line, rgba(42,64,208,0.3)); border-radius: var(--r-xs, 6px); padding: 2px 4px 2px 8px; line-height: 1.4; white-space: nowrap; }
+.cw-cmdchip-x { border: 0; background: transparent; color: var(--accent, #2a40d0); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; opacity: 0.6; }
+.cw-cmdchip-x:hover { opacity: 1; }
