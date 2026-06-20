@@ -123,6 +123,40 @@ def _extract_kreuzberg(data, suffix):
                 pass
 
 
+# MarkItDown (Microsoft) — converts Office / structured docs to CLEAN MARKDOWN (preserves tables, headings,
+# lists), which is far better LLM context than Kreuzberg's flattened plain text. It's the PRIMARY layer for
+# these structured types; Kreuzberg/plain remain the fallback (3-layer, type-adaptive).
+_MARKITDOWN_EXTS = {e.strip().lower() for e in os.environ.get(
+    "CHAT_MARKITDOWN_EXTS", ".docx,.doc,.pptx,.ppt,.xlsx,.xls,.html,.htm,.epub,.csv,.tsv,.json,.xml,.rtf,.odt,.md,.markdown"
+).split(",") if e.strip()}
+_md_engine = None
+
+
+def _extract_markitdown(data, suffix):
+    """MarkItDown → structured MARKDOWN (text, mime, error). Never raises. Lazy-loads + reuses one engine."""
+    global _md_engine
+    tmp = None
+    try:
+        from markitdown import MarkItDown
+        if _md_engine is None:
+            _md_engine = MarkItDown(enable_plugins=False)
+        with tempfile.NamedTemporaryFile(suffix=(suffix or ".bin"), delete=False) as f:
+            f.write(data)
+            tmp = f.name
+        res = _md_engine.convert(tmp)
+        return (getattr(res, "text_content", "") or "").strip(), "text/markdown", None
+    except ImportError:
+        return "", None, "markitdown not installed on the server"
+    except Exception as e:                                    # noqa: BLE001
+        return "", None, f"{type(e).__name__}: {str(e)[:160]}"
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def extract_text(filename, data):
     """Extract plain text from an uploaded file's bytes.
 
@@ -154,23 +188,36 @@ def extract_text(filename, data):
         else:
             err = perr
     elif ext == ".pdf":
-        # 1b) PDF → Kreuzberg native text first (digital PDFs); if empty (scanned) → PP-OCRv5
+        # 1b) PDF (3-layer): Kreuzberg native text (digital, lossless) → MarkItDown (structured md) →
+        #     PP-OCRv5 (scanned/empty)
         ktext, kmime, kerr = _extract_kreuzberg(data, suffix)
         if ktext:
             text, engine, mime = ktext, "kreuzberg", (kmime or "application/pdf")
-        else:
+        if not text:
+            mtext, _, merr = _extract_markitdown(data, suffix)
+            if mtext:
+                text, engine, mime = mtext, "markitdown", "text/markdown"
+        if not text:
             ptext, perr = _extract_ppocr(data, suffix)
             if ptext:
                 text, engine, mime = ptext, "ppocrv5", "text/plain"
             else:
                 err = perr or kerr
     else:
-        # 1c) documents (csv/xlsx/office/html/epub/text/code) → Kreuzberg (+ Tesseract)
-        ktext, kmime, kerr = _extract_kreuzberg(data, suffix)
-        if ktext:
-            text, engine, mime = ktext, "kreuzberg", (kmime or "text/plain")
-        else:
-            err = kerr
+        # 1c) structured documents (office/html/epub/csv/…) — 3-layer, MarkItDown FIRST for clean markdown
+        #     (tables/headings preserved) → Kreuzberg (+ Tesseract) → plain UTF-8
+        if ext in _MARKITDOWN_EXTS:
+            mtext, _, merr = _extract_markitdown(data, suffix)
+            if mtext:
+                text, engine, mime = mtext, "markitdown", "text/markdown"
+            else:
+                err = merr
+        if not text:
+            ktext, kmime, kerr = _extract_kreuzberg(data, suffix)
+            if ktext:
+                text, engine, mime = ktext, "kreuzberg", (kmime or "text/plain")
+            else:
+                err = kerr or err
 
     # 2) universal recovery: anything still empty → Kreuzberg (for an image PP-OCR couldn't read), then plain
     if not text and ext in _IMAGE_EXTS:

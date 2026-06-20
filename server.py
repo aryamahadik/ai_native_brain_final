@@ -864,6 +864,7 @@ class PageCreate(BaseModel):
     title: str | None = ""
     icon: str | None = ""
     parent_id: str | None = None
+    visibility: str | None = "private"   # 'private' (owner-only) | 'public' (whole workspace)
 
 
 class PageMetaUpdate(BaseModel):
@@ -873,6 +874,8 @@ class PageMetaUpdate(BaseModel):
     archived: bool | None = None
     order: float | None = None
     parent_id: str | None = None
+    visibility: str | None = None        # 'public' | 'private'
+    layout: str | None = None            # 'flow' (linear) | 'canvas' (free positioning)
 
 
 class BlocksSave(BaseModel):
@@ -2027,7 +2030,8 @@ def list_pages_ep():
 @app.post("/api/pages")
 def create_page_ep(req: PageCreate):
     try:
-        pg = pages_store.create_page(title=req.title or "", icon=req.icon or "", parent_id=req.parent_id)
+        pg = pages_store.create_page(title=req.title or "", icon=req.icon or "", parent_id=req.parent_id,
+                                     visibility=(req.visibility or "private"))
     except Exception as e:                                    # noqa: BLE001
         print("create page failed:", e)
         return {"ok": False, "error": str(e)}
@@ -2065,6 +2069,36 @@ def save_page_blocks_ep(pid: str, req: BlocksSave):
         print("save page blocks failed:", e)
         return {"ok": False, "error": str(e)}
     return res
+
+
+@app.post("/api/pages/{pid}/upload")
+async def upload_page_doc_ep(pid: str, file: UploadFile = File(...)):
+    """Upload a document → convert to MARKDOWN (MarkItDown primary, via chat_files' type-adaptive extractor)
+    → parse to Notion blocks → append to the page. So any uploaded doc lands as native, editable page
+    content (tables/headings preserved), exactly like Notion's 'import'."""
+    import chat_files
+    try:
+        data = await file.read()
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": f"upload read failed: {e}"}
+    page = pages_store.get_page(pid)
+    if not page:
+        return {"ok": False, "error": "not found"}
+    res = chat_files.extract_text(file.filename or "document", data)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "could not read this file"}
+    new_blocks = initiatives.files.markdown_to_blocks(res.get("text") or "")
+    cur = page.get("blocks") or []
+    # drop a single trailing empty paragraph so the import doesn't leave a blank gap
+    if cur and isinstance(cur[-1], dict) and cur[-1].get("type") == "paragraph" and not (cur[-1].get("text") or "").strip():
+        cur = cur[:-1]
+    fname = os.path.basename(file.filename or "Uploaded document")
+    merged = cur + [{"type": "heading_3", "text": fname}] + new_blocks
+    saved = pages_store.save_blocks(pid, merged, rev=page.get("rev"))
+    if not saved.get("ok"):
+        return {"ok": False, "error": saved.get("error") or "save failed", **saved}
+    return {"ok": True, "blocks": saved.get("blocks"), "rev": saved.get("rev"),
+            "engine": res.get("engine"), "name": fname}
 
 
 @app.delete("/api/pages/{pid}")

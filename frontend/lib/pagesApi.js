@@ -29,10 +29,25 @@ export async function listPages() {
   return (d && d.pages) || [];
 }
 
-export async function createPage({ title = '', icon = '', parent_id = null } = {}) {
-  const d = await call('/api/pages', { method: 'POST', body: { title, icon, parent_id } });
+export async function createPage({ title = '', icon = '', parent_id = null, visibility = 'private' } = {}) {
+  const d = await call('/api/pages', { method: 'POST', body: { title, icon, parent_id, visibility } });
   if (!d?.ok || !d.page) throw new Error(d?.error || 'Could not create the page');
   return d.page;
+}
+
+// Upload a document → server converts (MarkItDown) → appends as Notion blocks. Returns { ok, blocks, rev }.
+export async function uploadPageDoc(pid, file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/api/pages/${encodeURIComponent(pid)}/upload`, { method: 'POST', credentials: 'include', body: fd });
+  } catch {
+    throw new Error('Could not reach the server.');
+  }
+  let data = null; try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok || !data?.ok) throw new Error((data && (data.error || data.detail)) || 'Could not import the document');
+  return data;
 }
 
 export async function getPage(pid) {

@@ -9,7 +9,10 @@
 */
 
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, memo } from 'react';
-import { getPage, saveBlocks, updatePageMeta } from '@/lib/pagesApi';
+import { getPage, saveBlocks, updatePageMeta, uploadPageDoc } from '@/lib/pagesApi';
+import { toast } from '@/lib/notify';
+import PageDatabase from './PageDatabase';
+import EmbedBlock from './EmbedBlock';
 
 // ── caret / selection helpers ──
 const uid = () => 'b_' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36).slice(-3);
@@ -52,6 +55,7 @@ const TYPES = [
   { type: 'quote', label: 'Quote', hint: 'Capture a quote', icon: '"' },
   { type: 'callout', label: 'Callout', hint: 'Make it stand out', icon: '💡' },
   { type: 'code', label: 'Code', hint: 'A code block', icon: '</>' },
+  { type: 'database', label: 'Database', hint: 'Table with typed properties', icon: '🗃' },
   { type: 'table', label: 'Table', hint: 'A simple table', icon: '▦' },
   { type: 'image', label: 'Image', hint: 'Embed by URL', icon: '🖼' },
   { type: 'bookmark', label: 'Bookmark', hint: 'A link card', icon: '🔖' },
@@ -193,11 +197,13 @@ function MediaBlock({ block, onChange }) {
   );
 }
 
-function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onAction, onToggleCollapse, registerEl }) {
+function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onAction, onToggleCollapse, registerEl, canvas }) {
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color'
   const text = <EditableText block={block} n={n} ph={ph} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} registerEl={registerEl} />;
   let body;
   if (block.type === 'divider') body = <div className="pg-divider" />;
+  else if (block.type === 'database') body = <PageDatabase block={block} onChange={onChange} />;
+  else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={onChange} />;
   else if (block.type === 'table') body = <EditableTable block={block} onChange={onChange} />;
   else if (block.type === 'image' || block.type === 'bookmark') body = <MediaBlock block={block} onChange={onChange} />;
   else if (block.type === 'to_do') body = <div className="pg-todo"><input type="checkbox" checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div className={`pg-todo-text${block.checked ? ' done' : ''}`}>{text}</div></div>;
@@ -211,12 +217,14 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
 
   const pad = (block.depth || 0) * 24;
   return (
-    <div className={`pg-block pg-block--${block.type}`} style={pad ? { marginLeft: pad } : undefined}
-      draggable={drag.dragId === block.id} onDragOver={(e) => { e.preventDefault(); drag.onOver(block.id); }} onDrop={(e) => { e.preventDefault(); drag.onDrop(block.id); }}>
+    <div className={`pg-block pg-block--${block.type}`} style={pad && !canvas ? { marginLeft: pad } : undefined}
+      draggable={!canvas && drag.dragId === block.id}
+      onDragOver={canvas ? undefined : (e) => { e.preventDefault(); drag.onOver(block.id); }}
+      onDrop={canvas ? undefined : (e) => { e.preventDefault(); drag.onDrop(block.id); }}>
       <div className="pg-gutter">
         <button className="pg-add" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}>+</button>
-        <button className="pg-handle-btn" title="Drag to move · click for actions"
-          onMouseDown={() => drag.setDragId(block.id)} onMouseUp={() => drag.setDragId(null)}
+        <button className="pg-handle-btn" title={canvas ? 'Block actions' : 'Drag to move · click for actions'}
+          onMouseDown={() => { if (!canvas) drag.setDragId(block.id); }} onMouseUp={() => { if (!canvas) drag.setDragId(null); }}
           onClick={() => setMenu((m) => (m ? null : 'main'))} onBlur={() => setTimeout(() => setMenu(null), 160)}>⠿</button>
         {menu && (
           <div className="pg-menu">
@@ -242,6 +250,64 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
 
 const ICONS = ['💡', '⚠️', '✅', '📌', 'ℹ️', '🔥', '⭐', '❓', '📝', '🚀'];
 const nextIcon = (cur) => ICONS[(ICONS.indexOf(cur) + 1) % ICONS.length];
+
+// ── FREE CANVAS layout — drag blocks ANYWHERE (x/y), resize width. Reuses BlockRow (canvas mode) so all
+// editing / slash / turn-into / actions keep working; blocks are absolutely positioned cards on a canvas. ──
+const CANVAS_NOOP_DRAG = { dragId: null, setDragId() {}, onOver() {}, onDrop() {} };
+function CanvasLayout({ blocks, onChange, handlers }) {
+  const canvasRef = useRef(null);
+  const [drag, setDrag] = useState(null);   // { id, x, y, w } live during a move/resize
+  const info = useRef(null);
+
+  const begin = (e, b, mode) => {
+    e.preventDefault(); e.stopPropagation();
+    const rect = canvasRef.current.getBoundingClientRect();
+    const x = b.x || 0, y = b.y || 0, w = b.w || 640;
+    info.current = mode === 'move'
+      ? { id: b.id, mode, offX: e.clientX - rect.left - x, offY: e.clientY - rect.top - y, x, y, w }
+      : { id: b.id, mode, startX: e.clientX, w0: w, x, y, w };
+    setDrag({ id: b.id, x, y, w });
+    window.addEventListener('pointermove', onPM);
+    window.addEventListener('pointerup', endPM);
+  };
+  const onPM = (e) => {
+    const i = info.current; if (!i || !canvasRef.current) return;
+    if (i.mode === 'move') {
+      const rect = canvasRef.current.getBoundingClientRect();
+      i.x = Math.max(0, Math.round((e.clientX - rect.left - i.offX) / 8) * 8);
+      i.y = Math.max(0, Math.round((e.clientY - rect.top - i.offY) / 8) * 8);
+    } else {
+      i.w = Math.max(180, Math.min(1600, Math.round((i.w0 + (e.clientX - i.startX)) / 8) * 8));
+    }
+    setDrag({ id: i.id, x: i.x, y: i.y, w: i.w });
+  };
+  const endPM = () => {
+    window.removeEventListener('pointermove', onPM);
+    window.removeEventListener('pointerup', endPM);
+    const i = info.current; info.current = null;
+    if (i) onChange(i.id, i.mode === 'move' ? { x: i.x, y: i.y } : { w: i.w });
+    setDrag(null);
+  };
+
+  let minH = 420;
+  for (const b of blocks) { const y = (drag && drag.id === b.id ? drag.y : b.y) || 0; minH = Math.max(minH, y + 240); }
+
+  return (
+    <div className="pg-canvas" ref={canvasRef} style={{ minHeight: minH }}>
+      {blocks.map((b) => {
+        const live = drag && drag.id === b.id ? drag : null;
+        const x = live ? live.x : (b.x || 0), y = live ? live.y : (b.y || 0), w = live ? live.w : (b.w || 640);
+        return (
+          <div key={b.id} className={`pg-cblock${live ? ' dragging' : ''}`} style={{ left: x, top: y, width: w }}>
+            <button className="pg-cgrip" onPointerDown={(e) => begin(e, b, 'move')} title="Drag to move anywhere">⠿</button>
+            <BlockRow block={b} n={null} canvas drag={CANVAS_NOOP_DRAG} onChange={onChange} {...handlers} />
+            <span className="pg-cresize" onPointerDown={(e) => begin(e, b, 'resize')} title="Drag to resize width" />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function SlashMenu({ state, onPick, onClose }) {
   const q = (state.q || '').toLowerCase();
@@ -282,7 +348,12 @@ export default function PageEditor({ pid, onMeta }) {
   const [saved, setSaved] = useState('saved');
   const [tb, setTb] = useState(null);   // selection toolbar
   const [dragId, setDragId] = useState(null);
+  const [visibility, setVisibility] = useState('public');
+  const [layout, setLayout] = useState('flow');   // 'flow' (linear) | 'canvas' (free positioning)
+  const [importing, setImporting] = useState(false);
   const overId = useRef(null);
+  const importRef = useRef(null);
+  const layoutRef = useRef('flow');
 
   const revRef = useRef(0);
   const blockEls = useRef(new Map());
@@ -296,7 +367,9 @@ export default function PageEditor({ pid, onMeta }) {
     getPage(pid).then((p) => {
       if (!live) return;
       setPage(p); setBlocks(p.blocks && p.blocks.length ? p.blocks : [{ id: uid(), type: 'paragraph', text: '' }]);
-      setTitle(p.title || ''); setIcon(p.icon || ''); setCover(p.cover || ''); revRef.current = p.rev || 0; setSaved('saved');
+      setTitle(p.title || ''); setIcon(p.icon || ''); setCover(p.cover || ''); setVisibility(p.visibility || 'public');
+      setLayout(p.layout || 'flow'); layoutRef.current = p.layout || 'flow';
+      revRef.current = p.rev || 0; setSaved('saved');
     }).catch((e) => { if (live) setErr(e.message || 'Could not load the page'); });
     return () => { live = false; };
   }, [pid]);
@@ -321,7 +394,32 @@ export default function PageEditor({ pid, onMeta }) {
   }, [pid]);
   const queueSave = useCallback((next) => { pendingBlocks.current = next; setSaved('saving'); clearTimeout(saveTimer.current); saveTimer.current = setTimeout(flush, 350); }, [flush]);
   useEffect(() => () => { clearTimeout(saveTimer.current); if (pendingBlocks.current) flush(); }, [flush]);
-  const commit = useCallback((updater) => { setBlocks((prev) => { const next = typeof updater === 'function' ? updater(prev) : updater; queueSave(next); return next; }); }, [queueSave]);
+  // CANVAS mode: every block must have x/y/w. Any block missing a position (new inserts, or all blocks the
+  // first time you switch to canvas) is stacked below the lowest positioned one — so nothing piles at 0,0.
+  const withCanvasPositions = useCallback((arr) => {
+    let maxY = 0;
+    for (const b of arr) if (typeof b.y === 'number') maxY = Math.max(maxY, b.y + 64);
+    let cursor = maxY;
+    return arr.map((b) => {
+      if (typeof b.x === 'number' && typeof b.y === 'number') return (typeof b.w === 'number' ? b : { ...b, w: 640 });
+      const placed = { ...b, x: 64, y: cursor, w: b.w || 640 };
+      cursor += 72;
+      return placed;
+    });
+  }, []);
+  const commit = useCallback((updater) => {
+    setBlocks((prev) => {
+      let next = typeof updater === 'function' ? updater(prev) : updater;
+      if (layoutRef.current === 'canvas') next = withCanvasPositions(next);
+      queueSave(next); return next;
+    });
+  }, [queueSave, withCanvasPositions]);
+
+  const setPageLayout = useCallback((mode) => {
+    layoutRef.current = mode; setLayout(mode);
+    updatePageMeta(pid, { layout: mode }).then((p) => onMeta && onMeta(p)).catch(() => {});
+    commit((prev) => prev.slice());   // re-commit → blocks get positions on switch to canvas
+  }, [commit, pid, onMeta]);
 
   const onChange = useCallback((id, patch) => commit((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b))), [commit]);
 
@@ -377,6 +475,10 @@ export default function PageEditor({ pid, onMeta }) {
       commit((prev) => prev.map((b) => {
         if (b.id !== id) return b;
         if (arg === 'table') return { id: b.id, type: 'table', header: ['', ''], rows: [['', ''], ['', '']] };
+        if (arg === 'database') return { id: b.id, type: 'database', dbtitle: '', view: 'table',
+          props: [{ id: 'c_name', name: 'Name', type: 'text' }, { id: `c_${Math.random().toString(36).slice(2, 8)}`, name: 'Status', type: 'status', options: [] }],
+          rows: [{ id: `r_${Math.random().toString(36).slice(2, 9)}`, cells: {} }, { id: `r_${Math.random().toString(36).slice(2, 9)}`, cells: {} }] };
+        if (arg === 'embed') return { id: b.id, type: 'embed', kind: 'initiative', ref_id: '', label: '', meta: {} };
         if (arg === 'divider') return { id: b.id, type: 'divider' };
         if (arg === 'image' || arg === 'bookmark') return { id: b.id, type: arg, url: '' };
         const nb = { id: b.id, type: arg, text: b.text || '', depth: b.depth };
@@ -384,7 +486,7 @@ export default function PageEditor({ pid, onMeta }) {
         if (arg === 'code') nb.language = ''; if (arg === 'callout') nb.icon = '💡';
         return nb;
       }));
-      if (!['divider', 'table', 'image', 'bookmark'].includes(arg)) setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.innerText || '').length); }, 0);
+      if (!['divider', 'table', 'database', 'embed', 'image', 'bookmark'].includes(arg)) setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.innerText || '').length); }, 0);
       return;
     }
     commit((prev) => {
@@ -401,7 +503,7 @@ export default function PageEditor({ pid, onMeta }) {
   const onSlashPick = useCallback((id, type) => {
     setSlash(null);
     onAction(id, 'turn', type);
-    if (['divider', 'image', 'bookmark', 'table'].includes(type)) {
+    if (['divider', 'image', 'bookmark', 'table', 'database', 'embed'].includes(type)) {
       // for non-text inserts, drop a fresh paragraph after so the user can keep typing
       commit((prev) => { const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const arr = [...prev]; const para = { id: uid(), type: 'paragraph', text: '' }; arr.splice(i + 1, 0, para); focusAfter.current = { id: para.id, caret: 0 }; return arr; });
     } else {
@@ -438,6 +540,23 @@ export default function PageEditor({ pid, onMeta }) {
 
   const saveMeta = useCallback((patch) => { clearTimeout(metaTimer.current); metaTimer.current = setTimeout(() => { updatePageMeta(pid, patch).then((p) => onMeta && onMeta(p)).catch(() => {}); }, 400); }, [pid, onMeta]);
 
+  const toggleVisibility = useCallback(() => {
+    const next = visibility === 'private' ? 'public' : 'private';
+    setVisibility(next); saveMeta({ visibility: next });
+  }, [visibility, saveMeta]);
+
+  const onImportFile = useCallback(async (e) => {
+    const f = e.target.files && e.target.files[0]; if (e.target) e.target.value = '';
+    if (!f) return;
+    setImporting(true);
+    try {
+      const res = await uploadPageDoc(pid, f);
+      if (res.blocks) { revRef.current = res.rev || revRef.current; setBlocks(res.blocks); }
+      toast(`Imported ${res.name || 'document'}`, { type: 'success' });
+    } catch (err2) { toast(err2.message || 'Could not import the document', { type: 'error' }); }
+    setImporting(false);
+  }, [pid]);
+
   if (err) return <div className="pg-editor"><div className="pg-err" role="alert">{err}</div></div>;
   if (!page) return <div className="pg-editor"><div className="pg-skel pg-skel--title" />{[...Array(4)].map((_, i) => <div key={i} className="pg-skel" />)}</div>;
 
@@ -460,6 +579,18 @@ export default function PageEditor({ pid, onMeta }) {
         <div className="pg-titlebar">
           <button className="pg-icon" onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
           {!cover && <button className="pg-addcover" onClick={() => setCoverEdit((v) => !v)}>＋ Add cover</button>}
+          <button className={`pg-vis pg-vis--${visibility}`} onClick={toggleVisibility}
+            title={visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>
+            {visibility === 'private' ? '🔒 Private' : '🌐 Public'}
+          </button>
+          <button className="pg-import" onClick={() => importRef.current && importRef.current.click()} disabled={importing} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">
+            {importing ? 'Importing…' : '⬆ Import doc'}
+          </button>
+          <button className={`pg-layout pg-layout--${layout}`} onClick={() => setPageLayout(layout === 'canvas' ? 'flow' : 'canvas')}
+            title={layout === 'canvas' ? 'Free canvas — drag blocks anywhere. Click for the linear document layout.' : 'Linear document. Click for a FREE CANVAS where you drag blocks anywhere (left/right/top/bottom).'}>
+            {layout === 'canvas' ? '⬚ Canvas' : '▤ Flow'}
+          </button>
+          <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
           {emojiOpen && (<div className="pg-emoji" onMouseLeave={() => setEmojiOpen(false)}>{EMOJIS.map((e) => <button key={e} onClick={() => { setIcon(e); setEmojiOpen(false); saveMeta({ icon: e }); }}>{e}</button>)}</div>)}
           {coverEdit && (<div className="pg-coveredit"><input autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
         </div>
@@ -467,16 +598,21 @@ export default function PageEditor({ pid, onMeta }) {
           onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
 
-        <div className="pg-blocks">
-          {blocks.map((b) => {
-            if (b.type === 'numbered_list_item') num += 1; else num = 0;
-            if (hidden.has(b.id)) return null;
-            return (<BlockRow key={b.id} block={b} n={b.type === 'numbered_list_item' ? num : null}
-              drag={dragApi} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
-              onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar}
-              onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl} />);
-          })}
-        </div>
+        {layout === 'canvas' ? (
+          <CanvasLayout blocks={blocks} onChange={onChange}
+            handlers={{ onEnter, onMerge, onArrow, onSlash: setSlash, onIndent, onMd, onSelToolbar, onAction, onToggleCollapse, registerEl }} />
+        ) : (
+          <div className="pg-blocks">
+            {blocks.map((b) => {
+              if (b.type === 'numbered_list_item') num += 1; else num = 0;
+              if (hidden.has(b.id)) return null;
+              return (<BlockRow key={b.id} block={b} n={b.type === 'numbered_list_item' ? num : null}
+                drag={dragApi} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
+                onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar}
+                onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl} />);
+            })}
+          </div>
+        )}
         <div className="pg-addspace" onClick={addAtEnd}>+ Add a block</div>
       </div>
       {slash && <SlashMenu state={slash} onPick={onSlashPick} onClose={() => setSlash(null)} />}

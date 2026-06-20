@@ -62,7 +62,7 @@ export default function PagesPage() {
   // editor pushed new title/icon → reflect in the rail
   const onMeta = useCallback((p) => {
     if (!p) return;
-    setPages((prev) => (prev || []).map((x) => (x.id === p.id ? { ...x, title: p.title, icon: p.icon, updated_at: p.updated_at } : x)));
+    setPages((prev) => (prev || []).map((x) => (x.id === p.id ? { ...x, title: p.title, icon: p.icon, visibility: p.visibility, updated_at: p.updated_at } : x)));
   }, []);
 
   const filtered = (pages || []).filter((p) => !q || (p.title || 'Untitled').toLowerCase().includes(q.toLowerCase()));
@@ -88,6 +88,7 @@ export default function PagesPage() {
               <button key={p.id} className={`pg-rail-item${active === p.id ? ' on' : ''}`} onClick={() => setActive(p.id)}>
                 <span className="pg-rail-ic">{p.icon || '📄'}</span>
                 <span className="pg-rail-name">{p.title || 'Untitled'}</span>
+                {p.visibility === 'private' ? <span className="pg-rail-lock" title="Private — only you">🔒</span> : null}
                 <span className="pg-rail-del" role="button" tabIndex={-1} title="Delete page"
                   onClick={(e) => onDelete(p.id, e)}><Ic d={I.trash} size={13} /></span>
               </button>

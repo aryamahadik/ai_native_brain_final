@@ -38,7 +38,9 @@ _BLOCKS = "page_blocks"
 # block types the editor + renderer support
 BLOCK_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code", "divider",
-               "table", "image", "bookmark")
+               "table", "image", "bookmark", "database", "embed")
+_DB_PROP_TYPES = ("text", "number", "select", "status", "date", "checkbox", "url", "person", "multi_select")
+_EMBED_KINDS = ("initiative", "report", "chat", "teammate", "product")
 _TEXT_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code")
 _MAX_BLOCKS = 5000
@@ -137,6 +139,53 @@ def _clean_block(b):
         rows = b.get("rows") if isinstance(b.get("rows"), list) else []
         out["header"] = [str(h)[:400] for h in header[:12]]
         out["rows"] = [[str(c)[:2000] for c in (r if isinstance(r, list) else [])[:12]] for r in rows[:300]]
+    elif t == "database":
+        # a Notion-like inline database: typed PROPERTIES (columns) + ROWS whose cells are keyed by prop id
+        props = b.get("props") if isinstance(b.get("props"), list) else []
+        cp = []
+        for p in props[:40]:
+            if not isinstance(p, dict):
+                continue
+            pt = p.get("type") if p.get("type") in _DB_PROP_TYPES else "text"
+            cpp = {"id": (str(p.get("id") or "").strip() or f"c_{uuid.uuid4().hex[:8]}")[:40],
+                   "name": str(p.get("name") or "Property")[:120], "type": pt}
+            if pt in ("select", "status", "multi_select"):
+                opts = p.get("options") if isinstance(p.get("options"), list) else []
+                cpp["options"] = [{"id": (str(o.get("id") or "").strip() or f"o_{uuid.uuid4().hex[:6]}")[:40],
+                                   "name": str(o.get("name") or "")[:80], "color": str(o.get("color") or "gray")[:16]}
+                                  for o in opts[:50] if isinstance(o, dict)]
+            cp.append(cpp)
+        if not cp:
+            cp = [{"id": "c_name", "name": "Name", "type": "text"}]
+        out["props"] = cp
+        valid_ids = {p["id"] for p in cp}
+        rows = b.get("rows") if isinstance(b.get("rows"), list) else []
+        cr = []
+        for r in rows[:2000]:
+            if not isinstance(r, dict):
+                continue
+            cells = r.get("cells") if isinstance(r.get("cells"), dict) else {}
+            cleaned = {}
+            for k, v in cells.items():
+                if k not in valid_ids:
+                    continue
+                if isinstance(v, bool):
+                    cleaned[k] = v
+                elif isinstance(v, (int, float)):
+                    cleaned[k] = v
+                elif isinstance(v, list):
+                    cleaned[k] = [str(x)[:200] for x in v[:50]]
+                else:
+                    cleaned[k] = str(v or "")[:4000]
+            cr.append({"id": (str(r.get("id") or "").strip() or f"r_{uuid.uuid4().hex[:10]}")[:40], "cells": cleaned})
+        out["rows"] = cr
+        out["dbtitle"] = str(b.get("dbtitle") or "")[:200]
+        out["view"] = b.get("view") if b.get("view") in ("table", "board", "list") else "table"
+    elif t == "embed":
+        out["kind"] = b.get("kind") if b.get("kind") in _EMBED_KINDS else "initiative"
+        out["ref_id"] = str(b.get("ref_id") or "")[:80]
+        out["label"] = str(b.get("label") or "")[:300]
+        out["meta"] = b.get("meta") if isinstance(b.get("meta"), dict) else {}
     elif t == "divider":
         pass
     elif t == "image":
@@ -158,6 +207,12 @@ def _clean_block(b):
         color = b.get("color")
         if isinstance(color, str) and color.strip():
             out["color"] = color.strip()[:24]   # text/highlight color token (e.g. "red", "bg-yellow")
+    # FREE-CANVAS positioning (used only when the page layout is 'canvas') — x/y = absolute coords, w = width.
+    # Preserved on every block type; absent in normal flow pages (backward compatible).
+    for _k in ("x", "y", "w"):
+        _v = b.get(_k)
+        if isinstance(_v, (int, float)) and not isinstance(_v, bool):
+            out[_k] = max(0, min(40000, round(float(_v))))
     return out
 
 
@@ -181,6 +236,10 @@ def _shape_page(r):
         "cover": r.get("cover") or "",
         "parent_id": r.get("parent_id") or None,
         "owner": r.get("owner") if isinstance(r.get("owner"), dict) else {},
+        # 'public' = visible to the whole workspace; 'private' = only the owner. Legacy pages with no
+        # field were already workspace-visible → default 'public' (backward compatible).
+        "visibility": r.get("visibility") if r.get("visibility") in ("public", "private") else "public",
+        "layout": r.get("layout") if r.get("layout") in ("flow", "canvas") else "flow",  # block layout mode
         "order": float(r.get("pos") or 0),
         "archived": bool(r.get("archived")),
         "rev": _int(r.get("rev")),
@@ -189,11 +248,32 @@ def _shape_page(r):
     }
 
 
+def _current_uid():
+    u = _active_user() or {}
+    return u.get("id") or u.get("user_id") or ""
+
+
+def _can_see(r):
+    """Security gate: a PRIVATE page is visible only to its owner; PUBLIC pages to the whole workspace.
+    Workspace isolation is already enforced by the per-workspace DB; this adds the per-user private layer."""
+    vis = r.get("visibility") if r.get("visibility") in ("public", "private") else "public"
+    if vis == "public":
+        return True
+    owner = r.get("owner") if isinstance(r.get("owner"), dict) else {}
+    oid = owner.get("id") or ""
+    uid = _current_uid()
+    # if we can't identify the user (auth off / legacy), don't hide — fail open within the workspace
+    if not uid or not oid:
+        return True
+    return oid == uid
+
+
 # ── CRUD ───────────────────────────────────────────────────────────────────────────────────────────
-def create_page(title="", icon="", parent_id=None, target=None):
+def create_page(title="", icon="", parent_id=None, visibility="private", target=None):
     target = ensure_schema(target)
     now = _now()
     pid = f"pg_{uuid.uuid4().hex[:12]}"
+    vis = visibility if visibility in ("public", "private") else "private"
     # new pages sort to the top: order = -now-epoch-ish via a descending counter (use a large base − count)
     try:
         rows = _arcade(f"SELECT max(pos) as mx FROM {_PAGES}", None, target)
@@ -203,6 +283,7 @@ def create_page(title="", icon="", parent_id=None, target=None):
     doc = {
         "id": pid, "workspace_id": _active_workspace_id(), "owner": _owner_fields(),
         "parent_id": (parent_id or None), "title": (title or "")[:300], "icon": (icon or "")[:16],
+        "visibility": vis,
         "pos": mx + 1.0, "archived": False, "rev": 0, "created_at": now, "updated_at": now,
     }
     _arcade(f"INSERT INTO {_PAGES} CONTENT :doc", {"doc": doc}, target, kind="command")
@@ -220,7 +301,8 @@ def list_pages(include_archived=False, target=None):
     where = "" if include_archived else " WHERE (archived IS NULL OR archived = false)"
     try:
         rows = _arcade(f"SELECT FROM {_PAGES}{where} ORDER BY pos DESC", None, target)
-        return [_shape_page(r) for r in rows]
+        # SECURITY: drop private pages not owned by the current user
+        return [_shape_page(r) for r in rows if _can_see(r)]
     except Exception as e:
         print("[pages] list failed:", e)
         return []
@@ -231,6 +313,8 @@ def get_page(pid, target=None):
     try:
         prows = _arcade(f"SELECT FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
         if not prows:
+            return None
+        if not _can_see(prows[0]):     # SECURITY: private page, not the owner → treat as not found
             return None
         page = _shape_page(prows[0])
         brows = _arcade(f"SELECT blocks, rev FROM {_BLOCKS} WHERE page_id=:id LIMIT 1", {"id": pid}, target)
@@ -256,7 +340,15 @@ def update_page_meta(pid, patch, target=None):
         existing = None
     if not existing:
         return None
+    if not _can_see(existing):     # SECURITY: can't edit a private page you don't own
+        return None
     sets, params = [], {"id": pid, "pgup": _now()}
+    if "visibility" in patch:
+        v = patch.get("visibility")
+        sets.append("visibility=:pgvis"); params["pgvis"] = v if v in ("public", "private") else "public"
+    if "layout" in patch:
+        lv = patch.get("layout")
+        sets.append("layout=:pglayout"); params["pglayout"] = lv if lv in ("flow", "canvas") else "flow"
     if "title" in patch:
         sets.append("title=:pgtitle"); params["pgtitle"] = str(patch.get("title") or "")[:300]
     if "icon" in patch:
@@ -286,6 +378,13 @@ def save_blocks(pid, blocks, rev=None, target=None):
     doesn't match the stored rev, REJECT (return {"conflict":True, ...current...}) so a slow flush can't
     clobber a newer edit. On success the rev increments. Returns {ok, rev, blocks} | {conflict, rev, blocks}."""
     target = ensure_schema(target)
+    # SECURITY: refuse to write a private page the current user doesn't own
+    try:
+        prows = _arcade(f"SELECT visibility, owner FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+        if prows and not _can_see(prows[0]):
+            return {"ok": False, "error": "forbidden"}
+    except Exception:
+        pass
     with _save_lock:
         try:
             brows = _arcade(f"SELECT blocks, rev FROM {_BLOCKS} WHERE page_id=:id LIMIT 1", {"id": pid}, target)
@@ -319,6 +418,9 @@ def save_blocks(pid, blocks, rev=None, target=None):
 def delete_page(pid, target=None):
     target = ensure_schema(target)
     try:
+        prows = _arcade(f"SELECT visibility, owner FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+        if prows and not _can_see(prows[0]):     # SECURITY: can't delete a private page you don't own
+            return False
         _arcade(f"DELETE FROM {_PAGES} WHERE id=:id", {"id": pid}, target, kind="command")
         _arcade(f"DELETE FROM {_BLOCKS} WHERE page_id=:id", {"id": pid}, target, kind="command")
         return True
