@@ -10,6 +10,7 @@ from .store import (  # noqa: F401
     list_initiatives,
     list_with_counts,
     get_initiative,
+    find_by_thread,
     update_initiative,
     set_hypotheses,
     apply_file_update,

@@ -35,9 +35,12 @@ except Exception:  # pragma: no cover
 _PAGES = "pages"
 _BLOCKS = "page_blocks"
 
-# block types the editor + renderer support (v1)
+# block types the editor + renderer support
 BLOCK_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
-               "numbered_list_item", "to_do", "quote", "code", "divider", "table")
+               "numbered_list_item", "to_do", "toggle", "quote", "callout", "code", "divider",
+               "table", "image", "bookmark")
+_TEXT_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
+               "numbered_list_item", "to_do", "toggle", "quote", "callout", "code")
 _MAX_BLOCKS = 5000
 
 
@@ -126,6 +129,9 @@ def _clean_block(b):
     if t not in BLOCK_TYPES:
         t = "paragraph"
     out = {"id": (str(b.get("id") or "").strip() or f"b_{uuid.uuid4().hex[:12]}")[:40], "type": t}
+    depth = b.get("depth")
+    if isinstance(depth, (int, float)) and depth > 0:
+        out["depth"] = max(0, min(8, int(depth)))   # list / toggle nesting
     if t == "table":
         header = b.get("header") if isinstance(b.get("header"), list) else []
         rows = b.get("rows") if isinstance(b.get("rows"), list) else []
@@ -133,12 +139,25 @@ def _clean_block(b):
         out["rows"] = [[str(c)[:2000] for c in (r if isinstance(r, list) else [])[:12]] for r in rows[:300]]
     elif t == "divider":
         pass
-    else:
+    elif t == "image":
+        out["url"] = str(b.get("url") or "")[:2000]
+        out["caption"] = str(b.get("caption") or "")[:400]
+    elif t == "bookmark":
+        out["url"] = str(b.get("url") or "")[:2000]
+        out["title"] = str(b.get("title") or "")[:300]
+    else:   # text-bearing blocks
         out["text"] = str(b.get("text") or "")[:8000]
         if t == "to_do":
             out["checked"] = bool(b.get("checked"))
+        if t == "toggle":
+            out["collapsed"] = bool(b.get("collapsed"))
         if t == "code":
             out["language"] = str(b.get("language") or "")[:24]
+        if t == "callout":
+            out["icon"] = str(b.get("icon") or "💡")[:8]
+        color = b.get("color")
+        if isinstance(color, str) and color.strip():
+            out["color"] = color.strip()[:24]   # text/highlight color token (e.g. "red", "bg-yellow")
     return out
 
 
@@ -159,6 +178,7 @@ def _shape_page(r):
         "id": r.get("id"),
         "title": r.get("title") or "",
         "icon": r.get("icon") or "",
+        "cover": r.get("cover") or "",
         "parent_id": r.get("parent_id") or None,
         "owner": r.get("owner") if isinstance(r.get("owner"), dict) else {},
         "order": float(r.get("pos") or 0),
@@ -241,6 +261,8 @@ def update_page_meta(pid, patch, target=None):
         sets.append("title=:pgtitle"); params["pgtitle"] = str(patch.get("title") or "")[:300]
     if "icon" in patch:
         sets.append("icon=:pgicon"); params["pgicon"] = str(patch.get("icon") or "")[:16]
+    if "cover" in patch:
+        sets.append("cover=:pgcover"); params["pgcover"] = str(patch.get("cover") or "")[:2000]
     if "archived" in patch:
         sets.append("archived=:pgarch"); params["pgarch"] = bool(patch.get("archived"))
     if "order" in patch:

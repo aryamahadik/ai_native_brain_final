@@ -9,6 +9,7 @@ import { streamChat } from '@/lib/chatComplete';
 import { runInvestigation } from '@/lib/investigateStream';
 import { listProducts } from '@/lib/productsApi';
 import { createInitiative } from '@/lib/initiativesApi';
+import { toast } from '@/lib/notify';
 import { DEFAULT_MODEL } from '@/lib/chatModels';
 import { fetchModelMeta, fetchTokenMeter } from '@/lib/chatMeta';
 
@@ -481,8 +482,10 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
   // full investigation result, BOUND to the product the investigation was run for, OWNED by the current
   // user (server-derived). On success it opens the Initiatives section where the new row is on top.
   const [initiativeBusy, setInitiativeBusy] = useState(false);
+  const initiativeRef = useRef(false);   // synchronous guard (the `initiativeBusy` state guard has a TOCTOU gap)
   const handleGenerateInitiative = useCallback(async (messageId, result, productId) => {
-    if (!result || initiativeBusy) return;
+    if (!result || initiativeRef.current) return;
+    initiativeRef.current = true;
     setInitiativeBusy(true);
     try {
       const it = await createInitiative({
@@ -491,13 +494,18 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         thread_id: activeId,
         message_id: messageId,
       });
+      toast(`Initiative created: “${it.name}”${it.product_name ? ` · ${it.product_name}` : ''}`, { type: 'success' });
       if (onNavigate) onNavigate('initiatives');
-      else if (typeof window !== 'undefined') {
-        window.alert(`Initiative created: “${it.name}”${it.product_name ? ` · ${it.product_name}` : ''}. See the Initiatives section.`);
-      }
     } catch (e) {
-      if (typeof window !== 'undefined') window.alert(`Could not create initiative: ${e.message || 'error'}`);
+      if (e?.code === 'exists') {
+        // ONE initiative per investigation: this investigation already has one — go to it, don't make a 2nd.
+        toast(`An initiative already exists for this investigation${e.existing?.name ? `: “${e.existing.name}”` : ''}. Delete it in the Initiatives section to generate a fresh one.`, { type: 'warn', duration: 6000 });
+        if (onNavigate) onNavigate('initiatives');
+      } else {
+        toast(`Could not create initiative: ${e.message || 'error'}`, { type: 'error' });
+      }
     } finally {
+      initiativeRef.current = false;
       setInitiativeBusy(false);
     }
   }, [activeId, onNavigate, initiativeBusy]);

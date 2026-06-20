@@ -14,6 +14,7 @@ import ActivityLog from '@/components/activity/ActivityLog';
 import ProductsPage from '@/components/products/ProductsPage';
 import InitiativesPage from '@/components/initiatives/InitiativesPage';
 import PagesPage from '@/components/pages/PagesPage';
+import NotifyHost from '@/components/NotifyHost';
 import DataPage from '@/components/data/DataPage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
@@ -403,6 +404,7 @@ export default function App() {
         />
       )}
       {transition && <WorkspaceTransition key="wst" {...transition} />}
+      <NotifyHost />
     </>
   );
 }

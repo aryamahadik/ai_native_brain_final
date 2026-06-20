@@ -927,6 +927,11 @@ function FileCard({ f, onRemove }) {
         ) : (
           <span className={`cw-fcard-badge cw-fcard-badge--${kind.category}`}>{kind.label}</span>
         )}
+        {f.initiativeUpdate?.applied?.updated ? (
+          <span className="cw-fcard-badge cw-fcard-badge--init" title={f.initiativeUpdate.applied.summary || 'Updated the initiative'}>↑ Updated initiative</span>
+        ) : f.initiativeUpdate ? (
+          <span className="cw-fcard-badge cw-fcard-badge--filed" title={`Filed in “${f.initiativeUpdate.initiative_name}”`}>Filed to initiative</span>
+        ) : null}
       </div>
     </div>
   );
@@ -1063,10 +1068,12 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     const items = picked.map((f) => ({ id: `f${fileIdRef.current++}`, name: f.name, size: f.size, status: 'extracting' }));
     setFiles((p) => [...p, ...items]);
     items.forEach((it, i) => {
-      extractFile(picked[i]).then((res) => {
+      // pass the active thread id: if this chat thread produced an initiative, the server reads the file
+      // into it and (if the data is fresh & relevant) updates the initiative — surfaced via initiative_update.
+      extractFile(picked[i], undefined, thread?.id).then((res) => {
         setFiles((p) => p.map((x) => (x.id !== it.id ? x : (
           res && res.ok && res.text
-            ? { ...x, status: 'ready', text: res.text, tokens: res.tokens, chars: res.chars, truncated: res.truncated }
+            ? { ...x, status: 'ready', text: res.text, tokens: res.tokens, chars: res.chars, truncated: res.truncated, initiativeUpdate: res.initiative_update || null }
             : { ...x, status: 'error', error: (res && res.error) || 'could not read file' }
         ))));
       });

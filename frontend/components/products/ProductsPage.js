@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { listProducts, createProduct, updateProduct, deleteProduct as apiDeleteProduct } from '@/lib/productsApi';
 import { listInitiatives } from '@/lib/initiativesApi';
 import './products.css';
+import { confirmDialog } from '@/lib/notify';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — for the product's Initiatives tab.
 const INITIATIVE_STAGE = {
@@ -137,7 +138,7 @@ export default function ProductsPage({ workspaceId }) {
   }
 
   async function deleteProduct(id) {
-    if (!window.confirm('Delete this product? Its coverage and the data filed under it are removed from this workspace.')) return;
+    if (!(await confirmDialog('Its coverage and the data filed under it are removed from this workspace.', { title: 'Delete product?', confirmLabel: 'Delete', danger: true }))) return;
     const prev = products;
     setProducts((ps) => {
       const next = (ps || []).filter((p) => p.id !== id);

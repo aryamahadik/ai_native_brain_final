@@ -132,3 +132,70 @@
   .pg-rail { width: 200px; }
   .pg-doc { padding: 40px 28px 40vh; }
 }
+
+/* ── Notion-grade additions (v2): gutter, menu, new block types, selection toolbar, cover, cursor ── */
+/* cursor: editable content is a text caret (it's editable); handles/controls are grab/pointer */
+.pg-block-body, .pg-ce { cursor: text; }
+.pg-handle-btn { cursor: grab; }
+.pg-handle-btn:active { cursor: grabbing; }
+.pg-add, .pg-toggle-tri, .pg-callout-ic, .pg-icon, .pg-addcover { cursor: pointer; }
+
+/* the hover gutter holds the + (add) and ⠿ (handle/menu) */
+.pg-gutter { position: absolute; left: -52px; top: 0; display: flex; gap: 1px; opacity: 0; transition: opacity var(--dur-1) var(--ease); }
+.pg-block:hover > .pg-gutter { opacity: 1; }
+.pg-add { width: 22px; height: 24px; border: 0; background: transparent; color: var(--ink-4); border-radius: var(--r-xs); font-size: 16px; line-height: 1; }
+.pg-add:hover { background: var(--pearl); color: var(--ink-3); }
+
+/* block actions menu */
+.pg-menu { position: absolute; top: 26px; left: 0; z-index: 30; width: 196px; background: var(--canvas); border: 1px solid var(--hairline-strong); border-radius: var(--r-sm); box-shadow: 0 12px 32px rgba(0,0,0,0.22); padding: 5px; max-height: 360px; overflow-y: auto; }
+.pg-menu-item { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--t-sm); padding: 6px 8px; border-radius: var(--r-xs); cursor: pointer; }
+.pg-menu-item:hover { background: var(--accent-weak); color: var(--accent); }
+.pg-menu-ic { width: 18px; text-align: center; font-family: var(--font-mono); font-size: var(--t-xs); color: var(--ink-4); flex: none; }
+.pg-menu-item:hover .pg-menu-ic { color: var(--accent); }
+.pg-menu-arr { margin-left: auto; color: var(--ink-4); }
+.pg-menu-sep { height: 1px; background: var(--hairline); margin: 4px 2px; }
+.pg-menu-del:hover { background: color-mix(in srgb, #c0492b 10%, transparent); color: #c0492b; }
+.pg-menu-sw { width: 13px; height: 13px; border-radius: 4px; flex: none; border: 1px solid var(--hairline); }
+
+/* toggle */
+.pg-toggle { display: flex; align-items: flex-start; gap: 4px; }
+.pg-toggle-tri { border: 0; background: transparent; color: var(--ink-3); font-size: 11px; line-height: 1.65; padding: 0 2px; transition: transform var(--dur-1) var(--ease); flex: none; margin-top: 1px; }
+.pg-toggle-tri.open { transform: rotate(90deg); }
+.pg-toggle-text { flex: 1; }
+.pg-block--toggle .pg-ce { font-weight: 500; }
+
+/* callout */
+.pg-callout { display: flex; align-items: flex-start; gap: 11px; background: var(--pearl); border: 1px solid var(--hairline); border-radius: var(--r-sm); padding: 12px 14px; }
+.pg-callout-ic { border: 0; background: transparent; font-size: 18px; line-height: 1.5; flex: none; padding: 0; }
+.pg-callout-text { flex: 1; }
+
+/* image */
+.pg-img { margin: 4px 0; }
+.pg-img img { max-width: 100%; border-radius: var(--r-sm); display: block; cursor: pointer; }
+.pg-img figcaption input { width: 100%; border: 0; background: transparent; color: var(--ink-4); font: inherit; font-size: var(--t-xs); text-align: center; padding: 6px 0 0; }
+.pg-img figcaption input:focus { outline: none; }
+.pg-media-edit { display: flex; gap: 8px; align-items: center; background: var(--pearl); border: 1px solid var(--hairline); border-radius: var(--r-sm); padding: 10px 12px; }
+.pg-media-input { flex: 1; border: 1px solid var(--hairline-strong); background: var(--canvas); color: var(--ink); font: inherit; font-size: var(--t-sm); padding: 6px 10px; border-radius: var(--r-xs); }
+.pg-media-input:focus { outline: none; border-color: var(--accent); }
+.pg-media-btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; font-size: var(--t-sm); padding: 6px 12px; border-radius: var(--r-xs); cursor: pointer; }
+
+/* bookmark */
+.pg-bookmark { display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--hairline-strong); border-radius: var(--r-sm); padding: 11px 14px; text-decoration: none; color: var(--ink); cursor: pointer; }
+.pg-bookmark:hover { border-color: var(--accent); }
+.pg-bookmark-title { font-size: var(--t-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-bookmark-host { font-size: var(--t-xs); color: var(--ink-4); }
+
+/* selection toolbar */
+.pg-seltb { position: fixed; z-index: 60; display: flex; gap: 1px; background: var(--ink); border-radius: var(--r-xs); padding: 3px; box-shadow: 0 6px 20px rgba(0,0,0,0.3); }
+.pg-seltb button { border: 0; background: transparent; color: var(--canvas); font: inherit; font-size: 13px; width: 28px; height: 26px; border-radius: 4px; cursor: pointer; }
+.pg-seltb button:hover { background: rgba(255,255,255,0.18); }
+
+/* cover + add-cover */
+.pg-cover { height: 180px; background-size: cover; background-position: center; position: relative; }
+.pg-cover-x { position: absolute; right: 14px; bottom: 12px; border: 1px solid rgba(255,255,255,0.5); background: rgba(0,0,0,0.4); color: #fff; font: inherit; font-size: var(--t-xs); padding: 5px 10px; border-radius: var(--r-xs); cursor: pointer; opacity: 0; transition: opacity var(--dur-1) var(--ease); }
+.pg-cover:hover .pg-cover-x { opacity: 1; }
+.pg-addcover { position: absolute; top: 4px; left: 60px; border: 0; background: transparent; color: var(--ink-4); font: inherit; font-size: var(--t-xs); opacity: 0; }
+.pg-titlebar:hover .pg-addcover { opacity: 1; }
+.pg-coveredit { margin-top: 6px; }
+.pg-coveredit input { width: 320px; max-width: 100%; border: 1px solid var(--hairline-strong); background: var(--canvas); color: var(--ink); font: inherit; font-size: var(--t-sm); padding: 7px 11px; border-radius: var(--r-sm); }
+.pg-coveredit input:focus { outline: none; border-color: var(--accent); }

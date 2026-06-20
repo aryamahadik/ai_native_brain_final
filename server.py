@@ -33,7 +33,7 @@ import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -821,6 +821,7 @@ class PageCreate(BaseModel):
 class PageMetaUpdate(BaseModel):
     title: str | None = None
     icon: str | None = None
+    cover: str | None = None
     archived: bool | None = None
     order: float | None = None
     parent_id: str | None = None
@@ -1471,8 +1472,23 @@ def _build_validate_confidence(result, ident):
     return {"overall": overall, "threshold": int(os.environ.get("VALIDATE_CONF_THRESHOLD", "60")), "factors": factors}
 
 
+_initiative_create_lock = threading.Lock()   # serialize the one-per-investigation re-check + insert (atomic)
+
+
 @app.post("/api/initiatives")
 def create_initiative_ep(req: InitiativeCreate):
+    # ONE initiative per investigation: if this thread already produced one, refuse — the user must delete
+    # the old one to recreate. (Keeps the investigation→initiative mapping 1:1, which the chat relies on.)
+    tid = (req.thread_id or "").strip()
+    def _exists_resp(ex):
+        return {"ok": False, "error": "exists", "existing": {"id": ex.get("id"), "name": ex.get("name")}}
+    if tid:   # fast pre-check (cheap UX); the AUTHORITATIVE check is re-done under the lock at insert time
+        try:
+            existing = initiatives.find_by_thread(tid)
+        except Exception:
+            existing = None
+        if existing:
+            return _exists_resp(existing)
     try:
         result = req.result or {}
         name = _generate_initiative_title(result)
@@ -1485,15 +1501,22 @@ def create_initiative_ep(req: InitiativeCreate):
         # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
         validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
                     "confidence": _build_validate_confidence(result, ident)}
-        it = initiatives.create_from_investigation({
-            "result": result, "product_id": req.product_id,
-            "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
-            "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
-            "validate": validate,
-            # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
-            "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
-            "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
-        })
+        # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index on
+        # source.thread_id per the no-index rule) so two concurrent same-thread creates can't both pass.
+        with _initiative_create_lock:
+            if tid:
+                existing = initiatives.find_by_thread(tid)
+                if existing:
+                    return _exists_resp(existing)
+            it = initiatives.create_from_investigation({
+                "result": result, "product_id": req.product_id,
+                "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
+                "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
+                "validate": validate,
+                # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
+                "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
+                "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
+            })
     except Exception as e:
         print("create_initiative failed:", e)
         return {"ok": False, "error": str(e)}
@@ -1827,9 +1850,10 @@ def _assess_initiative_file(it, filename, text):
         return fb
 
 
-def _process_initiative_file(iid, filename, data):
+def _process_initiative_file(iid, filename, data, pre_extracted=None):
     """Sync pipeline (runs in a threadpool): extract → Notion blocks → LLM freshness → apply update →
-    store the page. Returns {ok, file, applied, initiative} or {ok:False, error}. Never raises."""
+    store the page. Returns {ok, file, applied, initiative} or {ok:False, error}. Never raises.
+    pre_extracted = a chat_files.extract_text result to REUSE (so a chat attachment isn't OCR'd twice)."""
     import chat_files
     try:
         it = initiatives.get_initiative(iid, detail=True)
@@ -1838,7 +1862,7 @@ def _process_initiative_file(iid, filename, data):
     if not it:
         return {"ok": False, "error": "initiative not found"}
     ext = os.path.splitext(filename or "")[1].lower().lstrip(".")
-    res = chat_files.extract_text(filename, data)
+    res = pre_extracted if (isinstance(pre_extracted, dict) and pre_extracted.get("ok")) else chat_files.extract_text(filename, data)
     if not res.get("ok") or not (res.get("text") or "").strip():
         return {"ok": False, "error": res.get("error") or "could not read any text from the file"}
     text = res["text"]
@@ -2857,12 +2881,16 @@ def chat_prompts():
 
 
 @app.post("/api/chat/extract")
-async def chat_extract(file: UploadFile = File(...)):
+async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(default="")):
     """Extract plain text from an uploaded attachment so the chat model can read it. Engine: PP-OCRv5
     (images + scanned PDFs, isolated PaddleOCR venv subprocess) → Kreuzberg + Tesseract (CSV/Excel/Office/
     HTML/EPUB/text + digital PDFs). Returns {ok, name, text, chars, tokens, truncated, mime, engine} or
-    {ok:False, name, error}. The blocking extraction runs in a threadpool so it doesn't stall the event
-    loop. Never raises."""
+    {ok:False, name, error}. The blocking extraction runs in a threadpool so it doesn't stall the event loop.
+
+    INVESTIGATION-AWARE: if this chat thread produced an initiative, the file is ALSO routed to that
+    initiative — read carefully, and if it carries fresh, relevant, good-quality evidence it UPDATES the
+    initiative's data + confidence and is filed in the initiative's Files section (the same updateInitiative
+    flow as a manual Files-tab upload). The update result rides back in `initiative_update`. Never raises."""
     import chat_files
     import chat_meta
     try:
@@ -2872,6 +2900,26 @@ async def chat_extract(file: UploadFile = File(...)):
     res = await run_in_threadpool(chat_files.extract_text, file.filename, data)
     if res.get("ok") and res.get("text"):
         res["tokens"] = chat_meta.count_tokens(res["text"])
+        # the investigation→initiative bridge: a file attached in a thread that produced an initiative
+        # updates THAT initiative (read → freshness → apply → file it), so chat uploads and manual uploads
+        # share one updateInitiative flow.
+        it = None
+        try:
+            if thread_id:   # blocking DB scan → off the event loop (threadpool), like the extract/update below
+                it = await run_in_threadpool(initiatives.find_by_thread, (thread_id or "").strip())
+        except Exception as e:                                # noqa: BLE001
+            print("extract find_by_thread failed:", e)
+        if it and it.get("id"):
+            try:
+                upd = await run_in_threadpool(_process_initiative_file, it["id"], file.filename, data, res)
+                if upd.get("ok"):
+                    res["initiative_update"] = {
+                        "initiative_id": it["id"], "initiative_name": it.get("name") or "",
+                        "file_id": (upd.get("file") or {}).get("id"),
+                        "applied": upd.get("applied") or {"updated": False},
+                    }
+            except Exception as e:                            # noqa: BLE001
+                print("chat-attach initiative update failed:", e)
     return res
 
 
@@ -3040,6 +3088,42 @@ def _thread_investigation_context(thread_id, max_chars=None):
             lines.append(f"• {title}: {str(cot)[:320]}{extra}")
         parts.append("Steps the investigator ran (each step + what it found):\n" + "\n".join(lines))
     return "\n\n".join(parts)[:max_chars]
+
+
+def _initiatives_chat_context(thread_id):
+    """A compact INITIATIVES block for the chat, so the AI has full lookup access: (a) whether THIS
+    investigation already produced an initiative (the investigation→initiative mapping) + how to locate it,
+    and (b) the list of the workspace's initiatives. Workspace-scoped. '' when there's nothing to say."""
+    parts = []
+    try:
+        mine = initiatives.find_by_thread(thread_id) if thread_id else None
+    except Exception:
+        mine = None
+    if mine:
+        parts.append(
+            f"[THIS INVESTIGATION'S INITIATIVE] An initiative WAS created from THIS investigation: "
+            f"\"{mine.get('name')}\" (id {mine.get('id')}, {mine.get('confidence_pct')}% confidence, stage "
+            f"{mine.get('stage')}, impact {mine.get('impact')}). It lives in the Initiatives section. To make "
+            f"another for this investigation the user must DELETE this one first — one initiative per investigation. "
+            f"Any file the user attaches in this thread is read and, if it carries fresh relevant evidence, updates "
+            f"this initiative's data + confidence and is filed in the initiative's Files section.")
+    elif thread_id:
+        parts.append(
+            "[THIS INVESTIGATION'S INITIATIVE] No initiative has been created from this investigation yet — the "
+            "user can click \"Generate initiative\" under the answer to create one (one per investigation).")
+    try:
+        items = (initiatives.list_initiatives() or [])[:20]
+    except Exception:
+        items = []
+    if items:
+        lines = []
+        for it in items:
+            q = ((it.get("source") or {}).get("query") or "")[:90]
+            lines.append(f"- \"{it.get('name')}\" — {it.get('confidence_pct')}% confidence, stage "
+                         f"{it.get('stage')}, impact {it.get('impact')}" + (f", from investigation: \"{q}\"" if q else ""))
+        parts.append("[INITIATIVES IN THIS WORKSPACE — use to answer 'what initiatives do I have', 'did I create "
+                     "one for X', 'locate the initiative for …']\n" + "\n".join(lines))
+    return "\n\n".join(parts)
 
 
 def _chat_fresh_lookup_stream(query, thread_id):
@@ -4491,7 +4575,12 @@ def chat_complete(req: CompleteReq):
                 plat = _platform_knowledge_block()
             except Exception as e:
                 print("platform knowledge error:", e); plat = ""
-        extra = "\n\n".join(x for x in (plat, inv_ctx, mem) if x)
+        init_ctx = ""
+        try:
+            init_ctx = _initiatives_chat_context(req.thread_id)   # full initiatives lookup + this thread's initiative
+        except Exception as e:
+            print("initiatives context error:", e)
+        extra = "\n\n".join(x for x in (plat, init_ctx, inv_ctx, mem) if x)
         if extra:
             msgs[0]["content"] = msgs[0]["content"] + "\n\n" + extra
 

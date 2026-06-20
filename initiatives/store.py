@@ -418,6 +418,27 @@ def get_initiative(iid, target=None, detail=False):
         return None
 
 
+def find_by_thread(thread_id, target=None, detail=False):
+    """The initiative created FROM a given investigation thread (source.thread_id), or None. This is the
+    investigation→initiative mapping: it enforces one-initiative-per-investigation and lets the AI chat
+    locate the initiative for the investigation in the current thread. Scans the (small) per-workspace
+    table and matches in Python (robust to ArcadeDB nested-field WHERE quirks)."""
+    thread_id = (thread_id or "").strip()
+    if not thread_id:
+        return None
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_TYPE} ORDER BY created_at ASC", None, target)
+        for r in rows:
+            src = r.get("source") if isinstance(r.get("source"), dict) else {}
+            if (src.get("thread_id") or "") == thread_id:
+                return _shape(r, detail=detail)
+        return None
+    except Exception as e:
+        print("[initiatives] find_by_thread failed:", e)
+        return None
+
+
 def update_initiative(iid, patch, target=None):
     """Update editable meta only (name/type/category/impact/stage/archived). Returns the fresh row."""
     target = ensure_schema(target)

@@ -8,6 +8,7 @@ import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
 import FilesView from './FilesView';
 import './initiatives.css';
+import { confirmDialog } from '@/lib/notify';
 
 // react-force-graph is client-only (canvas/window) — load with SSR off, like the Graph section.
 const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
@@ -282,7 +283,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
     } catch (e) { setItems(prev); setError(e.message || 'Could not update'); }
   };
   const onDelete = async (id) => {
-    if (!window.confirm('Delete this initiative?')) return;
+    if (!(await confirmDialog('This permanently deletes the initiative and its files. You can then generate a fresh one for the investigation.', { title: 'Delete initiative?', confirmLabel: 'Delete', danger: true }))) return;
     const prev = items;
     setItems((xs) => (xs || []).filter((x) => x.id !== id));
     try { await deleteInitiative(id); load(); }

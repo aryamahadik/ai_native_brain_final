@@ -112,6 +112,12 @@ export async function deleteInitiativeFile(iid, fid) {
 
 export async function createInitiative({ result, product_id = null, thread_id = null, message_id = null }) {
   const data = await call('/api/initiatives', { method: 'POST', body: { result, product_id, thread_id, message_id } });
+  if (data?.error === 'exists') {   // ONE initiative per investigation — already created for this thread
+    const err = new Error('exists');
+    err.code = 'exists';
+    err.existing = data.existing || null;
+    throw err;
+  }
   if (!data?.ok || !data.initiative) throw new Error(data?.error || 'Could not create the initiative');
   return data.initiative;
 }

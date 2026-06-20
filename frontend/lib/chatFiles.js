@@ -67,13 +67,15 @@ export function fileKind(name, mime) {
   return { label: (name && name.includes('.') && ext) ? ext.toUpperCase() : 'FILE', category: 'default' };
 }
 
-export async function extractFile(file, signal) {
+export async function extractFile(file, signal, threadId = null) {
   const fd = new FormData();
   fd.append('file', file, file.name);
+  if (threadId) fd.append('thread_id', threadId);   // so a file attached IN an investigation thread updates its initiative
   try {
-    const r = await fetch(`${API_BASE}/api/chat/extract`, { method: 'POST', body: fd, signal });
+    const r = await fetch(`${API_BASE}/api/chat/extract`, { method: 'POST', credentials: 'include', body: fd, signal });
     if (!r.ok) return { ok: false, name: file.name, error: `HTTP ${r.status}` };
-    return await r.json(); // { ok, name, text, chars, tokens, truncated, mime } | { ok:false, name, error }
+    // { ok, name, text, chars, tokens, truncated, mime, engine, initiative_update? } | { ok:false, name, error }
+    return await r.json();
   } catch (e) {
     return { ok: false, name: file.name, error: e?.message || 'upload failed' };
   }

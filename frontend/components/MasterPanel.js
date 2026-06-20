@@ -5,6 +5,7 @@ import './MasterPanel.css';
 import { AtmosphorLogo, AtmosphorMark } from './AtmosphorLogo';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Avatar } from '@/lib/avatars';
+import { confirmDialog } from '@/lib/notify';
 
 // Render the generated art inside a fixed avatar box: the container clips to the app's radius,
 // so the square SVG fills it edge-to-edge with no colored fallback peeking at the corners.
@@ -176,10 +177,11 @@ export default function MasterPanel({
               <button
                 className="master-ws-menuitem master-ws-menuitem--danger"
                 role="menuitem"
-                onClick={() => {
+                onClick={async () => {
                   setWsOpen(false);
-                  if (activeWorkspaceId && window.confirm(
-                    `Delete workspace “${activeName}”? This permanently erases all of its data. Integrations stay connected.`)) {
+                  if (activeWorkspaceId && await confirmDialog(
+                    'This permanently erases all of its data. Integrations stay connected.',
+                    { title: `Delete workspace “${activeName}”?`, confirmLabel: 'Delete', danger: true })) {
                     onDeleteWorkspace?.(activeWorkspaceId);
                   }
                 }}
@@ -192,10 +194,11 @@ export default function MasterPanel({
                 <button
                   className="master-ws-menuitem master-ws-menuitem--danger"
                   role="menuitem"
-                  onClick={() => {
+                  onClick={async () => {
                     setWsOpen(false);
-                    if (window.confirm(
-                      `Leave workspace “${activeName}”? You'll lose access until someone invites you again.`)) {
+                    if (await confirmDialog(
+                      "You'll lose access until someone invites you again.",
+                      { title: `Leave workspace “${activeName}”?`, confirmLabel: 'Leave', danger: true })) {
                       onLeaveWorkspace?.(activeWorkspaceId);
                     }
                   }}

@@ -12,6 +12,7 @@ import TeamPage from '@/components/team/TeamPage';
 import IdentityGrid from '@/components/identity/IdentityGrid';
 import { Avatar } from '@/lib/avatars';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
+import { confirmDialog } from '@/lib/notify';
 
 // Render the generated art inside an existing avatar box: drop the color fallback + clip to its radius.
 const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0, borderColor: 'transparent' };
@@ -641,7 +642,7 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
     finally { setLogoBusy(false); }
   }
   async function leave() {
-    if (!window.confirm(`Leave “${detail?.name}”? You'll lose access until you're invited again.`)) return;
+    if (!(await confirmDialog("You'll lose access until you're invited again.", { title: `Leave “${detail?.name}”?`, confirmLabel: 'Leave', danger: true }))) return;
     setLeaveBusy(true);
     // Defer to the app-level handler so leaving returns to the workspace SELECTION screen.
     if (onLeaveWorkspace) { onLeaveWorkspace(activeId); return; }
@@ -737,8 +738,8 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
         desc={isOwner ? 'Deleting a workspace erases all of its data for everyone.' : 'Leave this workspace if you no longer need access.'}>
         {isOwner ? (
           <Row label="Delete this workspace" help="Permanently erases its data. Integrations stay connected.">
-            <button className="set-btn set-btn--danger" onClick={() => {
-              if (window.confirm(`Delete workspace “${detail?.name}”? This permanently erases all of its data.`)) onDeleteWorkspace?.(activeId);
+            <button className="set-btn set-btn--danger" onClick={async () => {
+              if (await confirmDialog('This permanently erases all of its data.', { title: `Delete workspace “${detail?.name}”?`, confirmLabel: 'Delete', danger: true })) onDeleteWorkspace?.(activeId);
             }}><Icon id="i-trash" />Delete workspace</button>
           </Row>
         ) : (
@@ -772,7 +773,7 @@ function InvitationsPane({ activeWorkspaceId, notify, onNavigate }) {
     try { navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* ignore */ }
   }
   async function regen() {
-    if (!window.confirm('Generate a new invite code? The current one will stop working.')) return;
+    if (!(await confirmDialog('The current one will stop working.', { title: 'Generate a new invite code?', confirmLabel: 'Regenerate', danger: false }))) return;
     setRegenBusy(true);
     try { const r = await workspaceApi.regenerateInvite(activeWorkspaceId); setDetail((d) => ({ ...d, invite_code: r.invite_code })); notify('New invite code generated.'); }
     catch (e) { notify(e.message || 'Could not regenerate the code.', 'err'); }

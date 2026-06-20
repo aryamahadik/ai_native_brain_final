@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import './team.css';
 import teamApi from '@/lib/teamApi';
 import workspaceApi from '@/lib/workspaceApi';
+import { confirmDialog } from '@/lib/notify';
 
 // Avatar palette — deterministic per person, gives the roster a designed feel (action-blue led, Cohere editorial).
 const AVATAR_COLORS = ['#1863dc', '#0e8a9b', '#2f9e6b', '#7a59c0', '#b8862f', '#3b7dd8', '#0d7a6a', '#9b5bb0'];
@@ -115,7 +116,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
     finally { setBusyUser(null); }
   }
   async function removeMember(userId, name) {
-    if (!window.confirm(`Remove ${name} from this workspace?`)) return;
+    if (!(await confirmDialog(`${name} will lose access to this workspace until invited again.`, { title: `Remove ${name}?`, confirmLabel: 'Remove', danger: true }))) return;
     setBusyUser(userId);
     try { setData(await teamApi.removeMember(userId)); }
     catch (e) { setError(e.message); }
@@ -161,7 +162,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   }
   async function regenerateCode() {
     if (!data?.workspace?.id) return;
-    if (!window.confirm('Generate a new invite code? The current code will stop working for anyone who hasn’t joined yet.')) return;
+    if (!(await confirmDialog('The current code will stop working for anyone who hasn’t joined yet.', { title: 'Generate a new invite code?', confirmLabel: 'Regenerate', danger: false }))) return;
     setCodeBusy(true);
     try { await workspaceApi.regenerateInvite(data.workspace.id); setData(await teamApi.get()); }
     catch (err) { setError(err.message); }

@@ -1268,6 +1268,8 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-fcard-badge--default { background: var(--sunken); color: var(--ink-3); }
 .cw-fcard-badge--load    { text-transform: none; letter-spacing: 0; font-weight: 600; background: var(--sunken); color: var(--ink-3); }
 .cw-fcard-badge--err     { text-transform: none; letter-spacing: 0; background: color-mix(in srgb, var(--danger, #d9534f) 16%, transparent); color: var(--danger, #d9534f); }
+.cw-fcard-badge--init    { text-transform: none; letter-spacing: 0; font-weight: 600; background: color-mix(in srgb, #2f9e6b 16%, transparent); color: #2f9e6b; }
+.cw-fcard-badge--filed   { text-transform: none; letter-spacing: 0; background: var(--accent-weak, var(--sunken)); color: var(--accent, var(--ink-3)); }
 .cw-fcard-spin {
   width: 12px; height: 12px; flex: none; border-radius: 50%;
   border: 1.6px solid var(--hairline-strong); border-top-color: var(--accent);
