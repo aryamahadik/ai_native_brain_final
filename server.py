@@ -523,6 +523,8 @@ except Exception as _e:
 try:
     from livechat import api_routes as _livechat_routes
     _livechat_routes.register(app)
+    # NOTE: the tag-router (_route_chat_tag_to_initiatives) is registered LATER — it is defined further down
+    # in this module, so registering it here (at import time) would NameError. See _register_chat_tag_router().
     print("livechat API + WebSocket routes registered")
 except Exception as _e:
     import traceback as _tb_lc
@@ -1774,7 +1776,7 @@ def _apply_transcript_to_initiative(it, iid, title, text, db):
         changes = {}
         delta = _si(assess.get("confidence_delta"))
         if delta:
-            changes["confidence_pct"] = max(0, min(100, _si(it.get("confidence_pct")) + max(-25, min(25, delta))))
+            changes["confidence_delta"] = max(-25, min(25, delta))   # applied atomically inside the lock
         pr = (assess.get("problem_refinement") or "").strip()
         if pr:
             changes["problem_statement"] = {"what": pr[:280]}
@@ -1793,6 +1795,114 @@ def _apply_transcript_to_initiative(it, iid, title, text, db):
     freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
                  "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
     return applied, freshness, out_it
+
+
+def _organize_chat_message(text, initiative_name=""):
+    """AI: turn a (possibly messy) team-chat message into a CLEAN, organized Markdown note to attach to an
+    initiative as evidence — strip greetings/filler/noise, keep only substance. Grounded (never invents).
+    Falls back to the lightly-trimmed raw text on any failure. Returns a Markdown string."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    sys = ("You convert a raw team-chat message into a CLEAN, well-organized Markdown note attached to a "
+           "product initiative as evidence. Keep ONLY the substantive content — decisions, findings, data, "
+           "asks, context. STRIP greetings, filler, emoji-only lines, and noise. Use short headings/bullets "
+           "where they help readability. Do NOT invent anything that is not in the message. If the message "
+           "has little substance, return it lightly cleaned. Return ONLY the Markdown note, no preamble.")
+    usr = (f"Initiative: {initiative_name}\n\n" if initiative_name else "") + f"Chat message:\n{raw[:6000]}"
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
+                               max_tokens=900, reasoning_effort="low", seed=7)
+        return (out or "").strip() or raw
+    except Exception as e:                                    # noqa: BLE001
+        print("organize chat message failed:", e)
+        return raw
+
+
+def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
+    """A live-chat message that TAGGED one or more initiatives → for EACH initiative: AI-organize the
+    message into a clean Markdown note (noise filtered), judge relevance, store it as a 'chat'
+    initiative_file (1 tag = 1 signal) carrying the tagger, and apply a bounded update if it brings
+    fresh+relevant evidence. Best-effort; NEVER raises. Runs on a daemon thread, so `db` + `workspace_id`
+    are passed explicitly (the request contextvars do not propagate to the thread)."""
+    text = (text or "").strip()
+    iids = [i for i in dict.fromkeys(iids or []) if i][:8]
+    if not text or not iids:
+        return
+    author = author if isinstance(author, dict) else {}
+    who = (author.get("name") or "Teammate").strip()[:80]
+    label = (re.sub(r"\s+", " ", text).strip())[:60] or "Chat message"
+    for iid in iids:
+        try:
+            it = initiatives.get_initiative(iid, target=db, detail=True)
+            if not it:
+                continue
+            md = _organize_chat_message(text, it.get("name") or "")
+            blocks = initiatives.files.markdown_to_blocks(md)
+            assess = _assess_initiative_file(it, f"Chat note from {who}", md)
+            applied = {"updated": False, "changes": [], "summary": assess.get("summary", ""),
+                       "confidence_reason": assess.get("confidence_reason", "")}
+            if assess.get("relevant") and assess.get("fresh"):
+                changes = {}
+                delta = _si(assess.get("confidence_delta"))
+                if delta:
+                    changes["confidence_delta"] = max(-25, min(25, delta))   # applied atomically inside the lock
+                pr = (assess.get("problem_refinement") or "").strip()
+                if pr:
+                    changes["problem_statement"] = {"what": pr[:280]}
+                ins = (assess.get("insight") or "").strip()
+                if ins:
+                    changes["insight"] = {"text": ins[:280], "file": f"Chat — {who}"[:120], "at": initiatives.store._now()}
+                if changes:
+                    try:
+                        _new_it, diff = initiatives.apply_file_update(iid, changes, target=db)
+                        if diff:
+                            applied = {"updated": True, "changes": diff, "summary": assess.get("summary", ""),
+                                       "confidence_reason": assess.get("confidence_reason", "")}
+                    except Exception as e:                    # noqa: BLE001
+                        print("chat tag apply_file_update failed:", e)
+            freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
+                         "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
+            try:
+                initiatives.files.create_file(iid, {
+                    "name": f"Chat — {label}", "ext": "md", "mime": "text/markdown",
+                    "engine": "chat", "kind": "chat", "blocks": blocks,
+                    "chars": len(md), "size_bytes": len(md.encode("utf-8")),
+                    "excerpt": initiatives.files.blocks_excerpt(blocks),
+                    "freshness": freshness, "applied": applied,
+                    "visibility": "workspace", "by": author or None,
+                }, target=db)
+            except Exception as e:                            # noqa: BLE001
+                print("chat tag initiative file failed:", e)
+            try:
+                state = ("related — initiative updated." if applied.get("updated")
+                         else ("related." if freshness["relevant"] else "filed as unrelated."))
+                activity.record_for(db, "initiative.chat_signal",
+                                    title=f"Chat signal added — {it.get('name') or ''}",
+                                    detail=f"{who} tagged this initiative in live chat ({state})",
+                                    category="initiative", actor=(author or None),
+                                    target_type="initiative", target_id=iid,
+                                    target_label=it.get("name") or "", workspace_id=workspace_id,
+                                    meta={"updated": bool(applied.get("updated")),
+                                          "relevant": bool(freshness["relevant"])})
+            except Exception as e:                            # noqa: BLE001
+                print("chat tag activity failed:", e)
+        except Exception as e:                                # noqa: BLE001
+            print("route chat tag failed:", e)
+
+
+# Register the chat-tag router with livechat NOW that _route_chat_tag_to_initiatives is defined (the
+# livechat-mount block above runs at import time, before this function exists, so it can't register there).
+def _register_chat_tag_router():
+    try:
+        from livechat import api_routes as _lc_ar
+        _lc_ar.register_tag_router(_route_chat_tag_to_initiatives)
+        print("livechat tag-router registered (chat tags → initiative signals)")
+    except Exception as _e:                                   # noqa: BLE001
+        print("livechat tag-router NOT registered:", _e)
+
+
+_register_chat_tag_router()
 
 
 def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
@@ -2031,6 +2141,14 @@ def get_initiative_ep(iid: str):
         return {"ok": False, "error": str(e)}
     if not it:
         return {"ok": False, "error": "not found"}
+    # Meeting transcripts + live-chat initiative-tags attached to this initiative → two evidence-signal
+    # clusters (Related / Unrelated), 1 transcript = 1 signal, 1 chat tag = 1 signal, split by the AI's
+    # relevance judgement. Built from initiative_files at read time.
+    try:
+        it["signal_clusters"] = initiatives.files.signal_clusters(iid, viewer_id=_my_id())
+    except Exception as e:
+        print("signal_clusters failed:", e)
+        it["signal_clusters"] = []
     return {"ok": True, "initiative": it}
 
 
@@ -3062,7 +3180,7 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None):
         changes = {}
         delta = _si(assess.get("confidence_delta"))
         if delta:
-            changes["confidence_pct"] = max(0, min(100, _si(it.get("confidence_pct")) + max(-25, min(25, delta))))
+            changes["confidence_delta"] = max(-25, min(25, delta))   # applied atomically inside the lock
         pr = (assess.get("problem_refinement") or "").strip()
         if pr:
             changes["problem_statement"] = {"what": pr[:280]}

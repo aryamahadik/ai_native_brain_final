@@ -14,6 +14,7 @@ import Icon from './icons';
 import { getPresence, onPresence, coarsePresence, applyRealtimeStatus } from '@/lib/presence';
 import { notify } from '@/lib/notifications';
 import { openUserProfile } from '@/lib/userProfile';
+import { listInitiatives } from '@/lib/initiativesApi';
 
 const SEND_LIMIT = 80;
 
@@ -34,6 +35,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   const [modal, setModal] = useState(null);        // {kind, ...}
   const [lightbox, setLightbox] = useState(null);
   const [error, setError] = useState('');
+  const [initiatives, setInitiatives] = useState([]);   // for the composer's "Tag an initiative" picker
 
   const sockRef = useRef(null);
   const viewRef = useRef(null);
@@ -50,6 +52,13 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   }, [boot]);
 
   useEffect(() => { viewRef.current = view; }, [view]);
+
+  // initiatives for the composer tag-picker (best-effort; the picker just shows "no initiatives" if empty)
+  useEffect(() => {
+    let alive = true;
+    listInitiatives().then((res) => { if (alive) setInitiatives((res && res.items) || (Array.isArray(res) ? res : [])); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   // ── bootstrap ──
   useEffect(() => {
@@ -296,6 +305,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       author_id: me, author_name: boot.me.name, author_avatar: boot.me.avatar,
       kind: payload.kind || 'text', content: payload.content || '', e2ee: !!body.e2ee,
       mentions: payload.mentions || [], reply_to: payload.reply_to || '',
+      tagged_initiatives: payload.tagged_initiatives || [],
       attachments: payload.attachments || [], gif: payload.gif || null, sticker: payload.sticker || null,
       reactions: [], created_at: new Date().toISOString(), seq: Date.now() * 1000, _pending: true,
     };
@@ -428,7 +438,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
           <div className="lc-body">
             <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
               isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
-              channels={channels} hasMore={hasMore} loadingMore={loadingMore}
+              channels={channels} initiatives={initiatives} hasMore={hasMore} loadingMore={loadingMore}
               lastReadSeq={(unread[`${view.kind === 'room' ? 'room' : 'channel'}:${view.id}`] || {}).last_seq || 0}
               onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}
               onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}

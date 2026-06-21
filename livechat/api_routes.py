@@ -9,6 +9,7 @@ import ipaddress
 import os
 import re
 import socket
+import threading
 import uuid
 from pathlib import Path
 from urllib.parse import urlparse
@@ -34,6 +35,16 @@ try:
     import activity
 except Exception:
     activity = None
+
+# a live-chat message that TAGS an initiative is routed to it as an AI-organized "chat signal". server.py
+# owns the LLM + the initiatives store, so it registers the router here; we invoke it fire-and-forget on a
+# daemon thread (the AI organize+assess takes seconds and must never block the message send).
+_TAG_ROUTER = None
+
+
+def register_tag_router(fn):
+    global _TAG_ROUTER
+    _TAG_ROUTER = fn
 
 _UPLOAD_DIR = Path(__file__).resolve().parent.parent / "livechat_uploads"
 _MAX_UPLOAD = int(os.environ.get("LIVECHAT_MAX_UPLOAD", str(25 * 1024 * 1024)))  # 25 MB
@@ -155,6 +166,7 @@ class MessageIn(BaseModel):
     gif: dict | None = None
     sticker: dict | None = None
     e2ee: bool = False
+    tagged_initiatives: list = []    # initiative ids this message tags → routed as AI-organized "chat signals"
     nonce: str = ""                  # client temp id, echoed back for optimistic-dedup
 
 
@@ -368,6 +380,25 @@ def register(app):
         else:
             recips = _channel_recipients(store.get_channel(req.parent_id))
         _publish(recips, {"type": "message", "message": msg, "nonce": nonce})
+        # initiative tagging → AI-organized chat signal (fire-and-forget; never blocks the send). We use the
+        # PLAINTEXT request content (skip e2ee rooms — the server can't read those) and capture the active
+        # workspace db NOW (the contextvar won't reach the daemon thread).
+        try:
+            # tagged_initiatives may be id strings OR {id,name} objects (the name is denormalized for display)
+            iids = [str(x.get("id") if isinstance(x, dict) else x) for x in (req.tagged_initiatives or []) if x][:8]
+            iids = [i for i in iids if i and i != "None"]
+            if iids and _TAG_ROUTER and not req.e2ee and (req.content or "").strip():
+                me = _me()
+                author = {"id": me.get("id") or msg.get("author_id") or "",
+                          "name": msg.get("author_name") or me.get("name") or "Teammate",
+                          "avatar": msg.get("author_avatar") or me.get("avatar") or "",
+                          "email": me.get("email") or ""}
+                db = actx.active_db() if actx else None
+                wid = actx.active_workspace_id() if actx else None
+                threading.Thread(target=_TAG_ROUTER, args=(req.content, iids, author, db, wid),
+                                 daemon=True).start()
+        except Exception as _e:                              # noqa: BLE001
+            print("livechat tag routing failed:", _e)
         return {"ok": True, "message": msg}
 
     @app.post("/api/livechat/messages/{mid}/edit")

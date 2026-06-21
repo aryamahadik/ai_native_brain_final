@@ -8,7 +8,7 @@ import Icon from './icons';
 
 export default function ChatArea({
   view, messages, me, rosterMap, presence, isAdmin, typingUsers = [], e2eeMap = {},
-  roster, channels, hasMore, loadingMore, lastReadSeq = 0,
+  roster, channels, initiatives = [], hasMore, loadingMore, lastReadSeq = 0,
   onSend, onTyping, onReact, onUnreact, onEdit, onDelete, onPin, onForward,
   onLoadMore, onOpenImage, onOpenProfile, onToggleMembers, membersOpen, onJumpTo,
 }) {
@@ -188,6 +188,8 @@ export default function ChatArea({
         roster={roster}
         rosterMap={rosterMap}
         channels={channels}
+        initiatives={initiatives}
+        convId={`${view.kind}:${view.id}`}
         e2ee={!!(view.room && view.room.e2ee)}
         uploadFile={(f) => import('@/lib/livechatApi').then((m) => m.uploadFile(f))}
         slowmode={view.channel ? view.channel.slowmode : 0}

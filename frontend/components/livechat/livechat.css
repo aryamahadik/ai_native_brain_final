@@ -355,6 +355,45 @@
 .lc-att-chip-x { position: absolute; top: -8px; right: -8px; width: 22px; height: 22px; border-radius: 50%; background: var(--lc-on-dnd); color: #fff; border: none; cursor: pointer; }
 .lc-att-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 
+/* ── tag an initiative → AI-organized chat signal ── */
+.lc-tag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--lc-sidebar); border: 1px solid var(--lc-line); border-bottom: none; border-radius: var(--r-sm) var(--r-sm) 0 0; padding: 7px 10px; }
+.lc-tag-chip { display: inline-flex; align-items: center; gap: 5px; background: color-mix(in oklab, var(--accent) 12%, var(--lc-main)); border: 1px solid color-mix(in oklab, var(--accent) 34%, transparent); color: var(--ink); border-radius: 7px; padding: 2px 4px 2px 7px; font-size: 12.5px; font-weight: 550; }
+.lc-tag-chip-ic { font-size: 11px; }
+.lc-tag-chip-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-tag-chip-x { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border: none; background: transparent; color: var(--lc-muted); cursor: pointer; border-radius: 4px; }
+.lc-tag-chip-x:hover { color: var(--ink); background: var(--lc-hover); }
+.lc-tag-hint { font-size: 11.5px; color: var(--lc-muted); margin-left: 2px; }
+.lc-tag-empty { padding: 16px 12px; font-size: 13px; color: var(--lc-muted); text-align: center; }
+
+/* slash command (/initiatives) row in the autocomplete */
+.lc-ac-cmd { padding: 9px 12px; }
+.lc-ac-cmd-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.lc-ac-cmd-text b { color: var(--ink); font-weight: 650; }
+.lc-ac-cmd-desc { font-size: 12px; color: var(--lc-muted); }
+
+/* /initiatives search-and-attach popup (the "window") */
+.lc-tagmodal-scrim { position: fixed; inset: 0; z-index: 200; background: color-mix(in oklab, var(--canvas) 55%, transparent); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.lc-tagmodal { width: 460px; max-width: 100%; max-height: min(560px, 84vh); display: flex; flex-direction: column; background: var(--lc-main); border: 1px solid var(--lc-line); border-radius: var(--r-lg, 14px); box-shadow: 0 24px 64px rgba(0, 0, 0, .34); overflow: hidden; }
+.lc-tagmodal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--lc-line); }
+.lc-tagmodal-title { font-family: var(--font-display, inherit); font-size: 16px; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
+.lc-tagmodal-x { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: none; background: transparent; color: var(--lc-muted); cursor: pointer; border-radius: var(--r-sm); }
+.lc-tagmodal-x:hover { color: var(--ink); background: var(--lc-hover); }
+.lc-tagmodal-search { border: none; border-bottom: 1px solid var(--lc-line); background: var(--lc-sidebar); color: var(--ink); font-size: 15px; padding: 12px 16px; outline: none; }
+.lc-tagmodal-search::placeholder { color: var(--lc-muted); }
+.lc-tagmodal-list { flex: 1; overflow-y: auto; padding: 6px; min-height: 80px; }
+.lc-tagmodal-opt { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; border: none; background: transparent; cursor: pointer; padding: 10px 11px; border-radius: var(--r-sm); color: var(--ink-2); }
+.lc-tagmodal-opt:hover { background: var(--lc-active); color: var(--ink); }
+.lc-tagmodal-opt.on { background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.lc-tagmodal-opt-ic { font-size: 16px; flex: none; }
+.lc-tagmodal-opt-meat { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.lc-tagmodal-opt-name { font-size: 14.5px; font-weight: 550; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-tagmodal-opt-sub { font-size: 12px; color: var(--lc-muted); text-transform: capitalize; }
+.lc-tagmodal-check { flex: none; width: 20px; text-align: center; color: var(--accent); font-weight: 700; }
+.lc-tagmodal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--lc-line); }
+.lc-tagmodal-count { font-size: 12.5px; color: var(--lc-muted); }
+.lc-tagmodal-done { border: none; background: var(--lc-accent, var(--accent)); color: #fff; font-size: 13.5px; font-weight: 600; padding: 8px 18px; border-radius: 7px; cursor: pointer; }
+.lc-tagmodal-done:hover { filter: brightness(1.06); }
+
 /* autocomplete */
 .lc-ac { position: absolute; bottom: 100%; left: 16px; right: 16px; margin-bottom: 6px; background: var(--lc-main); border: 1px solid var(--lc-line); border-radius: var(--r-md); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); max-height: 260px; overflow-y: auto; z-index: 30; }
 .lc-ac-label { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--lc-muted); padding: 8px 12px 4px; }

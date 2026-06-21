@@ -130,6 +130,21 @@ export default function MessageItem({
               </div>
             )}
 
+            {/* tagged initiatives — this message was attached to these initiatives as AI-organized signals */}
+            {(msg.tagged_initiatives || []).length > 0 && (
+              <div className="lc-msg-tags">
+                {msg.tagged_initiatives.map((t, i) => {
+                  const name = (t && typeof t === 'object') ? (t.name || 'Initiative') : 'Initiative';
+                  return (
+                    <span className="lc-msg-tag" key={(t && typeof t === 'object' ? t.id : t) || i} title={`Tagged to ${name}`}>
+                      <span className="lc-msg-tag-ic" aria-hidden="true">🎯</span>
+                      <span className="lc-msg-tag-name">{name}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
             {/* link embeds */}
             {(msg.embeds || []).map((em, i) => <Embed key={i} embed={em} />)}
 

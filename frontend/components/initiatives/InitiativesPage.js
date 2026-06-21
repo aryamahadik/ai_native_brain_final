@@ -824,6 +824,72 @@ function IdentifyTab({ data, onOpenCluster }) {
       ) : (
         <div className="iv-clusters">{clusters.map((c, i) => <ClusterCard key={i} cluster={c} onOpen={onOpenCluster} />)}</div>
       )}
+
+      {(data.signal_clusters || []).length > 0 && (() => {
+        const sc = data.signal_clusters;
+        const tot = sc.reduce((a, c) => a + (c.count || 0), 0);
+        const tT = sc.reduce((a, c) => a + (c.transcripts || 0), 0);
+        const cT = sc.reduce((a, c) => a + (c.chats || 0), 0);
+        const parts = [];
+        if (tT) parts.push(`${tT} from meetings`);
+        if (cT) parts.push(`${cT} from chat`);
+        return (
+          <>
+            <div className="iv-clusters-head iv-tsx-head">
+              <h3 className="iv-clusters-title"><span className="iv-tsx-emoji" aria-hidden="true">🎯</span> Captured signals</h3>
+              <span className="iv-clusters-sub">{tot} signal{tot !== 1 ? 's' : ''}{parts.length ? ` · ${parts.join(' · ')}` : ''} · AI-sorted by relevance</span>
+            </div>
+            <div className="iv-clusters">{sc.map((c, i) => <SignalEvidenceCluster key={i} cluster={c} />)}</div>
+          </>
+        );
+      })()}
+    </div>
+  );
+}
+
+// Meeting transcripts + live-chat initiative-tags, AI-split into two buckets (Related / Unrelated).
+function SignalEvidenceCluster({ cluster }) {
+  const sigs = cluster.sample || cluster.signals || [];
+  const n = cluster.count || sigs.length;
+  const sub = [];
+  if (cluster.transcripts) sub.push(`${cluster.transcripts} meeting${cluster.transcripts !== 1 ? 's' : ''}`);
+  if (cluster.chats) sub.push(`${cluster.chats} chat${cluster.chats !== 1 ? 's' : ''}`);
+  return (
+    <section className={`iv-cluster iv-cluster--tsx${cluster.related ? ' iv-cluster--rel' : ' iv-cluster--un'}`}>
+      <div className="iv-cluster-head iv-tsx-cardhead">
+        <span className="iv-cluster-name">
+          <span className={`iv-tsx-bullet ${cluster.related ? 'rel' : 'un'}`} aria-hidden="true" />
+          {cluster.title}
+        </span>
+        <span className="iv-cluster-n">{n.toLocaleString()} signal{n !== 1 ? 's' : ''}</span>
+      </div>
+      {sub.length > 0 && <div className="iv-tsx-breakdown">{sub.join(' · ')}</div>}
+      <div className="iv-tsx-list">
+        {sigs.map((s, i) => <EvidenceSignalRow key={s.id || i} sig={s} />)}
+      </div>
+    </section>
+  );
+}
+
+function EvidenceSignalRow({ sig }) {
+  const chat = sig.source === 'chat';
+  const by = chat && sig.by && sig.by.name ? sig.by : null;
+  const openBy = (e) => { e.stopPropagation(); if (by && by.id) openUserProfile(by); };
+  return (
+    <div className="iv-tsx-row">
+      <span className="iv-tsx-ic" aria-hidden="true">{chat ? '💬' : '🎙️'}</span>
+      <span className="iv-tsx-meat">
+        <span className="iv-tsx-title">{sig.label || (chat ? 'Chat message' : 'Meeting transcript')}{sig.updated ? <span className="iv-tsx-upd" title="This signal updated the initiative">updated</span> : null}</span>
+        {sig.summary ? <span className="iv-tsx-sum">{sig.summary}</span> : null}
+        {by ? (
+          <span className={`iv-tsx-by${by.id ? ' clickable' : ''}`} role={by.id ? 'button' : undefined} tabIndex={by.id ? 0 : undefined}
+                onClick={openBy} onKeyDown={(e) => { if (by.id && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openBy(e); } }}>
+            <RealAvatar id={by.avatar} seed={by.name || by.email} size={16} rounded style={{ borderRadius: '50%' }} />
+            Tagged by {by.name}
+          </span>
+        ) : null}
+      </span>
+      {sig.time ? <span className="iv-tsx-time">{relTime(sig.time)}</span> : null}
     </div>
   );
 }

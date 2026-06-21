@@ -6,9 +6,14 @@ import { Avatar } from './util';
 import { toast } from '@/lib/notify';
 import Icon from './icons';
 
+// Slash commands typed at the START of a message. Selecting one runs an ACTION (not a text insert).
+const SLASH_COMMANDS = [
+  { cmd: 'initiatives', label: 'Tag an initiative', desc: 'Attach this message to an initiative as a signal', icon: '🎯' },
+];
+
 export default function Composer({
   placeholder, onSend, onTyping, replyTo, onCancelReply, roster = [], rosterMap = {},
-  channels = [], disabled, e2ee, uploadFile, slowmode = 0,
+  channels = [], initiatives = [], convId, disabled, e2ee, uploadFile, slowmode = 0,
 }) {
   const [text, setText] = useState('');
   const [picker, setPicker] = useState(false);
@@ -16,11 +21,33 @@ export default function Composer({
   const [uploading, setUploading] = useState(false);
   const [ac, setAc] = useState(null);            // {kind:'mention'|'emoji'|'channel', items, active, start}
   const [cooldown, setCooldown] = useState(0);
+  const [tags, setTags] = useState([]);          // tagged initiatives [{id, name}] → AI-organized chat signals
+  const [tagModal, setTagModal] = useState(false);  // /initiatives search-and-attach popup
+  const [tagQ, setTagQ] = useState('');
   const taRef = useRef(null);
   const fileRef = useRef(null);
   const mentionIds = useRef(new Set());
   const lastTyping = useRef(0);
   const coolTimer = useRef(null);
+
+  // close the tag popup on Escape
+  useEffect(() => {
+    if (!tagModal) return;
+    const onKey = (e) => { if (e.key === 'Escape') closeTagModal(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [tagModal]);
+
+  // clear pending initiative tags when the conversation changes — a tag must never bleed into another
+  // channel/DM and route a message to the wrong-context initiative.
+  useEffect(() => { setTags([]); setTagModal(false); setTagQ(''); }, [convId]);
+
+  const toggleTag = (it) => setTags((t) => (t.some((x) => x.id === it.id) ? t.filter((x) => x.id !== it.id) : [...t, { id: it.id, name: it.name }]));
+  const removeTag = (id) => setTags((t) => t.filter((x) => x.id !== id));
+  const closeTagModal = () => { setTagModal(false); setTagQ(''); if (taRef.current) taRef.current.focus(); };
+  const tagModalOptions = initiatives
+    .filter((i) => !tagQ || (i.name || '').toLowerCase().includes(tagQ.toLowerCase()))
+    .slice(0, 50);
 
   useEffect(() => { if (taRef.current) taRef.current.focus(); }, [replyTo]);
   useEffect(() => () => coolTimer.current && clearInterval(coolTimer.current), []);
@@ -33,6 +60,12 @@ export default function Composer({
   const updateAutocomplete = (val, caret) => {
     const before = val.slice(0, caret);
     let m;
+    // slash command — only at the very start of the message (Discord/Slack style)
+    if ((m = val.match(/^\/([\w-]*)$/))) {
+      const q = m[1].toLowerCase();
+      const items = SLASH_COMMANDS.filter((c) => !q || c.cmd.startsWith(q) || c.label.toLowerCase().includes(q));
+      if (items.length) { setAc({ kind: 'slash', items, active: 0, start: 0 }); return; }
+    }
     if ((m = before.match(/@([\w.\- ]{0,20})$/)) && m[1].length <= 20) {
       const q = m[1].trim().toLowerCase();
       const items = [{ id: '@everyone', name: 'everyone', special: true }, { id: '@here', name: 'here', special: true }]
@@ -64,6 +97,14 @@ export default function Composer({
 
   const applyAc = (item) => {
     if (!ac) return;
+    // slash command → run an ACTION, clear the /command text (no insertion)
+    if (ac.kind === 'slash') {
+      setAc(null);
+      setText('');
+      if (taRef.current) taRef.current.style.height = 'auto';
+      if (item.cmd === 'initiatives') { setTagQ(''); setTagModal(true); }
+      return;
+    }
     const el = taRef.current;
     const caret = el ? el.selectionStart : text.length;
     const before = text.slice(0, ac.start);
@@ -115,8 +156,9 @@ export default function Composer({
     const content = text.trim();
     if (!content && !atts.length) return;
     const { mentions, mention_everyone } = computeMentions(text);
-    onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts, reply_to: replyTo ? replyTo.id : '' });
-    setText(''); setAtts([]); mentionIds.current = new Set();
+    onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
+             tagged_initiatives: tags.map((t) => ({ id: t.id, name: t.name })), reply_to: replyTo ? replyTo.id : '' });
+    setText(''); setAtts([]); setTags([]); mentionIds.current = new Set();
     if (taRef.current) taRef.current.style.height = 'auto';
     if (onCancelReply) onCancelReply();
     startCooldown();
@@ -170,16 +212,34 @@ export default function Composer({
         </div>
       )}
 
+      {tags.length > 0 && (
+        <div className="lc-tag-bar">
+          {tags.map((t) => (
+            <span className="lc-tag-chip" key={t.id}>
+              <span className="lc-tag-chip-ic" aria-hidden="true">🎯</span>
+              <span className="lc-tag-chip-name">{t.name}</span>
+              <button className="lc-tag-chip-x" onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={12} /></button>
+            </span>
+          ))}
+          <span className="lc-tag-hint">added to {tags.length === 1 ? 'this initiative' : 'these initiatives'} as an AI-organized signal</span>
+        </div>
+      )}
+
       {ac && (
         <div className="lc-ac">
-          <div className="lc-ac-label">{ac.kind === 'mention' ? 'Members' : ac.kind === 'emoji' ? 'Emoji' : 'Channels'}</div>
+          <div className="lc-ac-label">{ac.kind === 'mention' ? 'Members' : ac.kind === 'emoji' ? 'Emoji' : ac.kind === 'slash' ? 'Commands' : 'Channels'}</div>
           {ac.items.map((it, i) => (
-            <div key={it.id || it.char || i} className={`lc-ac-item ${i === ac.active ? 'lc-active' : ''}`}
+            <div key={it.id || it.char || it.cmd || i} className={`lc-ac-item ${i === ac.active ? 'lc-active' : ''} ${ac.kind === 'slash' ? 'lc-ac-cmd' : ''}`}
               onMouseEnter={() => setAc({ ...ac, active: i })} onMouseDown={(e) => { e.preventDefault(); applyAc(it); }}>
               {ac.kind === 'mention' && (it.special ? <span className="lc-ac-emoji"><Icon name="at" size={18} /></span> : <Avatar name={it.name} id={it.id} avatar={it.avatar} seed={it.email || it.name} size={22} />)}
               {ac.kind === 'emoji' && <span className="lc-ac-emoji">{it.char}</span>}
               {ac.kind === 'channel' && <span className="lc-ac-emoji"><Icon name="hash" size={16} /></span>}
-              <span>{ac.kind === 'mention' ? `@${it.name}` : ac.kind === 'emoji' ? `:${it.name}:` : `#${it.name}`}</span>
+              {ac.kind === 'slash' && <span className="lc-ac-emoji" aria-hidden="true">{it.icon || '/'}</span>}
+              {ac.kind === 'slash' ? (
+                <span className="lc-ac-cmd-text"><b>/{it.cmd}</b><span className="lc-ac-cmd-desc">{it.desc}</span></span>
+              ) : (
+                <span>{ac.kind === 'mention' ? `@${it.name}` : ac.kind === 'emoji' ? `:${it.name}:` : `#${it.name}`}</span>
+              )}
             </div>
           ))}
         </div>
@@ -197,6 +257,41 @@ export default function Composer({
         </div>
         {picker && <ExpressionPicker mode="full" onPick={onPickExpression} onClose={() => setPicker(false)} />}
       </div>
+
+      {tagModal && (
+        <div className="lc-tagmodal-scrim" onMouseDown={closeTagModal}>
+          <div className="lc-tagmodal" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Tag an initiative">
+            <div className="lc-tagmodal-head">
+              <span className="lc-tagmodal-title"><span aria-hidden="true">🎯</span> Tag an initiative</span>
+              <button className="lc-tagmodal-x" onClick={closeTagModal} title="Close"><Icon name="x" size={16} /></button>
+            </div>
+            <input className="lc-tagmodal-search" autoFocus placeholder="Search initiatives…" value={tagQ}
+              onChange={(e) => setTagQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && tagModalOptions[0]) { e.preventDefault(); toggleTag(tagModalOptions[0]); } }} />
+            <div className="lc-tagmodal-list">
+              {tagModalOptions.length === 0 ? (
+                <div className="lc-tag-empty">{initiatives.length ? 'No initiatives match' : 'No initiatives yet'}</div>
+              ) : tagModalOptions.map((i) => {
+                const on = tags.some((t) => t.id === i.id);
+                return (
+                  <button key={i.id} className={`lc-tagmodal-opt${on ? ' on' : ''}`} onClick={() => toggleTag(i)}>
+                    <span className="lc-tagmodal-opt-ic" aria-hidden="true">🎯</span>
+                    <span className="lc-tagmodal-opt-meat">
+                      <span className="lc-tagmodal-opt-name">{i.name}</span>
+                      {(i.stage || i.type) && <span className="lc-tagmodal-opt-sub">{[i.type, i.stage].filter(Boolean).join(' · ')}</span>}
+                    </span>
+                    <span className="lc-tagmodal-check" aria-hidden="true">{on ? '✓' : ''}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="lc-tagmodal-foot">
+              <span className="lc-tagmodal-count">{tags.length ? `${tags.length} initiative${tags.length === 1 ? '' : 's'} attached` : 'Select initiatives to attach'}</span>
+              <button className="lc-tagmodal-done" onClick={closeTagModal}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

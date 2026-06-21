@@ -8,6 +8,7 @@ rendered page + metadata + the LLM's freshness verdict + whatever initiative upd
 Per-workspace isolation via the same auth.context contextvar the initiatives store uses (we reuse its
 low-level arcade helper). ArcadeDB DOCUMENT type `initiative_files` (no index — small per initiative).
 """
+import os
 import re
 import uuid
 
@@ -171,6 +172,8 @@ def _shape(r, full=False):
         "visibility": r.get("visibility") or "workspace",
         "audience": r.get("audience") if isinstance(r.get("audience"), list) else [],
         "kind": r.get("kind") or "file",
+        # who attached this — set for live-chat initiative tags (the tagger); None for uploads / meeting transcripts
+        "by": r.get("tagged_by") if isinstance(r.get("tagged_by"), dict) else None,
         "created_at": r.get("created_at"),
     }
     if full:
@@ -202,22 +205,111 @@ def create_file(initiative_id, payload, target=None):
         # used for meeting transcripts, which are private to the meeting's attendees)
         "visibility": payload.get("visibility") if payload.get("visibility") in ("workspace", "restricted") else "workspace",
         "audience": [str(x) for x in payload.get("audience")][:200] if isinstance(payload.get("audience"), list) else [],
-        "kind": (payload.get("kind") or "file")[:24],   # file | transcript
+        "kind": (payload.get("kind") or "file")[:24],   # file | transcript | chat
+        # the tagger (live-chat initiative tag): {id,name,email,initials}. Stored as `tagged_by` (NOT `by`,
+        # which is a SQL reserved word that misparses in a column projection). None for uploads/transcripts.
+        "tagged_by": (payload.get("by") or payload.get("tagged_by")) if isinstance(payload.get("by") or payload.get("tagged_by"), dict) else None,
         "created_at": _now(),
     }
     _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
     return _shape(doc)
 
 
+# project only the lean-shape columns (NOT the multi-MB `blocks` payload) + cap — list_files runs on every
+# initiative-detail load; the full page bytes are fetched on demand via get_file.
+_LIST_COLS = ("id, initiative_id, name, ext, mime, engine, size_bytes, chars, block_count, excerpt, "
+              "freshness, applied, visibility, audience, kind, tagged_by, created_at")
+
+
 def list_files(initiative_id, target=None):
     target = ensure_schema(target)
+    cap = int(os.environ.get("INITIATIVE_FILES_LIST_CAP", "1000"))
     try:
-        rows = _arcade(f"SELECT FROM {_TYPE} WHERE initiative_id=:iid ORDER BY created_at DESC",
+        rows = _arcade(f"SELECT {_LIST_COLS} FROM {_TYPE} WHERE initiative_id=:iid ORDER BY created_at DESC LIMIT {cap}",
                        {"iid": initiative_id}, target)
         return [_shape(r) for r in rows]
     except Exception as e:
         print("[initiative_files] list failed:", e)
         return []
+
+
+# ── evidence signal clusters (meeting transcripts + live-chat initiative-tag signals → 2 clusters) ─────
+# Every meeting transcript AND every live-chat initiative-tag attached to an initiative is ONE signal. The
+# AI judges each as RELATED to the initiative or not; related → the "Related signals" cluster, the rest →
+# "Unrelated signals". 1 transcript = 1 signal, 1 chat tag = 1 signal. Built at READ time from
+# initiative_files (no separate store, no backfill), so it stays in sync as transcripts/tags arrive. Each
+# signal carries its source (transcript | chat) + the tagger, so both kinds live in the same two buckets.
+def _signal_source(f):
+    """transcript | chat | '' — keyed ONLY on the structured markers the routers set (NOT a name substring,
+    which would false-positive any uploaded file literally named '...transcript...')."""
+    k = (f.get("kind") or "").lower()
+    e = (f.get("engine") or "").lower()
+    if k == "chat" or e == "chat":
+        return "chat"
+    if k == "transcript" or e == "meeting":
+        return "transcript"
+    return ""
+
+
+def _clean_signal_title(name, source):
+    n = (name or "").strip()
+    for p in ("Transcript — ", "Transcript - ", "Transcript: ", "Transcript ", "Chat — ", "Chat - ", "Chat: "):
+        if n.startswith(p):
+            n = n[len(p):].strip()
+            break
+    return (n or ("Chat message" if source == "chat" else "Meeting transcript"))[:120]
+
+
+def _signal_cluster(title, sigs, related):
+    sigs = sorted(sigs, key=lambda s: s.get("time") or "", reverse=True)
+    return {
+        "title": title, "kind": "signal", "related": bool(related),
+        "count": len(sigs), "ids_total": len(sigs), "ids_capped": False,
+        "transcripts": sum(1 for s in sigs if s.get("source") == "transcript"),
+        "chats": sum(1 for s in sigs if s.get("source") == "chat"),
+        "source_mix": [], "sample": sigs[:40], "signals": sigs[:40],
+    }
+
+
+def signal_clusters(initiative_id, viewer_id=None, target=None):
+    """The two evidence-signal clusters (Related / Unrelated) for an initiative, built from its attached
+    meeting transcripts AND live-chat initiative-tag signals. 1 transcript = 1 signal, 1 chat tag = 1
+    signal; split by the AI's relevance judgement. A restricted (attendee-only) transcript is shown ONLY
+    to a confirmed attendee — fail CLOSED (an empty viewer or empty audience hides it). Returns 0–2
+    cluster dicts (only non-empty ones)."""
+    files = list_files(initiative_id, target=target)
+    vid = str(viewer_id or "")
+    related, unrelated = [], []
+    for f in files:
+        source = _signal_source(f)
+        if not source:
+            continue
+        if f.get("visibility") == "restricted":          # attendee-only — mirror _file_visible (fail closed)
+            if vid not in [str(x) for x in (f.get("audience") or [])]:
+                continue
+        fr = f.get("freshness") if isinstance(f.get("freshness"), dict) else {}
+        ap = f.get("applied") if isinstance(f.get("applied"), dict) else {}
+        if "relevant" in fr:
+            is_rel = bool(fr.get("relevant")) or bool(ap.get("updated"))
+        else:
+            is_rel = True                                # not yet judged → assume related to THIS initiative
+        sig = {
+            "id": f.get("id"),
+            "source": source,                            # 'transcript' | 'chat'
+            "label": _clean_signal_title(f.get("name"), source),
+            "time": f.get("created_at") or "",
+            "summary": (fr.get("summary") or f.get("excerpt") or "")[:200],
+            "updated": bool(ap.get("updated")),
+            "chars": int(f.get("chars") or 0),
+            "by": f.get("by") if isinstance(f.get("by"), dict) else None,
+        }
+        (related if is_rel else unrelated).append(sig)
+    out = []
+    if related:
+        out.append(_signal_cluster("Related signals", related, True))
+    if unrelated:
+        out.append(_signal_cluster("Unrelated signals", unrelated, False))
+    return out
 
 
 def get_file(initiative_id, fid, target=None):

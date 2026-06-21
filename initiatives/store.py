@@ -541,8 +541,10 @@ def apply_file_update(iid, changes, target=None):
     confidence read consistent: sets `confidence_pct` + the `confidence` label AND `validate.confidence.
     overall`, and CLEARS the hypotheses cache (they re-anchor to the new confidence on next view). Can also
     refine `problem_statement` and append to the `file_insights` log. `changes` =
-    {confidence_pct?, problem_statement?(dict), insight?(dict)}. Returns (fresh_detail_row, applied_diff).
-    Serialized under _update_lock so two concurrent uploads to the SAME initiative can't lose an update."""
+    {confidence_delta?(relative, preferred) | confidence_pct?(absolute), problem_statement?(dict),
+    insight?(dict)}. Returns (fresh_detail_row, applied_diff). Serialized under _update_lock; pass a
+    RELATIVE confidence_delta so the read-modify-write happens against the fresh value INSIDE the lock and
+    two concurrent uploads/tags to the SAME initiative can't lose a confidence nudge."""
     target = ensure_schema(target)
     with _update_lock:
         return _apply_file_update_locked(iid, changes, target)
@@ -554,8 +556,15 @@ def _apply_file_update_locked(iid, changes, target):
         return None, []
     sets, params = [], {"id": iid, "pup": _now()}
     diff = []
-    if "confidence_pct" in changes and changes.get("confidence_pct") is not None:
+    # confidence: prefer a RELATIVE delta (computed against the FRESH read INSIDE the lock, so two concurrent
+    # tags/uploads to the same initiative can't lose a nudge); fall back to an absolute confidence_pct.
+    new_pct = None
+    if changes.get("confidence_delta") is not None:
+        base = _int(existing.get("confidence_pct"))
+        new_pct = max(0, min(100, base + max(-25, min(25, _int(changes.get("confidence_delta"))))))
+    elif "confidence_pct" in changes and changes.get("confidence_pct") is not None:
         new_pct = max(0, min(100, _int(changes.get("confidence_pct"), existing.get("confidence_pct"))))
+    if new_pct is not None:
         if new_pct != _int(existing.get("confidence_pct")):
             lbl = "high" if new_pct >= 75 else "medium" if new_pct >= 50 else "low" if new_pct >= 30 else "none"
             sets.append("confidence_pct=:pcpct"); params["pcpct"] = new_pct
