@@ -264,6 +264,30 @@ still PURE-LLM — no hardcoded routing words):
   fresh — no over-fire). Residual: a genuine 50/50 on a truly ambiguous turn ('break those down by
   type' scope) — the cache makes it deterministic WITHIN a conversation; a hosted non-deterministic
   model can't be byte-perfect on a real coin-flip without hardcoding (which the user rejected).
+
+## 0ae. DASH CLEANUP + MASTER PANEL REDESIGN (2026-06-21)
+
+User: "remove the '--' from everywhere" + dark-mode master panel icons invisible + collapsed rail's
+status button cramped/overlapping + collapsed icons over-spaced so the 19-item list overflows a
+laptop (needs scroll). Fixes:
+- **Dashes:** 19 components used a bare em/en-dash (`'—'`/`'–'`) as the empty-value placeholder (reads
+  as "--"). A UTF-8-safe Python sweep replaced ONLY the standalone placeholder tokens (`'—'`/`"—"`/
+  `'–'`/`"–"` → empty, and JSX `>—<`/`> — <` → `><`) — never em-dashes inside prose strings. Restored
+  the 2 legitimate non-placeholder uses it caught (the InlineScheduler time-range separator → "to";
+  the PageEditor Divider block's `icon: '—'` glyph).
+- **Master panel (`MasterPanel.js`/`.css`) redesign:** (1) DARK-MODE CONTRAST — nav icons were
+  `--ink-4` (#6c6860, invisible on the `--stone` #2a2824 rail) and the active state used `--deep-green`
+  (#003c33, near-black in dark). Now icons are `--ink-3` at rest / `--ink` hover / `--accent` active;
+  the active marker + group titles also use accent/ink-3; hover uses `color-mix(--stone, --ink 8%)`
+  because in dark `--pearl` == `--stone` (the old hover was invisible). (2) COLLAPSED STATUS MENU —
+  was an absolute child of the avatar span, clipped by the collapsed rail's `overflow-x:clip` and the
+  avatar's `overflow:hidden` → cramped. Now `position:fixed` with JS-computed coords from the trigger's
+  getBoundingClientRect (`toggleStatus`), so it pops up fully on-screen from either the expanded or the
+  narrow collapsed rail. (3) COLLAPSED DENSITY — tightened so all 19 icons fit a 720px laptop without
+  scrolling (was ~39px/item overflowing → now 27px/item: icon-box 36×24, item padding 1px, nav gap 0,
+  group margin 1px, trimmed collapsed brand/workspace/footer chrome). Verified live in dark mode:
+  icons clearly visible, active = accent, collapsed rail fits 19 items no-scroll (navScrollH==clientH
+  on 720px), collapsed status popover opens on-screen with all 5 statuses.
   reasoning_effort stays `high` (user's choice); synth flagged `medium` as the accuracy/latency sweet
   spot. GOTCHA: `touch server.py` reloads uvicorn mid-request → SSE disconnect (the §0d reload race);
   test in a fresh process or after the reload settles.

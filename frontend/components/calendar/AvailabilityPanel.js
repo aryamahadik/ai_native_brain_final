@@ -10,7 +10,7 @@
   per-keystroke backend calls except the (debounced) AI slot suggestion.
 */
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import Avatar from '@/lib/avatars';
+import UserAvatar from '@/components/UserAvatar';
 import { suggestSlots } from '@/lib/calendarApi';
 import {
   WEEKDAYS, MONTHS_SHORT, startOfDay, addDays, sameDay, dateKey, expandEvents, fmtTime, eventOwnedBy,
@@ -183,7 +183,7 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
             {lanes.map((ln) => (
               <div className="cal-avail-lane" key={ln.id}>
                 <div className="cal-avail-who" title={ln.email || ln.name}>
-                  <Avatar id={ln.avatar} seed={ln.email || ln.id} size={22} />
+                  <UserAvatar user={{ id: ln.id, name: ln.name, email: ln.email, avatar: ln.avatar }} size={22} />
                   <span className="cal-avail-who-name">{ln.isMe ? 'You' : (ln.name || ln.email || 'Member')}</span>
                 </div>
                 <div className="cal-avail-track">

@@ -6,6 +6,9 @@ import { listInitiatives, getInitiative, getClusterRecords, createInitiative, up
 import { listProducts } from '@/lib/productsApi';
 import teamApi from '@/lib/teamApi';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import { openUserProfile } from '@/lib/userProfile';
+import StatusDot from '@/components/StatusDot';
+import '@/components/profile/profile.css';
 import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
 import FilesView from './FilesView';
@@ -101,15 +104,18 @@ const IMPACT_META = {
   medium: { label: 'Medium', color: '#b8862f' },
   low:    { label: 'Low',    color: '#8a8478' },
 };
-const STAGES = ['discovered', 'measured', 'validated', 'decided', 'acting', 'launched'];
+// The PM flow: Identify → Validate → Decide → Act → Measure.
+const STAGES = ['identify', 'validate', 'decide', 'act', 'measure'];
 const STAGE_META = {
-  discovered: { label: 'Discovered', color: '#5b6ee1' },
-  measured:   { label: 'Measured',   color: '#0e8a9b' },
-  validated:  { label: 'Validated',  color: '#7a5bd8' },
-  decided:    { label: 'Decided',    color: '#9b5bb0' },
-  acting:     { label: 'Acting',     color: '#b8862f' },
-  launched:   { label: 'Launched',   color: '#2f9e6b' },
+  identify: { label: 'Identify', color: '#5b6ee1' },
+  validate: { label: 'Validate', color: '#0e8a9b' },
+  decide:   { label: 'Decide',   color: '#7a5bd8' },
+  act:      { label: 'Act',      color: '#b8862f' },
+  measure:  { label: 'Measure',  color: '#2f9e6b' },
 };
+// map any legacy stage id onto the new flow (the backend normalizes too; this is a safety net).
+const STAGE_ALIAS = { discovered: 'identify', validating: 'validate', validated: 'validate', decided: 'decide', acting: 'act', measured: 'measure', launched: 'measure' };
+const normStage = (s) => (STAGE_META[s] ? s : (STAGE_ALIAS[s] || 'identify'));
 const TYPES = ['problem', 'opportunity'];
 const CATEGORIES = ['quick_fix', 'cost_saving', 'quality', 'growth', 'compliance'];
 const IMPACTS = ['high', 'medium', 'low'];
@@ -165,8 +171,32 @@ function Ic({ k, size = 16, fill = false }) {
   );
 }
 
-function Avatar({ name, avatar, size = 26 }) {
-  return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name} style={{ borderRadius: '50%' }} />;
+// Resolve an owner/assignee ({id?, name, email?, avatar?}) to a real workspace-member snapshot so the
+// avatar can open their profile card. Prefers a member match (by id → name → email, which also gives the
+// member's REAL avatar/email); falls back to the person's own id if it isn't in the (maybe partial) list.
+function resolvePerson(person, members) {
+  if (!person) return null;
+  const list = members || [];
+  let m = person.id && list.find((u) => (u.user_id || u.id) === person.id);
+  if (!m && person.name) m = list.find((u) => u.name === person.name);
+  if (!m && person.email) m = list.find((u) => u.email === person.email);
+  if (m) return { id: m.user_id || m.id, name: m.name, email: m.email, avatar: m.avatar };
+  if (person.id) return { id: person.id, name: person.name, email: person.email, avatar: person.avatar };
+  return null;   // a free-text owner with no real user → not clickable
+}
+
+function Avatar({ name, avatar, size = 26, person, members }) {
+  const u = person ? resolvePerson(person, members) : null;
+  const art = <RealAvatar id={avatar || u?.avatar} seed={name || u?.name || '?'} size={size} rounded title={name || u?.name} style={{ borderRadius: '50%' }} />;
+  if (!u?.id) return art;   // not a resolvable user → plain, non-clickable
+  const open = (e) => { e.stopPropagation(); openUserProfile(u); };
+  return (
+    <span className="user-av" role="button" tabIndex={0} title={name || u.name}
+          onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } }}>
+      {art}
+      <StatusDot userId={u.id} size={Math.max(8, Math.round(size * 0.34))} />
+    </span>
+  );
 }
 
 // confidence bar coloured by band (data colours kept per theme rule)
@@ -261,7 +291,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
   // member options the assignee picker offers, deduped by user id
   const memberOpts = useMemo(() => {
     const m = new Map();
-    (members || []).forEach((u) => { const id = u.user_id || u.id; if (id && !m.has(id)) m.set(id, { id, name: u.name || (u.email ? u.email.split('@')[0] : 'Someone'), email: u.email || '' }); });
+    (members || []).forEach((u) => { const id = u.user_id || u.id; if (id && !m.has(id)) m.set(id, { id, name: u.name || (u.email ? u.email.split('@')[0] : 'Someone'), email: u.email || '', avatar: u.avatar || '' }); });
     return [...m.values()];
   }, [members]);
 
@@ -278,7 +308,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
     if (q) rows = rows.filter((it) => `${it.name} ${it.product_name} ${it.owner?.name || ''} ${it.assignee?.name || ''}`.toLowerCase().includes(q));
     if (fType !== 'all') rows = rows.filter((it) => it.type === fType);
     if (fProduct !== 'all') rows = rows.filter((it) => it.product_id === fProduct);
-    if (fStage !== 'all') rows = rows.filter((it) => it.stage === fStage);
+    if (fStage !== 'all') rows = rows.filter((it) => normStage(it.stage) === fStage);
     if (fOwner !== 'all') rows = rows.filter((it) => (it.owner?.id || it.owner?.name) === fOwner);
     if (fAssignee !== 'all') rows = rows.filter((it) => (fAssignee === 'none' ? !(it.assignee?.id || it.assignee?.name) : (it.assignee?.id || it.assignee?.name) === fAssignee));
     if (fCategory) rows = rows.filter((it) => it.category === fCategory);
@@ -322,7 +352,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
 
   // an open initiative replaces the table with its full detail view
   if (openId) {
-    return <InitiativeDetail id={openId} onBack={() => { setOpenId(null); load(); }} onNavigate={onNavigate} />;
+    return <InitiativeDetail id={openId} onBack={() => { setOpenId(null); load(); }} onNavigate={onNavigate} members={memberOpts} />;
   }
 
   if (items === null) {
@@ -415,7 +445,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
 
       {/* ── body ── */}
       {view === 'table' && <TableView rows={filtered} products={productOpts} members={memberOpts} onUpdate={onUpdate} onDelete={onDelete} onOpen={setOpenId} onOpenSource={(it) => onNavigate && it.source?.thread_id && onNavigate('chat')} />}
-      {view === 'kanban' && <KanbanView rows={filtered} onOpen={setOpenId} />}
+      {view === 'kanban' && <KanbanView rows={filtered} onOpen={setOpenId} members={memberOpts} />}
       {view === 'graph' && (
         <div className="iv-empty">
           <div className="iv-empty-ic"><Ic k="graph" size={22} /></div>
@@ -495,8 +525,9 @@ function Row({ it, products = [], members = [], onUpdate, onDelete, onOpen, onOp
   const tm = TYPE_META[it.type] || TYPE_META.problem;
   const cm = CATEGORY_META[it.category] || CATEGORY_META.quality;
   const im = IMPACT_META[it.impact] || IMPACT_META.medium;
-  const sm = STAGE_META[it.stage] || STAGE_META.discovered;
-  const nextStage = STAGES[(STAGES.indexOf(it.stage) + 1) % STAGES.length];
+  const stage = normStage(it.stage);
+  const sm = STAGE_META[stage];
+  const nextStage = STAGES[(STAGES.indexOf(stage) + 1) % STAGES.length];
   return (
     <div className="iv-tr">
       <div className="iv-td iv-c-name"><button className="iv-name iv-name-link" onClick={() => onOpen(it.id)} title="Open initiative">{it.name}</button></div>
@@ -508,9 +539,9 @@ function Row({ it, products = [], members = [], onUpdate, onDelete, onOpen, onOp
       <div className="iv-td iv-c-sig">{it.signals.toLocaleString()}</div>
       <div className="iv-td iv-c-conf"><ConfBar pct={it.confidence_pct} /></div>
       <div className="iv-td iv-c-tc"><TcSnapshot tc={it.tc} /></div>
-      <div className="iv-td iv-c-owner"><span className="iv-owner" title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}><Avatar name={it.owner?.name} size={26} /></span></div>
+      <div className="iv-td iv-c-owner"><span className="iv-owner" title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}><Avatar name={it.owner?.name} person={it.owner} members={members} size={26} /></span></div>
       <div className="iv-td iv-c-assignee">{it.assignee?.name
-        ? <span className="iv-owner" title={`Assignee · ${it.assignee.name}`}><Avatar name={it.assignee.name} size={26} /></span>
+        ? <span className="iv-owner" title={`Assignee · ${it.assignee.name}`}><Avatar name={it.assignee.name} person={it.assignee} members={members} size={26} /></span>
         : <span className="iv-muted" title="Unassigned"></span>}</div>
       <div className="iv-td iv-c-upd"><span className="iv-muted">{relTime(it.updated_at)}</span></div>
       <div className="iv-td iv-c-menu">
@@ -571,11 +602,11 @@ function Row({ it, products = [], members = [], onUpdate, onDelete, onOpen, onOp
 }
 
 // ── Kanban view (group by stage) ──────────────────────────────────────────────
-function KanbanView({ rows, onOpen }) {
+function KanbanView({ rows, onOpen, members }) {
   return (
     <div className="iv-kanban">
       {STAGES.map((st) => {
-        const col = rows.filter((r) => r.stage === st);
+        const col = rows.filter((r) => normStage(r.stage) === st);
         const sm = STAGE_META[st];
         return (
           <div className="iv-kcol" key={st}>
@@ -594,8 +625,8 @@ function KanbanView({ rows, onOpen }) {
                     <div className="iv-kcard-foot">
                       <ConfBar pct={it.confidence_pct} />
                       <span className="iv-kcard-people">
-                        <span title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}><Avatar name={it.owner?.name} size={22} /></span>
-                        {it.assignee?.name && <span title={`Assignee · ${it.assignee.name}`}><Avatar name={it.assignee.name} size={22} /></span>}
+                        <span title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}><Avatar name={it.owner?.name} person={it.owner} members={members} size={22} /></span>
+                        {it.assignee?.name && <span title={`Assignee · ${it.assignee.name}`}><Avatar name={it.assignee.name} person={it.assignee} members={members} size={22} /></span>}
                       </span>
                     </div>
                   </div>
@@ -678,7 +709,7 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
 // ── Initiative DETAIL — tabbed workspace (Identify built; the rest are placeholders) ───
 const DETAIL_TABS = ['Overview', 'Identify', 'Validate', 'Decide', 'Act', 'Measure', 'Discussion', 'Files', 'Activity'];
 
-function InitiativeDetail({ id, onBack }) {
+function InitiativeDetail({ id, onBack, onNavigate, members }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState('Identify');   // Overview is empty for now → open on Identify
@@ -700,12 +731,12 @@ function InitiativeDetail({ id, onBack }) {
         <><div className="iv-skelrow" />{[...Array(4)].map((_, i) => <div key={i} className="iv-skel" />)}</>
       ) : openCluster ? (
         <>
-          <DetailHeader it={data} />
+          <DetailHeader it={data} members={members} />
           <ClusterRecordsView iid={id} cluster={openCluster} onClose={() => setOpenCluster(null)} />
         </>
       ) : (
         <>
-          <DetailHeader it={data} />
+          <DetailHeader it={data} members={members} />
           <nav className="iv-tabs2" role="tablist">
             {DETAIL_TABS.map((t) => (
               <button key={t} role="tab" aria-selected={tab === t} className={`iv-tab2${tab === t ? ' on' : ''}`} onClick={() => setTab(t)}>{t}</button>
@@ -730,9 +761,9 @@ function InitiativeDetail({ id, onBack }) {
   );
 }
 
-function DetailHeader({ it }) {
+function DetailHeader({ it, members }) {
   const tm = TYPE_META[it.type] || TYPE_META.problem;
-  const sm = STAGE_META[it.stage] || STAGE_META.discovered;
+  const sm = STAGE_META[normStage(it.stage)];
   const im = IMPACT_META[it.impact] || IMPACT_META.medium;
   return (
     <header className="iv-dh">
@@ -749,11 +780,11 @@ function DetailHeader({ it }) {
           <span className="iv-impact"><span className="iv-dot" style={{ background: im.color }} /> {im.label} impact</span>
           <ConfBar pct={it.confidence_pct} />
           <span className="iv-person" title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}>
-            <span className="iv-person-lbl">Owner</span><Avatar name={it.owner?.name} size={28} />
+            <span className="iv-person-lbl">Owner</span><Avatar name={it.owner?.name} person={it.owner} members={members} size={28} />
           </span>
           <span className="iv-person" title={it.assignee?.name ? `Assignee · ${it.assignee.name}` : 'Unassigned'}>
             <span className="iv-person-lbl">Assignee</span>
-            {it.assignee?.name ? <Avatar name={it.assignee.name} size={28} /> : <span className="iv-avatar iv-avatar--empty" style={{ width: 28, height: 28 }}></span>}
+            {it.assignee?.name ? <Avatar name={it.assignee.name} person={it.assignee} members={members} size={28} /> : <span className="iv-avatar iv-avatar--empty" style={{ width: 28, height: 28 }}></span>}
           </span>
         </div>
       </div>

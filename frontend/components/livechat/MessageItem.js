@@ -9,7 +9,7 @@ import ExpressionPicker from './ExpressionPicker';
 import { fileUrl } from '@/lib/livechatApi';
 
 export default function MessageItem({
-  msg, grouped, me, rosterMap, isAdmin, decrypted,
+  msg, grouped, me, rosterMap, isAdmin, decrypted, replyPreview,
   onReact, onUnreact, onReply, onEdit, onDelete, onPin, onForward, onJumpTo, onOpenImage, onOpenProfile,
 }) {
   const [editing, setEditing] = useState(false);
@@ -43,7 +43,7 @@ export default function MessageItem({
     <div className={`lc-msg ${grouped ? '' : 'lc-msg--first'} ${mentionsMe ? 'lc-msg--mention' : ''}`}>
       {/* reply reference */}
       {msg.reply_to && !grouped && (
-        <ReplyRef replyId={msg.reply_to} onJump={() => onJumpTo && onJumpTo(msg.reply_to)} />
+        <ReplyRef preview={replyPreview} onJump={() => onJumpTo && onJumpTo(msg.reply_to)} />
       )}
 
       {/* hover toolbar */}
@@ -161,11 +161,18 @@ function stickerChar(id) {
   return (stickerById(id) || {}).char || '🏷️';
 }
 
-function ReplyRef({ replyId, onJump }) {
+function ReplyRef({ preview, onJump }) {
+  const p = preview || {};
   return (
-    <div className="lc-reply-ref" onClick={onJump}>
+    <div className="lc-reply-ref" onClick={onJump} title="Jump to the replied message" role="button" tabIndex={0}
+         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump && onJump(); } }}>
+      <span className="lc-reply-spine" aria-hidden="true" />
       <Icon name="reply" size={13} className="lc-reply-ic" />
-      <span className="lc-reply-text">Replying to a message · jump</span>
+      {p.author ? (
+        <span className="lc-reply-av"><Avatar name={p.author} id={p.authorId} avatar={p.avatar} seed={p.author} size={16} /></span>
+      ) : null}
+      {p.author ? <span className="lc-reply-author">{p.author}</span> : null}
+      <span className="lc-reply-text">{p.text || (p.missing ? 'Original message' : 'Replying to a message')}</span>
     </div>
   );
 }

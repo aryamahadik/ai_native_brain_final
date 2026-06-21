@@ -89,6 +89,9 @@ def _public_user(user):
         "email": user.get("email"),
         "name": user.get("name"),
         "avatar": user.get("avatar"),            # cartoon-avatar id (e.g. 'a42') or None
+        "title": user.get("title") or "",        # self-described role/job title (profile)
+        "bio": user.get("bio") or "",            # short about line (profile)
+        "onboarded": bool(user.get("onboarded")),  # completed the post-plan profile-setup step?
         "email_verified": bool(user.get("email_verified")),
         "has_password": bool(user.get("password_hash")),  # False for a Google-only account
         "auth_provider": user.get("auth_provider") or ("password" if user.get("password_hash") else None),

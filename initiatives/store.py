@@ -37,7 +37,17 @@ _TYPE = "initiatives"
 TYPES = ("problem", "opportunity")
 CATEGORIES = ("quick_fix", "cost_saving", "quality", "growth", "compliance")
 IMPACTS = ("high", "medium", "low")
-STAGES = ("discovered", "measured", "validated", "decided", "acting", "launched")
+# The PM flow: Identify → Validate → Decide → Act → Measure.
+STAGES = ("identify", "validate", "decide", "act", "measure")
+# map legacy stage ids onto the new flow so existing initiatives display/group correctly.
+_STAGE_ALIAS = {"discovered": "identify", "validating": "validate", "validated": "validate",
+                "decided": "decide", "acting": "act", "measured": "measure", "launched": "measure"}
+
+
+def _norm_stage(s):
+    return s if s in STAGES else _STAGE_ALIAS.get(s, "identify")
+
+
 CONFIDENCE = ("none", "low", "medium", "high")
 _CONF_PCT = {"high": 85, "medium": 65, "low": 45, "none": 30}
 
@@ -211,7 +221,7 @@ def _derive(result):
     }
     return {
         "name": name, "kind": "problem", "category": "quality", "impact": impact,
-        "stage": "discovered", "signals": signals, "confidence": conf,
+        "stage": "identify", "signals": signals, "confidence": conf,
         "confidence_pct": conf_pct, "tc": tc, "snapshot": snapshot,
     }
 
@@ -304,7 +314,7 @@ def _shape(r, detail=False):
         "type": r.get("kind") or "problem",
         "category": r.get("category") or "quality",
         "impact": r.get("impact") or "medium",
-        "stage": r.get("stage") or "discovered",
+        "stage": _norm_stage(r.get("stage") or "identify"),
         "signals": _int(r.get("signals")),
         "confidence": r.get("confidence") or "medium",
         "confidence_pct": _int(r.get("confidence_pct")),
@@ -480,7 +490,7 @@ def update_initiative(iid, patch, target=None):
     if "impact" in patch:
         sets.append("impact=:pimpact"); params["pimpact"] = _clean(patch.get("impact"), IMPACTS, existing["impact"])
     if "stage" in patch:
-        sets.append("stage=:pstage"); params["pstage"] = _clean(patch.get("stage"), STAGES, existing["stage"])
+        sets.append("stage=:pstage"); params["pstage"] = _clean(patch.get("stage"), STAGES, _norm_stage(existing.get("stage")))
     if "archived" in patch:
         sets.append("archived=:parch"); params["parch"] = bool(patch.get("archived"))
     if "product_id" in patch:

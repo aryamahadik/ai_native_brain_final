@@ -443,6 +443,13 @@ def _start_meeting_scheduler():
         meetings.start_scheduler()
     except Exception as e:
         print("[meetings] scheduler start failed:", e)
+    # safety net: route any ENDED meeting whose captured transcript never got finalized (missed trigger /
+    # no webhook / recording toggled off before end) → it still lands in Pages › Transcript.
+    try:
+        threading.Thread(target=_finalize_sweep_loop, name="transcript-sweep", daemon=True).start()
+        print("[meetings] transcript finalize-sweep started")
+    except Exception as e:
+        print("[transcript-sweep] start failed:", e)
 
 
 # ── Auth + per-workspace isolation ───────────────────────────────────────────
@@ -877,7 +884,8 @@ def _notify_event_invites(ev):
         try:
             meetings.store.notify(uid, "invite", meeting_id=ev.get("id"),
                                   title=f"{inviter} invited you", body=title,
-                                  dedup_key=f"invite:{ev.get('id')}:{uid}")
+                                  dedup_key=f"invite:{ev.get('id')}:{uid}",
+                                  actor=(ev.get("organizer") if isinstance(ev.get("organizer"), dict) else None))
         except Exception as e:                                    # noqa: BLE001
             print("invite notify failed:", e)
 
@@ -972,13 +980,15 @@ def _auto_decline_ooo(ev):
         try:
             meetings.store.set_rsvp(ev["id"], gid, "declined")
             meetings.store.notify(gid, "ooo_declined", meeting_id=ev["id"],
-                                  title="Declined — you’re out of office",
+                                  title="Declined while you’re out of office",
                                   body=f"“{title}” overlaps your out-of-office. Open it to accept anyway if you want to join.",
-                                  dedup_key=f"ooodecl:{ev['id']}:{gid}")
+                                  dedup_key=f"ooodecl:{ev['id']}:{gid}",
+                                  actor=(ev.get("organizer") if isinstance(ev.get("organizer"), dict) else None))
             if org and org != gid:                                # tell the organizer why
                 who = _proposer_name(ev, gid)
                 meetings.store.notify(org, "rsvp", meeting_id=ev["id"], title=f"{who} is out of office",
-                                      body=f"Auto-declined “{title}”", dedup_key=f"ooo-org:{ev['id']}:{gid}")
+                                      body=f"Auto-declined “{title}”", dedup_key=f"ooo-org:{ev['id']}:{gid}",
+                                      actor={"id": str(gid), "name": who})
         except Exception as e:                                     # noqa: BLE001
             print("ooo auto-decline failed:", e)
 
@@ -1200,27 +1210,20 @@ def meeting_join_ep(eid: str):
     # invited members + organizer may join; an ad-hoc meeting with no member guests is open to the workspace
     if member_guests and uid not in audience and not is_org:
         return {"ok": False, "error": "You’re not invited to this meeting."}
-    # The ORGANIZER starts the meeting (flips it live). Anyone may start an OPEN ad-hoc meeting (no organizer
-    # + no member guests). An attendee may only join AFTER it has been started — until then the meeting
-    # "hasn't started" even if it's past the start time, so they see a waiting state instead of a Join button.
-    can_start = is_org or (not org_id and not member_guests)
-    state = ev.get("meeting_state") or "scheduled"
-    if not can_start and state != "live":
-        return {"ok": False, "waiting": True,
-                "error": "The organizer hasn’t started the meeting yet — you’ll be able to join the moment they do."}
     room = _meeting_room(eid)
     me = _me()
     name = (me.get("name") or me.get("email") or "Guest")[:80]
     token = meetings.livekit.access_token(uid, room, name=name, metadata=json.dumps({"name": name, "uid": uid}))
     if not token:
         return {"ok": False, "error": "Could not mint a meeting token."}
-    if can_start and state != "live":   # the organizer (or open-meeting starter) brings it live + invites the rest
+    if (ev.get("meeting_state") or "scheduled") != "live":   # the FIRST person to join flips it live + tells the rest
         meetings.store.set_meeting_state(eid, "live")
         for g in audience:                                    # tell everyone else it's live → join
             if g != uid:
                 meetings.store.notify(g, "meeting_live", meeting_id=eid,
                                       title=f"“{ev.get('title') or 'Meeting'}” has started",
-                                      body=f"{name} started the meeting — tap to join.")
+                                      body=f"{name} started the meeting. Tap to join.",
+                                      actor={"id": uid, "name": name})
     return {"ok": True, "url": meetings.livekit.public_url(), "token": token, "room": room,
             "identity": uid, "name": name, "is_organizer": is_org, "title": ev.get("title") or "Meeting",
             # recording = is this meeting's transcript being captured + saved; can_record = may I toggle it
@@ -1242,8 +1245,10 @@ def meeting_end_ep(eid: str):
     db = _auth_ctx.active_db() or ARCADE_DB
     meetings.livekit.delete_room(_meeting_room(eid))
     meetings.store.set_meeting_state(eid, "ended")
-    # if the meeting was being recorded, route its transcript now (idempotent; runs off the request path)
-    if ev.get("transcript_recording") and not (ev.get("transcript_ref") or {}).get("target_id"):
+    # route the transcript now if ANYTHING was captured — regardless of the current recording flag (it may
+    # have been toggled off, or reset on a rejoin, before the meeting ended). Idempotent + empty-safe.
+    if not (ev.get("transcript_ref") or {}).get("target_id") and (
+            ev.get("transcript_recording") or meetings.store.transcript_buffer_count(eid, target=db) > 0):
         threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
     return {"ok": True}
 
@@ -1311,11 +1316,13 @@ def meeting_finalize_ep(eid: str):
     member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
     if member_guests and uid not in audience:
         return {"ok": False, "error": "not-invited"}
-    if not ev.get("transcript_recording"):
-        return {"ok": True, "routed": "recording-off"}
     if (ev.get("transcript_ref") or {}).get("target_id"):
         return {"ok": True, "routed": "already"}
     db = _auth_ctx.active_db() or ARCADE_DB
+    # finalize if a transcript was actually captured — recording on now, OR captions already buffered (the
+    # flag may have flipped off before the meeting ended). Empty-safe otherwise.
+    if not (ev.get("transcript_recording") or meetings.store.transcript_buffer_count(eid, target=db) > 0):
+        return {"ok": True, "routed": "nothing"}
     threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
     return {"ok": True, "queued": True}
 
@@ -1342,7 +1349,8 @@ def meeting_rsvp_ep(eid: str, req: RsvpIn):
         verb = {"accepted": "is going to", "declined": "declined", "maybe": "might attend"}.get(status, "responded to")
         try:
             meetings.store.notify(org, "rsvp", meeting_id=eid, title=f"{who} {verb}",
-                                  body=(ev.get("title") or "your event"), dedup_key=f"rsvp:{eid}:{uid}:{status}")
+                                  body=(ev.get("title") or "your event"), dedup_key=f"rsvp:{eid}:{uid}:{status}",
+                                  actor={"id": uid, "name": who})
         except Exception as e:                                # noqa: BLE001
             print("rsvp notify failed:", e)
     return {"ok": True, "rsvps": rsvps or {}}
@@ -1408,7 +1416,8 @@ def propose_time_ep(eid: str, req: ProposeTimeIn):
     if org:
         try:
             meetings.store.notify(org, "proposal", meeting_id=eid, title=f"{who} proposed a new time",
-                                  body=(ev.get("title") or "your event"), dedup_key=f"proposal:{eid}:{p['id']}")
+                                  body=(ev.get("title") or "your event"), dedup_key=f"proposal:{eid}:{p['id']}",
+                                  actor={"id": uid, "name": who})
         except Exception as e:                                     # noqa: BLE001
             print("proposal notify failed:", e)
     return {"ok": True, "proposal": p, "event": calevents.get_event(eid)}
@@ -1451,7 +1460,8 @@ def accept_proposal_ep(eid: str, pid: str):
     for u in meetings.store.meeting_audience(ev):                  # notify organizer + every guest at once
         try:
             meetings.store.notify(u, "time_changed", meeting_id=eid, title="Meeting time changed",
-                                  body=title, dedup_key=f"timechg:{eid}:{pid}:{new_start}")
+                                  body=title, dedup_key=f"timechg:{eid}:{pid}:{new_start}",
+                                  actor=(ev.get("organizer") if isinstance(ev.get("organizer"), dict) else None))
         except Exception as e:                                     # noqa: BLE001
             print("time_changed notify failed:", e)
     return {"ok": True, "event": calevents.get_event(eid)}
@@ -1477,7 +1487,8 @@ def decline_proposal_ep(eid: str, pid: str):
         try:
             meetings.store.notify(by, "proposal_declined", meeting_id=eid,
                                   title="Your proposed time wasn’t taken", body=(ev.get("title") or "Meeting"),
-                                  dedup_key=f"propdecl:{eid}:{pid}")
+                                  dedup_key=f"propdecl:{eid}:{pid}",
+                                  actor=(ev.get("organizer") if isinstance(ev.get("organizer"), dict) else None))
         except Exception as e:                                     # noqa: BLE001
             print("proposal_declined notify failed:", e)
     return {"ok": True, "event": calevents.get_event(eid)}
@@ -1498,7 +1509,8 @@ async def meeting_webhook_ep(request: Request):
         try:
             ev2 = meetings.store.get_event_raw(eid, target=db)
             meetings.store.set_meeting_state(eid, "ended", target=db)
-            if ev2 and ev2.get("transcript_recording") and not (ev2.get("transcript_ref") or {}).get("target_id"):
+            if ev2 and not (ev2.get("transcript_ref") or {}).get("target_id") and (
+                    ev2.get("transcript_recording") or meetings.store.transcript_buffer_count(eid, target=db) > 0):
                 threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
         except Exception as e:
             print("meeting webhook end failed:", e)
@@ -1531,12 +1543,142 @@ def workspace_members_ep():
     return {"ok": True, "members": members}
 
 
+def _meeting_joinable(ev):
+    """Can the current user join right now? ANY time once it's scheduled, until it ends — no time window."""
+    return (ev.get("meeting_state") or "scheduled") != "ended"
+
+
+# An actor's NAME is embedded in most notification titles ("jay invited you", "jay proposed a new time")
+# and the meeting_live body ("Arya started the meeting…"). For LEGACY notifications that stored no actor AND
+# whose meeting was since deleted, this recovers the person from that text so we still show their avatar.
+_INBOX_ACTOR_RX = re.compile(
+    r"^(.+?)\s+(?:invited you|proposed a new time|is going to|might attend|declined|is out of office|started the meeting)\b",
+    re.I)
+
+
+def _name_from_text(text):
+    m = _INBOX_ACTOR_RX.match((text or "").strip())
+    return m.group(1).strip() if m else ""
+
+
+def _enrich_inbox_items(items):
+    """Attach the people + meeting context the premium inbox renders: each item gets an `actor`
+    {id,name,email,avatar} (the person who triggered it, falling back to the meeting organizer), and a
+    `meeting` {title, time, state, organizer, attendees[+avatars+rsvp], joinable}.
+
+    Avatars resolve straight from the GLOBAL `users` table by user-id (NOT from workspace_members — that
+    misses the implicit owner + anyone not in the member rows, which is what made the inbox invent a random
+    avatar). A user we can't resolve to a real account carries avatar='' so the UI shows clean initials,
+    never a fabricated face. User + meeting lookups are cached. Best-effort — never raises."""
+    try:
+        from auth import store as _astore
+    except Exception:                                             # noqa: BLE001
+        _astore = None
+    ucache = {}
+
+    # workspace member directory keyed by lowercased display name → recovers an actor's avatar from a
+    # legacy notification's TEXT (the title/body names them) when no actor id was stored.
+    by_name = {}
+
+    def _add_name(u):
+        nm = (u.get("name") or "").strip().lower()
+        if nm and nm not in by_name:
+            by_name[nm] = {"id": str(u.get("id") or u.get("user_id") or ""), "name": u.get("name") or "",
+                           "email": u.get("email") or "", "avatar": u.get("avatar") or ""}
+    try:
+        wid = _auth_ctx.active_workspace_id()
+        if _astore and wid:
+            for r in _astore.list_members_with_users(wid):
+                _add_name((r or {}).get("user") or {})
+    except Exception as e:                                        # noqa: BLE001
+        print("inbox by_name failed:", e)
+    _add_name(_auth_ctx.active_user() or {})
+
+    def resolve_by_name(nm):
+        m = by_name.get((nm or "").strip().lower())
+        return dict(m) if m else None
+
+    def resolve_user(uid, fallback_name="", fallback_email=""):
+        uid = str(uid or "")
+        nm = (fallback_name or "").strip()
+        if not uid:
+            return {"id": "", "name": nm or "Someone", "email": fallback_email or "", "avatar": ""} if nm else None
+        if uid not in ucache:
+            u = {}
+            try:
+                u = (_astore.get_user_by_id(uid) if _astore else None) or {}
+            except Exception:                                     # noqa: BLE001
+                u = {}
+            email = u.get("email") or fallback_email or ""
+            ucache[uid] = {"id": uid, "name": u.get("name") or nm or (email.split("@")[0] if email else "") or "Someone",
+                           "email": email, "avatar": u.get("avatar") or ""}
+        return ucache[uid]
+
+    def person(d):
+        if not isinstance(d, dict):
+            return None
+        return resolve_user(d.get("id"), d.get("name") or "", d.get("email") or "")
+
+    mcache = {}
+
+    def meeting_ctx(mid):
+        if not mid:
+            return None
+        if mid in mcache:
+            return mcache[mid]
+        ev = None
+        try:
+            ev = meetings.store.get_event_raw(mid)
+        except Exception:                                         # noqa: BLE001
+            ev = None
+        ctx = None
+        if ev:
+            org = person(ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {})
+            rsvps = ev.get("rsvps") if isinstance(ev.get("rsvps"), dict) else {}
+            atts, seen = [], set()
+            if org and org["id"]:
+                atts.append({**org, "status": "organizer"}); seen.add(org["id"])
+            for g in (ev.get("guests") or []):
+                gid = str((g or {}).get("user_id") or "")
+                if not gid or gid in seen:
+                    continue
+                seen.add(gid)
+                gp = person({"id": gid, "name": (g or {}).get("name"), "email": (g or {}).get("email")})
+                if gp:
+                    atts.append({**gp, "status": rsvps.get(gid) or "pending"})
+            ctx = {"id": mid, "title": ev.get("title") or "Meeting",
+                   "starts_at": ev.get("starts_at") or "", "ends_at": ev.get("ends_at") or "",
+                   "all_day": bool(ev.get("all_day")), "meeting_state": ev.get("meeting_state") or "scheduled",
+                   "is_meeting": bool(ev.get("is_meeting")), "ended_reason": ev.get("ended_reason") or "",
+                   "organizer": org, "attendees": atts[:12], "joinable": _meeting_joinable(ev)}
+        mcache[mid] = ctx
+        return ctx
+
+    def _ok(a):
+        return bool(a and (a.get("avatar") or (a.get("name") and a.get("name") != "Someone")))
+
+    out = []
+    for it in items:
+        mc = meeting_ctx(it.get("meeting_id") or "")
+        stored = it.get("actor") if isinstance(it.get("actor"), dict) and (it["actor"].get("id") or it["actor"].get("name")) else None
+        actor = person(stored) if stored else (mc.get("organizer") if mc else None)
+        if not _ok(actor):
+            # legacy recovery: pull the actor's name from the notification text → match a workspace member's
+            # avatar (so an old "jay invited you" whose meeting was deleted still shows jay, not the Atmos mark)
+            nm = _name_from_text(it.get("title")) or (_name_from_text(it.get("body")) if it.get("kind") == "meeting_live" else "")
+            if nm:
+                actor = resolve_by_name(nm) or {"id": "", "name": nm, "email": "", "avatar": ""}
+        out.append({**it, "actor": actor, "meeting": mc, "joinable": bool(mc and mc.get("joinable"))})
+    return out
+
+
 @app.get("/api/inbox")
 def inbox_list_ep():
     uid = _my_id()
     if not uid:
         return {"ok": True, "items": [], "unread": 0}
-    return {"ok": True, "items": meetings.store.list_inbox(uid), "unread": meetings.store.inbox_unread_count(uid)}
+    items = _enrich_inbox_items(meetings.store.list_inbox(uid))
+    return {"ok": True, "items": items, "unread": meetings.store.inbox_unread_count(uid)}
 
 
 @app.get("/api/inbox/unread")
@@ -1750,6 +1892,50 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
         except Exception as e:                                    # noqa: BLE001
             print("route meeting transcript failed:", e)
             return {"ok": False, "error": str(e)}
+
+
+def _finalize_pending_transcripts():
+    """SAFETY NET: route the transcript of any meeting that is OVER (ended) and has CAPTURED captions but was
+    never finalized — the end/leave trigger was missed, the LiveKit webhook isn't configured, or recording
+    was toggled off before the meeting ended. Idempotent (transcript_ref guards re-routing). Best-effort."""
+    try:
+        wss = meetings.store.list_all_workspaces()
+    except Exception:                                             # noqa: BLE001
+        return
+    for ws in wss:
+        db = ws.get("db_name")
+        if not db:
+            continue
+        try:
+            rows = meetings.store._arcade(
+                "SELECT id, meeting_state, transcript_ref FROM calendar_events WHERE is_meeting=true LIMIT 4000",
+                None, db)
+        except Exception:                                         # noqa: BLE001
+            continue
+        for ev in rows or []:
+            if (ev.get("transcript_ref") or {}).get("target_id"):
+                continue
+            if (ev.get("meeting_state") or "scheduled") != "ended":
+                continue                                          # only meetings that are genuinely over
+            eid = ev.get("id")
+            try:
+                if meetings.store.transcript_buffer_count(eid, target=db) > 0:
+                    _route_meeting_transcript(eid, db)            # sync — we're already on the sweep thread
+            except Exception as e:                                # noqa: BLE001
+                print("[transcript-sweep]", eid, "failed:", e)
+
+
+_FINALIZE_SWEEP_SEC = int(os.environ.get("MEETING_FINALIZE_SWEEP_SEC", "60"))
+
+
+def _finalize_sweep_loop():
+    import time as _t
+    while True:
+        try:
+            _finalize_pending_transcripts()
+        except Exception as e:                                    # noqa: BLE001
+            print("[transcript-sweep] loop error:", e)
+        _t.sleep(max(20, _FINALIZE_SWEEP_SEC))
 
 
 @app.post("/api/meetings/transcript")

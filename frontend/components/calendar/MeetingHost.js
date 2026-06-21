@@ -9,11 +9,33 @@
 import { useEffect, useState, useRef } from 'react';
 import MeetingRoom from './MeetingRoom';
 import { joinMeeting, endMeeting } from '@/lib/meetingsApi';
+import { getPresence, setPresence } from '@/lib/presence';
 import { toast } from '@/lib/notify';
 
 export default function MeetingHost() {
   const [active, setActive] = useState(null);   // { eid, join }
   const busyRef = useRef(false);
+  const prevPresenceRef = useRef(null);          // the status to restore when the meeting ends
+
+  // While in a meeting, auto-switch the status to "In a call" — but ONLY from online/away/in_call. A user
+  // who chose Invisible or Do-Not-Disturb keeps that (we never override their privacy/focus choice). On
+  // leaving, restore the prior status (unless they changed it themselves during the call).
+  useEffect(() => {
+    if (!active) return undefined;
+    const cur = getPresence();
+    if (cur === 'online' || cur === 'away' || cur === 'in_call') {
+      prevPresenceRef.current = cur;
+      if (cur !== 'in_call') setPresence('in_call');
+    } else {
+      prevPresenceRef.current = null;            // invisible / dnd → leave the status untouched
+    }
+    return () => {
+      const prev = prevPresenceRef.current;
+      prevPresenceRef.current = null;
+      // only revert the auto-set "in a call" — and only if it's still "in a call" (they didn't re-pick)
+      if (prev && prev !== 'in_call' && getPresence() === 'in_call') setPresence(prev);
+    };
+  }, [active]);
 
   useEffect(() => {
     const onJoin = async (e) => {

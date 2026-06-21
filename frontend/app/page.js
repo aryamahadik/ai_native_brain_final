@@ -18,11 +18,15 @@ import CalendarPage from '@/components/calendar/CalendarPage';
 import LiveChatPage from '@/components/livechat/LiveChatPage';
 import NotifyHost from '@/components/NotifyHost';
 import MeetingHost from '@/components/calendar/MeetingHost';
+import ProfileCardHost from '@/components/profile/ProfileCard';
+import { resetMemberCache } from '@/lib/userProfile';
+import { initPresence, stopPresence } from '@/lib/presence';
 import InboxPage from '@/components/inbox/InboxPage';
 import DataPage from '@/components/data/DataPage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
 import Onboarding from '@/components/auth/Onboarding';
+import ProfileSetup from '@/components/auth/ProfileSetup';
 import PlanSelection from '@/components/billing/PlanSelection';
 import WorkspaceSelect from '@/components/auth/WorkspaceSelect';
 import AccountModal from '@/components/auth/AccountModal';
@@ -279,12 +283,30 @@ export default function App() {
   }, []);
 
   // Clicking a chat notification (desktop or toast) jumps to Live chat AND opens that conversation.
+  // A profile card's "Send message" dispatches this too, with {userId} → LiveChatPage opens the DM.
   const [pendingLiveChat, setPendingLiveChat] = useState(null);
   useEffect(() => {
     const h = (e) => { setPendingLiveChat((e && e.detail) || null); setActiveSection('livechat'); };
     window.addEventListener('atmos-open-livechat', h);
     return () => window.removeEventListener('atmos-open-livechat', h);
   }, []);
+
+  // A profile card's "Edit profile" (your own avatar) jumps to Settings → Profile.
+  useEffect(() => {
+    const h = (e) => openSettings((e && e.detail && e.detail.category) || 'profile');
+    window.addEventListener('atmos-open-settings', h);
+    return () => window.removeEventListener('atmos-open-settings', h);
+  }, [openSettings]);
+
+  // The profile-card enrichment cache is per-workspace (team members) → drop it on a switch.
+  useEffect(() => { resetMemberCache(); }, [activeWorkspaceId]);
+
+  // Presence — once inside the app, sync my status + heartbeat so others see me online, and poll the
+  // statuses of users whose avatars are on screen. Stops (→ others see me go offline via the TTL) on exit.
+  useEffect(() => {
+    if (entered && session?.user?.id) { initPresence(session.user.id); return () => stopPresence(); }
+    return undefined;
+  }, [entered, session?.user?.id]);
 
   // Live Inbox unread count → the sidebar badge (was hardcoded). Polls on focus + every 45s.
   const [inboxCount, setInboxCount] = useState(0);
@@ -401,6 +423,10 @@ export default function App() {
       <PlanSelection user={session.user} onSelected={applyPayload} onLogout={onLogout}
                      onJoinInstead={() => setSkipPlanForJoin(true)} />
     );
+  } else if (!session.user?.onboarded && !pendingInvite) {
+    // Account-level profile setup (name · avatar · role · bio), once, after the plan is chosen and
+    // before any workspace. Marks the account onboarded; the refreshed payload advances the gate.
+    gate = <ProfileSetup user={session.user} onCompleted={applyPayload} onLogout={onLogout} />;
   } else if (pendingInvite) {
     // Accepting an email invitation → land straight in the workspace (no plan picker, no onboarding flash).
     gate = <div className="auth-boot" aria-busy="true" />;
@@ -444,6 +470,7 @@ export default function App() {
       {transition && <WorkspaceTransition key="wst" {...transition} />}
       <NotifyHost />
       <MeetingHost />
+      {entered && session?.user && <ProfileCardHost meId={session.user.id} />}
     </>
   );
 }

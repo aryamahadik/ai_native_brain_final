@@ -5,18 +5,13 @@
    Yes/No/Maybe and can PROPOSE A NEW TIME; the organizer accepts/declines proposals (accept reschedules the
    shared event for everyone at once). The JOIN button only appears once you've accepted (or Maybe) AND it's
    meeting time. Never the left panel — this floats over the calendar like Google's card. */
-import { useState, useEffect, useMemo } from 'react';
-import Avatar from '@/lib/avatars';
+import { useEffect, useMemo } from 'react';
+import UserAvatar from '@/components/UserAvatar';
 import { openMeeting } from '@/lib/meetingsApi';
 import { confirmDialog } from '@/lib/notify';
 import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
 
-const LEAD_MS = 5 * 60 * 1000;     // join opens 5 min before start…
-const GRACE_MS = 30 * 60 * 1000;   // …through 30 min after start (or while live)
-
 export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDelete, onClose, onViewProposal, onProposeOnCalendar }) {
-  const [tick, setTick] = useState(Date.now());
-  useEffect(() => { const t = setInterval(() => setTick(Date.now()), 20000); return () => clearInterval(t); }, []);
   useEffect(() => {
     const h = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h);
@@ -36,18 +31,10 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
   const dateLabel = s ? `${WEEKDAYS_FULL[s.getDay()]}, ${MONTHS[s.getMonth()]} ${s.getDate()}` : '';
   const timeLabel = occ.all_day ? 'All day' : (s && e ? `${fmtTime(s)} – ${fmtTime(e)}` : '');
 
-  // JOIN gating. The ORGANIZER starts the meeting; an ATTENDEE may only join once it's actually started
-  // (meeting_state === 'live'). So even past the start time, an attendee waits for the organizer to join.
-  const started = occ.meeting_state === 'live';
+  // JOIN gating: once a meeting is scheduled, anyone invited (the organizer, or a guest who said Yes/Maybe)
+  // can join ANY TIME until it ends — no time-window restriction.
   const ended = occ.meeting_state === 'ended';
-  const inWindow = started
-    || (s && tick >= s.getTime() - LEAD_MS && tick <= (e ? e.getTime() : s.getTime()) + GRACE_MS);
-  const mayJoin = occ.is_meeting && !ended && (amOrg || myStatus === 'accepted' || myStatus === 'maybe');
-  // organizer (or an open ad-hoc meeting where everyone is amOrg): join/start anytime in the window.
-  // attendee: only after the organizer has started it.
-  const canJoin = amOrg ? (mayJoin && inWindow) : (mayJoin && started);
-  const waitingForOrg = mayJoin && !amOrg && inWindow && !started;     // it's time, but the organizer isn't in yet
-  const joinWaiting = mayJoin && !inWindow && !started;                // accepted but not time yet
+  const canJoin = occ.is_meeting && !ended && (amOrg || myStatus === 'accepted' || myStatus === 'maybe');
   const mustRespond = occ.is_meeting && amGuest && !amOrg && (myStatus === 'pending');
 
   const byId = useMemo(() => new Map((members || []).map((m) => [String(m.id), m])), [members]);
@@ -103,16 +90,12 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
           {canJoin ? (
             <button type="button" className="cal-meet-join" onClick={() => { openMeeting(occ.id); onClose(); }}>
               <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="9.5" height="8" rx="1.6" /><path d="M12.5 9l4-2.2v6.4l-4-2.2Z" /></svg>
-              {started ? 'Join now' : (amOrg ? 'Start meeting' : 'Join meeting')}
+              {occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}
             </button>
           ) : ended ? (
             <div className="cal-evpop-hint">{occ.ended_reason === 'not_started'
-              ? 'This meeting wasn’t held — the organizer didn’t start it in time.'
+              ? 'This meeting wasn’t held in time.'
               : 'This meeting has ended.'}</div>
-          ) : waitingForOrg ? (
-            <div className="cal-evpop-hint">The meeting time has started, but the organizer hasn’t joined yet — <b>Join</b> appears the moment they start.</div>
-          ) : joinWaiting ? (
-            <div className="cal-evpop-hint">You’re in — the <b>Join</b> button appears when it’s time to start.</div>
           ) : mustRespond ? (
             <div className="cal-evpop-hint">Respond <b>Yes</b> below to get the join link when it’s time.</div>
           ) : null}
@@ -171,7 +154,7 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
                 return (
                   <div className="cal-guest-line" key={a.id}>
                     <span className="cal-guest-av-wrap">
-                      <Avatar id={(byId.get(a.id) || {}).avatar} seed={a.email || a.id} size={24} />
+                      <UserAvatar user={{ id: a.id, name: a.name, email: a.email, avatar: (byId.get(a.id) || {}).avatar }} size={24} />
                       {b ? <span className="cal-guest-badge" style={{ background: b.bg }}><svg viewBox="0 0 16 16" width="9" height="9" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={b.d} /></svg></span> : null}
                     </span>
                     <span className="cal-guest-info">

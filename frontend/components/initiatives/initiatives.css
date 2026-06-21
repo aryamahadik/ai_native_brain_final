@@ -72,7 +72,7 @@
 .iv-table { overflow-x: auto; }
 /* ONE column template, shared by the header row and every data row (so columns always line up);
    every cell is flex + vertically centred so text, pills, bars and avatars sit on one line. */
-.iv-tr { display: grid; grid-template-columns: minmax(200px, 1.8fr) 104px 120px 92px 150px 128px 82px 132px 108px 66px 66px 92px 38px; align-items: stretch; gap: 12px; padding: 0 18px; min-height: 60px; border-bottom: 1px solid var(--hairline); }
+.iv-tr { display: grid; grid-template-columns: minmax(180px, 1.6fr) 96px 112px 82px 132px 112px 72px 116px 92px 56px 56px 80px 34px; align-items: stretch; gap: 10px; padding: 0 16px; min-height: 60px; border-bottom: 1px solid var(--hairline); }
 .iv-tr:last-child { border-bottom: 0; }
 .iv-tr--head { min-height: 40px; background: var(--pearl); }
 .iv-th { display: flex; align-items: center; font-family: var(--font-mono); font-size: var(--t-2xs, 11px); text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-4); font-weight: 400; white-space: nowrap; overflow: hidden; }
@@ -80,8 +80,32 @@
 .iv-c-sig { font-variant-numeric: tabular-nums; }
 .iv-tr:not(.iv-tr--head):hover { background: var(--pearl); }
 
-.iv-name { flex: 1 1 auto; font-weight: 500; line-height: 1.32; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; letter-spacing: -0.008em; min-width: 0; }
+/* Responsive: a 13-column table can't fit a laptop, so it horizontally scrolls — which hides Owner/
+   Assignee/Updated and reads as "broken/misaligned". Progressively drop the lowest-value columns
+   (the redundant TC-snapshot + raw Signals, then Category + Impact) so the table FITS without a
+   horizontal scrollbar. The header + every row share these classes + the matching template, so the
+   columns stay perfectly aligned at every breakpoint. */
+@media (max-width: 1700px) {
+  .iv-tr .iv-c-tc, .iv-tr .iv-c-sig { display: none; }
+  .iv-tr { grid-template-columns: minmax(180px, 1.6fr) 96px 112px 82px 132px 112px 116px 56px 56px 80px 34px; }
+}
+@media (max-width: 1610px) {
+  .iv-tr .iv-c-cat, .iv-tr .iv-c-impact { display: none; }
+  .iv-tr { grid-template-columns: minmax(180px, 1.6fr) 96px 132px 112px 116px 56px 56px 80px 34px; }
+}
+@media (max-width: 1150px) {
+  .iv-tr .iv-c-product, .iv-tr .iv-c-conf { display: none; }
+  .iv-tr { grid-template-columns: minmax(150px, 1.6fr) 96px 112px 52px 52px 80px 34px; }
+}
+
+.iv-name { flex: 1 1 auto; font-weight: 500; line-height: 1.32; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; letter-spacing: -0.008em; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .iv-muted { color: var(--ink-4); }
+
+/* OWNER / ASSIGNEE are icon-only columns → CENTER the avatar under the centred header, and DON'T clip
+   its clickable focus/hover ring (the generic .iv-td overflow:hidden was cutting the ring → the "avatar
+   cut down" bug). The cell is 56px and the avatar 26px, so a centred avatar + 4px ring fits cleanly. */
+.iv-c-owner, .iv-c-assignee { justify-content: center; overflow: visible; }
+.iv-owner { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
 
 /* squared tags — not pills */
 .iv-pill { display: inline-flex; align-items: center; font-size: var(--t-xs); font-weight: 500; padding: 3px 8px; border-radius: var(--r-xs); }

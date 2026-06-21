@@ -5,12 +5,17 @@ import './MasterPanel.css';
 import { AtmosphorLogo, AtmosphorMark } from './AtmosphorLogo';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Avatar } from '@/lib/avatars';
+import StatusDot from '@/components/StatusDot';
 import { confirmDialog } from '@/lib/notify';
-import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS } from '@/lib/presence';
+import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS,
+  getCustomStatus, setCustomStatus, clearCustomStatus, subscribePresence } from '@/lib/presence';
 
 // Render the generated art inside a fixed avatar box: the container clips to the app's radius,
 // so the square SVG fills it edge-to-edge with no colored fallback peeking at the corners.
 const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0 };
+
+// One-tap emojis for the custom status (clicking one fills the emoji field — you can still type your own).
+const STATUS_EMOJI = ['💬', '🎯', '☕', '🍽️', '🏠', '🌴', '🤒', '🎧', '🚀', '💻', '📅', '✈️'];
 
 // Grouped primary navigation (Pinned · Work · Knowledge · Setup). Items whose id maps to a
 // built page (chat · graph → "Validation graph" · integrations) route there; every other
@@ -73,9 +78,12 @@ export default function MasterPanel({
   const [wsOpen, setWsOpen] = useState(false);
   const wsRef = useRef(null);
   const [presence, setPresenceState] = useState('online');
+  const [custom, setCustom] = useState({ text: '', emoji: '' });   // the saved custom status
+  const [draft, setDraft] = useState({ text: '', emoji: '' });     // the custom-status input drafts
   const [statusOpen, setStatusOpen] = useState(false);
-  const [statusPos, setStatusPos] = useState(null);   // fixed-position coords so the menu escapes the rail (incl. collapsed)
+  const [statusPos, setStatusPos] = useState(null);   // fixed-position coords (collapsed rail only) so the menu escapes the clip
   const statusRef = useRef(null);
+  const menuRef = useRef(null);
 
   // open the status menu anchored above the avatar via FIXED positioning — works whether the rail is
   // expanded or the narrow collapsed rail (which clips overflow), so the menu is never cramped/clipped.
@@ -83,22 +91,35 @@ export default function MasterPanel({
     e.stopPropagation();
     setStatusOpen((s) => {
       const next = !s;
-      if (next && statusRef.current) {
-        const r = statusRef.current.getBoundingClientRect();
-        setStatusPos({ left: Math.round(r.left), bottom: Math.round(window.innerHeight - r.top + 8) });
+      if (next) {
+        setDraft({ text: custom.text || '', emoji: custom.emoji || '' });
+        // EXPANDED: the menu is absolutely positioned INSIDE the panel (CSS). COLLAPSED: the narrow rail
+        // clips overflow, so pop it out to the RIGHT via fixed coords.
+        if (collapsed && statusRef.current) {
+          const r = statusRef.current.getBoundingClientRect();
+          setStatusPos({ left: Math.round(r.right + 12), bottom: Math.round(window.innerHeight - r.bottom - 4) });
+        } else setStatusPos(null);
       }
       return next;
     });
   };
 
-  // presence (online/idle/dnd/invisible) is set from here and read by the Live Chat section
-  useEffect(() => { setPresenceState(getPresence()); return onPresence(setPresenceState); }, []);
+  // presence (online/away/dnd/in_call/invisible + a custom status) — set here, read app-wide
+  useEffect(() => {
+    setPresenceState(getPresence()); setCustom(getCustomStatus() || { text: '', emoji: '' });
+    const off1 = onPresence(setPresenceState);
+    const off2 = subscribePresence(() => { setPresenceState(getPresence()); setCustom(getCustomStatus() || { text: '', emoji: '' }); });
+    return () => { off1(); off2(); };
+  }, []);
   useEffect(() => {
     if (!statusOpen) return undefined;
-    const h = (e) => { if (statusRef.current && !statusRef.current.contains(e.target)) setStatusOpen(false); };
+    const h = (e) => { if (statusRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return; setStatusOpen(false); };
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
   }, [statusOpen]);
+
+  const saveCustom = () => { const t = draft.text.trim(); const em = draft.emoji.trim(); setCustomStatus(t, em); setCustom({ text: t, emoji: em }); setStatusOpen(false); };
+  const clearCustom = () => { clearCustomStatus(); setCustom({ text: '', emoji: '' }); setDraft({ text: '', emoji: '' }); };
 
   // restore the last choice (client-only, so SSR stays expanded)
   useEffect(() => {
@@ -292,29 +313,62 @@ export default function MasterPanel({
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleStatus(e); } }}
           >
             <Avatar id={user?.avatar} seed={user?.email || user?.name} size={32} rounded={false} />
-            <span className={`master-status-dot master-status--${presence}`} aria-hidden="true" />
-            {statusOpen && (
-              <span className="master-status-menu" style={statusPos ? { left: statusPos.left, bottom: statusPos.bottom } : undefined} onClick={(e) => e.stopPropagation()}>
-                <span className="master-status-head">Set yourself as</span>
-                {PRESENCE_OPTIONS.map((o) => (
-                  <span key={o.id} className={`master-status-item ${presence === o.id ? 'sel' : ''}`}
-                    onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
-                    <span className={`master-status-swatch master-status--${o.id}`} />
-                    <span className="master-status-text">
-                      <span className="master-status-label">{o.label}</span>
-                      <span className="master-status-desc">{o.desc}</span>
-                    </span>
-                  </span>
-                ))}
-              </span>
-            )}
+            <StatusDot status={presence} size={13} ring="var(--parchment)" />
           </span>
           <span className="master-account-meta">
             <span className="master-account-name">{user?.name || user?.email || 'Account'}</span>
-            <span className="master-account-sub">{user?.email && user?.name ? user.email : 'Manage account'}</span>
+            <span className="master-account-sub">
+              {custom.text || custom.emoji
+                ? <>{custom.emoji ? <span className="master-account-emoji">{custom.emoji}</span> : null}{custom.text || (PRESENCE_OPTIONS.find((o) => o.id === presence) || {}).label}</>
+                : (user?.email && user?.name ? user.email : 'Manage account')}
+            </span>
           </span>
           <svg className="ic master-account-chev" aria-hidden="true"><use href="#i-chev-right" /></svg>
         </button>
+
+        {/* Status menu — anchored INSIDE the panel (absolute) when expanded; popped out to the right
+            (fixed coords) only on the narrow collapsed rail, which clips overflow. */}
+        {statusOpen && (
+          <div className={`master-status-menu${statusPos ? ' master-status-menu--out' : ''}`} ref={menuRef}
+               style={statusPos ? { left: statusPos.left, bottom: statusPos.bottom } : undefined}
+               role="menu" onClick={(e) => e.stopPropagation()}>
+            <div className="master-status-head">Set a status</div>
+            {PRESENCE_OPTIONS.map((o) => (
+              <button key={o.id} type="button" className={`master-status-item ${presence === o.id ? 'sel' : ''}`}
+                      onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
+                <StatusDot status={o.id} size={12} className="av-dot--inline" ring="var(--canvas)" />
+                <span className="master-status-label">{o.label}</span>
+                {presence === o.id && (
+                  <svg className="master-status-check" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                       stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+                )}
+              </button>
+            ))}
+            <div className="master-status-sep" />
+            <div className="master-status-head">Custom status</div>
+            <div className="master-status-cquick">
+              {STATUS_EMOJI.map((em) => (
+                <button key={em} type="button" title={`Use ${em}`}
+                        className={`master-status-qemoji${draft.emoji === em ? ' sel' : ''}`}
+                        onClick={(e) => { e.stopPropagation(); setDraft((d) => ({ ...d, emoji: em })); }}>{em}</button>
+              ))}
+            </div>
+            <div className="master-status-cform">
+              <input className="master-status-cemoji" value={draft.emoji} maxLength={8}
+                     onChange={(e) => setDraft((d) => ({ ...d, emoji: e.target.value }))}
+                     placeholder="😀" aria-label="Status emoji" />
+              <input className="master-status-cinput" value={draft.text} maxLength={120}
+                     onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))}
+                     onKeyDown={(e) => { if (e.key === 'Enter') saveCustom(); }}
+                     placeholder="What's happening?" aria-label="Custom status" />
+            </div>
+            <div className="master-status-cactions">
+              {(custom.text || custom.emoji) ? <button type="button" className="master-status-clink" onClick={clearCustom}>Clear status</button> : <span />}
+              <button type="button" className="master-status-csave" onClick={saveCustom}>Save</button>
+            </div>
+          </div>
+        )}
+
         <button
           className="master-collapse-btn"
           onClick={toggle}

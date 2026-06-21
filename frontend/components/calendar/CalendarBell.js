@@ -4,7 +4,7 @@
    pending INVITATIONS (respond Yes/No/Maybe or open) and meetings HAPPENING NOW (Join now). Badge =
    count of both. Computed from the workspace events + the current user. */
 import { useState, useRef, useEffect, useMemo } from 'react';
-import Avatar from '@/lib/avatars';
+import UserAvatar from '@/components/UserAvatar';
 import { openMeeting } from '@/lib/meetingsApi';
 import { WEEKDAYS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
 
@@ -100,7 +100,7 @@ export default function CalendarBell({ events, myId, members, onOpen, onRsvp }) 
                   const sm = STATUS[status] || STATUS.pending;
                   return (
                     <div className="cal-nt cal-nt--invite" key={`inv_${ev.id}`}>
-                      <span className="cal-nt-av"><Avatar id={(byId.get(String((ev.organizer || {}).id)) || {}).avatar} seed={(ev.organizer || {}).email || ev.id} size={30} /></span>
+                      <span className="cal-nt-av"><UserAvatar user={{ id: (ev.organizer || {}).id, name: (ev.organizer || {}).name, email: (ev.organizer || {}).email || ev.id, avatar: (byId.get(String((ev.organizer || {}).id)) || {}).avatar }} size={30} /></span>
                       <div className="cal-nt-main">
                         <div className="cal-nt-kind">{ev.is_meeting ? 'Meeting invitation' : 'Invitation'}<span className={`cal-nt-pill cal-nt-pill--${sm.cls}`}>{sm.label}</span></div>
                         <button type="button" className="cal-nt-ttl" onClick={() => { setOpen(false); onOpen(ev); }}>{ev.title || '(no title)'}</button>

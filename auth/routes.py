@@ -6,6 +6,7 @@ login/forgot; all sessions revoked on password reset/change; rate-limited login 
 secret is ever logged or returned (the dev reset link is the only exception, and only when no
 mailer is configured).
 """
+import time
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
@@ -192,6 +193,16 @@ class PermsReq(BaseModel):
 class ProfileReq(BaseModel):
     name: str | None = None
     avatar: str | None = None
+    title: str | None = None
+    bio: str | None = None
+
+
+class OnboardReq(BaseModel):
+    """The post-plan profile-setup step: name + avatar (required) + optional title/bio, then mark onboarded."""
+    name: str | None = None
+    avatar: str | None = None
+    title: str | None = None
+    bio: str | None = None
 
 
 class DeleteAccountReq(BaseModel):
@@ -536,9 +547,107 @@ def update_profile(req: ProfileReq, ctx=Depends(deps.require_user)):
             return _err(400, "Invalid avatar.")
         store.set_avatar(ctx["user_id"], avatar or None)
         changed = True
+    if req.title is not None:
+        store.set_title(ctx["user_id"], req.title.strip()[:120] or None)
+        changed = True
+    if req.bio is not None:
+        store.set_bio(ctx["user_id"], req.bio.strip()[:400] or None)
+        changed = True
     if not changed:
         return _err(400, "Nothing to update.")
     return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
+
+
+@router.post("/api/auth/onboard")
+def onboard_profile(req: OnboardReq, ctx=Depends(deps.require_user)):
+    """Complete the post-plan profile-setup step: set name/avatar (+optional title/bio) and mark the
+    account onboarded so the gate clears. Idempotent — re-running just re-saves + keeps onboarded."""
+    uid = ctx["user_id"]
+    if req.name is not None:
+        name = req.name.strip()
+        if not name:
+            return _err(400, "Please enter your name.")
+        if len(name) > 80:
+            return _err(400, "Name is too long (80 characters max).")
+        store.set_name(uid, name)
+    if req.avatar is not None:
+        avatar = req.avatar.strip()
+        if avatar and not _AVATAR_RX.match(avatar):
+            return _err(400, "Invalid avatar.")
+        store.set_avatar(uid, avatar or None)
+    if req.title is not None:
+        store.set_title(uid, req.title.strip()[:120] or None)
+    if req.bio is not None:
+        store.set_bio(uid, req.bio.strip()[:400] or None)
+    store.mark_onboarded(uid)
+    return JSONResponse(_session_payload(uid, ctx.get("workspace_id")))
+
+
+# ── presence / status ─────────────────────────────────────────────────────────
+_PRESENCE_STATUSES = {"online", "away", "dnd", "in_call", "invisible"}
+_PRESENCE_TTL = 90.0   # seconds without a heartbeat → others see you offline
+
+
+class PresenceReq(BaseModel):
+    status: str | None = None
+    custom_text: str | None = None
+    custom_emoji: str | None = None
+    clear_custom: bool = False
+    heartbeat: bool = False   # a bare heartbeat (no status/custom change) just refreshes last_active
+
+
+def _effective_presence(r, now, is_me):
+    """What a viewer sees for a user: their own real status when is_me; for OTHERS a stale heartbeat or an
+    'invisible' choice both collapse to 'offline' (custom text hidden). Returns {status,custom_text,custom_emoji}."""
+    if not r:
+        return {"status": "online" if is_me else "offline", "custom_text": None, "custom_emoji": None}
+    st = r.get("status") or "online"
+    ct = r.get("custom_text") or None
+    ce = r.get("custom_emoji") or None
+    if is_me:
+        return {"status": st, "custom_text": ct, "custom_emoji": ce}
+    try:
+        stale = (now - float(r.get("last_active") or 0)) > _PRESENCE_TTL
+    except (TypeError, ValueError):
+        stale = True
+    if stale or st == "invisible":
+        return {"status": "offline", "custom_text": None, "custom_emoji": None}
+    return {"status": st, "custom_text": ct, "custom_emoji": ce}
+
+
+@router.post("/api/presence")
+def set_my_presence(req: PresenceReq, ctx=Depends(deps.require_user)):
+    """Set my status / custom status (and heartbeat). A bare heartbeat just refreshes last_active.
+    Best-effort + retry-once: presence is non-critical and writes can briefly collide (ArcadeDB MVCC 503
+    'concurrent modification' / a create-race), so a failed write is swallowed — the next heartbeat lands."""
+    uid = ctx["user_id"]
+    bare_beat = req.heartbeat and req.status is None and req.custom_text is None and req.custom_emoji is None and not req.clear_custom
+    status = req.status if (req.status in _PRESENCE_STATUSES) else None
+    ct = (req.custom_text or "").strip()[:120] if req.custom_text is not None else None
+    ce = (req.custom_emoji or "").strip()[:24] if req.custom_emoji is not None else None
+    for attempt in range(2):
+        try:
+            if bare_beat:
+                store.touch_presence(uid)
+            else:
+                store.set_presence(uid, status=status, custom_text=ct, custom_emoji=ce, clear_custom=req.clear_custom)
+            break
+        except Exception:
+            if attempt == 0:
+                continue   # retry once on a transient write conflict
+            break          # give up silently — non-critical
+    return JSONResponse({"ok": True})
+
+
+@router.get("/api/presence")
+def get_presence(ids: str = "", ctx=Depends(deps.require_user)):
+    """Batch-fetch effective presence for a comma-separated set of user ids → {presence:{id:{...}}}."""
+    id_list = [x.strip() for x in (ids or "").split(",") if x.strip()][:300]
+    me = ctx["user_id"]
+    rows = store.get_presence_many(id_list)
+    now = time.time()
+    out = {uid: _effective_presence(rows.get(uid), now, is_me=(uid == me)) for uid in id_list}
+    return JSONResponse({"presence": out})
 
 
 def _ua_label(ua):
@@ -658,6 +767,7 @@ def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
             print(f"[workspaces] create failed: {e}")
             return _err(500, "Could not create the workspace. Please try again.")
     store.set_session_workspace(ctx["token"], workspace["id"])   # auto-switch into it
+    store.mark_onboarded(ctx["user_id"])   # entering a first workspace completes account setup (idempotent)
     _act("workspace.created", title="Created this workspace", category="workspace",
          detail=workspace.get("name"), actor=ctx.get("user"), db=workspace.get("db_name"),
          workspace_id=workspace["id"], target_type="workspace", target_id=workspace["id"],
@@ -724,6 +834,7 @@ def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
             except Exception as _e:
                 print(f"[billing] join default-seat set failed: {_e}")
     store.set_session_workspace(ctx["token"], workspace["id"])
+    store.mark_onboarded(ctx["user_id"])   # a joiner already has name+avatar → don't show ProfileSetup
     _act("workspace.joined", title="Joined this workspace", category="workspace",
          detail=workspace.get("name"), actor=ctx.get("user"), db=workspace.get("db_name"),
          workspace_id=workspace["id"], target_type="workspace", target_id=workspace["id"],
@@ -888,7 +999,7 @@ def _team_payload(ctx):
         r = "owner" if (ws_row and u["id"] == ws_row.get("owner_id")) else roles_mod.normalize_role(m.get("role"))
         members.append({
             "user_id": u["id"], "name": u.get("name"), "email": u.get("email"),
-            "avatar": u.get("avatar"),
+            "avatar": u.get("avatar"), "title": u.get("title") or "", "bio": u.get("bio") or "",
             "role": r, "tag": m.get("tag"), "joined_at": m.get("joined_at"),
             "seat_type": (m.get("seat_type") or "chat"),   # 'chat' (Max) | 'power'
             "is_owner": r == "owner", "is_me": u["id"] == ctx["user_id"],
@@ -1151,6 +1262,7 @@ def accept_invite(req: AcceptInviteReq, ctx=Depends(deps.require_user)):
     if store.get_membership(ctx["user_id"], wid) is not None:
         store.accept_invitation(req.token)
         store.set_session_workspace(ctx["token"], wid)
+        store.mark_onboarded(ctx["user_id"])
         return JSONResponse(_session_payload(ctx["user_id"], wid))
     owner = ws_row.get("owner_id")
     okp, whyp = _plan_allows_members(owner)
@@ -1172,6 +1284,7 @@ def accept_invite(req: AcceptInviteReq, ctx=Depends(deps.require_user)):
         from billing import store as _bstore
         _bstore.set_seat_type(ctx["user_id"], wid, (row.get("seat_type") or "chat"))
     store.set_session_workspace(ctx["token"], wid)
+    store.mark_onboarded(ctx["user_id"])   # a joiner already has name+avatar → don't show ProfileSetup
     _act("workspace.joined", title="Joined this workspace", category="workspace",
          detail=ws_row.get("name"), actor=deps._public_user(me), db=ws_row.get("db_name"),
          workspace_id=wid, target_type="workspace", target_id=wid, target_label=ws_row.get("name"))

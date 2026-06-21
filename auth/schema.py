@@ -18,6 +18,7 @@ TYPES = [
     "invitations",           # email team invitations (token_hash → workspace/role/seat_type)
     "workspaces",
     "workspace_members",
+    "user_presence",         # account-level status (online/away/dnd/invisible + custom text) + heartbeat
 ]
 
 # (type, column) — UNIQUE single-column indexes (the identity / lookup keys).
@@ -35,6 +36,7 @@ UNIQUE_KEYS = [
     ("workspaces", "slug"),
     ("workspaces", "invite_code"),
     ("workspace_members", "member_id"),
+    ("user_presence", "user_id"),            # one presence row per user (the upsert key)
 ]
 
 # (type, column) — NON-UNIQUE indexes for the hot lookups.

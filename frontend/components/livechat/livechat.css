@@ -220,7 +220,7 @@
 .lc-divider--new { color: var(--lc-on-dnd); }
 .lc-divider--new::before, .lc-divider--new::after { background: var(--lc-on-dnd); opacity: .4; }
 
-.lc-msg { display: flex; gap: 14px; padding: 2px 16px 2px 16px; position: relative; }
+.lc-msg { display: flex; flex-wrap: wrap; gap: 0 14px; padding: 2px 16px 2px 16px; position: relative; }
 .lc-msg:hover { background: var(--lc-hover); }
 .lc-msg.lc-msg--first { margin-top: 14px; padding-top: 4px; }
 .lc-msg.lc-msg--mention { background: var(--lc-mention); box-shadow: inset 2px 0 0 var(--lc-mention-bar); }
@@ -240,12 +240,31 @@
 .lc-msg-edited { font-size: 10px; color: var(--lc-muted); margin-left: 4px; }
 .lc-msg-deleted { font-style: italic; color: var(--lc-muted); }
 
-/* reply reference */
-.lc-reply-ref { display: flex; align-items: center; gap: 6px; margin-left: 4px; margin-bottom: 2px; font-size: 13px; color: var(--lc-muted); cursor: pointer; }
-.lc-reply-ref::before { content: ''; width: 22px; height: 10px; border-left: 2px solid var(--lc-line); border-top: 2px solid var(--lc-line); border-top-left-radius: 6px; margin-left: 18px; align-self: flex-end; margin-bottom: -4px; }
-.lc-reply-ref:hover .lc-reply-text { color: var(--ink-2); }
-.lc-reply-author { font-weight: 600; color: var(--ink-3); }
-.lc-reply-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50vw; }
+/* reply reference — a Discord-style preview of the message being replied to: connector curve ↘ tiny
+   author avatar · author name · message snippet, all clickable to jump. Sits on its own line (flex
+   100%) above the avatar row; the curve ties it down to the author avatar below. */
+.lc-reply-ref {
+  flex: 0 0 100%;
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 0 3px 0; padding: 1px 8px 1px 0;
+  font-size: 13px; line-height: 1.2; color: var(--lc-muted); cursor: pointer; min-width: 0;
+  border-radius: var(--r-sm);
+}
+.lc-reply-spine {
+  flex: none; width: 20px; height: 11px; margin-left: 19px; align-self: flex-end; margin-bottom: -5px;
+  border-left: 2px solid var(--lc-line); border-top: 2px solid var(--lc-line); border-top-left-radius: 8px;
+  transition: border-color .14s ease;
+}
+.lc-reply-ic { flex: none; color: var(--lc-muted); transform: scaleX(-1); opacity: .75; }
+.lc-reply-av { flex: none; display: inline-flex; line-height: 0; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--lc-main); }
+.lc-reply-av .lc-avatar, .lc-reply-av svg { border-radius: 50%; }
+.lc-reply-author { flex: none; font-weight: 650; color: var(--ink-2); letter-spacing: -.005em; }
+.lc-reply-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--lc-muted); }
+.lc-reply-ref:hover .lc-reply-author { color: var(--lc-accent); }
+.lc-reply-ref:hover .lc-reply-text { color: var(--ink-3); }
+.lc-reply-ref:hover .lc-reply-spine { border-color: color-mix(in srgb, var(--lc-accent) 55%, var(--lc-line)); }
+.lc-reply-ref:focus-visible { outline: none; }
+.lc-reply-ref:focus-visible .lc-reply-author { color: var(--lc-accent); }
 
 /* markdown */
 .lc-p { margin: 0; }
@@ -467,8 +486,6 @@ textarea.lc-input { height: auto; min-height: 64px; padding: 8px 12px; resize: v
 .lc-msg-author { font-weight: 650; font-size: 15px; color: var(--ink); letter-spacing: -.005em; }
 .lc-msg--first { padding-top: 6px; }
 .lc-msg-avatar .lc-avatar { box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
-.lc-reply-ic { color: var(--lc-muted); transform: scaleX(-1); }
-.lc-reply-ref:hover .lc-reply-text { color: var(--lc-accent); }
 .lc-msg-tools { box-shadow: 0 4px 14px rgba(0, 0, 0, .14); border-radius: var(--r-md); overflow: hidden; }
 .lc-tool-btn:hover { color: var(--lc-accent); }
 .lc-tool-emoji { font-size: 16px; }

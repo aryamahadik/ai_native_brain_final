@@ -246,47 +246,39 @@ def main():
         check("empty meeting leaves no transcript_ref (re-tries later)",
               not (ev3.get("transcript_ref") or {}).get("target_id"), ev3.get("transcript_ref"))
 
-        # ============ CASE 4 — ORGANIZER must start before attendees can join ============
-        print("\n[case 4] attendees can only join AFTER the organizer starts the meeting")
+        # ============ CASE 4 — ANY invited attendee can join (NO organizer-first gate) ============
+        print("\n[case 4] any invited attendee can join; the first join flips the meeting live")
         import meetings.livekit as lk
         lk.is_configured = lambda: True
         lk.access_token = lambda *a, **k: "faketoken"
         lk.public_url = lambda: "wss://fake.livekit"
         lk.delete_room = lambda *a, **k: True
 
-        eid4 = seed_meeting(iid="", starts="2026-06-21T11:00:00", guests=(G1, G2), recording=False, title="Gated Standup")
+        eid4 = seed_meeting(iid="", starts="2026-06-21T11:00:00", guests=(G1, G2), recording=False, title="Open Standup")
         mstore._arcade("UPDATE calendar_events SET meeting_state='scheduled' WHERE id=:i", {"i": eid4}, db, kind="command")
 
-        as_user(G1["user_id"])                       # attendee tries to join BEFORE the organizer
-        r_early = server.meeting_join_ep(eid4)
-        check("attendee join BEFORE organizer → refused, waiting", r_early.get("ok") is False and r_early.get("waiting") is True, r_early)
-        check("meeting is still NOT live after a blocked attendee join",
-              (mstore.get_event_raw(eid4, target=db).get("meeting_state")) != "live")
+        as_user(G1["user_id"])                       # an ATTENDEE joins first — no organizer present
+        r_a = server.meeting_join_ep(eid4)
+        check("attendee can join WITHOUT the organizer", r_a.get("ok") is True, r_a)
+        check("first join flips the meeting live", mstore.get_event_raw(eid4, target=db).get("meeting_state") == "live")
+        as_user(G2["user_id"])
+        check("a second attendee can join too", server.meeting_join_ep(eid4).get("ok") is True)
+        as_user(ORG["id"])
+        check("the organizer can join any time too", server.meeting_join_ep(eid4).get("ok") is True)
 
-        as_user(ORG["id"])                            # organizer starts it
-        r_org = server.meeting_join_ep(eid4)
-        check("organizer join → ok (starts the meeting)", r_org.get("ok") is True, r_org)
-        check("meeting flips to live once the organizer joins",
-              mstore.get_event_raw(eid4, target=db).get("meeting_state") == "live")
-
-        as_user(G2["user_id"])                        # attendee joins AFTER it's live
-        r_late = server.meeting_join_ep(eid4)
-        check("attendee join AFTER organizer started → ok", r_late.get("ok") is True, r_late)
-
-        # an OPEN ad-hoc meeting (no organizer, no member guests) — anyone may start it
+        # an OPEN ad-hoc meeting (no organizer, no member guests) — anyone may join
         eid5 = f"ev_{uuid.uuid4().hex[:10]}"
         mstore._arcade("INSERT INTO calendar_events CONTENT :doc", {"doc": {
             "id": eid5, "title": "Open Sync", "starts_at": "2026-06-21T12:00:00", "ends_at": "2026-06-21T12:30:00",
             "is_meeting": True, "organizer": {}, "guests": [], "meeting_state": "scheduled",
             "created_at": mstore._now(), "updated_at": mstore._now()}}, db, kind="command")
         as_user(SPEAKER_ONLY)
-        r_open = server.meeting_join_ep(eid5)
-        check("open meeting (no organizer) → anyone may start it", r_open.get("ok") is True, r_open)
+        check("open meeting → anyone may join", server.meeting_join_ep(eid5).get("ok") is True)
         check("open meeting flips to live on first join",
               mstore.get_event_raw(eid5, target=db).get("meeting_state") == "live")
 
-        # ============ CASE 5 — lifecycle: expire never-started + overtime nudge live meetings ============
-        print("\n[case 5] meeting lifecycle: auto-close un-started + 'time's up' nudge for live overtime")
+        # ============ CASE 5 — lifecycle: TZ-SAFE auto-close + overtime nudge ============
+        print("\n[case 5] only LONG-past meetings auto-close (tz-safe — never 'ended before it starts')")
         from datetime import datetime as _dt, timezone as _tz, timedelta as _td
         now = _dt.now(_tz.utc)
         def iso(delta): return (now + delta).strftime("%Y-%m-%dT%H:%M:%S")
@@ -299,15 +291,17 @@ def main():
                 "created_at": mstore._now(), "updated_at": mstore._now()}}, db, kind="command")
             return ev_id
 
-        e_expire   = seed_lc("expire",   iso(_td(hours=-2)), iso(_td(hours=-1)))                       # scheduled, ended 1h ago
-        e_future   = seed_lc("future",   iso(_td(days=2)),   iso(_td(days=2, minutes=30)))            # scheduled, future
-        e_recur    = seed_lc("recur",    iso(_td(hours=-2)), iso(_td(hours=-1)), recurrence="weekly")  # recurring → never auto-close
-        e_liveover = seed_lc("liveover", iso(_td(hours=-2)), iso(_td(hours=-1)), state="live")         # live, past its end
-        e_liveok   = seed_lc("liveok",   iso(_td(minutes=-5)), iso(_td(hours=2)), state="live")        # live, ends later
+        e_expire   = seed_lc("expire",   iso(_td(hours=-20)), iso(_td(hours=-19)))                      # ended 19h ago → past the tz-safe margin
+        e_recent   = seed_lc("recent",   iso(_td(hours=-2)),  iso(_td(hours=-1)))                       # ended 1h ago → still inside margin (GLITCH GUARD)
+        e_future   = seed_lc("future",   iso(_td(days=2)),    iso(_td(days=2, minutes=30)))            # future
+        e_recur    = seed_lc("recur",    iso(_td(hours=-20)), iso(_td(hours=-19)), recurrence="weekly")  # recurring → never auto-close
+        e_liveover = seed_lc("liveover", iso(_td(hours=-2)),  iso(_td(hours=-1)), state="live")         # live, past its end
+        e_liveok   = seed_lc("liveok",   iso(_td(minutes=-5)), iso(_td(hours=2)),  state="live")        # live, ends later
 
         lc = mstore.due_meeting_lifecycle(db)
         over_ids = [d["event"]["id"] for d in lc["overtime"]]
-        check("never-started PAST meeting is flagged to EXPIRE", e_expire in lc["expire"], lc["expire"])
+        check("a LONG-past never-started meeting is flagged to EXPIRE", e_expire in lc["expire"], lc["expire"])
+        check("a RECENTLY-ended meeting is NOT expired yet (never 'ended before it starts')", e_recent not in lc["expire"])
         check("FUTURE scheduled meeting is NOT expired", e_future not in lc["expire"])
         check("RECURRING meeting is NOT auto-closed", e_recur not in lc["expire"] and e_recur not in over_ids)
         check("LIVE meeting past its end is flagged for OVERTIME nudge", e_liveover in over_ids, over_ids)

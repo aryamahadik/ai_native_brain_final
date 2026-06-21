@@ -11,8 +11,9 @@ import { Avatar, roomTitle, roomPeerId } from './util';
 import { toast } from '@/lib/notify';
 import * as e2ee from '@/lib/e2ee';
 import Icon from './icons';
-import { getPresence, onPresence, coarsePresence } from '@/lib/presence';
+import { getPresence, onPresence, coarsePresence, applyRealtimeStatus } from '@/lib/presence';
 import { notify } from '@/lib/notifications';
+import { openUserProfile } from '@/lib/userProfile';
 
 const SEND_LIMIT = 80;
 
@@ -89,8 +90,9 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     const s = createLiveChatSocket();
     sockRef.current = s;
     const offs = [];
-    offs.push(s.on('ready', (m) => setPresence(presenceMapFrom(m.presence))));
-    offs.push(s.on('presence', (m) => setPresence(presenceMapFrom(m.users))));
+    const feedStore = (mp) => { for (const [id, st] of Object.entries(mp)) applyRealtimeStatus(id, st); };
+    offs.push(s.on('ready', (m) => { const mp = presenceMapFrom(m.presence); setPresence(mp); feedStore(mp); }));
+    offs.push(s.on('presence', (m) => { const mp = presenceMapFrom(m.users); setPresence(mp); feedStore(mp); }));
     offs.push(s.on('message', (m) => onIncomingMessage(m.message, m.nonce)));
     offs.push(s.on('message_update', (m) => updateMsg(m.message)));
     offs.push(s.on('message_delete', (m) => { if (sameView(m)) setMessages((ms) => ms.map((x) => x.id === m.id ? { ...x, deleted: true, content: '' } : x)); }));
@@ -207,12 +209,17 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     await loadMessages(v);
   }, [rosterMap, me]);
 
-  // deep-link: a clicked chat notification asks us to open a specific channel/room
+  // deep-link: open a specific channel/room (a clicked chat notification) OR a 1:1 DM with a user
+  // (a profile card's "Send message" → { userId }). The DM is opened/created idempotently.
   useEffect(() => {
-    if (!boot || !openTarget || !openTarget.parent_id) return;
-    const { scope, parent_id } = openTarget;
-    if (scope === 'room') { const r = (boot.rooms || []).find((x) => x.id === parent_id); if (r) openRoom(r); }
-    else { const c = (boot.channels || []).find((x) => x.id === parent_id); if (c) openChannel(c); }
+    if (!boot || !openTarget) return;
+    if (openTarget.userId) {
+      if (openTarget.userId !== me) onOpenDM(openTarget.userId);   // never DM yourself
+    } else if (openTarget.parent_id) {
+      const { scope, parent_id } = openTarget;
+      if (scope === 'room') { const r = (boot.rooms || []).find((x) => x.id === parent_id); if (r) openRoom(r); }
+      else { const c = (boot.channels || []).find((x) => x.id === parent_id); if (c) openChannel(c); }
+    } else { return; }
     onConsumeOpen && onConsumeOpen();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openTarget, boot]);
@@ -338,6 +345,13 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     catch (e) { toast(e.message, { type: 'error' }); }
   }, [boot, openChannel]);
 
+  // Click an avatar / author → open that user's profile card (resolves the snapshot from the roster).
+  const onOpenProfile = useCallback((id) => {
+    if (!id) return;
+    const r = rosterMap[id] || {};
+    openUserProfile({ id, name: r.name, email: r.email, avatar: r.avatar });
+  }, [rosterMap]);
+
   // ── DMs / groups ──
   const onOpenDM = useCallback(async (peerId) => {
     try { const room = await api.openDM(peerId); setBoot((b) => ({ ...b, rooms: upsert(b.rooms, room) })); openRoom(room); }
@@ -418,10 +432,10 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
               lastReadSeq={(unread[`${view.kind === 'room' ? 'room' : 'channel'}:${view.id}`] || {}).last_seq || 0}
               onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}
               onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
-              onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={() => {}}
+              onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={onOpenProfile}
               onToggleMembers={() => setMembersOpen((o) => !o)} membersOpen={membersOpen} onJumpTo={onJumpTo} />
             {membersOpen && view.kind !== 'room' && (
-              <MemberList members={memberList} presence={presence} me={me} onOpenDM={onOpenDM} onOpenProfile={() => {}} />
+              <MemberList members={memberList} presence={presence} me={me} onOpenDM={onOpenDM} onOpenProfile={onOpenProfile} />
             )}
           </div>
         ) : (

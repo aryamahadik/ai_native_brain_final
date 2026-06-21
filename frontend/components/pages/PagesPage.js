@@ -263,6 +263,15 @@ export default function PagesPage() {
     setPages((prev) => (prev || []).map((x) => (x.id === p.id ? { ...x, title: p.title, icon: p.icon, visibility: p.visibility, parent_id: p.parent_id ?? x.parent_id, updated_at: p.updated_at } : x)));
   }, []);
 
+  // Set a folder's visibility — the backend CASCADES it to everything inside (private folder → all
+  // contents private). Reload so the whole subtree reflects the change.
+  const onSetVisibility = useCallback(async (id, vis) => {
+    setMenu(null);
+    setPages((prev) => (prev || []).map((x) => (x.id === id ? { ...x, visibility: vis } : x)));
+    try { await updatePageMeta(id, { visibility: vis }); } catch { /* ignore */ }
+    load();
+  }, [load]);
+
   // rename (inline) — commit a folder/page title
   const commitRename = useCallback(async (id, title) => {
     setRenaming(null);
@@ -353,7 +362,7 @@ export default function PagesPage() {
           ) : (
             <span className="pg-rail-name">{p.title || (isFolder ? 'Untitled folder' : 'Untitled')}</span>
           )}
-          {p.visibility === 'private' && !isFolder ? <span className="pg-rail-lock" title="Private — only you">🔒</span> : null}
+          {p.visibility === 'private' ? <span className="pg-rail-lock" title={isFolder ? 'Private folder — only you' : 'Private — only you'}>🔒</span> : null}
           <span className="pg-rail-add" role="button" tabIndex={-1} title={p.id === initiativesId ? 'Add an initiative' : (isFolder ? 'Add inside' : 'Add a sub-page')} onClick={(e) => { e.stopPropagation(); if (p.id === initiativesId) openInitPick(e); else createWith({ parent_id: p.id }); }}><Ic d={I.plus} size={13} /></span>
           <span className="pg-rail-more" role="button" tabIndex={-1} title="More" onClick={(e) => openMenu(p.id, e)}><Ic d={I.more} size={14} /></span>
         </div>
@@ -451,7 +460,13 @@ export default function PagesPage() {
           <div className="pg-ctx-sep" />
           <button className="pg-ctx-opt" onClick={(e) => { const it = menuItem; setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: it.id, x: r.left, top: r.top, bottom: r.bottom }); }}><Ic d={I.smile} size={14} /> Change icon</button>
           <button className="pg-ctx-opt" onClick={() => { setRenaming(menu.id); setMenu(null); }}><Ic d={I.pencil} size={14} /> Rename</button>
-          {(menu.id !== transcriptId && menu.id !== initiativesId) ? (<><div className="pg-ctx-sep" /><button className="pg-ctx-opt pg-ctx-opt--danger" onClick={() => onDelete(menu.id)}><Ic d={I.trash} size={14} /> Delete</button></>) : null}
+          {(menuItem.is_folder && menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (
+            <button className="pg-ctx-opt" onClick={() => onSetVisibility(menu.id, menuItem.visibility === 'private' ? 'public' : 'private')}>
+              <span style={{ fontSize: 14, width: 14, display: 'inline-flex', justifyContent: 'center' }}>{menuItem.visibility === 'private' ? '🌐' : '🔒'}</span>
+              {menuItem.visibility === 'private' ? 'Make folder public' : 'Make folder private'}
+            </button>
+          ) : null}
+          {(menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (<><div className="pg-ctx-sep" /><button className="pg-ctx-opt pg-ctx-opt--danger" onClick={() => onDelete(menu.id)}><Ic d={I.trash} size={14} /> Delete</button></>) : null}
         </Floating>
       ) : null}
 

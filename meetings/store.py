@@ -30,6 +30,11 @@ MEETING_READY_GRACE_MIN = int(os.environ.get("MEETING_READY_GRACE_MIN", "30"))
 MEETING_SCHEDULER = os.environ.get("MEETING_SCHEDULER", "1") == "1"
 MEETING_SCHEDULER_INTERVAL = int(os.environ.get("MEETING_SCHEDULER_INTERVAL", "30"))
 MEETING_OVERTIME_NOTIFY = os.environ.get("MEETING_OVERTIME_NOTIFY", "1") == "1"   # nudge live meetings past their end
+# Auto-close a NEVER-STARTED meeting only once it has DEFINITELY passed in EVERY timezone. Calendar times
+# are stored naive-LOCAL but compared here as UTC, so a future local meeting can look already-past in UTC
+# for users behind UTC — which used to mark it "ended" before it even started. A margin ≥ the largest UTC
+# offset (UTC-12) guarantees the meeting is genuinely over for any attendee before we close it.
+MEETING_EXPIRE_SAFETY_HOURS = int(os.environ.get("MEETING_EXPIRE_SAFETY_HOURS", "14"))
 _AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
 
 try:
@@ -171,6 +176,16 @@ def append_caption(eid, speaker_id, speaker_name, text, target=None):
         return False
 
 
+def transcript_buffer_count(eid, target=None):
+    """How many caption utterances were captured for a meeting (cheap existence check for finalize)."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT count(*) as c FROM {_BUFFER} WHERE event_id=:e", {"e": eid}, target)
+        return int(rows[0].get("c")) if rows else 0
+    except Exception:
+        return 0
+
+
 def transcript_buffer(eid, target=None):
     """The ordered list of captured utterances for a meeting → [{speaker_id, speaker_name, text, seq}]."""
     target = ensure_schema(target)
@@ -257,10 +272,12 @@ def mark_notified(eid, target=None):
 
 
 # ── inbox / notifications ──────────────────────────────────────────────────────
-def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None, dedup_key=None, target=None):
+def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None, dedup_key=None, target=None, actor=None):
     """Fire-and-forget inbox notification for a single workspace member. Deduped per (user, dedup_key) — or
     (user, meeting, kind) when no dedup_key — so a re-tick doesn't double-post. The scheduler passes a
-    start-time-aware dedup_key so a RESCHEDULED meeting re-announces (a new start = a new notification)."""
+    start-time-aware dedup_key so a RESCHEDULED meeting re-announces (a new start = a new notification).
+    `actor` = {id, name} of the person who triggered it (a guest who RSVP'd, the person who started the
+    meeting…) so the inbox can show their avatar; falls back to the meeting organizer at read time."""
     if not user_id:
         return
     target = ensure_schema(target)
@@ -275,6 +292,8 @@ def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None
         doc = {"id": f"nb_{uuid.uuid4().hex[:12]}", "workspace_id": wid, "user_id": str(user_id),
                "kind": kind, "meeting_id": meeting_id, "dedup_key": dk or "", "title": (title or "")[:300],
                "body": (body or "")[:600], "read": False, "created_at": _now()}
+        if isinstance(actor, dict) and (actor.get("id") or actor.get("name")):
+            doc["actor"] = {"id": str(actor.get("id") or ""), "name": (actor.get("name") or "")[:120]}
         _arcade(f"INSERT INTO {_INBOX} CONTENT :doc", {"doc": doc}, target, kind="command")
     except Exception as e:
         print("[meetings] notify failed:", e)
@@ -287,7 +306,8 @@ def list_inbox(user_id, limit=80, target=None):
                        {"u": str(user_id)}, target)
         return [{"id": r.get("id"), "kind": r.get("kind"), "meeting_id": r.get("meeting_id"),
                  "title": r.get("title") or "", "body": r.get("body") or "",
-                 "read": bool(r.get("read")), "created_at": r.get("created_at")} for r in rows]
+                 "read": bool(r.get("read")), "created_at": r.get("created_at"),
+                 "actor": r.get("actor") if isinstance(r.get("actor"), dict) else None} for r in rows]
     except Exception as e:
         print("[meetings] list_inbox failed:", e)
         return []
@@ -429,8 +449,10 @@ def due_meeting_lifecycle(target):
         if (ev.get("meeting_state") or "scheduled") == "live":
             if MEETING_OVERTIME_NOTIFY and now > en and not ev.get("overtime_notified"):
                 overtime.append({"event": ev, "audience": meeting_audience(ev)})
-        else:                                   # scheduled / never started → expire once the window closes
-            if now > en + timedelta(minutes=MEETING_READY_GRACE_MIN):
+        else:                                   # scheduled / never started → expire ONLY once it has truly
+            #                                     passed in every timezone (naive-local-vs-UTC safety margin),
+            #                                     so a meeting is NEVER marked "ended" before it starts
+            if now > en + timedelta(hours=MEETING_EXPIRE_SAFETY_HOURS):
                 expire.append(ev.get("id"))
     return {"expire": expire, "overtime": overtime}
 
@@ -484,7 +506,7 @@ def _scheduler_tick():
             for uid in d["audience"]:
                 notify(uid, "meeting_overtime", meeting_id=eid, dedup_key=dk,
                        title="Scheduled time is up",
-                       body=f"“{title}” has reached its scheduled end — wrap up or keep going.",
+                       body=f"“{title}” has reached its scheduled end. Wrap up or keep going.",
                        workspace_id=wid, target=db)
             mark_overtime_notified(eid, target=db)
 

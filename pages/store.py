@@ -310,6 +310,9 @@ def _shape_page(r):
         "cover": r.get("cover") or "",
         "parent_id": r.get("parent_id") or None,
         "owner": r.get("owner") if isinstance(r.get("owner"), dict) else {},
+        # whether the current user created this page → may change its visibility / delete it (the
+        # frontend hides those controls for non-owners; the store enforces it server-side too).
+        "can_manage": _is_owner(r),
         # 'public' = visible to the whole workspace; 'private' = only the owner; 'restricted' = only the
         # users in `audience` (+ the owner) — used for meeting-transcript pages (attendees only). Legacy
         # pages with no field were already workspace-visible → default 'public' (backward compatible).
@@ -354,6 +357,35 @@ def _can_see(r):
     if not uid or not oid:
         return True
     return oid == uid
+
+
+def _is_owner(r):
+    """True if the active user CREATED this page — the gate for changing visibility / deleting. Seeing &
+    editing a public page is open to the workspace, but only the creator can change who can see it or
+    delete it. Fails open when we can't attribute ownership (auth off / a legacy page with no owner id)."""
+    owner = r.get("owner") if isinstance(r.get("owner"), dict) else {}
+    oid = owner.get("id") or ""
+    uid = _current_uid()
+    if not uid or not oid:
+        return True
+    return oid == uid
+
+
+def _descendant_ids(pid, target):
+    """Every page id nested under `pid` (children, grandchildren, …) — BFS over parent_id. Used to
+    cascade a folder's visibility to all of its contents."""
+    out, frontier, seen = [], [pid], {pid}
+    while frontier:
+        try:
+            rows = _arcade(f"SELECT id FROM {_PAGES} WHERE parent_id IN :ids", {"ids": frontier}, target)
+        except Exception:
+            break
+        kids = [r.get("id") for r in rows if r.get("id") and r.get("id") not in seen]
+        for k in kids:
+            seen.add(k)
+        out.extend(kids)
+        frontier = kids
+    return out
 
 
 # ── CRUD ───────────────────────────────────────────────────────────────────────────────────────────
@@ -521,6 +553,10 @@ def update_page_meta(pid, patch, target=None):
         return None
     if not _can_see(existing):     # SECURITY: can't edit a private page you don't own
         return None
+    # Only the CREATOR may change a page's visibility / audience — a public page stays editable by the
+    # workspace, but a non-owner can't re-scope who sees it. Silently drop those keys for non-owners.
+    if not _is_owner(existing):
+        patch = {k: v for k, v in patch.items() if k not in ("visibility", "audience")}
     sets, params = [], {"id": pid, "pgup": _now()}
     if "visibility" in patch:
         v = patch.get("visibility")
@@ -554,6 +590,17 @@ def update_page_meta(pid, patch, target=None):
     except Exception as e:
         print("[pages] update_meta failed:", e)
         return _shape_page(existing)
+    # CASCADE: changing a folder's visibility re-scopes everything inside it — a private folder makes
+    # all its contents private, a public folder makes them public (owner-gated: 'visibility' is stripped
+    # from a non-owner's patch above, so this only runs for the creator). A leaf page has no descendants.
+    if "visibility" in patch:
+        try:
+            desc = _descendant_ids(pid, target)
+            if desc:
+                _arcade(f"UPDATE {_PAGES} SET visibility=:pgvis WHERE id IN :ids",
+                        {"pgvis": params.get("pgvis"), "ids": desc}, target, kind="command")
+        except Exception as e:
+            print("[pages] visibility cascade failed:", e)
     rows = _arcade(f"SELECT FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
     return _shape_page(rows[0]) if rows else None
 
@@ -605,6 +652,8 @@ def delete_page(pid, target=None):
     try:
         prows = _arcade(f"SELECT visibility, owner, kind FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
         if prows and not _can_see(prows[0]):     # SECURITY: can't delete a private page you don't own
+            return False
+        if prows and not _is_owner(prows[0]):    # only the CREATOR may delete (others can view/edit, not delete)
             return False
         if prows and prows[0].get("kind") in ("transcript", "initiatives"):
             return False                          # pinned system folders are not user-deletable (authoritative guard)

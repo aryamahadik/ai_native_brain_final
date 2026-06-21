@@ -66,6 +66,23 @@ export default function ChatArea({
   };
 
   const grouped = groupMessages(messages);
+  const msgById = {};
+  for (const mm of messages) msgById[mm.id] = mm;
+  // Resolve a message's reply target → a small preview {author, avatar, text} for the reply line.
+  const replyPreview = (m) => {
+    if (!m.reply_to) return null;
+    const rt = msgById[m.reply_to];
+    if (!rt) return { author: '', avatar: '', text: 'Original message', missing: true };
+    const ru = rosterMap[rt.author_id] || {};
+    let text;
+    if (rt.deleted) text = 'Original message was deleted';
+    else if (rt.e2ee) text = 'Encrypted message';
+    else {
+      const body = (rt.content || '').replace(/\s+/g, ' ').trim();
+      text = body || ((rt.attachments && rt.attachments.length) ? 'Attachment' : 'Message');
+    }
+    return { author: rt.author_name || ru.name || 'Someone', authorId: rt.author_id, avatar: ru.avatar || rt.author_avatar, text: text.slice(0, 160) };
+  };
   let dividerShown = false;
   const rows = [];
   let lastDay = null;
@@ -144,7 +161,7 @@ export default function ChatArea({
           return (
             <div key={r.key} id={`lcmsg-${m.id}`}>
               <MessageItem msg={m} grouped={m._grouped} me={me} rosterMap={rosterMap} isAdmin={isAdmin}
-                decrypted={m.e2ee ? e2eeMap[m.id] : undefined}
+                decrypted={m.e2ee ? e2eeMap[m.id] : undefined} replyPreview={replyPreview(m)}
                 onReact={onReact} onUnreact={onUnreact} onReply={setReplyTo} onEdit={onEdit}
                 onDelete={onDelete} onPin={onPin} onForward={onForward} onJumpTo={onJumpTo}
                 onOpenImage={onOpenImage} onOpenProfile={onOpenProfile} />

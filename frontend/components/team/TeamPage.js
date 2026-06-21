@@ -7,6 +7,9 @@ import workspaceApi from '@/lib/workspaceApi';
 import { confirmDialog } from '@/lib/notify';
 import Dropdown from '@/components/ui/Dropdown';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import { openUserProfile } from '@/lib/userProfile';
+import StatusDot from '@/components/StatusDot';
+import '@/components/profile/profile.css';
 
 // Avatar palette — deterministic per person, gives the roster a designed feel (action-blue led, Cohere editorial).
 const AVATAR_COLORS = ['#1863dc', '#0e8a9b', '#2f9e6b', '#7a59c0', '#b8862f', '#3b7dd8', '#0d7a6a', '#9b5bb0'];
@@ -28,10 +31,19 @@ function Icon({ id }) {
   return <svg className="ic" aria-hidden="true"><use href={`#${id}`} /></svg>;
 }
 
-function Avatar({ name, email, avatar, size = 36 }) {
+function Avatar({ name, email, avatar, size = 36, userId }) {
   // canonical DiceBear avatar (same as the rest of the app); seed-derived when no id picked yet
-  return <RealAvatar id={avatar} seed={email || name} size={size} rounded title={name || email}
+  const art = <RealAvatar id={avatar} seed={email || name} size={size} rounded title={name || email}
     style={{ borderRadius: '50%' }} />;
+  if (!userId) return art;   // an invited (not-yet-joined) email has no user → not clickable
+  const open = (e) => { e.stopPropagation(); openUserProfile({ id: userId, name, email, avatar }); };
+  return (
+    <span className="user-av" role="button" tabIndex={0} title={name || email}
+          onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } }}>
+      {art}
+      <StatusDot userId={userId} size={Math.max(9, Math.round(size * 0.32))} />
+    </span>
+  );
 }
 
 function RoleBadge({ role, meta }) {
@@ -455,7 +467,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                 {members.map((m) => (
                   <div className="tm-tr" key={m.user_id}>
                     <div className="tm-td tm-col-member">
-                      <Avatar name={m.name} email={m.email} avatar={m.avatar} />
+                      <Avatar name={m.name} email={m.email} avatar={m.avatar} userId={m.user_id} />
                       <div className="tm-member-id">
                         <div className="tm-member-name">{m.name || m.email}{m.is_me && <span className="tm-you">You</span>}</div>
                         <div className="tm-member-email">{m.email}</div>

@@ -4,7 +4,7 @@
    COMPOSE (an attendee proposing): pick a day + time (or click the grid) → Send proposal / Cancel.
    REVIEW (the organizer): the proposer + the suggested time, prev/next, Accept / Decline.
    The blinking band + everyone's overlaid calendars stay on the grid — this panel is just the controls. */
-import Avatar from '@/lib/avatars';
+import UserAvatar from '@/components/UserAvatar';
 import Dropdown from '@/components/ui/Dropdown';
 import { WEEKDAYS_FULL, MONTHS, fmtTime, parseDT, pad2 } from './calUtils';
 
@@ -62,7 +62,7 @@ export default function ProposalPanel({ compose, review, members, onMoveDay, onS
         <Close onClick={onClose} />
       </div>
       <div className="cal-pp-who">
-        <Avatar id={m && m.avatar} seed={(m && m.email) || cur.by || cur.by_name} size={30} />
+        <UserAvatar user={{ id: (m && m.id) || cur.by, name: cur.by_name, email: m && m.email, avatar: m && m.avatar }} size={30} />
         <span className="cal-pp-who-t"><b>{cur.by_name || 'A guest'}</b> suggested a new time</span>
       </div>
       <div className="cal-pp-card cal-pp-timecard">

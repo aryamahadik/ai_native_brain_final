@@ -1,0 +1,123 @@
+/* User profile card (opened by clicking any real-user avatar) + the clickable-avatar wrapper.
+   Token-driven (V7 editorial), dark + light. Prefix: prof- / user-av. */
+
+/* ── clickable avatar wrapper (used by <UserAvatar>) ───────────────────────── */
+.user-av {
+  position: relative;       /* positions the presence status dot */
+  display: inline-flex;
+  vertical-align: middle;   /* sit on the text middle, not the baseline, in inline contexts */
+  line-height: 0;
+  cursor: pointer;
+  border-radius: 50%;
+  transition: box-shadow .14s ease, transform .12s ease;
+  outline: none;
+}
+.user-av--sq { border-radius: var(--r-sm); }
+.user-av:hover { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3.5px color-mix(in srgb, var(--accent) 70%, transparent); }
+.user-av:active { transform: scale(.94); }
+.user-av:focus-visible { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px var(--accent); }
+
+/* ── scrim + card ──────────────────────────────────────────────────────────── */
+.prof-scrim {
+  position: fixed; inset: 0; z-index: 4200;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--ink) 46%, transparent);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  animation: prof-fade .16s ease both;
+}
+@keyframes prof-fade { from { opacity: 0; } to { opacity: 1; } }
+
+.prof-card {
+  position: relative;
+  width: 360px; max-width: 100%;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal, 0 24px 60px -12px rgba(10,14,22,.28));
+  overflow: hidden;
+  animation: prof-pop .2s cubic-bezier(.2,.8,.2,1) both;
+}
+@keyframes prof-pop { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
+
+.prof-x {
+  position: absolute; top: 12px; right: 12px; z-index: 2;
+  width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--canvas) 70%, transparent); color: var(--ink-3);
+  cursor: pointer; transition: background .15s ease, color .15s ease;
+}
+.prof-x:hover { background: var(--pearl); color: var(--ink); }
+
+/* ── hero ──────────────────────────────────────────────────────────────────── */
+.prof-hero {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 34px 24px 18px;
+  background:
+    radial-gradient(120% 90% at 50% -30%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%),
+    var(--parchment, var(--canvas));
+  border-bottom: 1px solid var(--hairline);
+}
+.prof-av {
+  position: relative;       /* anchors the presence status dot */
+  display: inline-flex; line-height: 0; border-radius: 50%;
+  box-shadow: 0 0 0 4px var(--canvas), 0 6px 18px -6px color-mix(in srgb, var(--ink) 40%, transparent);
+}
+.prof-av :global(svg), .prof-av svg { border-radius: 50%; }
+.prof-av .av-dot { bottom: 2px; right: 2px; }
+.prof-name {
+  margin: 14px 0 0; font-family: var(--font-display, inherit);
+  font-size: 22px; font-weight: 600; letter-spacing: -.01em; color: var(--ink); line-height: 1.15;
+}
+.prof-title { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-3); }
+.prof-status { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; }
+.prof-status .prof-status-dot { margin-top: 0; }
+.prof-status-txt { font-size: 12.5px; color: var(--ink-3); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prof-badges { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; justify-content: center; }
+.prof-role, .prof-you {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 9px;
+  border-radius: var(--r-pill, 999px); font-size: 11.5px; font-weight: 600; letter-spacing: .01em;
+}
+.prof-you { color: var(--ink-3); background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.prof-role { color: var(--ink-2); background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.prof-role--owner    { color: #b07a16; background: color-mix(in srgb, #c98a1b 18%, transparent); }
+.prof-role--admin    { color: #6d4ae0; background: color-mix(in srgb, #7c5cff 18%, transparent); }
+.prof-role--manager  { color: #0c8278; background: color-mix(in srgb, #0e9384 18%, transparent); }
+.prof-role--engineer { color: #2a52d6; background: color-mix(in srgb, #2a52d6 18%, transparent); }
+.prof-role--analyst  { color: #178a4e; background: color-mix(in srgb, #1a9f5a 18%, transparent); }
+.prof-role--viewer   { color: var(--ink-3); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+[data-theme="dark"] .prof-role--owner    { color: #e0ac4d; }
+[data-theme="dark"] .prof-role--admin    { color: #a48cff; }
+[data-theme="dark"] .prof-role--manager  { color: #38c4b4; }
+[data-theme="dark"] .prof-role--engineer { color: #8aa6f5; }
+[data-theme="dark"] .prof-role--analyst  { color: #4cc585; }
+
+/* ── body ──────────────────────────────────────────────────────────────────── */
+.prof-body { padding: 16px 22px 4px; }
+.prof-bio { margin: 0 0 14px; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
+.prof-rows { display: flex; flex-direction: column; }
+.prof-row {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; padding: 9px 4px; text-align: left;
+  font-size: 13px; color: var(--ink-2); background: none; border: 0;
+  border-top: 1px solid var(--hairline);
+}
+.prof-row:first-child { border-top: 0; }
+.prof-row-ic { display: inline-flex; color: var(--ink-4); flex: none; }
+.prof-row-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prof-row-act { font-size: 11.5px; font-weight: 600; color: var(--ink-4); flex: none; }
+.prof-row--btn { cursor: pointer; border-radius: var(--r-sm); transition: background .14s ease; }
+.prof-row--btn:hover { background: var(--pearl); }
+.prof-row--btn:hover .prof-row-act { color: var(--accent); }
+
+/* ── footer ────────────────────────────────────────────────────────────────── */
+.prof-foot { padding: 14px 22px 18px; }
+.prof-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; height: 42px; border: 0; border-radius: var(--r-md);
+  font-size: 14px; font-weight: 600; cursor: pointer;
+  transition: filter .16s ease, transform .1s ease;
+}
+.prof-btn:active { transform: scale(.985); }
+.prof-btn--primary { background: var(--accent); color: #fff; }
+.prof-btn--primary:hover { filter: brightness(1.07); }

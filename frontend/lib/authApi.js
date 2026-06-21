@@ -81,6 +81,11 @@ export const authApi = {
   updateAvatar(avatar) {
     return call('/api/auth/profile', { method: 'POST', body: { avatar } });
   },
+  // Complete the post-plan profile-setup step (name + avatar + optional title/bio) and mark the
+  // account onboarded. Returns the refreshed session payload (user.onboarded === true).
+  onboard(fields) {
+    return call('/api/auth/onboard', { method: 'POST', body: fields || {} });
+  },
   // Active sessions for the 'login & security' panel → { sessions: [{id,label,ip,created_at,current}] }.
   listSessions() {
     return call('/api/auth/sessions');

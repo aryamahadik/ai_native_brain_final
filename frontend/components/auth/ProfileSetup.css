@@ -1,0 +1,45 @@
+/* ProfileSetup — additions on top of Onboarding.css (.onb-* shell). Prefix: ps-. Token-driven. */
+
+/* live preview header */
+.ps-preview {
+  display: flex; align-items: center; gap: 13px;
+  padding: 12px 14px; margin-bottom: 4px;
+  background: var(--stone, var(--pearl)); border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+.ps-preview-av { display: inline-flex; line-height: 0; border-radius: 50%; box-shadow: 0 0 0 3px var(--canvas); }
+.ps-preview-av svg { border-radius: 50%; }
+.ps-preview-meta { display: flex; flex-direction: column; min-width: 0; }
+.ps-preview-name {
+  font-family: var(--font-display, inherit); font-size: 16px; font-weight: 600;
+  color: var(--ink); line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ps-preview-sub {
+  font-size: 12.5px; color: var(--ink-3); margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* required / optional field tags */
+.ps-req, .ps-opt {
+  font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: var(--r-pill, 999px); margin-left: 8px; vertical-align: middle;
+}
+.ps-req { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ps-opt { color: var(--ink-4); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+
+/* about textarea — matches the onb-field inputs */
+.ps-textarea {
+  width: 100%; min-height: 60px; resize: vertical; padding: 10px 12px;
+  font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink);
+  background: var(--canvas); border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-sm); transition: border-color .18s ease, box-shadow .18s ease;
+}
+.ps-textarea::placeholder { color: var(--ink-4); }
+.ps-textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring, 0 0 0 3px rgba(76,110,230,.28)); }
+
+/* the always-open avatar grid */
+.ps-avatar {
+  --idg-max-h: 184px;
+  padding: 10px; background: var(--stone, var(--pearl));
+  border: 1px solid var(--hairline); border-radius: var(--r-md);
+}

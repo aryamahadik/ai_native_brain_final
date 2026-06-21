@@ -364,6 +364,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [tb, setTb] = useState(null);   // selection toolbar
   const [dragId, setDragId] = useState(null);
   const [visibility, setVisibility] = useState('public');
+  const [canManage, setCanManage] = useState(true);   // only the page's creator may change visibility
   const [locked, setLocked] = useState(false);
   const [verified, setVerified] = useState(false);
   const [aiBusy, setAiBusy] = useState(null);     // block id currently being AI-processed
@@ -386,6 +387,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       if (!live) return;
       setPage(p); setBlocks(p.blocks && p.blocks.length ? p.blocks : [{ id: uid(), type: 'paragraph', text: '' }]);
       setTitle(p.title || ''); setIcon(p.icon || ''); setCover(p.cover || ''); setVisibility(p.visibility || 'public');
+      setCanManage(p.can_manage !== false);
       setLocked(!!p.locked); setVerified(!!p.verified);
       revRef.current = p.rev || 0; setSaved('saved');
     }).catch((e) => { if (live) setErr(e.message || 'Could not load the page'); });
@@ -660,9 +662,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const saveMeta = useCallback((patch) => { clearTimeout(metaTimer.current); metaTimer.current = setTimeout(() => { updatePageMeta(pid, patch).then((p) => onMeta && onMeta(p)).catch(() => {}); }, 400); }, [pid, onMeta]);
 
   const toggleVisibility = useCallback(() => {
+    if (!canManage) return;   // only the creator may change a page's visibility
     const next = visibility === 'private' ? 'public' : 'private';
     setVisibility(next); saveMeta({ visibility: next });
-  }, [visibility, saveMeta]);
+  }, [visibility, saveMeta, canManage]);
 
   const toggleLocked = useCallback(() => { setLocked((v) => { const n = !v; saveMeta({ locked: n }); toast(n ? 'Page locked — editing disabled' : 'Page unlocked', { type: 'info' }); return n; }); }, [saveMeta]);
   const toggleVerified = useCallback(() => { setVerified((v) => { const n = !v; saveMeta({ verified: n }); return n; }); }, [saveMeta]);
@@ -833,8 +836,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             <button className={`pg-tbtn${locked ? ' on' : ''}`} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>
               <span className="pg-tbtn-ic">{locked ? '🔒' : '🔓'}</span> {locked ? 'Locked' : 'Lock'}
             </button>
-            <button className={`pg-tbtn${visibility === 'private' ? ' on' : ''}`} onClick={toggleVisibility}
-              title={visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>
+            <button className={`pg-tbtn${visibility === 'private' ? ' on' : ''}`} onClick={toggleVisibility} disabled={!canManage}
+              title={!canManage ? 'Only the page’s creator can change its visibility.'
+                : visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>
               <span className="pg-tbtn-ic">{visibility === 'private' ? '🔒' : '🌐'}</span> {visibility === 'private' ? 'Private' : 'Public'}
             </button>
             <button className="pg-tbtn" onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">

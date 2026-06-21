@@ -29,7 +29,7 @@ def create_user(email, password_hash, name=None):
     uid = _uuid()
     db.ac(
         "INSERT INTO users SET id=:id, email=:email, name=:name, email_verified=false, "
-        "password_hash=:ph, created_at=:ts, updated_at=:ts, last_login_at=null",
+        "password_hash=:ph, onboarded=false, created_at=:ts, updated_at=:ts, last_login_at=null",
         {"id": uid, "email": email, "name": name or email.split("@")[0], "ph": password_hash, "ts": now_iso()},
     )
     return get_user_by_id(uid)
@@ -59,7 +59,7 @@ def create_google_user(email, sub, name=None, picture=None):
     db.ac(
         "INSERT INTO users SET id=:id, email=:email, name=:name, email_verified=true, "
         "password_hash=null, google_sub=:sub, picture=:pic, auth_provider='google', "
-        "created_at=:ts, updated_at=:ts, last_login_at=null",
+        "onboarded=false, created_at=:ts, updated_at=:ts, last_login_at=null",
         {"id": uid, "email": email, "name": name or email.split("@")[0], "sub": sub,
          "pic": picture, "ts": now_iso()},
     )
@@ -100,6 +100,24 @@ def set_avatar(uid, avatar):
           {"av": avatar, "ts": now_iso(), "id": uid})
 
 
+def set_title(uid, title):
+    """Set the user's self-described role/job title (e.g. 'Product Manager'). Schemaless; neutral params."""
+    db.ac("UPDATE users SET title=:t, updated_at=:ts WHERE id=:id",
+          {"t": title or None, "ts": now_iso(), "id": uid})
+
+
+def set_bio(uid, bio):
+    """Set the user's short bio / about line (shown on their profile card). Schemaless; neutral params."""
+    db.ac("UPDATE users SET bio=:b, updated_at=:ts WHERE id=:id",
+          {"b": bio or None, "ts": now_iso(), "id": uid})
+
+
+def mark_onboarded(uid):
+    """Flip the account-level profile-setup gate (set once after the post-plan onboarding step)."""
+    db.ac("UPDATE users SET onboarded=true, updated_at=:ts WHERE id=:id",
+          {"ts": now_iso(), "id": uid})
+
+
 def delete_user(uid):
     """Hard-delete a user and everything keyed to them (sessions, memberships, tokens). Owned
     workspaces are handled by the caller BEFORE this (their DBs must be dropped)."""
@@ -107,6 +125,10 @@ def delete_user(uid):
     db.ac("DELETE FROM workspace_members WHERE user_id = :id", {"id": uid})
     db.ac("DELETE FROM password_reset_tokens WHERE user_id = :id", {"id": uid})
     db.ac("DELETE FROM email_change_tokens WHERE user_id = :id", {"id": uid})
+    try:
+        db.ac("DELETE FROM user_presence WHERE user_id = :id", {"id": uid})
+    except Exception:
+        pass
     db.ac("DELETE FROM users WHERE id = :id", {"id": uid})
 
 
@@ -117,6 +139,67 @@ def set_email(uid, email):
 
 def touch_login(uid):
     db.ac("UPDATE users SET last_login_at=:ts WHERE id=:id", {"ts": now_iso(), "id": uid})
+
+
+# ── presence (account-level status + heartbeat) ───────────────────────────────
+def set_presence(uid, status=None, custom_text=None, custom_emoji=None, clear_custom=False):
+    """Upsert a user's presence: their chosen status (online/away/dnd/in_call/invisible), an optional
+    custom status text + emoji, and a fresh heartbeat (last_active). Neutral params (no reserved-word
+    traps). Emulated upsert (UPDATE → INSERT on miss) since UPSERT needs a unique index + is finicky."""
+    now = _now()
+    sets = ["last_active=:la", "updated_at=:ts"]
+    params = {"la": now, "ts": now_iso(), "id": uid}
+    if status is not None:
+        sets.append("status=:st"); params["st"] = status
+    if clear_custom:
+        sets.append("custom_text=null"); sets.append("custom_emoji=null")
+    else:
+        if custom_text is not None:
+            sets.append("custom_text=:ct"); params["ct"] = (custom_text or None)
+        if custom_emoji is not None:
+            sets.append("custom_emoji=:ce"); params["ce"] = (custom_emoji or None)
+    res = db.ac(f"UPDATE user_presence SET {', '.join(sets)} WHERE user_id=:id", params)
+    if _affected(res) < 1:
+        try:
+            db.ac(
+                "INSERT INTO user_presence SET user_id=:id, status=:st, custom_text=:ct, custom_emoji=:ce, "
+                "last_active=:la, updated_at=:ts",
+                {"id": uid, "st": (status or "online"), "ct": (custom_text or None),
+                 "ce": (custom_emoji or None) if not clear_custom else None, "la": now, "ts": now_iso()},
+            )
+        except Exception:
+            # lost the create race (a concurrent heartbeat/tab inserted first → unique-index conflict);
+            # the row now exists, so just apply the UPDATE again instead of 500-ing.
+            db.ac(f"UPDATE user_presence SET {', '.join(sets)} WHERE user_id=:id", params)
+
+
+def touch_presence(uid):
+    """Heartbeat — just refresh last_active so the user stays 'online' to others (no status change)."""
+    res = db.ac("UPDATE user_presence SET last_active=:la WHERE user_id=:id", {"la": _now(), "id": uid})
+    if _affected(res) < 1:
+        try:
+            db.ac("INSERT INTO user_presence SET user_id=:id, status='online', last_active=:la, updated_at=:ts",
+                  {"id": uid, "la": _now(), "ts": now_iso()})
+        except Exception:
+            db.ac("UPDATE user_presence SET last_active=:la WHERE user_id=:id", {"la": _now(), "id": uid})
+
+
+def get_presence_many(ids):
+    """Batch-fetch presence rows for a list of user ids → {user_id: {status,custom_text,custom_emoji,last_active}}.
+    Best-effort: a missing table / transient returns {} (presence is non-critical)."""
+    ids = [i for i in (ids or []) if i]
+    if not ids:
+        return {}
+    ph = ", ".join(f":p{i}" for i in range(len(ids)))
+    params = {f"p{i}": v for i, v in enumerate(ids)}
+    try:
+        rows = db.aq(
+            f"SELECT user_id, status, custom_text, custom_emoji, last_active FROM user_presence WHERE user_id IN [{ph}]",
+            params,
+        )
+        return {r.get("user_id"): r for r in rows if r.get("user_id")}
+    except Exception:
+        return {}
 
 
 # ── sessions ─────────────────────────────────────────────────────────────────

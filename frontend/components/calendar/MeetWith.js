@@ -5,6 +5,7 @@
    the meeting you're scheduling. Each added person has a visibility toggle (eye) and a remove (✕). */
 import { useState, useRef, useEffect, useMemo } from 'react';
 import Avatar from '@/lib/avatars';
+import UserAvatar from '@/components/UserAvatar';
 import { EVENT_COLORS } from './calUtils';
 
 function Eye({ on }) {
@@ -62,7 +63,7 @@ export default function MeetWith({ members, me, people, onAdd, onRemove, onToggl
         {/* you — always shown, your own calendar is the base layer */}
         <div className="cal-person-chip is-me">
           <span className="cal-person-dot" style={{ background: EVENT_COLORS[0].hex }} />
-          <Avatar id={me?.avatar} seed={me?.email || me?.id || 'me'} size={22} />
+          <UserAvatar user={{ id: me?.id, name: me?.name, email: me?.email, avatar: me?.avatar }} size={22} />
           <span className="cal-person-name">You</span>
         </div>
         {(people || []).map((p) => {
@@ -70,7 +71,7 @@ export default function MeetWith({ members, me, people, onAdd, onRemove, onToggl
           return (
             <div className={`cal-person-chip${p.visible === false ? ' hidden' : ''}`} key={p.id}>
               <span className="cal-person-dot" style={{ background: p.color }} />
-              <Avatar id={p.avatar} seed={p.email || p.id} size={22} />
+              <UserAvatar user={{ id: p.id, name: p.name, email: p.email, avatar: p.avatar }} size={22} />
               <span className="cal-person-name" title={p.email || p.name}>{p.name || p.email || 'Member'}{isReq ? ' · required' : ''}</span>
               <button type="button" className="cal-person-eye" onClick={() => onToggleVisible(p.id)} aria-label={p.visible === false ? 'Show calendar' : 'Hide calendar'}>
                 <Eye on={p.visible !== false} />
