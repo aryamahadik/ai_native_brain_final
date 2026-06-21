@@ -799,6 +799,7 @@ class CalEventIn(BaseModel):
     guests: list = []          # [{email, name}]
     notifications: list = []   # [{method:'notification'|'email', minutes:int}]
     busy: bool = True          # busy vs free (transparency)
+    out_of_office: bool = False  # "Out of office" block → auto-declines meetings that overlap it
     visibility: str = "default"  # default | public | private
     recurrence: str = "none"   # none | daily | weekly | monthly | yearly
     meet: bool = False         # add a Google-Meet link (legacy field; LiveKit is the in-app path)
@@ -869,6 +870,107 @@ def _notify_event_invites(ev):
             print("invite notify failed:", e)
 
 
+def _ev_bounds(e):
+    """(start, end) datetimes covering an event. An all-day block covers whole days; tz stripped so naive
+    comparisons never raise."""
+    from datetime import timedelta as _td
+
+    def _p(x, fb=None):
+        x = (x or "").strip()
+        if not x:
+            return fb
+        try:
+            d = datetime.fromisoformat(x.replace("Z", "+00:00")) if "T" in x else datetime.fromisoformat(x + "T00:00:00")
+            return d.replace(tzinfo=None)
+        except Exception:
+            return fb
+    sd = _p(e.get("start"))
+    if sd is None:
+        return None, None
+    ed = _p(e.get("end"), sd)
+    if e.get("all_day"):
+        sd = sd.replace(hour=0, minute=0, second=0, microsecond=0)
+        ed = ed.replace(hour=0, minute=0, second=0, microsecond=0) + _td(days=1)   # inclusive of the end day
+    if ed <= sd:
+        ed = sd + _td(minutes=15)
+    return sd, ed
+
+
+def _ooo_clash(o, m_s, m_e):
+    """Does an OOO block (single OR recurring) overlap [m_s, m_e)? Recurrence is expanded HERE (the server
+    stores only the base row; the frontend's expandEvents runs client-side) so a weekly/daily 'Out of office'
+    auto-declines on EVERY occurrence, not just the first."""
+    from datetime import timedelta as _td
+    os_, oe = _ev_bounds(o)
+    if not os_:
+        return False
+    recur = (o.get("recurrence") or "none")
+    if recur not in ("daily", "weekly", "monthly", "yearly"):
+        return os_ < m_e and oe > m_s
+    dur = oe - os_
+    cur = os_
+    if recur in ("daily", "weekly") and oe < m_s:                 # cheap fast-forward (bounds the loop)
+        step = _td(days=1) if recur == "daily" else _td(weeks=1)
+        n = (m_s - oe) // step
+        if n > 0:
+            cur = os_ + step * n
+    for _ in range(1300):                                         # bounded guard (matches the frontend)
+        if cur >= m_e:
+            return False
+        if (cur + dur) > m_s:                                     # cur < m_e already guaranteed above
+            return True
+        if recur == "daily":
+            cur = cur + _td(days=1)
+        elif recur == "weekly":
+            cur = cur + _td(weeks=1)
+        elif recur == "monthly":
+            mo = cur.month % 12 + 1
+            yr = cur.year + (1 if cur.month == 12 else 0)
+            cur = cur.replace(year=yr, month=mo, day=min(cur.day, 28))
+        else:                                                     # yearly
+            cur = cur.replace(year=cur.year + 1)
+    return False
+
+
+def _auto_decline_ooo(ev):
+    """Google-Calendar-style: a guest with an 'Out of office' block overlapping THIS meeting is auto-declined
+    + notified (they can still override by accepting). Only meetings; only guests who haven't responded yet."""
+    if not isinstance(ev, dict) or not ev.get("is_meeting"):
+        return
+    guests = [str((g or {}).get("user_id") or "") for g in (ev.get("guests") or []) if (g or {}).get("user_id")]
+    if not guests:
+        return
+    m_s, m_e = _ev_bounds(ev)
+    if not m_s:
+        return
+    org = str((ev.get("organizer") or {}).get("id") or "")
+    rsvps = ev.get("rsvps") if isinstance(ev.get("rsvps"), dict) else {}
+    try:
+        ooo = [e for e in calevents.list_events() if e.get("out_of_office") and str(e.get("id")) != str(ev.get("id"))]
+    except Exception as e:                                         # noqa: BLE001
+        print("ooo lookup failed:", e)
+        return
+    title = (ev.get("title") or "Meeting").strip()[:120]
+    for gid in guests:
+        if gid == org or rsvps.get(gid):                          # skip organizer + anyone who already responded
+            continue
+        clash = any(str((o.get("organizer") or {}).get("id") or "") == gid and _ooo_clash(o, m_s, m_e) for o in ooo)
+        if not clash:
+            continue
+        try:
+            meetings.store.set_rsvp(ev["id"], gid, "declined")
+            meetings.store.notify(gid, "ooo_declined", meeting_id=ev["id"],
+                                  title="Declined — you’re out of office",
+                                  body=f"“{title}” overlaps your out-of-office. Open it to accept anyway if you want to join.",
+                                  dedup_key=f"ooodecl:{ev['id']}:{gid}")
+            if org and org != gid:                                # tell the organizer why
+                who = _proposer_name(ev, gid)
+                meetings.store.notify(org, "rsvp", meeting_id=ev["id"], title=f"{who} is out of office",
+                                      body=f"Auto-declined “{title}”", dedup_key=f"ooo-org:{ev['id']}:{gid}")
+        except Exception as e:                                     # noqa: BLE001
+            print("ooo auto-decline failed:", e)
+
+
 @app.post("/api/calendar/events")
 def create_cal_event_ep(req: CalEventIn):
     data, gate_err = _meeting_initiative_gate(req.dict())
@@ -880,7 +982,8 @@ def create_cal_event_ep(req: CalEventIn):
         print("create_cal_event failed:", e)
         return {"ok": False, "error": str(e)}
     _notify_event_invites(ev)
-    return {"ok": True, "event": ev}
+    _auto_decline_ooo(ev)                                         # auto-decline guests who are out of office
+    return {"ok": True, "event": calevents.get_event(ev.get("id")) or ev}
 
 
 @app.post("/api/calendar/events/{eid}")
@@ -896,7 +999,8 @@ def update_cal_event_ep(eid: str, req: CalEventIn):
     if not ev:
         return {"ok": False, "error": "not found"}
     _notify_event_invites(ev)                                     # newly-added guests get invited
-    return {"ok": True, "event": ev}
+    _auto_decline_ooo(ev)                                         # auto-decline guests who are out of office
+    return {"ok": True, "event": calevents.get_event(eid) or ev}
 
 
 @app.delete("/api/calendar/events/{eid}")
@@ -1140,6 +1244,141 @@ def meeting_rsvp_ep(eid: str, req: RsvpIn):
         except Exception as e:                                # noqa: BLE001
             print("rsvp notify failed:", e)
     return {"ok": True, "rsvps": rsvps or {}}
+
+
+class ProposeTimeIn(BaseModel):
+    start: str = ""     # ISO local — proposed new start
+    end: str = ""       # ISO local — proposed new end
+
+
+def _proposer_name(ev, uid):
+    return next((g.get("name") for g in (ev.get("guests") or [])
+                 if str((g or {}).get("user_id")) == str(uid) and (g or {}).get("name")), None) or "A guest"
+
+
+def _valid_event_range(s, e):
+    """Clean ISO start/end if BOTH parse as datetimes AND end > start, else (None, None). Stops an
+    attendee from corrupting the shared event time (garbage / inverted range) on accept."""
+    try:
+        ds = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        de = datetime.fromisoformat(str(e).replace("Z", "+00:00"))
+    except Exception:
+        return None, None
+    if de <= ds:
+        return None, None
+    return str(s).strip()[:40], str(e).strip()[:40]
+
+
+def _proposable(ev):
+    """A meeting time can only be PROPOSED/rescheduled-via-proposal when it's a single timed event —
+    a recurring series (no per-occurrence model) or an all-day block can't be moved this way."""
+    if (ev.get("recurrence") or "none") != "none":
+        return "This is a recurring meeting — ask the organizer to change the series time directly."
+    if ev.get("all_day"):
+        return "This is an all-day event — propose-a-time only applies to timed meetings."
+    return None
+
+
+@app.post("/api/meetings/{eid}/propose-time")
+def propose_time_ep(eid: str, req: ProposeTimeIn):
+    """An ATTENDEE proposes a new time → the organizer gets it in their inbox to accept/decline."""
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Event not found."}
+    org = str((ev.get("organizer") or {}).get("id") or "")
+    if uid not in meetings.store.meeting_audience(ev):
+        return {"ok": False, "error": "You're not on the guest list for this event."}
+    if uid == org:
+        return {"ok": False, "error": "You're the organizer — just edit the time directly."}
+    block = _proposable(ev)
+    if block:
+        return {"ok": False, "error": block}
+    start, end = _valid_event_range(req.start, req.end)
+    if not start or not end:
+        return {"ok": False, "error": "Pick a valid start and end time (end must be after start)."}
+    who = _proposer_name(ev, uid)
+    p = meetings.store.add_proposal(eid, uid, who, start, end)
+    if not p:
+        return {"ok": False, "error": "Could not save your proposal."}
+    if org:
+        try:
+            meetings.store.notify(org, "proposal", meeting_id=eid, title=f"{who} proposed a new time",
+                                  body=(ev.get("title") or "your event"), dedup_key=f"proposal:{eid}:{p['id']}")
+        except Exception as e:                                     # noqa: BLE001
+            print("proposal notify failed:", e)
+    return {"ok": True, "proposal": p, "event": calevents.get_event(eid)}
+
+
+@app.post("/api/meetings/{eid}/proposals/{pid}/accept")
+def accept_proposal_ep(eid: str, pid: str):
+    """Organizer ACCEPTS a proposed time → the event is rescheduled and EVERYONE is notified at once."""
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Event not found."}
+    org = str((ev.get("organizer") or {}).get("id") or "")
+    if uid != org:
+        return {"ok": False, "error": "Only the organizer can accept a proposed time."}
+    block = _proposable(ev)                                        # defense: never apply to a recurring/all-day event
+    if block:
+        return {"ok": False, "error": block}
+    props = ev.get("proposals") if isinstance(ev.get("proposals"), list) else []
+    prop = next((p for p in props if str(p.get("id")) == str(pid)), None)
+    if not prop:
+        return {"ok": False, "error": "Proposal not found."}
+    new_start, new_end = _valid_event_range(prop.get("start"), prop.get("end"))
+    if not new_start or not new_end:
+        return {"ok": False, "error": "That proposal has an invalid time and can't be accepted."}
+    # reschedule the single shared event → reflects on every attendee's + the organizer's calendar at once
+    shaped = calevents.get_event(eid) or {}
+    try:
+        calevents.update_event(eid, {**shaped, "start": new_start, "end": new_end})
+    except Exception as e:
+        print("accept_proposal reschedule failed:", e)
+        return {"ok": False, "error": "Could not reschedule the meeting."}
+    meetings.store.set_proposal_status(eid, pid, "accepted")
+    for p in props:                                                # supersede the other open proposals
+        if str(p.get("id")) != str(pid) and p.get("status") == "pending":
+            meetings.store.set_proposal_status(eid, p.get("id"), "declined")
+    title = (ev.get("title") or "Meeting").strip()[:120]
+    for u in meetings.store.meeting_audience(ev):                  # notify organizer + every guest at once
+        try:
+            meetings.store.notify(u, "time_changed", meeting_id=eid, title="Meeting time changed",
+                                  body=title, dedup_key=f"timechg:{eid}:{pid}:{new_start}")
+        except Exception as e:                                     # noqa: BLE001
+            print("time_changed notify failed:", e)
+    return {"ok": True, "event": calevents.get_event(eid)}
+
+
+@app.post("/api/meetings/{eid}/proposals/{pid}/decline")
+def decline_proposal_ep(eid: str, pid: str):
+    """Organizer DECLINES a proposed time → the proposer is told; the meeting stays as-is."""
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Event not found."}
+    org = str((ev.get("organizer") or {}).get("id") or "")
+    if uid != org:
+        return {"ok": False, "error": "Only the organizer can decline a proposed time."}
+    prop = meetings.store.set_proposal_status(eid, pid, "declined")
+    if not prop:
+        return {"ok": False, "error": "Proposal not found."}
+    by = str(prop.get("by") or "")
+    if by and by != org:
+        try:
+            meetings.store.notify(by, "proposal_declined", meeting_id=eid,
+                                  title="Your proposed time wasn’t taken", body=(ev.get("title") or "Meeting"),
+                                  dedup_key=f"propdecl:{eid}:{pid}")
+        except Exception as e:                                     # noqa: BLE001
+            print("proposal_declined notify failed:", e)
+    return {"ok": True, "event": calevents.get_event(eid)}
 
 
 @app.post("/api/meetings/webhook")
@@ -2523,6 +2762,95 @@ def transcript_folder_ep():
         return {"ok": False, "error": str(e)}
 
 
+@app.get("/api/pages/initiatives-folder")
+def initiatives_folder_ep():
+    """Find (or create) the pinned per-workspace Initiatives folder (holds initiative dashboard pages)."""
+    try:
+        return {"ok": True, "folder": pages_store.ensure_initiatives_folder()}
+    except Exception as e:                                    # noqa: BLE001
+        print("initiatives folder failed:", e)
+        return {"ok": False, "error": str(e)}
+
+
+@app.get("/api/initiatives/{iid}/summary")
+def initiative_summary_ep(iid: str):
+    """A SCALE-SAFE initiative summary for mapping into a Page: ONLY aggregated counts-by-category +
+    short bounded text — NEVER raw signal records. (A page rendering millions of signal texts would
+    crash; the initiative already stores every count we need: source_mix=by integration, snapshot.events
+    =by outcome, clusters=by theme. We project those and deliberately drop signals_list / signal_ids.)"""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                    # noqa: BLE001
+        print("initiative summary failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
+    ev = snap.get("events") if isinstance(snap.get("events"), dict) else {}
+    ps = it.get("problem_statement") if isinstance(it.get("problem_statement"), dict) else {}
+
+    def _i(v):
+        try:
+            return int(v or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    clusters = [
+        {"title": (c.get("title") or "Cluster")[:160], "count": _i(c.get("count")),
+         "source_mix": [{"integration": s.get("integration"), "total": _i(s.get("count") or s.get("total"))}
+                        for s in (c.get("source_mix") or []) if isinstance(s, dict) and s.get("integration")][:8]}
+        for c in (it.get("clusters") or [])[:12] if isinstance(c, dict)
+    ]
+    # "Signals by integration" must SUM to signals_total. The stored top-level source_mix can be event-only
+    # (it came from by_integration_outcome) and miss record-signal integrations like jira → it'd show 10 while
+    # Signals=22. The clusters ARE built from the full signal union (each signal in exactly one cluster), so
+    # aggregating their source_mix is the complete, grounded breakdown; overlay success/failure from the stored
+    # event-level source_mix. Fall back to the stored source_mix only when there are no clusters.
+    _sf = {m.get("integration"): m for m in (it.get("source_mix") or []) if isinstance(m, dict) and m.get("integration")}
+    _agg = {}
+    for c in (it.get("clusters") or []):
+        if isinstance(c, dict):
+            for s in (c.get("source_mix") or []):
+                if isinstance(s, dict) and s.get("integration"):
+                    _agg[s["integration"]] = _agg.get(s["integration"], 0) + _i(s.get("count") or s.get("total"))
+    if _agg:
+        by_integration = [{"integration": k, "total": v,
+                           "success": _i((_sf.get(k) or {}).get("success")), "failure": _i((_sf.get(k) or {}).get("failure"))}
+                          for k, v in sorted(_agg.items(), key=lambda kv: -kv[1])]
+    else:
+        by_integration = [
+            {"integration": m.get("integration"), "total": _i(m.get("total")),
+             "success": _i(m.get("success")), "failure": _i(m.get("failure"))}
+            for m in (it.get("source_mix") or []) if isinstance(m, dict) and m.get("integration")
+        ]
+    summary = {
+        "id": it.get("id"), "name": it.get("name") or "Untitled initiative",
+        "type": it.get("type"), "category": it.get("category"), "impact": it.get("impact"),
+        "stage": it.get("stage"), "confidence": it.get("confidence"),
+        "confidence_pct": _i(it.get("confidence_pct")),
+        # the footer "internal N" = the grounded signal count; align it with signals_total so it matches the
+        # "Signals" metric (tc.i was the survivor subset, which under-counts the full signal set).
+        "tc": {**(it.get("tc") if isinstance(it.get("tc"), dict) else {}),
+               "i": _i(it.get("signals_total")) or _i(it.get("signals")) or _i((it.get("tc") or {}).get("i"))},
+        "signals_total": _i(it.get("signals_total")) or _i(it.get("signals")),
+        # the problem statement is who/what/when/impact (NOT what/why/impact) — match the stored schema so
+        # "What …" isn't a subject-less fragment and who/when aren't dropped.
+        "problem": {"who": (ps.get("who") or "")[:600], "what": (ps.get("what") or "")[:600],
+                    "when": (ps.get("when") or "")[:600], "impact": (ps.get("impact") or "")[:600]},
+        "events": {"total": _i(ev.get("total")), "succeeded": _i(ev.get("succeeded")), "failed": _i(ev.get("failed"))},
+        "by_integration": by_integration,
+        "clusters": clusters,
+        # the Integrations count must match the breakdown — derive from by_integration (complete), not the
+        # event-only snapshot list (which would under-count, e.g. miss jira).
+        "integrations": [m["integration"] for m in by_integration if m.get("integration")][:18]
+                        or [s for s in (snap.get("integrations") or []) if s][:18],
+        "root_cause": (snap.get("root_cause") or "")[:600],
+        "primary_hypothesis": (snap.get("primary_hypothesis") or "")[:400],
+        "updated_at": it.get("updated_at"),
+    }
+    return {"ok": True, "summary": summary}
+
+
 @app.get("/api/pages/{pid}")
 def get_page_ep(pid: str):
     try:
@@ -2732,9 +3060,11 @@ def delete_page_ep(pid: str):
     try:
         existing = pages_store.get_page(pid)
         label = (existing or {}).get("title", "") or "Untitled"
-        pages_store.delete_page(pid)
+        ok = pages_store.delete_page(pid)
     except Exception as e:                                    # noqa: BLE001
         return {"ok": False, "error": str(e)}
+    if not ok:   # the store refused (pinned system folder, or not visible) — don't report a phantom delete
+        return {"ok": False, "error": "This page can’t be deleted."}
     activity.record("page.deleted", title="Deleted a page", detail=label, target_type="page", target_id=pid)
     return {"ok": True}
 

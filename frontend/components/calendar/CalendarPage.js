@@ -16,7 +16,7 @@ import CalendarBell from './CalendarBell';
 import EventPopover from './EventPopover';
 import Avatar from '@/lib/avatars';
 import { listEvents, createEvent, updateEvent, deleteEvent } from '@/lib/calendarApi';
-import { listWorkspaceMembers, rsvpMeeting } from '@/lib/meetingsApi';
+import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, declineProposal } from '@/lib/meetingsApi';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import {
@@ -99,6 +99,11 @@ function myRsvpState(o, me) { return me ? rsvpStateFor(o, me.id) : 'organizer'; 
 function tagOwners(mineOcc, allOcc, people, me, members) {
   const meOwner = meOwnerOf(me);
   const byId = new Map((members || []).map((m) => [String(m.id), m]));
+  // when COMPARING (you've added someone), ALL your events collapse to YOUR color so the calendar reads
+  // by PERSON (you vs them) — exactly like the Day teams-columns. Browsing solo, they keep their own
+  // per-event colors (out-of-office red, focus purple, …).
+  const comparing = (people || []).length > 0;
+  const meColor = EVENT_COLORS[0].hex;
   // dedup on the OCCURRENCE itself (not a meId check, which fails while members are still loading and
   // would render a person's event twice — once as You, once in their color)
   const meId = me ? String(me.id) : '';
@@ -111,7 +116,10 @@ function tagOwners(mineOcc, allOcc, people, me, members) {
     const inviter = (amGuest && org.id && String(org.id) !== meId)
       ? { id: String(org.id), name: org.name || (byId.get(String(org.id)) || {}).name || org.email, email: org.email || (byId.get(String(org.id)) || {}).email, avatar: (byId.get(String(org.id)) || {}).avatar }
       : null;
-    return { ...o, _owner: meOwner, _color: o.color, _rsvp: myRsvpState(o, me), _inviter: inviter, _tkey: `${o._key}__me` };
+    const rsvp = myRsvpState(o, me);
+    // _mine = I ORGANIZE this (or it's my personal event) → only these are draggable/reschedulable. An event
+    // I'm only a GUEST of shows in my calendar but I can't move it (the organizer owns the time).
+    return { ...o, _owner: meOwner, _color: comparing ? meColor : o.color, _rsvp: rsvp, _mine: rsvp === 'organizer', _inviter: inviter, _tkey: `${o._key}__me` };
   });
   (people || []).forEach((p) => {
     allOcc.forEach((o) => {
@@ -126,7 +134,7 @@ function tagOwners(mineOcc, allOcc, people, me, members) {
 }
 
 export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
-  const [view, setView] = useState('month');
+  const [view, setView] = useState('day');
   const [cursor, setCursor] = useState(() => new Date());
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -138,6 +146,8 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   const [schedEnd, setSchedEnd] = useState(null);
   const [dayPop, setDayPop] = useState(null);               // month "+N more" day popover {date, items}
   const [popover, setPopover] = useState(null);             // the Google-style event CARD (click an event)
+  const [proposalReview, setProposalReview] = useState(null); // {eid,list,idx} — organizer reviewing proposed times on the grid
+  const [proposeReview, setProposeReview] = useState(null);   // {eid,start,end} — an ATTENDEE composing a proposal on the grid
   const [pendingOpenId, setPendingOpenId] = useState(null); // event to open after an Inbox "View" redirect
   const [schedSeq, setSchedSeq] = useState(0);              // bumped on every open → remounts the form fresh
   const [saving, setSaving] = useState(false);
@@ -169,6 +179,38 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
     const t = setInterval(refresh, 60000);
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); clearInterval(t); };
   }, [load]);
+  // keep the OPEN event card live: when events refresh (load/poll/focus), re-derive the popover from the
+  // fresh event by id, so a newly-arrived proposal (organizer) or a reschedule/RSVP shows without reopening.
+  useEffect(() => {
+    setPopover((p) => {
+      if (!p || !p.id) return p;
+      const fresh = events.find((e) => e.id === p.id);
+      if (!fresh) return p;                                  // event vanished elsewhere → leave the card as-is
+      const recurring = fresh.recurrence && fresh.recurrence !== 'none';
+      return {
+        ...p,
+        proposals: fresh.proposals, rsvps: fresh.rsvps, guests: fresh.guests, organizer: fresh.organizer,
+        meeting_state: fresh.meeting_state, is_meeting: fresh.is_meeting, title: fresh.title, color: fresh.color,
+        location: fresh.location, description: fresh.description, notifications: fresh.notifications, all_day: fresh.all_day,
+        // refresh the time for a single event; keep the clicked occurrence's time for a recurring series
+        ...(recurring ? {} : { start: fresh.start, end: fresh.end, _start: parseDT(fresh.start), _end: parseDT(fresh.end) }),
+      };
+    });
+  }, [events]); // eslint-disable-line react-hooks/exhaustive-deps
+  // keep an OPEN proposal review live: re-derive its pending list from fresh events so accept/decline never
+  // act on a stale id and a proposal resolved elsewhere drops out (an emptied list closes the review below).
+  useEffect(() => {
+    setProposalReview((r) => {
+      if (!r) return r;
+      const fresh = events.find((e) => e.id === r.eid);
+      const list = ((fresh && fresh.proposals) || []).filter((p) => p && p.status === 'pending');
+      const idx = Math.min(r.idx, Math.max(0, list.length - 1));
+      const same = list.length === r.list.length && idx === r.idx && list.every((p, i) => r.list[i] && p.id === r.list[i].id);
+      return same ? r : { ...r, list, idx };
+    });
+  }, [events]); // eslint-disable-line react-hooks/exhaustive-deps
+  // when no pending proposals remain (resolved here or on another device), exit the review + restore overlay
+  useEffect(() => { if (proposalReview && proposalReview.list.length === 0) closeProposalReview(); }, [proposalReview]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if ((view === 'week' || view === 'day') && gridRef.current) gridRef.current.scrollTop = 7.5 * HOUR_PX; }, [view]);
   // an Inbox "View" on a calendar invite asks us to open that event. The target id arrives either via the
   // window event (when the calendar is already mounted, e.g. the bell) or the openEventId prop (when the
@@ -196,9 +238,17 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   const requiredIds = useMemo(() => new Set(overlayPeople.filter((p) => p.role === 'required').map((p) => String(p.id))), [overlayPeople]);
   // your events (own colors) + every visible person's events (their color + avatar) — Month & Week overlay
   const taggedOcc = useMemo(() => tagOwners(occurrences, allOccurrences, visiblePeople, me, members), [occurrences, allOccurrences, visiblePeople, me, members]);
+  // the proposed-time band (blinks across all attendee columns so conflicts are visible) — either the
+  // organizer REVIEWING a proposal, or an attendee COMPOSING one (compose = your own, accent-colored).
+  const propBand = useMemo(() => {
+    if (proposeReview) return { start: proposeReview.start, end: proposeReview.end, compose: true };
+    if (!proposalReview) return null;
+    const cur = proposalReview.list[proposalReview.idx];
+    return cur ? { start: parseDT(cur.start), end: parseDT(cur.end), by: cur.by_name } : null;
+  }, [proposalReview, proposeReview]);
 
-  const goToday = () => setCursor(new Date());
-  const nav = (n) => setCursor((c) => (view === 'month' ? addMonths(c, n) : addDays(c, view === 'week' ? n * 7 : n)));
+  const goToday = () => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setCursor(new Date()); };
+  const nav = (n) => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setCursor((c) => (view === 'month' ? addMonths(c, n) : addDays(c, view === 'week' ? n * 7 : n))); };
 
   const headerLabel = useMemo(() => {
     if (view === 'month') return fmtMonthYear(cursor);
@@ -214,13 +264,16 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
       : new Date(cursor.getFullYear(), cursor.getMonth(), view === 'month' ? today.getDate() : cursor.getDate(), 9, 0);
     const s = new Date(base);
     const e = new Date(s.getTime() + 3600000);
-    overlaySnapshot.current = overlayPeople;   // remember the browse overlay (people keep showing as guests)
+    // opening the scheduler EXITS any proposal review — restore the browse overlay from the held snapshot
+    // (so the review's attendee overlay can't be captured as the browse baseline below).
+    if (proposalReview || proposeReview) { setProposalReview(null); setProposeReview(null); setOverlayPeople(overlaySnapshot.current || []); }
+    if (overlaySnapshot.current === null) overlaySnapshot.current = overlayPeople;   // snapshot the browse overlay (never clobber a held one)
     // Create-menu presets: a plain event, a video meeting, personal Focus time, or Out of office.
     const PRESETS = {
       event: {},
       meeting: { is_meeting: true },
       focus: { title: 'Focus time', color: '#8e24aa', busy: true },
-      ooo: { title: 'Out of office', color: '#d50000', busy: true, all_day: true },
+      ooo: { title: 'Out of office', color: '#d50000', busy: true, all_day: true, out_of_office: true },
     };
     setScheduling({ __new: true, is_meeting: false, color: EVENT_COLORS[0].hex, recurrence: 'none', busy: true, all_day: false,
       notifications: [{ method: 'notification', minutes: 30 }], ...(PRESETS[kind] || {}) });
@@ -228,14 +281,17 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
     if (startDate) setCursor(startOfDay(startDate));
     if (view === 'month') setView('day');
   };
+  // restore the BROWSE "Meet with" overlay you had before scheduling/editing/reviewing (the snapshot is set
+  // whenever something temporarily replaces the overlay; null = nothing to restore, leave the overlay alone).
+  const restoreOverlay = () => { if (overlaySnapshot.current !== null) { setOverlayPeople(overlaySnapshot.current); overlaySnapshot.current = null; } };
   // clicking an event opens the Google-style CARD popover (details · Going? · gated Join · Edit/Delete).
-  const openDetail = (occ) => { setScheduling(null); setPopover(occ); };
+  const openDetail = (occ) => { setScheduling(null); setProposalReview(null); setProposeReview(null); restoreOverlay(); setPopover(occ); };
   // editing happens in the LEFT PANEL — only the organizer reaches this (via the card's Edit button).
   const openEdit = (occ) => {
     const s = occ._start || parseDT(occ.start) || new Date();
     const en = occ._end || parseDT(occ.end) || new Date(s.getTime() + 3600000);
     setPopover(null);
-    overlaySnapshot.current = overlayPeople;
+    if (overlaySnapshot.current === null) overlaySnapshot.current = overlayPeople;   // never clobber a held snapshot
     setScheduling(occ);
     setSchedStart(s); setSchedEnd(en); setSchedSeq((n) => n + 1);
     setOverlayPeople(guestsToPeople(occ.guests, members));
@@ -244,10 +300,11 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   // open the invite the Inbox asked for, once it's in the loaded events
   useEffect(() => {
     if (!pendingOpenId) return;
+    if (proposeReview || proposalReview) return;   // hold the open until a compose/review ends (don't tear it down)
     const ev = events.find((x) => x.id === pendingOpenId);
     if (ev) { openDetail(ev); setPendingOpenId(null); if (onConsumeOpen) onConsumeOpen(); }
     else if (!loading) { setPendingOpenId(null); if (onConsumeOpen) onConsumeOpen(); }   // loaded but not found → give up
-  }, [pendingOpenId, events, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pendingOpenId, events, loading, proposeReview, proposalReview]); // eslint-disable-line react-hooks/exhaustive-deps
   // RSVP from the card (Going? Yes/No/Maybe) — optimistic recolor (block + open card) + reload.
   const handleRsvp = async (eid, status) => {
     if (!eid || !me) return;
@@ -264,8 +321,93 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
     try { await deleteEvent(occ.id); await load(); toast('Event deleted', { type: 'success' }); }
     catch (e) { toast(e.message || 'Could not delete', { type: 'error' }); }
   };
+  // ── review a proposed time ON THE CALENDAR: auto-overlay EVERY attendee's calendar, jump to the proposed
+  // day, blink a band at the proposed slot (so conflicts are visible), then accept/decline from the banner ──
+  // everyone ELSE in the meeting (organizer + all member guests, minus me) → overlay their calendars so the
+  // viewer can see conflicts: the organizer reviewing a proposal, OR an attendee composing one. Distinct colors.
+  const meetingPeopleOverlay = (occ) => {
+    const meId = me ? String(me.id) : '';
+    const out = []; const seen = new Set();
+    const org = occ.organizer || {};
+    if (org.id && String(org.id) !== meId) {
+      seen.add(String(org.id));
+      out.push({ id: String(org.id), name: org.name || org.email || 'Organizer', email: org.email || '',
+                 avatar: (members.find((m) => String(m.id) === String(org.id)) || {}).avatar, role: 'organizer', visible: true });
+    }
+    guestsToPeople(occ.guests, members).forEach((p) => { if (String(p.id) !== meId && !seen.has(String(p.id))) { seen.add(String(p.id)); out.push(p); } });
+    const palette = EVENT_COLORS.slice(1);   // exclude index 0 (the "You" lane) so no attendee matches your color
+    return out.map((p, i) => ({ ...p, color: palette[i % palette.length].hex }));
+  };
+  const openProposalReview = (occ, proposal) => {
+    const list = (occ.proposals || []).filter((p) => p && p.status === 'pending');
+    if (!list.length) return;
+    const idx = Math.max(0, list.findIndex((p) => p.id === (proposal && proposal.id)));
+    if (overlaySnapshot.current === null) overlaySnapshot.current = overlayPeople;   // remember the browse overlay
+    setProposeReview(null);
+    setOverlayPeople(meetingPeopleOverlay(occ));                                      // see EVERY attendee's calendar
+    setPopover(null); setScheduling(null);
+    setProposalReview({ eid: occ.id, list, idx });
+    const st = parseDT(list[idx].start);
+    if (st) { setCursor(startOfDay(st)); setView('day'); }
+  };
+  const closeProposalReview = () => { setProposalReview(null); restoreOverlay(); };
+  const reviewGoto = (nidx) => setProposalReview((r) => {
+    if (!r || r.list.length < 2) return r;
+    const idx = (nidx + r.list.length) % r.list.length;
+    const st = parseDT(r.list[idx].start); if (st) setCursor(startOfDay(st));
+    return { ...r, idx };
+  });
+  const reviewAccept = async () => {
+    const r = proposalReview; if (!r) return;
+    const cur = r.list[r.idx];
+    try { await acceptProposal(r.eid, cur.id); closeProposalReview(); await load(); toast('Meeting time updated — everyone was notified', { type: 'success' }); }
+    catch (e) { toast(e.message || 'Could not accept the time', { type: 'error' }); }
+  };
+  const reviewDecline = async () => {
+    const r = proposalReview; if (!r) return;
+    const cur = r.list[r.idx];
+    try {
+      await declineProposal(r.eid, cur.id);                       // persist FIRST, then advance (so a failure doesn't drop it)
+      const remaining = r.list.filter((p) => p.id !== cur.id);
+      if (!remaining.length) closeProposalReview();
+      else { const idx = Math.min(r.idx, remaining.length - 1); setProposalReview((rr) => (rr ? { ...rr, list: remaining, idx } : rr)); const st = parseDT(remaining[idx].start); if (st) setCursor(startOfDay(st)); }
+      load();
+    } catch (e) { toast(e.message || 'Could not decline', { type: 'error' }); }
+  };
+  // ── an ATTENDEE composes a proposal ON THE CALENDAR: overlay everyone's calendar + blink the proposed
+  // band; click any slot (or use the day stepper) to move it against the conflicts, then Send proposal ──
+  const openProposeReview = (occ, startISO, endISO) => {
+    const s = (startISO && parseDT(startISO)) || occ._start || parseDT(occ.start);
+    if (!s) return;
+    const e = (endISO && parseDT(endISO)) || occ._end || parseDT(occ.end) || new Date(s.getTime() + 3600000);
+    if (overlaySnapshot.current === null) overlaySnapshot.current = overlayPeople;
+    setProposalReview(null); setPopover(null); setScheduling(null);
+    setOverlayPeople(meetingPeopleOverlay(occ));
+    setProposeReview({ eid: occ.id, start: s, end: e });
+    setCursor(startOfDay(s)); setView('day');
+  };
+  const closeProposeReview = () => { setProposeReview(null); restoreOverlay(); };
+  const moveProposeBy = (deltaDays) => {                                              // shift the proposed day, keep the time
+    if (!proposeReview) return;
+    const s = proposeReview.start;
+    const ns = new Date(s.getFullYear(), s.getMonth(), s.getDate() + deltaDays, s.getHours(), s.getMinutes());
+    setProposeReview({ ...proposeReview, start: ns, end: new Date(ns.getTime() + (proposeReview.end - proposeReview.start)) });
+    setCursor(startOfDay(ns));
+  };
+  const setProposeTimeOfDay = (hhmm) => {                                             // type/pick a start time, keep the length
+    if (!proposeReview) return;
+    const [hh, mm] = String(hhmm).split(':').map(Number);
+    const s = proposeReview.start;
+    const ns = new Date(s.getFullYear(), s.getMonth(), s.getDate(), hh || 0, mm || 0);
+    setProposeReview({ ...proposeReview, start: ns, end: new Date(ns.getTime() + (proposeReview.end - proposeReview.start)) });
+  };
+  const sendProposeReview = async () => {
+    const r = proposeReview; if (!r) return;
+    try { await proposeTime(r.eid, localISO(r.start), localISO(r.end)); closeProposeReview(); load(); toast('Proposed time sent to the organizer', { type: 'success' }); }
+    catch (e) { toast(e.message || 'Could not send your proposal', { type: 'error' }); }
+  };
   // restore the browse overlay you had before scheduling (Cancel keeps it; Save/Delete also restore it)
-  const closeScheduler = () => { setScheduling(null); setSchedStart(null); setSchedEnd(null); setOverlayPeople(overlaySnapshot.current || []); overlaySnapshot.current = null; };
+  const closeScheduler = () => { setScheduling(null); setSchedStart(null); setSchedEnd(null); restoreOverlay(); };
 
   // ── "Meet with" people ──
   const addPerson = (m) => {
@@ -286,6 +428,11 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   // clicking an empty slot: while scheduling → set the time (keep duration); else → open the scheduler there
   const onSlot = (day, mins, opts = {}) => {
     const s = opts.allDay ? startOfDay(day) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(mins / 60), mins % 60);
+    if (proposeReview) {                                  // composing a proposal → a TIMED slot click moves it (keep length)
+      if (opts.allDay) return;                            // ignore the all-day strip (a meeting proposal is always timed)
+      setProposeReview({ ...proposeReview, start: s, end: new Date(s.getTime() + (proposeReview.end - proposeReview.start)) });
+      return;
+    }
     if (scheduling) {
       const dur = Math.max(900000, (schedEnd?.getTime() || 0) - (schedStart?.getTime() || 0)) || 3600000;
       setSchedStart(s); setSchedEnd(new Date(s.getTime() + dur));
@@ -348,7 +495,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
           <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
           <div className="cal-viewseg">
             {VIEWS.map((v) => (
-              <button type="button" key={v.id} className={`cal-viewseg-btn${view === v.id ? ' on' : ''}`} onClick={() => setView(v.id)}>{v.label}</button>
+              <button type="button" key={v.id} className={`cal-viewseg-btn${view === v.id ? ' on' : ''}`} onClick={() => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setView(v.id); }}>{v.label}</button>
             ))}
           </div>
         </div>
@@ -356,23 +503,30 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
 
       <div className="cal-shell">
         <CalendarSidebar
-          scheduling={!!scheduling} cursor={cursor} onPickDate={(d) => setCursor(d)} rangeStart={range.start} rangeEnd={range.end}
+          scheduling={!!scheduling} cursor={cursor} onPickDate={(d) => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setCursor(d); }} rangeStart={range.start} rangeEnd={range.end}
           onCreate={(kind) => openScheduler(kind)}
           members={members} me={me} people={overlayPeople}
           onAddPerson={addPerson} onRemovePerson={removePerson} onTogglePerson={togglePerson} requiredIds={requiredIds}
           draft={scheduling} start={schedStart} end={schedEnd} onTime={onTime} schedKey={schedSeq}
           allEvents={events} initiativeOpts={initiativeOpts} myId={me && me.id} onRsvp={handleRsvp}
           onSave={handleSave} onCancel={closeScheduler} onDelete={handleDelete} saving={saving}
+          proposalReview={proposalReview} proposeReview={proposeReview}
+          onProposeMoveDay={moveProposeBy} onProposeSetTime={setProposeTimeOfDay} onProposeSend={sendProposeReview}
+          onReviewPrev={() => reviewGoto(proposalReview.idx - 1)} onReviewNext={() => reviewGoto(proposalReview.idx + 1)}
+          onReviewAccept={reviewAccept} onReviewDecline={reviewDecline}
+          onReviewClose={() => (proposeReview ? closeProposeReview() : closeProposalReview())}
         />
 
         <div className="cal-surface">
+          {/* the proposal controls (Accept/Decline · Send) live in the LEFT PANEL (ProposalPanel); the grid
+              keeps the blinking band + everyone's overlaid calendars so conflicts are visible. */}
           {visiblePeople.length ? <CompareLegend me={me} people={visiblePeople} /> : null}
           {view === 'month'
             ? <MonthView cursor={cursor} taggedOcc={taggedOcc} comparing={visiblePeople.length > 0} today={today}
                 onSlot={onSlot} onOpen={openDetail} onMore={(date, items) => setDayPop({ date, items })} />
             : <TimeGrid view={view} cursor={cursor} taggedOcc={taggedOcc} allOccurrences={allOccurrences}
                 me={me} people={visiblePeople} comparing={visiblePeople.length > 0} today={today} onSlot={onSlot} onOpen={openDetail}
-                onReschedule={rescheduleEvent} onTime={onTime}
+                onReschedule={rescheduleEvent} onTime={onTime} propBand={propBand}
                 gridRef={gridRef} nowTick={nowTick} scheduling={!!scheduling} schedStart={schedStart} schedEnd={schedEnd} />}
         </div>
 
@@ -382,7 +536,8 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
 
         {popover ? (
           <EventPopover occ={popover} myId={me && me.id} members={members}
-            onRsvp={handleRsvp} onEdit={(o) => openEdit(o)} onDelete={(o) => deleteFromPopover(o)} onClose={() => setPopover(null)} />
+            onRsvp={handleRsvp} onEdit={(o) => openEdit(o)} onDelete={(o) => deleteFromPopover(o)} onClose={() => setPopover(null)}
+            onViewProposal={openProposalReview} onProposeOnCalendar={openProposeReview} />
         ) : null}
       </div>
     </div>
@@ -496,7 +651,7 @@ function DayPopover({ date, items, onOpen, onClose }) {
 }
 
 // ── WEEK / DAY (time grid) ─────────────────────────────────────────────────────
-function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, comparing, today, onSlot, onOpen, onReschedule, onTime, gridRef, nowTick, scheduling, schedStart, schedEnd }) {
+function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, comparing, today, onSlot, onOpen, onReschedule, onTime, gridRef, nowTick, scheduling, schedStart, schedEnd, propBand }) {
   // teams day-columns: in Day view with people added, each COLUMN is a person (You + each)
   const teamsMode = view === 'day' && (people || []).length > 0;
   const days = view === 'day' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(cursor), i));
@@ -515,18 +670,29 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
       // color by THIS column's owner response — so a meeting YOU declined shows faded in your column even
       // while you're viewing others (was always solid: the per-column map skipped _rsvp). Each person's
       // column reflects THAT person's status (organizer = solid, declined = greyed, pending = hatched).
-      return layoutDay(blocks.map((o) => ({ ...o, _color: col.color, _owner: col, _rsvp: rsvpStateFor(o, col.id), _tkey: `${o._key}__${col.id}` })));
+      return layoutDay(blocks.map((o) => { const r = rsvpStateFor(o, col.id); return { ...o, _color: col.color, _owner: col, _rsvp: r, _mine: !!col.isMe && r === 'organizer', _tkey: `${o._key}__${col.id}` }; }));
     }
     return layoutDay(taggedOcc.filter((o) => !o.allDay && sameDay(startOfDay(o._start), col.day)));
   };
 
-  const slotClick = (col, e) => {
-    if (dragged.current) return;        // ignore the click that trails a drag-drop
+  const composing = !!(propBand && propBand.compose);
+  const _slotMins = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const y = e.clientY - rect.top;
-    let mins = Math.round((y / HOUR_PX) * 60 / 15) * 15;
-    mins = Math.max(0, Math.min(1410, mins));
-    onSlot(teamsMode ? cursor : col.day, mins);
+    return Math.max(0, Math.min(1410, Math.round((y / HOUR_PX) * 60 / 15) * 15));
+  };
+  // SINGLE click only acts while SCHEDULING (set the time) or COMPOSING a proposal (move the band). In plain
+  // browse — or while an organizer reviews a proposal — a single click does NOTHING (no accidental create).
+  const onColClick = (col, e) => {
+    if (dragged.current) return;        // ignore the click that trails a drag-drop
+    if (!scheduling && !composing) return;
+    onSlot(teamsMode ? cursor : col.day, _slotMins(e));
+  };
+  // DOUBLE click on the empty timeline opens the create scheduler — only in plain browse (not while
+  // scheduling/composing/reviewing, where a band is already on the grid).
+  const onColDblClick = (col, e) => {
+    if (scheduling || propBand) return;
+    onSlot(teamsMode ? cursor : col.day, _slotMins(e));
   };
 
   const now = new Date(nowTick);
@@ -569,9 +735,8 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
     if ((e.button != null && e.button !== 0) || !bodyRef.current) return;
     if (kind === 'event') {
       if (occ.allDay) return;
-      if (occ._owner && !occ._owner.isMe) return;        // only YOUR own events are draggable (person-owned
-      // blocks carry _owner with no isMe → not draggable; your own blocks have isMe:true → draggable; a
-      // plain block with no _owner short-circuits → draggable). Was `=== false`, which never matched.
+      if (!occ._mine) return;        // only events YOU ORGANIZE are reschedulable — a meeting you're only a
+      // GUEST of (someone else's organized time) can't be dragged; propose a new time instead.
       if (occ.recurrence && occ.recurrence !== 'none') return;    // recurring → edit via the form
     }
     e.stopPropagation();
@@ -674,7 +839,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
             const dayItems = colTimed(col);
             const showProposed = scheduling && schedStart && schedEnd && sameDay(startOfDay(schedStart), teamsMode ? cursor : col.day);
             return (
-              <div key={col.id || ci} className="cal-tg-col" onClick={(e) => slotClick(col, e)}>
+              <div key={col.id || ci} className="cal-tg-col" onClick={(e) => onColClick(col, e)} onDoubleClick={(e) => onColDblClick(col, e)}>
                 {Array.from({ length: 24 }, (_, h) => <div key={h} className="cal-tg-line" style={{ top: h * HOUR_PX }} />)}
 
                 {/* every owner's events, laned together, colored by owner + avatar (so you see whose it is) */}
@@ -683,7 +848,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                   const w = 100 / (o._cols || 1);
                   const otherOwner = comparing && !teamsMode && o._owner && !o._owner.isMe;
                   return (
-                    <button type="button" key={o._tkey || o._key} className={`cal-tg-ev${otherOwner ? ' cal-tg-ev--other' : ''}${o._owner && o._owner.isMe && (!o.recurrence || o.recurrence === 'none') ? ' cal-tg-ev--drag' : ''}${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-tg-ev--${o._rsvp}` : ''}`}
+                    <button type="button" key={o._tkey || o._key} className={`cal-tg-ev${otherOwner ? ' cal-tg-ev--other' : ''}${o._mine && (!o.recurrence || o.recurrence === 'none') ? ' cal-tg-ev--drag' : ''}${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-tg-ev--${o._rsvp}` : ''}`}
                       title={`${o.title} · ${fmtTimeRange(o._start, o._end)}${otherOwner ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}
                       style={{ top: g.top, height: g.height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)`, background: o._color || o.color }}
                       onPointerDown={(e) => startDrag(e, 'event', o, ci)}
@@ -704,6 +869,13 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                   const eMin = Math.max(sMin + 15, schedEnd.getHours() * 60 + schedEnd.getMinutes());
                   return <div className="cal-tg-proposed" style={{ top: (sMin / 60) * HOUR_PX, height: ((eMin - sMin) / 60) * HOUR_PX }}
                     onPointerDown={(e) => startDrag(e, 'proposed', null, ci)}><span>New meeting</span></div>;
+                })() : null}
+
+                {/* a proposed-time being REVIEWED — blinks across every column so conflicts are obvious */}
+                {propBand && propBand.start && sameDay(startOfDay(propBand.start), teamsMode ? cursor : col.day) ? (() => {
+                  const sMin = propBand.start.getHours() * 60 + propBand.start.getMinutes();
+                  const eMin = Math.max(sMin + 15, propBand.end ? propBand.end.getHours() * 60 + propBand.end.getMinutes() : sMin + 60);
+                  return <div className={`cal-tg-propband${propBand.compose ? ' cal-tg-propband--compose' : ''}`} style={{ top: (sMin / 60) * HOUR_PX, height: ((eMin - sMin) / 60) * HOUR_PX }}><span>{propBand.compose ? 'Your new time' : 'Proposed'}</span></div>;
                 })() : null}
 
                 {(teamsMode ? sameDay(colDay, today) : sameDay(col.day, today)) ? <div className="cal-tg-now" style={{ top: (nowMins / 60) * HOUR_PX }}><span className="cal-tg-now-dot" /></div> : null}

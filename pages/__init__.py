@@ -4,6 +4,7 @@ from .store import (  # noqa: F401
     ensure_schema,
     create_page,
     ensure_transcript_folder,
+    ensure_initiatives_folder,
     list_pages,
     get_page,
     update_page_meta,

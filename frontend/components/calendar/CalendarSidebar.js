@@ -7,6 +7,7 @@ import { useState, useRef, useEffect } from 'react';
 import MiniMonth from './MiniMonth';
 import MeetWith from './MeetWith';
 import InlineScheduler from './InlineScheduler';
+import ProposalPanel from './ProposalPanel';
 
 function CreateMenu({ onCreate }) {
   const [open, setOpen] = useState(false);
@@ -41,7 +42,9 @@ export default function CalendarSidebar({
   scheduling, cursor, onPickDate, rangeStart, rangeEnd, onCreate,
   members, me, people, onAddPerson, onRemovePerson, onTogglePerson, requiredIds,
   draft, start, end, onTime, schedKey, allEvents, initiativeOpts, myId, onRsvp, onSave, onCancel, onDelete, saving,
+  proposalReview, proposeReview, onProposeMoveDay, onProposeSetTime, onProposeSend, onReviewPrev, onReviewNext, onReviewAccept, onReviewDecline, onReviewClose,
 }) {
+  const reviewing = !!(proposalReview || proposeReview);
   // The panel keeps ITS structure (Create · mini-month · Meet with) at all times; picking a Create
   // option just reveals the scheduler form BELOW "Meet with" — it never swaps to a separate section.
   // ONE panel, normal width: Create · mini-month · Meet with · (the form opens BELOW, in-place — the panel
@@ -50,10 +53,18 @@ export default function CalendarSidebar({
     <aside className="cal-side">
       <div className="cal-side-section"><CreateMenu onCreate={onCreate} /></div>
       <div className="cal-side-section"><MiniMonth value={cursor} onPick={onPickDate} rangeStart={rangeStart} rangeEnd={rangeEnd} /></div>
-      <div className={`cal-side-section${scheduling ? '' : ' cal-side-grow'}`}>
-        <MeetWith members={members} me={me} people={people} onAdd={onAddPerson} onRemove={onRemovePerson} onToggleVisible={onTogglePerson} requiredIds={requiredIds} />
+      <div className={`cal-side-section${scheduling || reviewing ? '' : ' cal-side-grow'}`}>
+        <MeetWith members={members} me={me} people={people} onAdd={onAddPerson} onRemove={onRemovePerson} onToggleVisible={onTogglePerson} requiredIds={requiredIds} readOnly={reviewing} />
       </div>
-      {scheduling ? (
+      {/* a proposed time being composed (attendee) or reviewed (organizer) → its controls live HERE, in the
+          left panel, while the blinking band + everyone's calendar stay on the grid. */}
+      {reviewing ? (
+        <div className="cal-side-section cal-side-grow">
+          <ProposalPanel compose={proposeReview} review={proposalReview} members={members}
+            onMoveDay={onProposeMoveDay} onSetTime={onProposeSetTime} onSend={onProposeSend}
+            onPrev={onReviewPrev} onNext={onReviewNext} onAccept={onReviewAccept} onDecline={onReviewDecline} onClose={onReviewClose} />
+        </div>
+      ) : scheduling ? (
         <div className="cal-side-section cal-side-grow">
           <InlineScheduler key={schedKey} draft={draft} start={start} end={end} onTime={onTime} people={people} me={me}
             allEvents={allEvents} initiativeOpts={initiativeOpts} members={members} myId={myId} onRsvp={onRsvp}

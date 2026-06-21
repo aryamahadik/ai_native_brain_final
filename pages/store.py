@@ -40,7 +40,8 @@ _COMMENTS = "page_comments"
 BLOCK_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code", "divider",
                "table", "image", "bookmark", "database", "embed",
-               "equation", "table_of_contents", "subpage", "synced", "columns")
+               "equation", "table_of_contents", "subpage", "synced", "columns",
+               "initiative_view")
 _DB_PROP_TYPES = ("text", "number", "select", "status", "date", "checkbox", "url", "person", "multi_select",
                   "formula", "created_time", "last_edited_time", "email", "phone")
 _EMBED_KINDS = ("initiative", "report", "chat", "teammate", "product", "launch", "meeting")
@@ -235,6 +236,11 @@ def _clean_block(b):
         out["ref_id"] = str(b.get("ref_id") or "")[:80]
         out["label"] = str(b.get("label") or "")[:300]
         out["meta"] = b.get("meta") if isinstance(b.get("meta"), dict) else {}
+    elif t == "initiative_view":
+        # a read-only LIVE dashboard of one initiative (renders aggregated counts-by-category fetched at
+        # view time; stores ONLY the reference + a label snapshot — never any signal records)
+        out["ref_id"] = str(b.get("ref_id") or "")[:80]
+        out["label"] = str(b.get("label") or "")[:300]
     elif t == "divider":
         pass
     elif t == "equation":
@@ -306,7 +312,7 @@ def _shape_page(r):
         "locked": bool(r.get("locked")),        # page is read-only (edit-locked)
         "verified": bool(r.get("verified")),    # page marked verified/trusted
         "is_folder": bool(r.get("is_folder")),  # a container (folder), not a document
-        "kind": r.get("kind") if r.get("kind") in ("page", "folder", "transcript") else ("folder" if r.get("is_folder") else "page"),
+        "kind": r.get("kind") if r.get("kind") in ("page", "folder", "transcript", "initiatives") else ("folder" if r.get("is_folder") else "page"),
         "order": float(r.get("pos") or 0),
         "archived": bool(r.get("archived")),
         "rev": _int(r.get("rev")),
@@ -341,7 +347,7 @@ def create_page(title="", icon="", parent_id=None, visibility="private", is_fold
     now = _now()
     pid = f"pg_{uuid.uuid4().hex[:12]}"
     vis = visibility if visibility in ("public", "private") else "private"
-    kind = kind if kind in ("page", "folder", "transcript") else ("folder" if is_folder else "page")
+    kind = kind if kind in ("page", "folder", "transcript", "initiatives") else ("folder" if is_folder else "page")
     # new pages sort to the top: order = -now-epoch-ish via a descending counter (use a large base − count)
     try:
         rows = _arcade(f"SELECT max(pos) as mx FROM {_PAGES}", None, target)
@@ -385,6 +391,30 @@ def ensure_transcript_folder(target=None):
             pass
         return create_page(title="Transcript", icon="📁", parent_id=None, visibility="public",
                            is_folder=True, kind="transcript", target=target)
+
+
+_initiatives_lock = threading.Lock()
+
+
+def ensure_initiatives_folder(target=None):
+    """Find (or create) the per-workspace pinned 'Initiatives' folder (kind='initiatives'). Idempotent.
+    Holds the initiative dashboard pages the user maps from the Initiatives section."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_PAGES} WHERE kind='initiatives' AND (archived IS NULL OR archived=false) LIMIT 1", None, target)
+        if rows:
+            return _shape_page(rows[0])
+    except Exception as e:
+        print("[pages] initiatives folder lookup failed:", e)
+    with _initiatives_lock:
+        try:
+            rows = _arcade(f"SELECT FROM {_PAGES} WHERE kind='initiatives' AND (archived IS NULL OR archived=false) LIMIT 1", None, target)
+            if rows:
+                return _shape_page(rows[0])
+        except Exception:
+            pass
+        return create_page(title="Initiatives", icon="🎯", parent_id=None, visibility="public",
+                           is_folder=True, kind="initiatives", target=target)
 
 
 def list_pages(include_archived=False, target=None):
@@ -513,9 +543,11 @@ def save_blocks(pid, blocks, rev=None, target=None):
 def delete_page(pid, target=None):
     target = ensure_schema(target)
     try:
-        prows = _arcade(f"SELECT visibility, owner FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+        prows = _arcade(f"SELECT visibility, owner, kind FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
         if prows and not _can_see(prows[0]):     # SECURITY: can't delete a private page you don't own
             return False
+        if prows and prows[0].get("kind") in ("transcript", "initiatives"):
+            return False                          # pinned system folders are not user-deletable (authoritative guard)
         _arcade(f"DELETE FROM {_PAGES} WHERE id=:id", {"id": pid}, target, kind="command")
         _arcade(f"DELETE FROM {_BLOCKS} WHERE page_id=:id", {"id": pid}, target, kind="command")
         _arcade(f"DELETE FROM {_COMMENTS} WHERE page_id=:id", {"id": pid}, target, kind="command")

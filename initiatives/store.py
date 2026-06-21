@@ -268,22 +268,29 @@ def derive_identify(result, thread_id=None):
     cluster_signals = signals[:int(os.environ.get("INITIATIVE_CLUSTER_MAX", "5000"))]
     signals = signals[:int(os.environ.get("INITIATIVE_SIGNALS_CAP", "120"))]   # compact display + source-mix
 
-    # source mix — prefer the investigation's ranked by_integration_outcome, else count the signals
+    # source mix — count EVERY scoped signal by integration so the breakdown SUMS to signals_total and
+    # includes record-only integrations (jira/notion/…), then overlay success/failure from the investigation's
+    # by_integration_outcome. (Counting by_integration_outcome alone is EVENT-only → it drops record signals,
+    # so "Signals N" wouldn't match the integration breakdown — the exact mismatch we're fixing.)
+    cnt = {}
+    for s in cluster_signals:
+        itg = s.get("integration")
+        if itg:
+            cnt[itg] = cnt.get(itg, 0) + 1
+    outcomes = {}
     bio = events.get("by_integration_outcome")
-    source_mix = []
-    if isinstance(bio, list) and bio:
-        for m in bio[:12]:
+    if isinstance(bio, list):
+        for m in bio:
             if isinstance(m, dict) and m.get("integration"):
-                source_mix.append({"integration": m.get("integration"), "total": _int(m.get("total")),
-                                   "success": _int(m.get("success")), "failure": _int(m.get("failure"))})
-    if not source_mix and cluster_signals:
-        cnt = {}
-        for s in cluster_signals:
-            it = s.get("integration")
-            if it:
-                cnt[it] = cnt.get(it, 0) + 1
-        source_mix = [{"integration": k, "total": v, "success": 0, "failure": 0}
+                outcomes[m["integration"]] = {"success": _int(m.get("success")), "failure": _int(m.get("failure"))}
+    if cnt:
+        source_mix = [{"integration": k, "total": v,
+                       "success": outcomes.get(k, {}).get("success", 0), "failure": outcomes.get(k, {}).get("failure", 0)}
                       for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:12]]
+    else:   # no signal carried an integration → fall back to the event breakdown
+        source_mix = [{"integration": m.get("integration"), "total": _int(m.get("total")),
+                       "success": _int(m.get("success")), "failure": _int(m.get("failure"))}
+                      for m in (bio or [])[:12] if isinstance(m, dict) and m.get("integration")]
     return {"signals_list": signals, "signals_total": signals_total, "source_mix": source_mix,
             "cluster_signals": cluster_signals}
 
@@ -358,7 +365,8 @@ def create_from_investigation(payload, target=None):
         "signals": ident.get("signals_total") or d["signals"],
         "confidence": d["confidence"],
         "confidence_pct": d["confidence_pct"],
-        "tc": d["tc"],
+        # I/E/C bars: I = the full grounded signal count (== the Signals column), not the survivor subset
+        "tc": {**d["tc"], "i": ident.get("signals_total") or d["tc"].get("i")},
         "owner": _owner_fields(),
         "assignee": {},   # unassigned at create; the user assigns a workspace member later
         "archived": False,

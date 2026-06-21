@@ -2,18 +2,19 @@
 
 /* EventPopover — the Google-Calendar-style event CARD that pops up when you click an event (in the grid,
    the month "+N more", or the notifications bell). Shows all details; an invited guest responds Going?
-   Yes/No/Maybe; the JOIN button only appears once you've accepted (or Maybe) AND it's meeting time; the
-   organizer gets Edit/Delete. Never the left panel — this floats over the calendar like Google's card. */
+   Yes/No/Maybe and can PROPOSE A NEW TIME; the organizer accepts/declines proposals (accept reschedules the
+   shared event for everyone at once). The JOIN button only appears once you've accepted (or Maybe) AND it's
+   meeting time. Never the left panel — this floats over the calendar like Google's card. */
 import { useState, useEffect, useMemo } from 'react';
 import Avatar from '@/lib/avatars';
 import { openMeeting } from '@/lib/meetingsApi';
 import { confirmDialog } from '@/lib/notify';
-import { WEEKDAYS_FULL, MONTHS, fmtTime, parseDT } from './calUtils';
+import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
 
 const LEAD_MS = 5 * 60 * 1000;     // join opens 5 min before start…
 const GRACE_MS = 30 * 60 * 1000;   // …through 30 min after start (or while live)
 
-export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDelete, onClose }) {
+export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDelete, onClose, onViewProposal, onProposeOnCalendar }) {
   const [tick, setTick] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setTick(Date.now()), 20000); return () => clearInterval(t); }, []);
   useEffect(() => {
@@ -62,6 +63,18 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
     maybe: { d: 'M6 6a2 2 0 1 1 2.6 1.9c-.6.2-.6.6-.6 1.1M8 12h.01', bg: '#f4b400' },
   };
 
+  // ── propose-a-new-time ──
+  const allProps = Array.isArray(occ.proposals) ? occ.proposals : [];
+  const pendingProps = allProps.filter((p) => p && p.status === 'pending');
+  const myPending = pendingProps.find((p) => String(p.by) === me);
+  // propose-a-time only for a single TIMED meeting you're invited to — not a recurring series (no
+  // per-occurrence model) and not an all-day block (matches the drag-reschedule guard + the backend).
+  const canPropose = occ.is_meeting && amGuest && !amOrg && !occ.all_day && (!occ.recurrence || occ.recurrence === 'none');
+  const fmtProp = (p) => {
+    const ps = parseDT(p.start); const pe = parseDT(p.end);
+    if (!ps) return '';
+    return `${WEEKDAYS[ps.getDay()]}, ${MONTHS_SHORT[ps.getMonth()]} ${ps.getDate()} · ${fmtTime(ps)}${pe ? ` – ${fmtTime(pe)}` : ''}`;
+  };
   const doDelete = async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(occ); };
 
   return (
@@ -92,6 +105,26 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
             <div className="cal-evpop-hint">Respond <b>Yes</b> below to get the join link when it’s time.</div>
           ) : null}
 
+          {/* ORGANIZER: pending proposed times → accept (reschedules for everyone) / decline */}
+          {amOrg && pendingProps.length ? (
+            <div className="cal-prop-block">
+              <div className="cal-prop-hd">Proposed times</div>
+              <div className="cal-prop-tip">Open one in the calendar to see it against everyone’s schedule — then accept or decline there.</div>
+              {pendingProps.map((p) => (
+                <div className="cal-prop-card" key={p.id}>
+                  <div className="cal-prop-info">
+                    <span className="cal-prop-by">{p.by_name || 'A guest'} proposed</span>
+                    <span className="cal-prop-when">{fmtProp(p)}</span>
+                  </div>
+                  <button type="button" className="cal-prop-view" onClick={() => onViewProposal(occ, p)}>
+                    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4.5" width="13" height="12" rx="2" /><path d="M3.5 8h13M7 2.5v3M13 2.5v3" /></svg>
+                    View in calendar
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           {/* Going? — only an invited guest responds */}
           {amGuest && !amOrg ? (
             <div className="cal-rsvp">
@@ -101,6 +134,18 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
                   <button type="button" key={st} className={`cal-rsvp-btn${myStatus === st ? ` on ${st}` : ''}`} onClick={() => onRsvp(occ.id, st)}>{lbl}</button>
                 ))}
               </div>
+            </div>
+          ) : null}
+
+          {/* GUEST: propose a new time → opens the calendar compose directly (pick time + see everyone's
+              conflicts in the left panel). No intermediate form. */}
+          {canPropose ? (
+            <div className="cal-prop-block">
+              {myPending ? <div className="cal-prop-mine">You proposed <b>{fmtProp(myPending)}</b> — waiting for the organizer.</div> : null}
+              <button type="button" className="cal-prop-open" onClick={() => onProposeOnCalendar(occ)}>
+                <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4.5" width="13" height="12" rx="2" /><path d="M3.5 8h13M7 2.5v3M13 2.5v3M10 10.5v3M8.5 12h3" /></svg>
+                {myPending ? 'Propose a different time' : 'Propose a new time'}
+              </button>
             </div>
           ) : null}
 

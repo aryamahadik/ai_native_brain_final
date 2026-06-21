@@ -139,6 +139,7 @@ export default function InlineScheduler({
       end: allDay ? dateKey(e) : `${dateKey(e)}T${pad2(e.getHours())}:${pad2(e.getMinutes())}:00`,
       all_day: allDay, color, location: location.trim(), description,
       guests, busy: busy === 'busy', visibility: 'default', recurrence,
+      out_of_office: !!ev.out_of_office,   // carried from the "Out of office" preset — drives auto-decline
       is_meeting: isMeeting,
       initiative_id: isMeeting ? (initiativeId || '') : '',
       initiative_name: isMeeting && initiativeId ? (initiativeOpts.find((o) => o.value === initiativeId)?.label || '') : '',
@@ -242,13 +243,6 @@ export default function InlineScheduler({
     <div className="cal-sched">
       <div className="cal-sched-top">
         <span className="cal-sched-ttl">{isNew ? (isMeeting ? 'New meeting' : 'New event') : 'Edit event'}</span>
-        <div className="cal-sched-actions">
-          {!isNew && onDelete ? (
-            <button type="button" className="cal-btn-ghost cal-btn-danger" onClick={async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(); }}>Delete</button>
-          ) : null}
-          <button type="button" className="cal-btn-ghost" onClick={onCancel}>Cancel</button>
-          <button type="button" className="cal-btn-primary" onClick={() => onSave(buildPayload())} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
-        </div>
       </div>
 
       <input ref={titleRef} className="cal-sched-title" placeholder="Add title" value={title}
@@ -271,6 +265,14 @@ export default function InlineScheduler({
         <label className="cal-check"><input type="checkbox" checked={allDay} onChange={(e) => setAllDayFlag(e.target.checked)} /><span>All day</span></label>
         <Dropdown className="cal-repeat-dd" value={recurrence} onChange={setRecurrence} options={REPEAT_OPTS} ariaLabel="Repeat" />
       </div>
+
+      {/* AI SUGGESTED TIMES — right after the "Meet with" people (only once you've added someone) */}
+      {(people || []).length > 0 ? (
+        <div className="cal-sched-avail">
+          <AvailabilityPanel attendees={attendees} allEvents={allEvents} excludeEventId={ev.id}
+            start={start} end={end} onPickSlot={(s, e) => onTime(s, e)} compact />
+        </div>
+      ) : null}
 
       <div className="cal-sched-div" />
 
@@ -297,16 +299,6 @@ export default function InlineScheduler({
           ) : null}
         </div>
       </div>
-
-      {/* AI suggested times — show ONLY once you've added someone (you need a time that works for them).
-          A solo event/Focus time shows nothing. The per-person timeline is gone (compact) — you already
-          see everyone's schedule in the calendar grid. */}
-      {(people || []).length > 0 ? (
-        <div className="cal-sched-avail">
-          <AvailabilityPanel attendees={attendees} allEvents={allEvents} excludeEventId={ev.id}
-            start={start} end={end} onPickSlot={(s, e) => onTime(s, e)} compact />
-        </div>
-      ) : null}
 
       <div className="cal-sched-div" />
 
@@ -352,6 +344,16 @@ export default function InlineScheduler({
       <div className="cal-sched-field cal-field--top">
         <Ico k="align" />
         <textarea className="cal-desc" placeholder="Add description" value={description} onChange={(e) => setDescription(e.target.value)} />
+      </div>
+
+      {/* actions at the BOTTOM of the panel (sticky so Save is always reachable) */}
+      <div className="cal-sched-footer">
+        {!isNew && onDelete ? (
+          <button type="button" className="cal-btn-ghost cal-btn-danger" onClick={async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(); }}>Delete</button>
+        ) : null}
+        <span className="cal-sched-footer-sp" />
+        <button type="button" className="cal-btn-ghost" onClick={onCancel}>Cancel</button>
+        <button type="button" className="cal-btn-primary" onClick={() => onSave(buildPayload())} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
       </div>
     </div>
   );

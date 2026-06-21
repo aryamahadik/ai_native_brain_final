@@ -42,6 +42,13 @@ export async function getTranscriptFolder() {
   return d.folder;
 }
 
+// Find (or create) the pinned per-workspace Initiatives folder (holds initiative dashboard pages).
+export async function getInitiativesFolder() {
+  const d = await call('/api/pages/initiatives-folder');
+  if (!d?.ok || !d.folder) throw new Error(d?.error || 'Could not load the Initiatives folder');
+  return d.folder;
+}
+
 // Move a page/folder under a new parent (null = root). Returns the fresh page meta.
 export async function movePage(pid, parent_id) {
   return updatePageMeta(pid, { parent_id: parent_id || null });

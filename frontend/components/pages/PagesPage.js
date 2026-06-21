@@ -10,7 +10,8 @@
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { listPages, createPage, deletePage, saveBlocks, updatePageMeta, getTranscriptFolder, movePage } from '@/lib/pagesApi';
+import { listPages, createPage, deletePage, saveBlocks, updatePageMeta, getTranscriptFolder, getInitiativesFolder, movePage } from '@/lib/pagesApi';
+import { listInitiatives } from '@/lib/initiativesApi';
 import { confirmDialog } from '@/lib/notify';
 import PageEditor from './PageEditor';
 import EmojiPicker from './EmojiPicker';
@@ -82,6 +83,40 @@ function Floating({ anchor, className, role, zIndex = 250, gap = 4, onDismiss, c
   );
 }
 
+// the chooser shown from the pinned Initiatives folder: pick an initiative to MAP into a new dashboard page
+function InitRailPicker({ onPick, busyId }) {
+  const [items, setItems] = useState(null);
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    let alive = true;
+    listInitiatives()
+      .then((r) => { if (alive) setItems((r.items || []).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', sub: i.stage || '', signals: i.signals }))); })
+      .catch(() => { if (alive) setItems([]); });
+    return () => { alive = false; };
+  }, []);
+  const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <>
+      <div className="piv-rp-hd"><span className="piv-rp-ic">🎯</span> Add an initiative</div>
+      <input className="piv-rp-search" autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="piv-rp-list">
+        {items === null ? <div className="piv-rp-empty">Loading…</div>
+          : filtered.length === 0 ? <div className="piv-rp-empty">No initiatives yet. Create one from a completed investigation in the Initiatives section.</div>
+            : filtered.map((it) => (
+              <button type="button" key={it.id} className="piv-rp-opt" disabled={!!busyId} onClick={() => onPick(it)}>
+                <span className="piv-rp-ic">🎯</span>
+                <span className="piv-rp-main">
+                  <span className="piv-rp-label">{it.label}</span>
+                  <span className="piv-rp-sub">{it.sub || 'initiative'}{it.signals ? ` · ${(it.signals).toLocaleString()} signals` : ''}</span>
+                </span>
+                {busyId === it.id ? <span className="piv-rp-spin" /> : null}
+              </button>
+            ))}
+      </div>
+    </>
+  );
+}
+
 // page-list filters (by visibility + state)
 const PAGE_FILTERS = [
   { value: 'all', label: 'All pages' },
@@ -110,6 +145,10 @@ export default function PagesPage() {
   const [newMenu, setNewMenu] = useState(false);
   const [transcriptId, setTranscriptId] = useState(null);
   const [transcriptFolder, setTranscriptFolder] = useState(null);  // the pinned folder object (fallback if listPages raced)
+  const [initiativesId, setInitiativesId] = useState(null);
+  const [initiativesFolder, setInitiativesFolder] = useState(null);  // the pinned Initiatives folder object
+  const [initPick, setInitPick] = useState(null);  // { x, top, bottom } anchor for the "add initiative" chooser
+  const [initBusy, setInitBusy] = useState(null);  // id of the initiative currently being mapped into a page
   const [dragId, setDragId] = useState(null);      // item being dragged
   const [dropId, setDropId] = useState(null);      // item (or '__root__') being hovered as a drop target
   const [menu, setMenu] = useState(null);          // { id, x, top, bottom } anchor for the floating context menu
@@ -121,8 +160,9 @@ export default function PagesPage() {
 
   const load = useCallback(() => {
     let live = true; setErr(null);
-    // ensure the pinned Transcript folder exists, then load the tree (which includes it)
+    // ensure the pinned Transcript + Initiatives folders exist, then load the tree (which includes them)
     getTranscriptFolder().then((f) => { if (live && f) { setTranscriptId(f.id); setTranscriptFolder(f); } }).catch(() => {});
+    getInitiativesFolder().then((f) => { if (live && f) { setInitiativesId(f.id); setInitiativesFolder(f); } }).catch(() => {});
     listPages().then((ps) => { if (!live) return; setPages(ps); setActive((cur) => cur || (ps.find((p) => !p.is_folder) || {}).id || null); })
       .catch((e) => { if (live) setErr(e.message || 'Could not load pages'); });
     return () => { live = false; };
@@ -140,6 +180,36 @@ export default function PagesPage() {
     document.addEventListener('mousedown', h); document.addEventListener('keydown', k);
     return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
   }, [menu]);
+  useEffect(() => {
+    if (!initPick) return undefined;
+    const h = (e) => { if (!e.target.closest || !e.target.closest('.piv-railpick')) setInitPick(null); };
+    const k = (e) => { if (e.key === 'Escape') setInitPick(null); };
+    document.addEventListener('mousedown', h); document.addEventListener('keydown', k);
+    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
+  }, [initPick]);
+
+  // open the "add initiative" chooser anchored to a row/button
+  const openInitPick = useCallback((e) => {
+    e.preventDefault(); e.stopPropagation(); setMenu(null);
+    const r = (e.currentTarget.closest('.pg-rail-item') || e.currentTarget).getBoundingClientRect();
+    setInitPick({ x: r.left, top: r.top, bottom: r.bottom });
+  }, []);
+
+  // map a chosen initiative into a NEW dashboard page inside the pinned Initiatives folder, then open it
+  const addInitiativePage = useCallback(async (it) => {
+    if (!initiativesId || initBusy) return;
+    setInitBusy(it.id);
+    try {
+      const p = await createPage({ title: it.label || 'Initiative', icon: '🎯', parent_id: initiativesId });
+      const blocks = [{ id: `b_${Math.random().toString(36).slice(2, 11)}`, type: 'initiative_view', ref_id: it.id, label: it.label || '' }];
+      try { const res = await saveBlocks(p.id, blocks, p.rev || 0); if (res?.rev != null) p.rev = res.rev; } catch { /* keep page even if seed fails */ }
+      setPages((prev) => ((prev || []).some((x) => x.id === p.id) ? prev : [p, ...(prev || [])]));
+      setExpanded((s) => new Set([...s, initiativesId]));
+      setActive(p.id);
+      setInitPick(null);
+    } catch (e) { setErr(e.message || 'Could not add the initiative'); }
+    finally { setInitBusy(null); }
+  }, [initiativesId, initBusy]);
 
   const updateLocal = useCallback((id, patch) => {
     setPages((prev) => (prev || []).map((x) => (x.id === id ? { ...x, ...patch } : x)));
@@ -175,7 +245,7 @@ export default function PagesPage() {
 
   const onDelete = useCallback(async (id, e) => {
     e?.stopPropagation(); setMenu(null);
-    if (id === transcriptId) return;   // the pinned Transcript folder can't be deleted
+    if (id === transcriptId || id === initiativesId) return;   // the pinned folders can't be deleted
     const list0 = pages || [];
     const target = list0.find((p) => p.id === id);
     const kids = list0.filter((p) => p.parent_id === id);
@@ -186,7 +256,7 @@ export default function PagesPage() {
     setPages((prev) => (prev || []).filter((p) => !toRemove.has(p.id)));
     if (toRemove.has(active)) { const rest = list0.filter((p) => !toRemove.has(p.id) && !p.is_folder); setActive(rest[0] ? rest[0].id : null); }
     try { await deletePage(id); } catch { load(); }
-  }, [pages, active, load, transcriptId]);
+  }, [pages, active, load, transcriptId, initiativesId]);
 
   const onMeta = useCallback((p) => {
     if (!p) return;
@@ -233,7 +303,7 @@ export default function PagesPage() {
     if (realDst && (realDst === srcId || isDescendant(realDst, srcId))) return false;  // no cycle
     const src = byId[srcId];
     if (src && (src.parent_id || null) === (realDst || null)) return false;             // already there
-    if (srcId === transcriptId) return false;                                           // don't move the pinned folder
+    if (srcId === transcriptId || srcId === initiativesId) return false;                // don't move the pinned folders
     return true;
   };
   const doMove = useCallback(async (srcId, dstId) => {
@@ -258,7 +328,7 @@ export default function PagesPage() {
           className={`pg-rail-item${active === p.id ? ' on' : ''}${isFolder ? ' pg-rail-item--folder' : ''}${dragId === p.id ? ' pg-rail-item--dragging' : ''}${dropping ? ' pg-rail-item--drop' : ''}`}
           style={{ paddingLeft: 6 + depth * 15 }}
           role="button" tabIndex={0}
-          draggable={p.id !== transcriptId}
+          draggable={p.id !== transcriptId && p.id !== initiativesId}
           onDragStart={(e) => { e.stopPropagation(); dragRef.current = p.id; setDragId(p.id); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); } catch { /* ignore */ } }}
           onDragEnd={() => { dragRef.current = null; setDragId(null); setDropId(null); }}
           onDragOver={(e) => { if (canDrop(dragRef.current, p.id)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (dropId !== p.id) setDropId(p.id); } }}
@@ -284,7 +354,7 @@ export default function PagesPage() {
             <span className="pg-rail-name">{p.title || (isFolder ? 'Untitled folder' : 'Untitled')}</span>
           )}
           {p.visibility === 'private' && !isFolder ? <span className="pg-rail-lock" title="Private — only you">🔒</span> : null}
-          <span className="pg-rail-add" role="button" tabIndex={-1} title={isFolder ? 'Add inside' : 'Add a sub-page'} onClick={(e) => { e.stopPropagation(); createWith({ parent_id: p.id }); }}><Ic d={I.plus} size={13} /></span>
+          <span className="pg-rail-add" role="button" tabIndex={-1} title={p.id === initiativesId ? 'Add an initiative' : (isFolder ? 'Add inside' : 'Add a sub-page')} onClick={(e) => { e.stopPropagation(); if (p.id === initiativesId) openInitPick(e); else createWith({ parent_id: p.id }); }}><Ic d={I.plus} size={13} /></span>
           <span className="pg-rail-more" role="button" tabIndex={-1} title="More" onClick={(e) => openMenu(p.id, e)}><Ic d={I.more} size={14} /></span>
         </div>
         {open && kids.length ? kids.map((k) => renderNode(k, depth + 1)) : null}
@@ -298,7 +368,8 @@ export default function PagesPage() {
   // prefer the in-tree node; fall back to the fetched folder object so the pinned section renders even
   // if listPages() raced ahead of the lazy folder creation on a fresh workspace's first load
   const transcript = (transcriptId && byId[transcriptId]) || transcriptFolder;
-  const rootItems = childrenOf(null).filter((p) => p.id !== transcriptId);   // tree minus the pinned Transcript folder
+  const initiatives = (initiativesId && byId[initiativesId]) || initiativesFolder;
+  const rootItems = childrenOf(null).filter((p) => p.id !== transcriptId && p.id !== initiativesId);   // tree minus the pinned folders
 
   return (
     <div className="pg-page">
@@ -345,12 +416,12 @@ export default function PagesPage() {
             rootItems.map((p) => renderNode(p, 0))
           )}
         </div>
-        {transcript && !filtering ? (
+        {(transcript || initiatives) && !filtering ? (
           <div className="pg-rail-pinned">
-            {renderNode(transcript, 0)}
+            {initiatives ? renderNode(initiatives, 0) : null}
+            {transcript ? renderNode(transcript, 0) : null}
           </div>
         ) : null}
-        <button className="pg-new-wide" onClick={() => createWith({})} disabled={creating}><Ic d={I.plus} size={15} /> New page</button>
       </aside>
 
       <main className="pg-main">
@@ -372,18 +443,27 @@ export default function PagesPage() {
 
       {menu && menuItem ? (
         <Floating anchor={menu} className="pg-ctx" role="menu" zIndex={240} gap={2} onDismiss={() => setMenu(null)}>
+          {menu.id === initiativesId ? (
+            <><button className="pg-ctx-opt" onClick={(e) => { openInitPick(e); }}><span style={{ fontSize: 14 }}>🎯</span> Add initiative</button><div className="pg-ctx-sep" /></>
+          ) : null}
           <button className="pg-ctx-opt" onClick={() => createWith({ parent_id: menu.id })}><Ic d={I.doc} size={14} /> New page inside</button>
           <button className="pg-ctx-opt" onClick={() => createWith({ parent_id: menu.id, is_folder: true })}><Ic d={I.folderPlus} size={14} /> New folder inside</button>
           <div className="pg-ctx-sep" />
           <button className="pg-ctx-opt" onClick={(e) => { const it = menuItem; setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: it.id, x: r.left, top: r.top, bottom: r.bottom }); }}><Ic d={I.smile} size={14} /> Change icon</button>
           <button className="pg-ctx-opt" onClick={() => { setRenaming(menu.id); setMenu(null); }}><Ic d={I.pencil} size={14} /> Rename</button>
-          {menu.id !== transcriptId ? (<><div className="pg-ctx-sep" /><button className="pg-ctx-opt pg-ctx-opt--danger" onClick={() => onDelete(menu.id)}><Ic d={I.trash} size={14} /> Delete</button></>) : null}
+          {(menu.id !== transcriptId && menu.id !== initiativesId) ? (<><div className="pg-ctx-sep" /><button className="pg-ctx-opt pg-ctx-opt--danger" onClick={() => onDelete(menu.id)}><Ic d={I.trash} size={14} /> Delete</button></>) : null}
         </Floating>
       ) : null}
 
       {iconPick ? (
         <Floating anchor={iconPick} className="pg-rail-iconpick" zIndex={250} gap={4} onDismiss={() => setIconPick(null)}>
           <EmojiPicker onPick={(emoji) => changeIcon(iconPick.id, emoji)} onRemove={() => changeIcon(iconPick.id, '')} onClose={() => setIconPick(null)} />
+        </Floating>
+      ) : null}
+
+      {initPick ? (
+        <Floating anchor={initPick} className="piv-railpick" zIndex={250} gap={4} onDismiss={() => setInitPick(null)}>
+          <InitRailPicker onPick={addInitiativePage} busyId={initBusy} />
         </Floating>
       ) : null}
     </div>

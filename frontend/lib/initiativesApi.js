@@ -44,6 +44,15 @@ export async function getInitiative(id) {
   return data.initiative;
 }
 
+// A SCALE-SAFE summary of an initiative for mapping into a Page: ONLY aggregated counts-by-category +
+// short text (by_integration / events-by-outcome / clusters / tc / confidence) — never raw signal rows.
+// Returns the summary object (throws on failure / missing).
+export async function getInitiativeSummary(id) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(id)}/summary`);
+  if (!data?.ok || !data.summary) throw new Error(data?.error || 'Could not load the initiative summary');
+  return data.summary;
+}
+
 // A page of a cluster's real signals (full detail + source_url). Returns the DataPage-style envelope:
 // { rows:[{id,integration,stream,route,external_id,label,fields:[{k,v}],facts:[{predicate,value}],source_url}],
 //   total, page, page_size, total_pages, has_more, ids_capped, cluster_title }.
@@ -136,7 +145,7 @@ export async function deleteInitiative(id) {
 }
 
 export default {
-  listInitiatives, getInitiative, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
+  listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,
 };

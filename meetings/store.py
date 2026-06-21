@@ -153,6 +153,53 @@ def set_rsvp(eid, user_id, status, target=None):
     return rsvps
 
 
+def add_proposal(eid, by_uid, by_name, start, end, target=None):
+    """An ATTENDEE proposes a new time. Appends a pending proposal to the event's `proposals` list."""
+    target = ensure_schema(target)
+    ev = get_event_raw(eid, target)
+    if not ev:
+        return None
+    props = ev.get("proposals") if isinstance(ev.get("proposals"), list) else []
+    for old in props:                       # a guest's NEW proposal supersedes their own prior pending one
+        if str(old.get("by")) == str(by_uid) and old.get("status") == "pending":
+            old["status"] = "superseded"
+    p = {"id": f"pr_{uuid.uuid4().hex[:10]}", "by": str(by_uid), "by_name": (by_name or "A guest")[:120],
+         "start": start, "end": end, "status": "pending", "created_at": _now()}
+    props.append(p)
+    try:
+        _arcade(f"UPDATE {_EVT} SET proposals=:p, updated_at=:u WHERE id=:id",
+                {"p": props, "u": _now(), "id": eid}, target, kind="command")
+    except Exception as e:
+        print("[meetings] add_proposal failed:", e)
+        return None
+    return p
+
+
+def set_proposal_status(eid, pid, status, target=None):
+    """Organizer accepts/declines a proposal. Returns the updated proposal (or None)."""
+    if status not in ("accepted", "declined", "pending"):
+        return None
+    target = ensure_schema(target)
+    ev = get_event_raw(eid, target)
+    if not ev:
+        return None
+    props = ev.get("proposals") if isinstance(ev.get("proposals"), list) else []
+    found = None
+    for p in props:
+        if str(p.get("id")) == str(pid):
+            p["status"] = status
+            found = p
+    if not found:
+        return None
+    try:
+        _arcade(f"UPDATE {_EVT} SET proposals=:p, updated_at=:u WHERE id=:id",
+                {"p": props, "u": _now(), "id": eid}, target, kind="command")
+    except Exception as e:
+        print("[meetings] set_proposal_status failed:", e)
+        return None
+    return found
+
+
 def mark_notified(eid, target=None):
     target = ensure_schema(target)
     try:

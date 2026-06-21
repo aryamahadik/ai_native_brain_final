@@ -155,6 +155,7 @@ def _shape(r):
         "guests": r.get("guests") if isinstance(r.get("guests"), list) else [],
         "notifications": r.get("notifications") if isinstance(r.get("notifications"), list) else [],
         "busy": r.get("busy") if isinstance(r.get("busy"), bool) else True,
+        "out_of_office": bool(r.get("out_of_office")),
         "visibility": r.get("visibility") or "default",
         "recurrence": r.get("recurrence") or "none",
         "meet_link": r.get("meet_link") or "",
@@ -165,6 +166,7 @@ def _shape(r):
         "initiative_name": r.get("initiative_name") or "",
         "meeting_state": r.get("meeting_state") or "scheduled",
         "rsvps": r.get("rsvps") if isinstance(r.get("rsvps"), dict) else {},
+        "proposals": r.get("proposals") if isinstance(r.get("proposals"), list) else [],   # attendee "propose a new time"
         "transcript_ref": r.get("transcript_ref") if isinstance(r.get("transcript_ref"), dict) else {},
         "started_at": r.get("started_at"),
         "ended_at": r.get("ended_at"),
@@ -211,6 +213,7 @@ def _payload(data, want_meet):
         "guests": _norm_guests(data.get("guests")),
         "notifications": _norm_notifications(data.get("notifications")),
         "busy": data.get("busy") if isinstance(data.get("busy"), bool) else True,
+        "out_of_office": bool(data.get("out_of_office")),
         "visibility": _clean_vis(data.get("visibility")),
         "recurrence": _clean_recur(data.get("recurrence")),
         "meet_link": (data.get("meet_link") or "").strip()[:200] or (_meet_code() if want_meet else ""),
@@ -260,6 +263,7 @@ def update_event(eid, data, target=None):
         "p_descr": p["description"], "p_guests": p["guests"], "p_notif": p["notifications"],
         "p_busy": p["busy"], "p_vis": p["visibility"], "p_recur": p["recurrence"],
         "p_meet": p["meet_link"] if want_meet else "", "p_ismtg": p["is_meeting"],
+        "p_ooo": p["out_of_office"],
         "p_initid": p["initiative_id"], "p_initnm": p["initiative_name"], "p_up": _now(), "id": eid,
     }
     # a RESCHEDULE (start time changed) re-arms the "meeting ready" announcement (the scheduler skips
@@ -271,7 +275,7 @@ def update_event(eid, data, target=None):
         _arcade(
             f"UPDATE {_TYPE} SET title=:p_title, starts_at=:p_start, ends_at=:p_end, all_day=:p_allday, "
             f"color=:p_color, location=:p_loc, description=:p_descr, guests=:p_guests, "
-            f"notifications=:p_notif, busy=:p_busy, visibility=:p_vis, recurrence=:p_recur, "
+            f"notifications=:p_notif, busy=:p_busy, out_of_office=:p_ooo, visibility=:p_vis, recurrence=:p_recur, "
             f"meet_link=:p_meet, is_meeting=:p_ismtg, initiative_id=:p_initid, initiative_name=:p_initnm, "
             f"updated_at=:p_up{set_renotify} WHERE id=:id",
             params, target, kind="command",

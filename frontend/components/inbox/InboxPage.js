@@ -10,12 +10,18 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { listInbox, markInboxRead, openMeeting } from '@/lib/meetingsApi';
 import './inbox.css';
 
+// EVERY meeting notification opens the event in the CALENDAR (its popup card) so the user takes the
+// decision there — respond / propose / join — instead of a context-free Join button in the inbox.
 const KIND_META = {
-  meeting_ready: { label: 'Meeting ready', icon: 'cal', join: true },
-  meeting_live: { label: 'Meeting live', icon: 'cam', join: true },
-  meeting_invite: { label: 'Invitation', icon: 'cal', join: true },
-  invite: { label: 'Invitation', icon: 'cal', view: true },   // calendar invite → opens it in the calendar
-  rsvp: { label: 'Response', icon: 'cal', view: true },       // a guest responded → open the event
+  meeting_ready: { label: 'Meeting ready', icon: 'cal', view: true },
+  meeting_live: { label: 'Meeting live', icon: 'cam', view: true },
+  meeting_invite: { label: 'Invitation', icon: 'cal', view: true },
+  invite: { label: 'Invitation', icon: 'cal', view: true },
+  rsvp: { label: 'Response', icon: 'cal', view: true },          // a guest responded → open the event
+  proposal: { label: 'New time proposed', icon: 'cal', view: true },  // attendee proposed a time → organizer opens to accept/decline
+  time_changed: { label: 'Time changed', icon: 'cal', view: true },   // a proposal was accepted → meeting moved
+  proposal_declined: { label: 'Proposal update', icon: 'cal', view: true },
+  ooo_declined: { label: 'Out of office', icon: 'cal', view: true },  // auto-declined while OOO → open to override
 };
 // jump to the Calendar section and open this event (handled by app/page.js + CalendarPage listeners)
 function openInCalendar(eid) {
@@ -64,7 +70,7 @@ export default function InboxPage() {
       <header className="ib-head">
         <div className="ib-eyebrow">Notifications</div>
         <h1 className="ib-title">Inbox</h1>
-        <p className="ib-sub">Meeting readiness and invites land here — join a call in one tap.</p>
+        <p className="ib-sub">Invites, responses and time changes land here — open one to respond or join in your calendar.</p>
       </header>
 
       {items === null ? (
@@ -73,7 +79,7 @@ export default function InboxPage() {
         <div className="ib-empty">
           <div className="ib-empty-ic"><Ic k="bell" size={22} /></div>
           <div className="ib-empty-title">You’re all caught up</div>
-          <p>When a meeting you’re invited to is ready to start, it’ll show up here with a Join button.</p>
+          <p>When you’re invited to a meeting — or its time changes — it’ll show up here. Open it to respond or join in your calendar.</p>
         </div>
       ) : (
         <div className="ib-list">

@@ -47,6 +47,23 @@ export async function rsvpMeeting(eid, status) {
   return (d && d.rsvps) || {};
 }
 
+// Attendee proposes a new time → { proposal, event }. Organizer accepts/declines a proposal → { event }.
+export async function proposeTime(eid, start, end) {
+  const d = await call(`/api/meetings/${encodeURIComponent(eid)}/propose-time`, { method: 'POST', body: { start, end } });
+  if (!d?.ok) throw new Error(d?.error || 'Could not send your proposal');
+  return d;
+}
+export async function acceptProposal(eid, pid) {
+  const d = await call(`/api/meetings/${encodeURIComponent(eid)}/proposals/${encodeURIComponent(pid)}/accept`, { method: 'POST' });
+  if (!d?.ok) throw new Error(d?.error || 'Could not accept the proposed time');
+  return d.event;
+}
+export async function declineProposal(eid, pid) {
+  const d = await call(`/api/meetings/${encodeURIComponent(eid)}/proposals/${encodeURIComponent(pid)}/decline`, { method: 'POST' });
+  if (!d?.ok) throw new Error(d?.error || 'Could not decline the proposed time');
+  return d.event;
+}
+
 // Workspace members for the guest picker → [{id,name,email,role,is_me}].
 export async function listWorkspaceMembers() {
   try { const d = await call('/api/workspace/members'); return (d && d.members) || []; }
@@ -74,6 +91,6 @@ export function openMeeting(eid) {
 }
 
 export default {
-  meetingsConfigured, joinMeeting, endMeeting, rsvpMeeting,
+  meetingsConfigured, joinMeeting, endMeeting, rsvpMeeting, proposeTime, acceptProposal, declineProposal,
   listWorkspaceMembers, listInbox, inboxUnread, markInboxRead, openMeeting,
 };

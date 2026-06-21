@@ -13,6 +13,7 @@ import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, pageAi, listComment
 import { toast } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
 import EmbedBlock from './EmbedBlock';
+import InitiativeView from './InitiativeView';
 import EquationBlock from './EquationBlock';
 import TocBlock from './TocBlock';
 import PageComments from './PageComments';
@@ -74,6 +75,8 @@ const TYPES = [
   // ── link a real product entity (inserts a card + a SCOPED picker for that kind only) ──
   { type: 'embed:initiative', label: 'Initiative', hint: 'Link an initiative', icon: '🎯' },
   { type: 'embed:product', label: 'Product', hint: 'Link a product', icon: '📦' },
+  // ── map a full initiative dashboard (live counts-by-category, scale-safe) ──
+  { type: 'initiative_view', label: 'Initiative dashboard', hint: 'Map an initiative — live counts by category', icon: '📊' },
 ];
 // AI writing-assistant actions (block menu → Ask AI)
 const AI_ACTIONS = [
@@ -82,7 +85,7 @@ const AI_ACTIONS = [
   { id: 'summarize', label: 'Summarize', icon: '≣' }, { id: 'simplify', label: 'Simplify', icon: '◎' },
   { id: 'continue', label: 'Continue writing', icon: '⟶' },
 ];
-const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage'];
+const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage'];
 const isNonText = (t) => NON_TEXT_TYPES.includes(t) || (typeof t === 'string' && t.startsWith('embed:'));
 const PLACEHOLDER = {
   paragraph: "Type '/' for commands…", heading_1: 'Heading 1', heading_2: 'Heading 2', heading_3: 'Heading 3',
@@ -262,6 +265,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   if (block.type === 'divider') body = <div className="pg-divider" />;
   else if (block.type === 'database') body = <PageDatabase block={block} onChange={onChange} />;
   else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={onChange} />;
+  else if (block.type === 'initiative_view') body = <InitiativeView block={block} onChange={onChange} />;
   else if (block.type === 'subpage') body = <SubpageBlock block={block} onOpenPage={onOpenPage} />;
   else if (block.type === 'equation') body = <EquationBlock block={block} onChange={onChange} />;
   else if (block.type === 'table_of_contents') body = <TocBlock headings={headings} onJump={onJump} />;
@@ -564,6 +568,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           rows: [{ id: `r_${Math.random().toString(36).slice(2, 9)}`, cells: {} }, { id: `r_${Math.random().toString(36).slice(2, 9)}`, cells: {} }] };
         if (arg === 'embed') return { id: b.id, type: 'embed', kind: 'initiative', ref_id: '', label: '', meta: {} };
         if (typeof arg === 'string' && arg.startsWith('embed:')) return { id: b.id, type: 'embed', kind: arg.slice(6), ref_id: '', label: '', meta: {} };
+        if (arg === 'initiative_view') return { id: b.id, type: 'initiative_view', ref_id: '', label: '' };
         if (arg === 'equation') return { id: b.id, type: 'equation', latex: '' };
         if (arg === 'table_of_contents') return { id: b.id, type: 'table_of_contents' };
         if (arg === 'divider') return { id: b.id, type: 'divider' };

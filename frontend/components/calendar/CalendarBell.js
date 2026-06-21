@@ -53,55 +53,78 @@ export default function CalendarBell({ events, myId, members, onOpen, onRsvp }) 
   }, [events, me, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const count = pendingCount + now.length;
-  const when = (s) => `${WEEKDAYS[s.getDay()]}, ${MONTHS_SHORT[s.getMonth()]} ${s.getDate()} · ${fmtTime(s)}`;
+  const when = (s, en) => `${WEEKDAYS[s.getDay()]}, ${MONTHS_SHORT[s.getMonth()]} ${s.getDate()} · ${fmtTime(s)}${en ? ` – ${fmtTime(en)}` : ''}`;
   const orgName = (ev) => (ev.organizer || {}).name || 'Someone';
+  const STATUS = {
+    accepted: { label: 'Going', cls: 'ok' }, declined: { label: 'Not going', cls: 'no' },
+    maybe: { label: 'Maybe', cls: 'maybe' }, pending: { label: 'Awaiting your reply', cls: 'pending' },
+  };
+  const Cam = () => <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="9.5" height="8" rx="1.6" /><path d="M12.5 9l4-2.2v6.4l-4-2.2Z" /></svg>;
 
   return (
     <div className="cal-bell-wrap" ref={ref}>
-      <button type="button" className="cal-iconbtn cal-bell" onClick={() => setOpen((o) => !o)} aria-label="Notifications">
+      <button type="button" className={`cal-iconbtn cal-bell${count ? ' has' : ''}`} onClick={() => setOpen((o) => !o)} aria-label="Notifications">
         <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M5.5 8a4.5 4.5 0 0 1 9 0c0 4 1.7 5.2 1.7 5.2H3.8S5.5 12 5.5 8Z" /><path d="M8.4 16.5a1.8 1.8 0 0 0 3.2 0" /></svg>
         {count ? <span className="cal-bell-badge">{count > 9 ? '9+' : count}</span> : null}
       </button>
       {open ? (
-        <div className="cal-pop cal-bell-pop" role="dialog">
-          {now.length ? (
-            <div className="cal-bell-sec">
-              <div className="cal-bell-sec-hd">Happening now</div>
-              {now.map(({ ev, s }) => (
-                <div className="cal-bell-row" key={`now_${ev.id}`}>
-                  <button type="button" className="cal-bell-main" onClick={() => { setOpen(false); onOpen(ev); }}>
-                    <span className="cal-bell-dot" style={{ background: ev.color }} />
-                    <span className="cal-bell-info"><span className="cal-bell-ttl">{ev.title || '(no title)'}</span><span className="cal-bell-sub">{when(s)}</span></span>
-                  </button>
-                  <button type="button" className="cal-bell-join" onClick={() => { setOpen(false); openMeeting(ev.id); }}>Join now</button>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          {invites.length ? (
-            <div className="cal-bell-sec">
-              <div className="cal-bell-sec-hd">Invitations</div>
-              {invites.map(({ ev, s, status }) => (
-                <div className="cal-bell-invite" key={`inv_${ev.id}`}>
-                  <button type="button" className="cal-bell-main" onClick={() => { setOpen(false); onOpen(ev); }}>
-                    <Avatar id={(byId.get(String((ev.organizer || {}).id)) || {}).avatar} seed={(ev.organizer || {}).email || ev.id} size={26} />
-                    <span className="cal-bell-info">
-                      <span className="cal-bell-ttl">{ev.title || '(no title)'}</span>
-                      <span className="cal-bell-sub">{orgName(ev)} · {when(s)}{({ accepted: ' · you: going', declined: ' · you: not going', maybe: ' · you: maybe' }[status]) || ''}</span>
-                    </span>
-                  </button>
-                  <div className="cal-bell-rsvp">
-                    <button type="button" className={`cal-bell-yes${status === 'accepted' ? ' on' : ''}`} onClick={() => onRsvp(ev.id, 'accepted')}>Yes</button>
-                    <button type="button" className={`cal-bell-no${status === 'declined' ? ' on' : ''}`} onClick={() => onRsvp(ev.id, 'declined')}>No</button>
-                    <button type="button" className={`cal-bell-maybe${status === 'maybe' ? ' on' : ''}`} onClick={() => onRsvp(ev.id, 'maybe')}>Maybe</button>
+        <div className="cal-bell-pop" role="dialog" aria-label="Notifications">
+          <div className="cal-bell-head">
+            <span className="cal-bell-head-t">Notifications</span>
+            {count ? <span className="cal-bell-head-n">{count}</span> : null}
+          </div>
+          <div className="cal-bell-body">
+            {now.length ? (
+              <div className="cal-bell-sec">
+                <div className="cal-bell-sec-hd">Happening now</div>
+                {now.map(({ ev, s, en }) => (
+                  <div className="cal-nt cal-nt--live" key={`now_${ev.id}`}>
+                    <span className="cal-nt-ic cal-nt-ic--live"><Cam /></span>
+                    <div className="cal-nt-main">
+                      <div className="cal-nt-kind"><span className="cal-nt-live-dot" />{ev.meeting_state === 'live' ? 'Live now' : 'Starting now'}</div>
+                      <button type="button" className="cal-nt-ttl" onClick={() => { setOpen(false); onOpen(ev); }}>{ev.title || '(no title)'}</button>
+                      <div className="cal-nt-sub">{when(s, en)}</div>
+                      <div className="cal-nt-acts">
+                        <button type="button" className="cal-nt-join" onClick={() => { setOpen(false); openMeeting(ev.id); }}><Cam /> Join now</button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          ) : null}
+                ))}
+              </div>
+            ) : null}
 
-          {!count ? <div className="cal-bell-empty">You’re all caught up.</div> : null}
+            {invites.length ? (
+              <div className="cal-bell-sec">
+                <div className="cal-bell-sec-hd">Invitations</div>
+                {invites.map(({ ev, s, en, status }) => {
+                  const sm = STATUS[status] || STATUS.pending;
+                  return (
+                    <div className="cal-nt cal-nt--invite" key={`inv_${ev.id}`}>
+                      <span className="cal-nt-av"><Avatar id={(byId.get(String((ev.organizer || {}).id)) || {}).avatar} seed={(ev.organizer || {}).email || ev.id} size={30} /></span>
+                      <div className="cal-nt-main">
+                        <div className="cal-nt-kind">{ev.is_meeting ? 'Meeting invitation' : 'Invitation'}<span className={`cal-nt-pill cal-nt-pill--${sm.cls}`}>{sm.label}</span></div>
+                        <button type="button" className="cal-nt-ttl" onClick={() => { setOpen(false); onOpen(ev); }}>{ev.title || '(no title)'}</button>
+                        <div className="cal-nt-sub">{orgName(ev)} invited you · {when(s, en)}</div>
+                        <div className="cal-nt-rsvp">
+                          <button type="button" className={`cal-nt-rb cal-nt-rb--yes${status === 'accepted' ? ' on' : ''}`} onClick={() => onRsvp(ev.id, 'accepted')}>Yes</button>
+                          <button type="button" className={`cal-nt-rb cal-nt-rb--no${status === 'declined' ? ' on' : ''}`} onClick={() => onRsvp(ev.id, 'declined')}>No</button>
+                          <button type="button" className={`cal-nt-rb cal-nt-rb--maybe${status === 'maybe' ? ' on' : ''}`} onClick={() => onRsvp(ev.id, 'maybe')}>Maybe</button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {!count ? (
+              <div className="cal-bell-empty">
+                <span className="cal-bell-empty-ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6Z" /><path d="M9.5 20a2.5 2.5 0 0 0 5 0" /></svg></span>
+                <span className="cal-bell-empty-t">You’re all caught up</span>
+                <span className="cal-bell-empty-s">New invitations and meetings starting soon show up here.</span>
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

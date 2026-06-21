@@ -13,7 +13,7 @@ function Eye({ on }) {
     : <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 2.5l13 13M7 7a2.2 2.2 0 0 0 3 3M4.2 4.5C2.6 5.6 1.5 9 1.5 9s2.5 5 7.5 5c1.2 0 2.2-.3 3.1-.7M9 4c5 0 7.5 5 7.5 5s-.5 1-1.5 2.1" /></svg>;
 }
 
-export default function MeetWith({ members, me, people, onAdd, onRemove, onToggleVisible, requiredIds }) {
+export default function MeetWith({ members, me, people, onAdd, onRemove, onToggleVisible, requiredIds, readOnly }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -34,8 +34,9 @@ export default function MeetWith({ members, me, people, onAdd, onRemove, onToggl
 
   return (
     <div className="cal-mw" ref={ref}>
-      <div className="cal-mw-hd">Meet with</div>
+      <div className="cal-mw-hd">{readOnly ? 'In this meeting' : 'Meet with'}</div>
 
+      {readOnly ? null : (
       <div className="cal-mw-search">
         <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><circle cx="8" cy="8" r="5" /><path d="M12 12l3 3" /></svg>
         <input className="cal-mw-input" placeholder="Search for people" value={q}
@@ -55,6 +56,7 @@ export default function MeetWith({ members, me, people, onAdd, onRemove, onToggl
         ) : null}
         {open && !matches.length && q.trim() ? <div className="cal-pop cal-mw-pop"><div className="cal-member-empty">No matching members.</div></div> : null}
       </div>
+      )}
 
       <div className="cal-mw-list">
         {/* you — always shown, your own calendar is the base layer */}
@@ -73,7 +75,7 @@ export default function MeetWith({ members, me, people, onAdd, onRemove, onToggl
               <button type="button" className="cal-person-eye" onClick={() => onToggleVisible(p.id)} aria-label={p.visible === false ? 'Show calendar' : 'Hide calendar'}>
                 <Eye on={p.visible !== false} />
               </button>
-              {!isReq ? <button type="button" className="cal-person-x" onClick={() => onRemove(p.id)} aria-label="Remove">×</button> : null}
+              {!isReq && !readOnly ? <button type="button" className="cal-person-x" onClick={() => onRemove(p.id)} aria-label="Remove">×</button> : null}
             </div>
           );
         })}
