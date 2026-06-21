@@ -1,13 +1,21 @@
 'use client';
 
 /*
-  Pages — a Notion-like workspace section. A left rail lists the workspace's pages; the main area is the
-  block editor (PageEditor). Pages are stored as a block tree in ArcadeDB (per-workspace), NOT as files.
+  Pages — a Notion-like workspace section. A left rail shows a NESTED tree of FOLDERS and pages
+  (parent_id hierarchy, expand/collapse, add sub-items, VS-Code-style drag-and-drop to move items
+  between folders); the main area is the block editor (PageEditor). A FOLDER is a page with
+  is_folder=true (a pure container, no document). A pinned 'Transcript' folder sits at the bottom.
+  Folder icons are customizable via an emoji picker. Pages are stored as block trees in ArcadeDB.
 */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { listPages, createPage, deletePage } from '@/lib/pagesApi';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { listPages, createPage, deletePage, saveBlocks, updatePageMeta, getTranscriptFolder, movePage } from '@/lib/pagesApi';
+import { confirmDialog } from '@/lib/notify';
 import PageEditor from './PageEditor';
+import EmojiPicker from './EmojiPicker';
+import Dropdown from '@/components/ui/Dropdown';
+import { PAGE_TEMPLATES } from './pageTemplates';
 import './pages.css';
 
 function Ic({ d, size = 16 }) {
@@ -16,101 +24,368 @@ function Ic({ d, size = 16 }) {
 const I = {
   plus: <path d="M12 5v14M5 12h14" />,
   doc: <path d="M7 3h7l5 5v13H7zM14 3v5h5" />,
+  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  folderPlus: <g><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 11v5M9.5 13.5h5" /></g>,
   trash: <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" />,
   search: <g><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></g>,
+  caret: <path d="M9 6l6 6-6 6" />,
+  more: <g><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></g>,
+  pencil: <path d="M4 20h4L18 10l-4-4L4 16zM14 6l4 4" />,
+  smile: <g><circle cx="12" cy="12" r="9" /><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01" /></g>,
 };
 
+// A portaled popover that positions itself against an anchor rect and ALWAYS stays in the viewport:
+// it opens below the anchor by default, but FLIPS above when there's no room below (e.g. the
+// bottom-pinned Transcript folder, whose menu/emoji-picker would otherwise render off-screen), and
+// clamps horizontally. Renders hidden until measured so there's no flash at the origin.
+function Floating({ anchor, className, role, zIndex = 250, gap = 4, onDismiss, children }) {
+  const ref = useRef(null);
+  const [pos, setPos] = useState(null);
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !anchor) return undefined;
+    const place = () => {
+      const h = el.offsetHeight, w = el.offsetWidth;
+      const vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+      let top;
+      if (anchor.bottom + gap + h <= vh - pad) top = anchor.bottom + gap;        // below (preferred)
+      else if (anchor.top - gap - h >= pad) top = anchor.top - gap - h;          // flip above the anchor
+      else top = Math.max(pad, vh - h - pad);                                    // too tall both ways → clamp
+      const left = Math.max(pad, Math.min(anchor.x, vw - w - pad));              // clamp into the viewport
+      setPos({ top, left });
+    };
+    place();
+    // re-pin when the popover's OWN height changes (e.g. the emoji picker's category row toggles as
+    // the user types) — a flipped-above popover is bottom-pinned to its height, so it must re-place
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    if (ro) ro.observe(el);
+    window.addEventListener('resize', place);
+    // the anchor lives in a scrollable rail; once it scrolls away its captured coords are stale, so
+    // dismiss (capture phase: scroll doesn't bubble) — but ignore scrolls INSIDE the popover (the grid)
+    const onScroll = (e) => { if (!el.contains(e.target) && dismissRef.current) dismissRef.current(); };
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [anchor, gap]);
+  return createPortal(
+    <div ref={ref} className={className} role={role}
+      style={{ position: 'fixed', top: pos ? pos.top : 0, left: pos ? pos.left : 0,
+        visibility: pos ? 'visible' : 'hidden', zIndex }}>
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+// page-list filters (by visibility + state)
+const PAGE_FILTERS = [
+  { value: 'all', label: 'All pages' },
+  { value: 'public', label: '🌐 Public' },
+  { value: 'private', label: '🔒 Private' },
+  { value: 'verified', label: '✔ Verified' },
+  { value: 'locked', label: '🔒 Locked' },
+];
+function matchesFilter(p, f) {
+  if (f === 'all') return true;
+  if (f === 'public') return (p.visibility || 'public') === 'public';
+  if (f === 'private') return p.visibility === 'private';
+  if (f === 'verified') return !!p.verified;
+  if (f === 'locked') return !!p.locked;
+  return true;
+}
+
 export default function PagesPage() {
-  const [pages, setPages] = useState(null);  // null = loading
+  const [pages, setPages] = useState(null);  // null = loading; flat array, each has parent_id
   const [err, setErr] = useState(null);
   const [active, setActive] = useState(null);
   const [q, setQ] = useState('');
+  const [filter, setFilter] = useState('all');
   const [creating, setCreating] = useState(false);
-  const creatingRef = useRef(false);   // synchronous guard (the `creating` state guard has a TOCTOU gap)
+  const [expanded, setExpanded] = useState(() => new Set());
+  const [newMenu, setNewMenu] = useState(false);
+  const [transcriptId, setTranscriptId] = useState(null);
+  const [transcriptFolder, setTranscriptFolder] = useState(null);  // the pinned folder object (fallback if listPages raced)
+  const [dragId, setDragId] = useState(null);      // item being dragged
+  const [dropId, setDropId] = useState(null);      // item (or '__root__') being hovered as a drop target
+  const [menu, setMenu] = useState(null);          // { id, x, top, bottom } anchor for the floating context menu
+  const [iconPick, setIconPick] = useState(null);  // { id, x, top, bottom } anchor for the folder-icon emoji picker
+  const [renaming, setRenaming] = useState(null);  // id of the item whose name is being edited inline
+  const creatingRef = useRef(false);
+  const dragRef = useRef(null);
+  const newMenuRef = useRef(null);
 
   const load = useCallback(() => {
-    let live = true;
-    setErr(null);
-    listPages().then((ps) => {
-      if (!live) return;
-      setPages(ps);
-      setActive((cur) => cur || (ps[0] ? ps[0].id : null));
-    }).catch((e) => { if (live) setErr(e.message || 'Could not load pages'); });
+    let live = true; setErr(null);
+    // ensure the pinned Transcript folder exists, then load the tree (which includes it)
+    getTranscriptFolder().then((f) => { if (live && f) { setTranscriptId(f.id); setTranscriptFolder(f); } }).catch(() => {});
+    listPages().then((ps) => { if (!live) return; setPages(ps); setActive((cur) => cur || (ps.find((p) => !p.is_folder) || {}).id || null); })
+      .catch((e) => { if (live) setErr(e.message || 'Could not load pages'); });
     return () => { live = false; };
   }, []);
   useEffect(() => load(), [load]);
+  useEffect(() => {
+    if (!newMenu) return undefined;
+    const h = (e) => { if (newMenuRef.current && !newMenuRef.current.contains(e.target)) setNewMenu(false); };
+    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
+  }, [newMenu]);
+  useEffect(() => {
+    if (!menu) return undefined;
+    const h = (e) => { if (!e.target.closest || !e.target.closest('.pg-ctx')) setMenu(null); };
+    const k = (e) => { if (e.key === 'Escape') setMenu(null); };
+    document.addEventListener('mousedown', h); document.addEventListener('keydown', k);
+    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
+  }, [menu]);
 
-  const onNew = async () => {
-    if (creatingRef.current) return;
-    creatingRef.current = true;
-    setCreating(true);
-    try {
-      const p = await createPage({ title: '' });
-      setPages((prev) => ((prev || []).some((x) => x.id === p.id) ? prev : [p, ...(prev || [])]));
-      setActive(p.id);
-    } catch (e) { setErr(e.message || 'Could not create the page'); }
-    finally { creatingRef.current = false; setCreating(false); }
-  };
-
-  const onDelete = async (id, e) => {
-    e?.stopPropagation();
-    setPages((prev) => (prev || []).filter((p) => p.id !== id));
-    if (active === id) setActive((prev) => { const rest = (pages || []).filter((p) => p.id !== id); return rest[0] ? rest[0].id : null; });
-    try { await deletePage(id); } catch { load(); }
-  };
-
-  // editor pushed new title/icon → reflect in the rail
-  const onMeta = useCallback((p) => {
-    if (!p) return;
-    setPages((prev) => (prev || []).map((x) => (x.id === p.id ? { ...x, title: p.title, icon: p.icon, visibility: p.visibility, updated_at: p.updated_at } : x)));
+  const updateLocal = useCallback((id, patch) => {
+    setPages((prev) => (prev || []).map((x) => (x.id === id ? { ...x, ...patch } : x)));
   }, []);
 
-  const filtered = (pages || []).filter((p) => !q || (p.title || 'Untitled').toLowerCase().includes(q.toLowerCase()));
+  // create a page or folder (optionally a child + from a template); seeds template blocks, opens it (pages only)
+  const createWith = useCallback(async ({ parent_id = null, template = null, is_folder = false } = {}) => {
+    if (creatingRef.current) return; creatingRef.current = true; setCreating(true); setNewMenu(false); setMenu(null);
+    try {
+      const tpl = template;
+      const p = await createPage({ title: is_folder ? 'New folder' : (tpl?.title || ''), icon: is_folder ? '📁' : (tpl?.icon || ''), parent_id, is_folder });
+      if (!is_folder && tpl && tpl.id !== 'blank') {
+        const blocks = tpl.blocks();
+        try { const res = await saveBlocks(p.id, blocks, p.rev || 0); if (res?.rev != null) p.rev = res.rev; } catch { /* keep */ }
+      }
+      setPages((prev) => ((prev || []).some((x) => x.id === p.id) ? prev : [p, ...(prev || [])]));
+      if (parent_id) setExpanded((s) => new Set([...s, parent_id]));
+      if (is_folder) { setExpanded((s) => new Set([...s, p.id])); setRenaming(p.id); }   // folder → inline-rename it
+      else setActive(p.id);
+    } catch (e) { setErr(e.message || 'Could not create'); }
+    finally { creatingRef.current = false; setCreating(false); }
+  }, []);
+
+  // create a child of the current page WITHOUT navigating (for the inline sub-page block); returns the page
+  const onCreateChild = useCallback(async (parent_id, title = '') => {
+    try {
+      const p = await createPage({ title, parent_id });
+      setPages((prev) => ((prev || []).some((x) => x.id === p.id) ? prev : [...(prev || []), p]));
+      setExpanded((s) => new Set([...s, parent_id]));
+      return p;
+    } catch (e) { setErr(e.message || 'Could not create the sub-page'); return null; }
+  }, []);
+
+  const onDelete = useCallback(async (id, e) => {
+    e?.stopPropagation(); setMenu(null);
+    if (id === transcriptId) return;   // the pinned Transcript folder can't be deleted
+    const list0 = pages || [];
+    const target = list0.find((p) => p.id === id);
+    const kids = list0.filter((p) => p.parent_id === id);
+    const noun = target?.is_folder ? 'folder' : 'page';
+    if (kids.length || target?.is_folder) { const ok = await confirmDialog(`Delete this ${noun}${kids.length ? ` and its ${kids.length} item${kids.length > 1 ? 's' : ''}` : ''}?`, { title: `Delete ${noun}`, danger: true, confirmLabel: 'Delete' }); if (!ok) return; }
+    const toRemove = new Set([id]); let changed = true;
+    while (changed) { changed = false; for (const p of list0) { if (p.parent_id && toRemove.has(p.parent_id) && !toRemove.has(p.id)) { toRemove.add(p.id); changed = true; } } }
+    setPages((prev) => (prev || []).filter((p) => !toRemove.has(p.id)));
+    if (toRemove.has(active)) { const rest = list0.filter((p) => !toRemove.has(p.id) && !p.is_folder); setActive(rest[0] ? rest[0].id : null); }
+    try { await deletePage(id); } catch { load(); }
+  }, [pages, active, load, transcriptId]);
+
+  const onMeta = useCallback((p) => {
+    if (!p) return;
+    setPages((prev) => (prev || []).map((x) => (x.id === p.id ? { ...x, title: p.title, icon: p.icon, visibility: p.visibility, parent_id: p.parent_id ?? x.parent_id, updated_at: p.updated_at } : x)));
+  }, []);
+
+  // rename (inline) — commit a folder/page title
+  const commitRename = useCallback(async (id, title) => {
+    setRenaming(null);
+    const t = (title || '').trim();
+    const cur = (pages || []).find((p) => p.id === id);
+    if (!cur || (cur.title || '') === t) return;
+    updateLocal(id, { title: t });
+    try { await updatePageMeta(id, { title: t }); } catch (e) { setErr(e.message || 'Could not rename'); }
+  }, [pages, updateLocal]);
+
+  // change icon
+  const changeIcon = useCallback(async (id, icon) => {
+    setIconPick(null);
+    updateLocal(id, { icon: icon || '' });
+    try { await updatePageMeta(id, { icon: icon || '' }); } catch (e) { setErr(e.message || 'Could not update icon'); }
+  }, [updateLocal]);
+
+  const list = pages || [];
+  const byId = Object.fromEntries(list.map((p) => [p.id, p]));
+  const childrenOf = (pid) => list.filter((p) => (p.parent_id || null) === pid);
+  // is `id` inside the subtree of `ancestorId`? (for cycle-safe drag-and-drop)
+  const isDescendant = (id, ancestorId) => { let cur = byId[id]; const seen = new Set(); while (cur && !seen.has(cur.id)) { if (cur.parent_id === ancestorId) return true; seen.add(cur.id); cur = cur.parent_id ? byId[cur.parent_id] : null; } return false; };
+
+  // breadcrumb chain for the active page (root → active)
+  const crumbs = [];
+  { let cur = byId[active]; const seen = new Set(); while (cur && !seen.has(cur.id)) { seen.add(cur.id); crumbs.unshift({ id: cur.id, title: cur.title || 'Untitled', icon: cur.icon }); cur = cur.parent_id ? byId[cur.parent_id] : null; } }
+
+  // search OR a non-"all" filter flattens the tree to matching pages; otherwise render the hierarchy
+  const searching = q.trim().length > 0;
+  const filtering = searching || filter !== 'all';
+  const flatMatches = list.filter((p) => !p.is_folder && (!searching || (p.title || 'Untitled').toLowerCase().includes(q.toLowerCase())) && matchesFilter(p, filter));
+
+  // ── drag & drop (VS-Code style: move an item under a new parent) ──
+  const canDrop = (srcId, dstId) => {
+    if (!srcId) return false;
+    const realDst = dstId === '__root__' ? null : dstId;
+    if (srcId === realDst) return false;
+    if (realDst && (realDst === srcId || isDescendant(realDst, srcId))) return false;  // no cycle
+    const src = byId[srcId];
+    if (src && (src.parent_id || null) === (realDst || null)) return false;             // already there
+    if (srcId === transcriptId) return false;                                           // don't move the pinned folder
+    return true;
+  };
+  const doMove = useCallback(async (srcId, dstId) => {
+    setDropId(null); setDragId(null); dragRef.current = null;
+    const realDst = dstId === '__root__' ? null : dstId;
+    updateLocal(srcId, { parent_id: realDst });
+    if (realDst) setExpanded((s) => new Set([...s, realDst]));
+    try { await movePage(srcId, realDst); } catch (e) { setErr(e.message || 'Could not move'); load(); }
+  }, [updateLocal, load]);
+
+  const openMenu = (id, e) => { e.preventDefault(); e.stopPropagation(); const r = (e.currentTarget.closest('.pg-rail-item') || e.currentTarget).getBoundingClientRect(); setMenu({ id, x: r.right - 4, top: r.top, bottom: r.bottom }); };
+
+  const renderNode = (p, depth, flat = false) => {
+    const kids = flat ? [] : childrenOf(p.id);
+    const isFolder = !!p.is_folder;
+    const open = expanded.has(p.id);
+    const hasTwist = isFolder || kids.length > 0;
+    const dropping = dropId === p.id && canDrop(dragRef.current, p.id);
+    return (
+      <div key={p.id}>
+        <div
+          className={`pg-rail-item${active === p.id ? ' on' : ''}${isFolder ? ' pg-rail-item--folder' : ''}${dragId === p.id ? ' pg-rail-item--dragging' : ''}${dropping ? ' pg-rail-item--drop' : ''}`}
+          style={{ paddingLeft: 6 + depth * 15 }}
+          role="button" tabIndex={0}
+          draggable={p.id !== transcriptId}
+          onDragStart={(e) => { e.stopPropagation(); dragRef.current = p.id; setDragId(p.id); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); } catch { /* ignore */ } }}
+          onDragEnd={() => { dragRef.current = null; setDragId(null); setDropId(null); }}
+          onDragOver={(e) => { if (canDrop(dragRef.current, p.id)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (dropId !== p.id) setDropId(p.id); } }}
+          onDragLeave={(e) => { if (dropId === p.id && !e.currentTarget.contains(e.relatedTarget)) setDropId(null); }}
+          onDrop={(e) => { if (canDrop(dragRef.current, p.id)) { e.preventDefault(); e.stopPropagation(); doMove(dragRef.current, p.id); } }}
+          onClick={() => { if (isFolder) { setExpanded((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); } else setActive(p.id); }}
+          onContextMenu={(e) => openMenu(p.id, e)}
+        >
+          <button className={`pg-rail-tw${hasTwist ? '' : ' pg-rail-tw--leaf'}${open ? ' open' : ''}`} title={hasTwist ? (open ? 'Collapse' : 'Expand') : ''}
+            onClick={(e) => { e.stopPropagation(); if (hasTwist) setExpanded((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); }}>
+            {hasTwist ? <Ic d={I.caret} size={12} /> : <span className="pg-rail-dot" />}
+          </button>
+          <button className="pg-rail-ic" title={isFolder ? 'Change folder icon' : ''}
+            onClick={(e) => { if (isFolder) { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: p.id, x: r.left, top: r.top, bottom: r.bottom }); } }}>
+            {p.icon || (isFolder ? (open ? '📂' : '📁') : '📄')}
+          </button>
+          {renaming === p.id ? (
+            <input className="pg-rail-rename" autoFocus defaultValue={p.title || ''}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitRename(p.id, e.currentTarget.value); } if (e.key === 'Escape') setRenaming(null); }}
+              onBlur={(e) => commitRename(p.id, e.currentTarget.value)} />
+          ) : (
+            <span className="pg-rail-name">{p.title || (isFolder ? 'Untitled folder' : 'Untitled')}</span>
+          )}
+          {p.visibility === 'private' && !isFolder ? <span className="pg-rail-lock" title="Private — only you">🔒</span> : null}
+          <span className="pg-rail-add" role="button" tabIndex={-1} title={isFolder ? 'Add inside' : 'Add a sub-page'} onClick={(e) => { e.stopPropagation(); createWith({ parent_id: p.id }); }}><Ic d={I.plus} size={13} /></span>
+          <span className="pg-rail-more" role="button" tabIndex={-1} title="More" onClick={(e) => openMenu(p.id, e)}><Ic d={I.more} size={14} /></span>
+        </div>
+        {open && kids.length ? kids.map((k) => renderNode(k, depth + 1)) : null}
+        {open && isFolder && !kids.length && !flat ? <div className="pg-rail-emptyfolder" style={{ paddingLeft: 6 + (depth + 1) * 15 + 22 }}>Empty</div> : null}
+      </div>
+    );
+  };
+
+  // the menu's item (folder vs page) decides the available actions
+  const menuItem = menu ? byId[menu.id] : null;
+  // prefer the in-tree node; fall back to the fetched folder object so the pinned section renders even
+  // if listPages() raced ahead of the lazy folder creation on a fresh workspace's first load
+  const transcript = (transcriptId && byId[transcriptId]) || transcriptFolder;
+  const rootItems = childrenOf(null).filter((p) => p.id !== transcriptId);   // tree minus the pinned Transcript folder
 
   return (
     <div className="pg-page">
       <aside className="pg-rail">
         <div className="pg-rail-top">
           <span className="pg-rail-title">Pages</span>
-          <button className="pg-new" onClick={onNew} disabled={creating} title="New page"><Ic d={I.plus} size={16} /></button>
+          <div className="pg-new-wrap" ref={newMenuRef}>
+            <button className="pg-new" onClick={() => setNewMenu((v) => !v)} disabled={creating} title="New"><Ic d={I.plus} size={16} /></button>
+            {newMenu ? (
+              <div className="pg-new-menu">
+                <button className="pg-new-opt" onClick={() => createWith({ is_folder: true })}>
+                  <span className="pg-new-opt-ic">📁</span><span className="pg-new-opt-lbl">New folder</span>
+                </button>
+                <div className="pg-new-sep" />
+                <div className="pg-new-head">Start from a template</div>
+                {PAGE_TEMPLATES.map((t) => (
+                  <button key={t.id} className="pg-new-opt" onClick={() => createWith({ template: t })}>
+                    <span className="pg-new-opt-ic">{t.icon}</span><span className="pg-new-opt-lbl">{t.name}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
         <div className="pg-rail-search">
           <Ic d={I.search} size={14} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search pages" />
         </div>
-        <div className="pg-rail-list">
+        <div className="pg-rail-filter">
+          <Dropdown value={filter} onChange={setFilter} options={PAGE_FILTERS} ariaLabel="Filter pages" className="pg-rail-filter-dd" />
+          {filtering ? <span className="pg-rail-filter-n">{flatMatches.length}</span> : null}
+        </div>
+        <div className={`pg-rail-list${dropId === '__root__' && canDrop(dragRef.current, '__root__') ? ' pg-rail-list--drop' : ''}`}
+          onDragOver={(e) => { if (dragRef.current && canDrop(dragRef.current, '__root__')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropId !== '__root__') setDropId('__root__'); } }}
+          onDragLeave={(e) => { if (dropId === '__root__' && !e.currentTarget.contains(e.relatedTarget)) setDropId(null); }}
+          onDrop={(e) => { if (dragRef.current && canDrop(dragRef.current, '__root__')) { e.preventDefault(); doMove(dragRef.current, '__root__'); } }}>
           {pages === null ? (
             [...Array(4)].map((_, i) => <div key={i} className="pg-rail-skel" />)
-          ) : filtered.length === 0 ? (
-            <div className="pg-rail-empty">{q ? 'No matching pages' : 'No pages yet'}</div>
+          ) : filtering ? (
+            flatMatches.length ? flatMatches.map((p) => renderNode(p, 0, true)) : <div className="pg-rail-empty">{filter !== 'all' ? `No ${(PAGE_FILTERS.find((f) => f.value === filter) || {}).label.replace(/^[^ ]+ /, '').toLowerCase()} pages` : 'No matching pages'}</div>
+          ) : rootItems.length === 0 ? (
+            <div className="pg-rail-empty">No pages yet</div>
           ) : (
-            filtered.map((p) => (
-              <button key={p.id} className={`pg-rail-item${active === p.id ? ' on' : ''}`} onClick={() => setActive(p.id)}>
-                <span className="pg-rail-ic">{p.icon || '📄'}</span>
-                <span className="pg-rail-name">{p.title || 'Untitled'}</span>
-                {p.visibility === 'private' ? <span className="pg-rail-lock" title="Private — only you">🔒</span> : null}
-                <span className="pg-rail-del" role="button" tabIndex={-1} title="Delete page"
-                  onClick={(e) => onDelete(p.id, e)}><Ic d={I.trash} size={13} /></span>
-              </button>
-            ))
+            rootItems.map((p) => renderNode(p, 0))
           )}
         </div>
-        <button className="pg-new-wide" onClick={onNew} disabled={creating}><Ic d={I.plus} size={15} /> New page</button>
+        {transcript && !filtering ? (
+          <div className="pg-rail-pinned">
+            {renderNode(transcript, 0)}
+          </div>
+        ) : null}
+        <button className="pg-new-wide" onClick={() => createWith({})} disabled={creating}><Ic d={I.plus} size={15} /> New page</button>
       </aside>
 
       <main className="pg-main">
         {err && <div className="pg-err" role="alert">{err}</div>}
-        {active ? (
-          <PageEditor key={active} pid={active} onMeta={onMeta} onDeleted={() => onDelete(active)} />
+        {active && byId[active] && !byId[active].is_folder ? (
+          <PageEditor key={active} pid={active} onMeta={onMeta} onDeleted={() => onDelete(active)}
+            crumbs={crumbs} onOpenCrumb={(id) => { const t = byId[id]; if (t && !t.is_folder) setActive(id); }}
+            onAddSubpage={() => createWith({ parent_id: active })}
+            onCreateChild={(title) => onCreateChild(active, title)} />
         ) : (
           <div className="pg-blank">
             <div className="pg-blank-ic"><Ic d={I.doc} size={26} /></div>
             <div className="pg-blank-title">Your pages live here</div>
-            <p>Create a page and write like in Notion — headings, lists, to-dos, tables and more. Everything is stored as structured blocks, not files.</p>
-            <button className="pg-blank-btn" onClick={onNew}><Ic d={I.plus} size={15} /> New page</button>
+            <p>Create pages and folders, drag items between folders, and write like in Notion — headings, lists, to-dos, tables, databases, equations and more. Everything is stored as structured blocks, not files.</p>
+            <button className="pg-blank-btn" onClick={() => createWith({})}><Ic d={I.plus} size={15} /> New page</button>
           </div>
         )}
       </main>
+
+      {menu && menuItem ? (
+        <Floating anchor={menu} className="pg-ctx" role="menu" zIndex={240} gap={2} onDismiss={() => setMenu(null)}>
+          <button className="pg-ctx-opt" onClick={() => createWith({ parent_id: menu.id })}><Ic d={I.doc} size={14} /> New page inside</button>
+          <button className="pg-ctx-opt" onClick={() => createWith({ parent_id: menu.id, is_folder: true })}><Ic d={I.folderPlus} size={14} /> New folder inside</button>
+          <div className="pg-ctx-sep" />
+          <button className="pg-ctx-opt" onClick={(e) => { const it = menuItem; setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: it.id, x: r.left, top: r.top, bottom: r.bottom }); }}><Ic d={I.smile} size={14} /> Change icon</button>
+          <button className="pg-ctx-opt" onClick={() => { setRenaming(menu.id); setMenu(null); }}><Ic d={I.pencil} size={14} /> Rename</button>
+          {menu.id !== transcriptId ? (<><div className="pg-ctx-sep" /><button className="pg-ctx-opt pg-ctx-opt--danger" onClick={() => onDelete(menu.id)}><Ic d={I.trash} size={14} /> Delete</button></>) : null}
+        </Floating>
+      ) : null}
+
+      {iconPick ? (
+        <Floating anchor={iconPick} className="pg-rail-iconpick" zIndex={250} gap={4} onDismiss={() => setIconPick(null)}>
+          <EmojiPicker onPick={(emoji) => changeIcon(iconPick.id, emoji)} onRemove={() => changeIcon(iconPick.id, '')} onClose={() => setIconPick(null)} />
+        </Floating>
+      ) : null}
     </div>
   );
 }

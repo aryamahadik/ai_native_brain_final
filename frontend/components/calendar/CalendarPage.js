@@ -1,32 +1,39 @@
 'use client';
 
 /*
-  Calendar — a premium, fully-working Google-Calendar-style section on OUR theme. Month / Week / Day
-  views, create / edit / delete events (title, date-time, all-day, repeat, location, notifications,
-  color, busy-free, visibility, description, guests, Google Meet). Per-workspace backend
-  (lib/calendarApi → /api/calendar/events). Recurring events are expanded client-side for display.
-  NOT activity-logged (by design). `cal-*` classes, design-system tokens, dark + light.
+  Calendar — a premium Google-Calendar-style section on OUR theme. A 3-column shell: a LEFT PANEL
+  (Create · mini-month · "Meet with" people picker · inline scheduler), the MAIN GRID (Month / Week /
+  Day, with a teams overlay — added members' calendars rendered in their colors, and a per-person Day
+  column mode), and a RIGHT DETAILS pane for an opened event. No modal popup. Scheduling reuses the
+  AvailabilityPanel + AI suggested times. Per-workspace backend (lib/calendarApi). Recurring events are
+  expanded client-side. `cal-*` classes, design-system tokens, dark + light.
 */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import './calendar.css';
-import EventEditor from './EventEditor';
+import CalendarSidebar from './CalendarSidebar';
+import CalendarBell from './CalendarBell';
+import EventPopover from './EventPopover';
+import Avatar from '@/lib/avatars';
 import { listEvents, createEvent, updateEvent, deleteEvent } from '@/lib/calendarApi';
+import { listWorkspaceMembers, rsvpMeeting } from '@/lib/meetingsApi';
+import { listInitiatives } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import {
   WEEKDAYS, WEEKDAYS_FULL, MONTHS, MONTHS_SHORT, EVENT_COLORS,
   startOfDay, addDays, addMonths, startOfWeek, startOfMonth, sameDay,
-  dateKey, fmtTime, fmtTimeRange, fmtMonthYear, expandEvents,
+  dateKey, localISO, fmtTime, fmtTimeRange, fmtMonthYear, expandEvents, parseDT, eventOwnedBy,
 } from './calUtils';
 
-const HOUR_PX = 48;             // pixel height of one hour in week/day grids
+const HOUR_PX = 48;
+const MAX_OVERLAY = 8;   // max teammates you can overlay at once (readability ceiling for the grid)
 const VIEWS = [{ id: 'month', label: 'Month' }, { id: 'week', label: 'Week' }, { id: 'day', label: 'Day' }];
 
 function Chev({ dir }) {
   return <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{dir === 'left' ? <path d="M10 3 5 8l5 5" /> : <path d="M6 3l5 5-5 5" />}</svg>;
 }
 
-// layout overlapping timed events into side-by-side columns (greedy interval-graph coloring)
+// greedy interval-graph laning for overlapping timed events
 function layoutDay(items) {
   const evs = items.slice().sort((a, b) => a._start - b._start || b._end - a._end);
   const out = []; let cluster = []; let clusterEnd = 0;
@@ -49,15 +56,96 @@ function layoutDay(items) {
   return out;
 }
 
-export default function CalendarPage() {
+const guestsToPeople = (guests, members) => {
+  const seen = new Set();
+  return (guests || []).filter((g) => g.user_id && !seen.has(String(g.user_id)) && seen.add(String(g.user_id)))
+    .map((g, i) => {
+      const m = (members || []).find((mm) => String(mm.id) === String(g.user_id));
+      return {
+        id: String(g.user_id), name: g.name || (m && m.name) || g.email, email: g.email || (m && m.email) || '',
+        avatar: m && m.avatar, role: g.role || 'guest', visible: true, color: EVENT_COLORS[(i + 1) % EVENT_COLORS.length].hex,
+      };
+    });
+};
+
+const meOwnerOf = (me) => (me
+  ? { id: String(me.id), name: 'You', avatar: me.avatar, email: me.email, isMe: true }
+  : { id: '__me', name: 'You', isMe: true });
+
+// RSVP state for an event from a GIVEN user's perspective: 'organizer' (they own it) · 'accepted'/
+// 'declined'/'maybe' (they responded) · 'pending' (invited, not responded). Drives the per-viewer color
+// (declined = greyed/struck) — used for MY column AND each person's column in the teams day-view.
+function rsvpStateFor(o, userId) {
+  if (!userId) return 'organizer';
+  const uid = String(userId);
+  const org = String((o.organizer || {}).id || '');
+  if (org === uid) return 'organizer';
+  const amGuest = Array.isArray(o.guests) && o.guests.some((g) => String((g || {}).user_id || '') === uid);
+  if (amGuest) {
+    const s = (o.rsvps || {})[uid];     // an invited guest → their response (or pending)
+    return (s === 'accepted' || s === 'declined' || s === 'maybe') ? s : 'pending';
+  }
+  // not a guest: owned only when the event is TRULY unowned (no org AND no member guests) — mirrors
+  // EventPopover's amOrg (!org && !hasMemberGuests) so the block color never disagrees with the card.
+  const hasMemberGuests = Array.isArray(o.guests) && o.guests.some((g) => g && g.user_id);
+  return (!org && hasMemberGuests) ? 'pending' : 'organizer';
+}
+function myRsvpState(o, me) { return me ? rsvpStateFor(o, me.id) : 'organizer'; }
+
+// Tag occurrences with their OWNER for the teams overlay (week + month): YOUR events keep their own
+// per-event colors; each visible person's events that aren't already yours show in THAT person's color
+// (one block per event → no duplicate clutter, scales to many people). `_owner` carries avatar+name so
+// every block can show whose calendar it is. `_rsvp` carries your response state for the per-viewer color.
+function tagOwners(mineOcc, allOcc, people, me, members) {
+  const meOwner = meOwnerOf(me);
+  const byId = new Map((members || []).map((m) => [String(m.id), m]));
+  // dedup on the OCCURRENCE itself (not a meId check, which fails while members are still loading and
+  // would render a person's event twice — once as You, once in their color)
+  const meId = me ? String(me.id) : '';
+  const mineKeys = new Set(mineOcc.map((o) => o._key));
+  const out = mineOcc.map((o) => {
+    // if I'm an invited GUEST (someone else organizes it), carry the ORGANIZER so the block can show
+    // their avatar — "whose meeting is this" — in the organizer's (the event's) color.
+    const org = o.organizer || {};
+    const amGuest = Array.isArray(o.guests) && o.guests.some((g) => String(g.user_id) === meId);
+    const inviter = (amGuest && org.id && String(org.id) !== meId)
+      ? { id: String(org.id), name: org.name || (byId.get(String(org.id)) || {}).name || org.email, email: org.email || (byId.get(String(org.id)) || {}).email, avatar: (byId.get(String(org.id)) || {}).avatar }
+      : null;
+    return { ...o, _owner: meOwner, _color: o.color, _rsvp: myRsvpState(o, me), _inviter: inviter, _tkey: `${o._key}__me` };
+  });
+  (people || []).forEach((p) => {
+    allOcc.forEach((o) => {
+      if (eventOwnedBy(o, p.id) && !mineKeys.has(o._key)) {
+        // color a person's overlay event by THEIR response (declined/pending fade) — same as the teams
+        // day-column, so the same event looks identical in week/month overlay and the day view.
+        out.push({ ...o, _owner: p, _color: p.color, _rsvp: rsvpStateFor(o, p.id), _tkey: `${o._key}__${p.id}` });
+      }
+    });
+  });
+  return out;
+}
+
+export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   const [view, setView] = useState('month');
   const [cursor, setCursor] = useState(() => new Date());
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState(null);   // event/occurrence being edited, or a {__new} template
+  const [members, setMembers] = useState([]);
+  const [initiativeOpts, setInitiativeOpts] = useState([]);
+  const [overlayPeople, setOverlayPeople] = useState([]);   // others' calendars overlaid on the grid
+  const [scheduling, setScheduling] = useState(null);       // draft being created/edited (left panel)
+  const [schedStart, setSchedStart] = useState(null);
+  const [schedEnd, setSchedEnd] = useState(null);
+  const [dayPop, setDayPop] = useState(null);               // month "+N more" day popover {date, items}
+  const [popover, setPopover] = useState(null);             // the Google-style event CARD (click an event)
+  const [pendingOpenId, setPendingOpenId] = useState(null); // event to open after an Inbox "View" redirect
+  const [schedSeq, setSchedSeq] = useState(0);              // bumped on every open → remounts the form fresh
   const [saving, setSaving] = useState(false);
   const gridRef = useRef(null);
+  const overlaySnapshot = useRef(null);   // browse-time "Meet with" overlay, restored when scheduling ends
   const [nowTick, setNowTick] = useState(Date.now());
+
+  const me = useMemo(() => members.find((m) => m.is_me) || null, [members]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,23 +153,50 @@ export default function CalendarPage() {
     setLoading(false);
   }, []);
   useEffect(() => { load(); }, [load]);
-  // live "now" line refresh
+  useEffect(() => {
+    let live = true;
+    listWorkspaceMembers().then((m) => { if (live) setMembers(m || []); }).catch(() => {});
+    listInitiatives().then((r) => { if (live) setInitiativeOpts((r.items || []).map((it) => ({ value: it.id, label: it.name || 'Initiative' }))); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   useEffect(() => { const t = setInterval(() => setNowTick(Date.now()), 60000); return () => clearInterval(t); }, []);
-  // scroll the week/day grid to ~8am on entry
+  // keep the calendar fresh so an attendee's RSVP shows up on the organizer's side (and vice-versa)
+  // without a manual reload — refetch when the tab regains focus + a gentle 60s poll.
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState !== 'hidden') load(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const t = setInterval(refresh, 60000);
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); clearInterval(t); };
+  }, [load]);
   useEffect(() => { if ((view === 'week' || view === 'day') && gridRef.current) gridRef.current.scrollTop = 7.5 * HOUR_PX; }, [view]);
+  // an Inbox "View" on a calendar invite asks us to open that event. The target id arrives either via the
+  // window event (when the calendar is already mounted, e.g. the bell) or the openEventId prop (when the
+  // Inbox redirect mounts the calendar AFTER the event fired).
+  useEffect(() => {
+    const h = (e) => setPendingOpenId((e && e.detail && e.detail.eid) || null);
+    window.addEventListener('atmos-open-calendar-event', h);
+    return () => window.removeEventListener('atmos-open-calendar-event', h);
+  }, []);
+  useEffect(() => { if (openEventId) setPendingOpenId(openEventId); }, [openEventId]);
 
   const today = new Date();
 
-  // visible range per view
   const range = useMemo(() => {
     if (view === 'month') { const gs = startOfWeek(startOfMonth(cursor)); return { start: gs, end: addDays(gs, 42) }; }
     if (view === 'week') { const ws = startOfWeek(cursor); return { start: ws, end: addDays(ws, 7) }; }
     const ds = startOfDay(cursor); return { start: ds, end: addDays(ds, 1) };
   }, [view, cursor]);
 
-  const occurrences = useMemo(() => expandEvents(events, range.start, range.end), [events, range]);
+  // base grid = MY events (owned by me) + unowned/legacy; overlay people add theirs on top.
+  const myEvents = useMemo(() => events.filter((e) => !me || eventOwnedBy(e, me.id) || !(e.organizer && e.organizer.id)), [events, me]);
+  const occurrences = useMemo(() => expandEvents(myEvents, range.start, range.end), [myEvents, range]);
+  const allOccurrences = useMemo(() => expandEvents(events, range.start, range.end), [events, range]);
+  const visiblePeople = useMemo(() => overlayPeople.filter((p) => p.visible !== false), [overlayPeople]);
+  const requiredIds = useMemo(() => new Set(overlayPeople.filter((p) => p.role === 'required').map((p) => String(p.id))), [overlayPeople]);
+  // your events (own colors) + every visible person's events (their color + avatar) — Month & Week overlay
+  const taggedOcc = useMemo(() => tagOwners(occurrences, allOccurrences, visiblePeople, me, members), [occurrences, allOccurrences, visiblePeople, me, members]);
 
-  // navigation
   const goToday = () => setCursor(new Date());
   const nav = (n) => setCursor((c) => (view === 'month' ? addMonths(c, n) : addDays(c, view === 'week' ? n * 7 : n)));
 
@@ -93,30 +208,127 @@ export default function CalendarPage() {
     return `${MONTHS_SHORT[ws.getMonth()]} ${ws.getDate()} – ${MONTHS_SHORT[we.getMonth()]} ${we.getDate()}, ${we.getFullYear()}`;
   }, [view, cursor]);
 
-  // create / edit
-  const openCreate = (startDate, { allDay = false } = {}) => {
-    const s = allDay ? startOfDay(startDate) : new Date(startDate);
-    const e = allDay ? startOfDay(startDate) : new Date(s.getTime() + 3600000);
-    setEditing({ __new: true, _start: s, _end: e, all_day: allDay, color: EVENT_COLORS[0].hex,
-      start: s.toISOString(), end: e.toISOString(), busy: true, visibility: 'default', recurrence: 'none', notifications: [{ method: 'notification', minutes: 30 }], guests: [] });
+  // ── scheduling (left panel, no modal) ──
+  const openScheduler = (kind, startDate) => {
+    const base = startDate ? new Date(startDate)
+      : new Date(cursor.getFullYear(), cursor.getMonth(), view === 'month' ? today.getDate() : cursor.getDate(), 9, 0);
+    const s = new Date(base);
+    const e = new Date(s.getTime() + 3600000);
+    overlaySnapshot.current = overlayPeople;   // remember the browse overlay (people keep showing as guests)
+    // Create-menu presets: a plain event, a video meeting, personal Focus time, or Out of office.
+    const PRESETS = {
+      event: {},
+      meeting: { is_meeting: true },
+      focus: { title: 'Focus time', color: '#8e24aa', busy: true },
+      ooo: { title: 'Out of office', color: '#d50000', busy: true, all_day: true },
+    };
+    setScheduling({ __new: true, is_meeting: false, color: EVENT_COLORS[0].hex, recurrence: 'none', busy: true, all_day: false,
+      notifications: [{ method: 'notification', minutes: 30 }], ...(PRESETS[kind] || {}) });
+    setSchedStart(s); setSchedEnd(e); setSchedSeq((n) => n + 1);
+    if (startDate) setCursor(startOfDay(startDate));
+    if (view === 'month') setView('day');
   };
-  const openEvent = (occ) => setEditing(occ);
+  // clicking an event opens the Google-style CARD popover (details · Going? · gated Join · Edit/Delete).
+  const openDetail = (occ) => { setScheduling(null); setPopover(occ); };
+  // editing happens in the LEFT PANEL — only the organizer reaches this (via the card's Edit button).
+  const openEdit = (occ) => {
+    const s = occ._start || parseDT(occ.start) || new Date();
+    const en = occ._end || parseDT(occ.end) || new Date(s.getTime() + 3600000);
+    setPopover(null);
+    overlaySnapshot.current = overlayPeople;
+    setScheduling(occ);
+    setSchedStart(s); setSchedEnd(en); setSchedSeq((n) => n + 1);
+    setOverlayPeople(guestsToPeople(occ.guests, members));
+    setCursor(startOfDay(s));
+  };
+  // open the invite the Inbox asked for, once it's in the loaded events
+  useEffect(() => {
+    if (!pendingOpenId) return;
+    const ev = events.find((x) => x.id === pendingOpenId);
+    if (ev) { openDetail(ev); setPendingOpenId(null); if (onConsumeOpen) onConsumeOpen(); }
+    else if (!loading) { setPendingOpenId(null); if (onConsumeOpen) onConsumeOpen(); }   // loaded but not found → give up
+  }, [pendingOpenId, events, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  // RSVP from the card (Going? Yes/No/Maybe) — optimistic recolor (block + open card) + reload.
+  const handleRsvp = async (eid, status) => {
+    if (!eid || !me) return;
+    const patch = (o) => (o && o.id === eid ? { ...o, rsvps: { ...(o.rsvps || {}), [String(me.id)]: status } } : o);
+    setPopover(patch);
+    setEvents((evs) => evs.map((e) => (e.id === eid ? { ...e, rsvps: { ...(e.rsvps || {}), [String(me.id)]: status } } : e)));
+    try { await rsvpMeeting(eid, status); await load(); }
+    catch (e) { toast(e.message || 'Could not save your response', { type: 'error' }); load(); }
+  };
+  // delete an event from its card (organizer)
+  const deleteFromPopover = async (occ) => {
+    if (!occ || !occ.id) { setPopover(null); return; }
+    setPopover(null);
+    try { await deleteEvent(occ.id); await load(); toast('Event deleted', { type: 'success' }); }
+    catch (e) { toast(e.message || 'Could not delete', { type: 'error' }); }
+  };
+  // restore the browse overlay you had before scheduling (Cancel keeps it; Save/Delete also restore it)
+  const closeScheduler = () => { setScheduling(null); setSchedStart(null); setSchedEnd(null); setOverlayPeople(overlaySnapshot.current || []); overlaySnapshot.current = null; };
+
+  // ── "Meet with" people ──
+  const addPerson = (m) => {
+    if (overlayPeople.some((p) => String(p.id) === String(m.id))) return;
+    if (overlayPeople.length >= MAX_OVERLAY) { toast(`You can compare up to ${MAX_OVERLAY} calendars at once.`, { type: 'info' }); return; }
+    setOverlayPeople((ps) => {
+      if (ps.some((p) => String(p.id) === String(m.id))) return ps;
+      // first palette color not used by YOU (index 0) or an existing person → always distinct
+      const used = new Set([EVENT_COLORS[0].hex, ...ps.map((p) => p.color)]);
+      const color = (EVENT_COLORS.find((c) => !used.has(c.hex)) || EVENT_COLORS[(ps.length + 1) % EVENT_COLORS.length]).hex;
+      return [...ps, { id: String(m.id), name: m.name, email: m.email, avatar: m.avatar, role: 'guest', visible: true, color }];
+    });
+  };
+  const removePerson = (id) => setOverlayPeople((ps) => ps.filter((p) => String(p.id) !== String(id)));
+  const togglePerson = (id) => setOverlayPeople((ps) => ps.map((p) => (String(p.id) === String(id) ? { ...p, visible: p.visible === false } : p)));
+
+  const onTime = (s, e) => { setSchedStart(s); setSchedEnd(e); };
+  // clicking an empty slot: while scheduling → set the time (keep duration); else → open the scheduler there
+  const onSlot = (day, mins, opts = {}) => {
+    const s = opts.allDay ? startOfDay(day) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(mins / 60), mins % 60);
+    if (scheduling) {
+      const dur = Math.max(900000, (schedEnd?.getTime() || 0) - (schedStart?.getTime() || 0)) || 3600000;
+      setSchedStart(s); setSchedEnd(new Date(s.getTime() + dur));
+    } else {
+      openScheduler('event', s);
+    }
+  };
 
   const handleSave = async (payload) => {
     setSaving(true);
     try {
-      if (editing && editing.id) await updateEvent(editing.id, payload);
+      if (scheduling && scheduling.id) await updateEvent(scheduling.id, payload);
       else await createEvent(payload);
       await load();
-      setEditing(null);
-      toast(editing && editing.id ? 'Event updated' : 'Event created', { type: 'success' });
+      const wasEdit = scheduling && scheduling.id;
+      closeScheduler();
+      toast(wasEdit ? 'Event updated' : 'Event created', { type: 'success' });
     } catch (e) { toast(e.message || 'Could not save the event', { type: 'error' }); }
     setSaving(false);
   };
   const handleDelete = async () => {
-    if (!editing?.id) { setEditing(null); return; }
-    try { await deleteEvent(editing.id); await load(); setEditing(null); toast('Event deleted', { type: 'success' }); }
+    const id = scheduling && scheduling.id;
+    if (!id) { closeScheduler(); return; }
+    try { await deleteEvent(id); await load(); closeScheduler(); toast('Event deleted', { type: 'success' }); }
     catch (e) { toast(e.message || 'Could not delete', { type: 'error' }); }
+  };
+  // drag-and-drop reschedule: keep every field, just move start/end (optimistic, with reload).
+  const rescheduleEvent = async (occ, newStart, newEnd) => {
+    if (!occ || !occ.id) return;
+    const ad = !!occ.allDay;
+    setEvents((evs) => evs.map((e) => (e.id === occ.id   // optimistic: snap immediately
+      ? { ...e, start: ad ? dateKey(newStart) : localISO(newStart), end: ad ? dateKey(newEnd) : localISO(newEnd) } : e)));
+    try {
+      await updateEvent(occ.id, {
+        title: occ.title || '', start: ad ? dateKey(newStart) : localISO(newStart), end: ad ? dateKey(newEnd) : localISO(newEnd),
+        all_day: ad, color: occ.color, location: occ.location || '', description: occ.description || '',
+        guests: occ.guests || [], busy: occ.busy !== false, visibility: occ.visibility || 'default',
+        recurrence: occ.recurrence || 'none', is_meeting: !!occ.is_meeting,
+        initiative_id: occ.initiative_id || '', initiative_name: occ.initiative_name || '',
+        notifications: occ.notifications || [], meet: !!occ.meet_link,
+      });
+      await load();
+    } catch (e) { toast(e.message || 'Could not move the event', { type: 'error' }); load(); }
   };
 
   return (
@@ -133,44 +345,99 @@ export default function CalendarPage() {
           {loading ? <span className="cal-loading" /> : null}
         </div>
         <div className="cal-header-r">
+          <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
           <div className="cal-viewseg">
             {VIEWS.map((v) => (
               <button type="button" key={v.id} className={`cal-viewseg-btn${view === v.id ? ' on' : ''}`} onClick={() => setView(v.id)}>{v.label}</button>
             ))}
           </div>
-          <button type="button" className="cal-create" onClick={() => openCreate(new Date(cursor.getFullYear(), cursor.getMonth(), view === 'month' ? today.getDate() : cursor.getDate(), 9, 0))}>
-            <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M9 4v10M4 9h10" /></svg>
-            Create
-          </button>
         </div>
       </header>
 
-      <div className="cal-surface">
-        {view === 'month' ? <MonthView cursor={cursor} occurrences={occurrences} today={today} onCreate={openCreate} onOpen={openEvent} />
-          : <TimeGrid view={view} cursor={cursor} occurrences={occurrences} today={today} onCreate={openCreate} onOpen={openEvent} gridRef={gridRef} nowTick={nowTick} />}
-      </div>
+      <div className="cal-shell">
+        <CalendarSidebar
+          scheduling={!!scheduling} cursor={cursor} onPickDate={(d) => setCursor(d)} rangeStart={range.start} rangeEnd={range.end}
+          onCreate={(kind) => openScheduler(kind)}
+          members={members} me={me} people={overlayPeople}
+          onAddPerson={addPerson} onRemovePerson={removePerson} onTogglePerson={togglePerson} requiredIds={requiredIds}
+          draft={scheduling} start={schedStart} end={schedEnd} onTime={onTime} schedKey={schedSeq}
+          allEvents={events} initiativeOpts={initiativeOpts} myId={me && me.id} onRsvp={handleRsvp}
+          onSave={handleSave} onCancel={closeScheduler} onDelete={handleDelete} saving={saving}
+        />
 
-      {editing ? <EventEditor event={editing.__new ? { ...editing, id: undefined } : editing} saving={saving}
-        onSave={handleSave} onDelete={handleDelete} onClose={() => setEditing(null)} /> : null}
+        <div className="cal-surface">
+          {visiblePeople.length ? <CompareLegend me={me} people={visiblePeople} /> : null}
+          {view === 'month'
+            ? <MonthView cursor={cursor} taggedOcc={taggedOcc} comparing={visiblePeople.length > 0} today={today}
+                onSlot={onSlot} onOpen={openDetail} onMore={(date, items) => setDayPop({ date, items })} />
+            : <TimeGrid view={view} cursor={cursor} taggedOcc={taggedOcc} allOccurrences={allOccurrences}
+                me={me} people={visiblePeople} comparing={visiblePeople.length > 0} today={today} onSlot={onSlot} onOpen={openDetail}
+                onReschedule={rescheduleEvent} onTime={onTime}
+                gridRef={gridRef} nowTick={nowTick} scheduling={!!scheduling} schedStart={schedStart} schedEnd={schedEnd} />}
+        </div>
+
+        {dayPop ? (
+          <DayPopover date={dayPop.date} items={dayPop.items} onOpen={(o) => { setDayPop(null); openDetail(o); }} onClose={() => setDayPop(null)} />
+        ) : null}
+
+        {popover ? (
+          <EventPopover occ={popover} myId={me && me.id} members={members}
+            onRsvp={handleRsvp} onEdit={(o) => openEdit(o)} onDelete={(o) => deleteFromPopover(o)} onClose={() => setPopover(null)} />
+        ) : null}
+      </div>
     </div>
   );
 }
 
+// who's-being-compared legend above the grid (so colors are decodable at a glance, at any scale)
+function CompareLegend({ me, people }) {
+  return (
+    <div className="cal-legend">
+      <span className="cal-legend-lbl">Comparing</span>
+      <span className="cal-legend-chip"><Avatar id={me?.avatar} seed={me?.email || me?.id || 'me'} size={18} /><span>You</span></span>
+      {people.map((p) => (
+        <span className="cal-legend-chip" key={p.id} title={p.email || p.name}>
+          <span className="cal-legend-dot" style={{ background: p.color }} />
+          <Avatar id={p.avatar} seed={p.email || p.id} size={18} />
+          <span>{p.name || p.email}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// a single month/day chip — owner color + (avatar when comparing people) + time + title
+function OwnerChip({ o, comparing, onOpen }) {
+  const rsvpCls = o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-chip--${o._rsvp}` : '';
+  return (
+    <button type="button" className={`cal-chip${o.allDay ? ' allday' : ''}${rsvpCls}`}
+      style={o.allDay ? { background: o._color, color: '#fff' } : undefined}
+      onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title || '(no title)'}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
+      {!o.allDay ? <span className="cal-chip-dot" style={{ background: o._color }} /> : null}
+      {comparing && o._owner && !o._owner.isMe ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.id} size={14} />
+        : (o._inviter ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.id} size={14} /> : null)}
+      {!o.allDay ? <span className="cal-chip-time">{fmtTime(o._start)}</span> : null}
+      <span className="cal-chip-title">{o.title || '(no title)'}</span>
+    </button>
+  );
+}
+
 // ── MONTH ────────────────────────────────────────────────────────────────────
-function MonthView({ cursor, occurrences, today, onCreate, onOpen }) {
+function MonthView({ cursor, taggedOcc, comparing, today, onSlot, onOpen, onMore }) {
   const gs = startOfWeek(startOfMonth(cursor));
   const month = cursor.getMonth();
   const byDay = useMemo(() => {
     const map = new Map();
-    for (const o of occurrences) {
+    for (const o of taggedOcc) {
       const last = startOfDay(o._end);
       let d = startOfDay(o._start); let g = 0;
       while (d <= last && g < 60) { const k = dateKey(d); if (!map.has(k)) map.set(k, []); map.get(k).push(o); d = addDays(d, 1); g += 1; }
     }
     for (const arr of map.values()) arr.sort((a, b) => (b.allDay - a.allDay) || (a._start - b._start));
     return map;
-  }, [occurrences]);
+  }, [taggedOcc]);
 
+  const cap = comparing ? 4 : 3;
   const cells = Array.from({ length: 42 }, (_, i) => addDays(gs, i));
   return (
     <div className="cal-month">
@@ -180,21 +447,13 @@ function MonthView({ cursor, occurrences, today, onCreate, onOpen }) {
           const items = byDay.get(dateKey(d)) || [];
           const out = d.getMonth() !== month;
           const isToday = sameDay(d, today);
-          const shown = items.slice(0, 3);
+          const shown = items.slice(0, cap);
           return (
-            <div key={i} className={`cal-cell${out ? ' out' : ''}`} onClick={() => onCreate(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0))}>
+            <div key={i} className={`cal-cell${out ? ' out' : ''}`} onClick={() => onSlot(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0), 540)}>
               <div className="cal-cell-hd"><span className={`cal-cell-num${isToday ? ' today' : ''}`}>{d.getDate()}</span></div>
               <div className="cal-cell-evs">
-                {shown.map((o) => (
-                  <button type="button" key={o._key} className={`cal-chip${o.allDay ? ' allday' : ''}`}
-                    style={o.allDay ? { background: o.color, color: '#fff' } : undefined}
-                    onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={o.title}>
-                    {!o.allDay ? <span className="cal-chip-dot" style={{ background: o.color }} /> : null}
-                    {!o.allDay ? <span className="cal-chip-time">{fmtTime(o._start)}</span> : null}
-                    <span className="cal-chip-title">{o.title || '(no title)'}</span>
-                  </button>
-                ))}
-                {items.length > 3 ? <button type="button" className="cal-more" onClick={(e) => { e.stopPropagation(); onOpen(items[3]); }}>+{items.length - 3} more</button> : null}
+                {shown.map((o) => <OwnerChip key={o._tkey} o={o} comparing={comparing} onOpen={onOpen} />)}
+                {items.length > cap ? <button type="button" className="cal-more" onClick={(e) => { e.stopPropagation(); onMore(d, items); }}>+{items.length - cap} more</button> : null}
               </div>
             </div>
           );
@@ -204,42 +463,190 @@ function MonthView({ cursor, occurrences, today, onCreate, onOpen }) {
   );
 }
 
-// ── WEEK / DAY (time grid) ─────────────────────────────────────────────────────
-function TimeGrid({ view, cursor, occurrences, today, onCreate, onOpen, gridRef, nowTick }) {
-  const days = view === 'day' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(cursor), i));
-  const allDayItems = occurrences.filter((o) => o.allDay);
-  const timed = occurrences.filter((o) => !o.allDay);
+// Google-style day popover — the full day's events for everyone, color + avatar coded
+function DayPopover({ date, items, onOpen, onClose }) {
+  useEffect(() => {
+    const h = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h);
+  }, [onClose]);
+  return (
+    <div className="cal-daypop-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="cal-daypop" role="dialog" aria-label="Day agenda">
+        <div className="cal-daypop-hd">
+          <div>
+            <div className="cal-daypop-dow">{WEEKDAYS_FULL[date.getDay()]}</div>
+            <div className="cal-daypop-num">{MONTHS_SHORT[date.getMonth()]} {date.getDate()}</div>
+          </div>
+          <button type="button" className="cal-iconbtn" onClick={onClose} aria-label="Close"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M5 5l10 10M15 5L5 15" /></svg></button>
+        </div>
+        <div className="cal-daypop-list">
+          {items.map((o) => (
+            <button type="button" key={o._tkey} className={`cal-daypop-row${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-daypop-row--${o._rsvp}` : ''}`} onClick={() => onOpen(o)}>
+              <span className="cal-daypop-dot" style={{ background: o._color }} />
+              <span className="cal-daypop-time">{o.allDay ? 'all-day' : fmtTime(o._start)}</span>
+              <span className="cal-daypop-ttl">{o.title || '(no title)'}</span>
+              {o._owner && !o._owner.isMe ? <span className="cal-daypop-who"><Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.id} size={18} /></span>
+                : (o._inviter ? <span className="cal-daypop-who"><Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.id} size={18} /></span> : null)}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
-  const slotClick = (day, e) => {
+// ── WEEK / DAY (time grid) ─────────────────────────────────────────────────────
+function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, comparing, today, onSlot, onOpen, onReschedule, onTime, gridRef, nowTick, scheduling, schedStart, schedEnd }) {
+  // teams day-columns: in Day view with people added, each COLUMN is a person (You + each)
+  const teamsMode = view === 'day' && (people || []).length > 0;
+  const days = view === 'day' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(cursor), i));
+
+  // columns: in teams mode = people lanes; else = day lanes
+  const meLane = me ? { id: String(me.id), name: 'You', avatar: me.avatar, email: me.email, color: EVENT_COLORS[0].hex, isMe: true } : { id: '__me', name: 'You', color: EVENT_COLORS[0].hex, isMe: true };
+  const columns = teamsMode ? [meLane, ...(people || [])] : days.map((d) => ({ day: d }));
+
+  const allDayTagged = taggedOcc.filter((o) => o.allDay);
+
+  // events for a column: teams mode → that person's (single color); else → ALL owners' events for that
+  // day (your own colors + each person's color), laned together so every calendar is visible side-by-side
+  const colTimed = (col) => {
+    if (teamsMode) {
+      const blocks = allOccurrences.filter((o) => !o.allDay && eventOwnedBy(o, col.id) && sameDay(startOfDay(o._start), cursor));
+      // color by THIS column's owner response — so a meeting YOU declined shows faded in your column even
+      // while you're viewing others (was always solid: the per-column map skipped _rsvp). Each person's
+      // column reflects THAT person's status (organizer = solid, declined = greyed, pending = hatched).
+      return layoutDay(blocks.map((o) => ({ ...o, _color: col.color, _owner: col, _rsvp: rsvpStateFor(o, col.id), _tkey: `${o._key}__${col.id}` })));
+    }
+    return layoutDay(taggedOcc.filter((o) => !o.allDay && sameDay(startOfDay(o._start), col.day)));
+  };
+
+  const slotClick = (col, e) => {
+    if (dragged.current) return;        // ignore the click that trails a drag-drop
     const rect = e.currentTarget.getBoundingClientRect();
     const y = e.clientY - rect.top;
     let mins = Math.round((y / HOUR_PX) * 60 / 15) * 15;
     mins = Math.max(0, Math.min(1410, mins));
-    onCreate(new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(mins / 60), mins % 60));
+    onSlot(teamsMode ? cursor : col.day, mins);
   };
 
   const now = new Date(nowTick);
   const nowMins = now.getHours() * 60 + now.getMinutes();
+  const colDay = teamsMode ? cursor : null;
+
+  const blockGeom = (o) => {
+    const sMin = o._start.getHours() * 60 + o._start.getMinutes();
+    const dayDelta = Math.round((startOfDay(o._end) - startOfDay(o._start)) / 86400000);  // true multi-day span
+    const eMin = Math.max(sMin + 20, o._end.getHours() * 60 + o._end.getMinutes() + dayDelta * 1440);
+    return { top: (sMin / 60) * HOUR_PX, height: Math.max(18, ((eMin - sMin) / 60) * HOUR_PX - 2) };
+  };
+
+  // ── drag-and-drop reschedule (drag an event block, or the proposed-meeting band, to a new time/day) ──
+  const bodyRef = useRef(null);
+  const dragRef = useRef(null);
+  const dragged = useRef(false);          // true right after a MOVED drag → suppresses the trailing click
+  const [ghost, setGhost] = useState(null);
+  const GUTTER = 60;                       // px of the hour gutter (matches --gutter)
+  const colCount = columns.length;
+
+  const _pt = (e) => {
+    const rect = bodyRef.current.getBoundingClientRect();
+    const colW = (rect.width - GUTTER) / Math.max(1, colCount);
+    const colIndex = Math.max(0, Math.min(colCount - 1, Math.floor((e.clientX - rect.left - GUTTER) / colW)));
+    return { colW, colIndex, yIn: e.clientY - rect.top };
+  };
+  const stableMove = useCallback((e) => { dragRef.current && dragRef.current.move && dragRef.current.move(e); }, []);
+  const stableUp = useCallback(() => { dragRef.current && dragRef.current.up && dragRef.current.up(); }, []);
+  const stableCancel = useCallback(() => { dragRef.current && dragRef.current.cancel && dragRef.current.cancel(); }, []);
+  const teardownDrag = useCallback(() => {
+    window.removeEventListener('pointermove', stableMove);
+    window.removeEventListener('pointerup', stableUp);
+    window.removeEventListener('pointercancel', stableCancel);
+    document.body.style.userSelect = '';
+    dragRef.current = null; setGhost(null);
+  }, [stableMove, stableUp, stableCancel]);
+
+  const startDrag = (e, kind, occ, origCol) => {
+    if ((e.button != null && e.button !== 0) || !bodyRef.current) return;
+    if (kind === 'event') {
+      if (occ.allDay) return;
+      if (occ._owner && !occ._owner.isMe) return;        // only YOUR own events are draggable (person-owned
+      // blocks carry _owner with no isMe → not draggable; your own blocks have isMe:true → draggable; a
+      // plain block with no _owner short-circuits → draggable). Was `=== false`, which never matched.
+      if (occ.recurrence && occ.recurrence !== 'none') return;    // recurring → edit via the form
+    }
+    e.stopPropagation();
+    const isEv = kind === 'event';
+    const { yIn } = _pt(e);
+    const sMin = isEv ? (occ._start.getHours() * 60 + occ._start.getMinutes()) : (schedStart.getHours() * 60 + schedStart.getMinutes());
+    const top = (sMin / 60) * HOUR_PX;
+    const height = isEv ? blockGeom(occ).height : Math.max(18, ((schedEnd - schedStart) / 3600000) * HOUR_PX);
+    const durMs = isEv ? (occ._end - occ._start) : (schedEnd - schedStart);
+    const durMin = durMs / 60000;
+    const d = { kind, occ, origCol, origMin: sMin, grabOffset: yIn - top, height, durMs, moved: false };
+    d.move = (ev) => {
+      if (!bodyRef.current) return;
+      const { colW, colIndex, yIn: y } = _pt(ev);
+      let newMin = Math.round(((y - d.grabOffset) / HOUR_PX) * 60 / 15) * 15;
+      newMin = Math.max(0, Math.min(Math.max(0, 1440 - durMin), newMin));   // multi-day events (durMin>1440) keep their hour
+      const ci = (teamsMode || view === 'day' || kind === 'proposed') ? origCol : colIndex;   // only week events change day
+      if (newMin !== d.origMin || ci !== origCol) d.moved = true;
+      d.target = { ci, newMin };
+      setGhost({ left: GUTTER + ci * colW + 2, width: Math.max(8, colW - 4), top: (newMin / 60) * HOUR_PX, height, min: newMin, durMin });
+    };
+    d.cancel = teardownDrag;                                        // OS gesture / blur / context-menu interrupts the drag
+    d.up = () => {
+      teardownDrag();
+      if (!d.moved) return;                                         // a tap → let the click open it
+      dragged.current = true; setTimeout(() => { dragged.current = false; }, 0);
+      const t = d.target;
+      const day = teamsMode ? cursor : (days[t.ci] || days[0]);
+      const ns = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(t.newMin / 60), t.newMin % 60);
+      const ne = new Date(ns.getTime() + durMs);
+      if (kind === 'event') { if (onReschedule) onReschedule(occ, ns, ne); }
+      else if (onTime) onTime(ns, ne);
+    };
+    dragRef.current = d;
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', stableMove);
+    window.addEventListener('pointerup', stableUp);
+    window.addEventListener('pointercancel', stableCancel);
+  };
+  useEffect(() => teardownDrag, [teardownDrag]);                    // drop listeners on unmount
 
   return (
-    <div className={`cal-tg${view === 'day' ? ' cal-tg--day' : ''}`}>
+    <div className={`cal-tg${view === 'day' ? ' cal-tg--day' : ''}${teamsMode ? ' cal-tg--teams' : ''}`} style={teamsMode ? { '--cal-cols': columns.length } : undefined}>
       <div className="cal-tg-head">
         <div className="cal-tg-gutter" />
-        {days.map((d, i) => (
-          <div key={i} className={`cal-tg-dayhd${sameDay(d, today) ? ' today' : ''}`} onClick={() => onCreate(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0))}>
-            <span className="cal-tg-dow">{WEEKDAYS[d.getDay()]}</span>
-            <span className="cal-tg-date">{d.getDate()}</span>
-          </div>
+        {columns.map((col, i) => (
+          teamsMode ? (
+            <div key={col.id || i} className="cal-tg-dayhd cal-tg-teamhd">
+              <Avatar id={col.avatar} seed={col.email || col.id} size={26} />
+              <span className="cal-tg-team-name" style={{ color: col.color }}>{col.name}</span>
+            </div>
+          ) : (
+            <div key={i} className={`cal-tg-dayhd${sameDay(col.day, today) ? ' today' : ''}`} onClick={() => onSlot(new Date(col.day.getFullYear(), col.day.getMonth(), col.day.getDate(), 9, 0), 540)}>
+              <span className="cal-tg-dow">{WEEKDAYS[col.day.getDay()]}</span>
+              <span className="cal-tg-date">{col.day.getDate()}</span>
+            </div>
+          )
         ))}
       </div>
+
       <div className="cal-tg-allday">
         <div className="cal-tg-gutter cal-tg-allday-lbl">all-day</div>
-        {days.map((d, i) => {
-          const items = allDayItems.filter((o) => startOfDay(o._start) <= startOfDay(d) && startOfDay(o._end) >= startOfDay(d));
+        {columns.map((col, ci) => {
+          // teams mode → this person's all-day events (their color); else → every owner's all-day events.
+          const cd = teamsMode ? cursor : col.day;
+          const items = (teamsMode
+            ? allOccurrences.filter((o) => o.allDay && eventOwnedBy(o, col.id)).map((o) => ({ ...o, _color: col.color, _owner: col, _rsvp: rsvpStateFor(o, col.id), _tkey: `${o._key}__${col.id}` }))
+            : allDayTagged
+          ).filter((o) => startOfDay(o._start) <= startOfDay(cd) && startOfDay(o._end) >= startOfDay(cd));
           return (
-            <div key={i} className="cal-tg-allday-cell" onClick={() => onCreate(d, { allDay: true })}>
+            <div key={col.id || ci} className="cal-tg-allday-cell" onClick={() => onSlot(cd, 0, { allDay: true })}>
               {items.map((o) => (
-                <button type="button" key={o._key} className="cal-chip allday" style={{ background: o.color, color: '#fff' }} onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={o.title}>
+                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`} className={`cal-chip allday${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-chip--${o._rsvp}` : ''}`} style={{ background: o._color || o.color, color: '#fff' }} onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
+                  {comparing && !teamsMode && o._owner && !o._owner.isMe ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.id} size={13} />
+                    : (o._inviter ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.id} size={13} /> : null)}
                   <span className="cal-chip-title">{o.title || '(no title)'}</span>
                 </button>
               ))}
@@ -247,34 +654,59 @@ function TimeGrid({ view, cursor, occurrences, today, onCreate, onOpen, gridRef,
           );
         })}
       </div>
+
       <div className="cal-tg-scroll" ref={gridRef}>
-        <div className="cal-tg-body" style={{ height: 24 * HOUR_PX }}>
+        <div className="cal-tg-body" ref={bodyRef} style={{ height: 24 * HOUR_PX }}>
+          {ghost ? (() => {
+            const ge = ghost.min + ghost.durMin;
+            const t1 = fmtTime(new Date(2000, 0, 1, Math.floor(ghost.min / 60), ghost.min % 60));
+            const t2 = fmtTime(new Date(2000, 0, 1, Math.floor((ge % 1440) / 60), ge % 60));
+            return <div className="cal-tg-ghost" style={{ left: ghost.left, width: ghost.width, top: ghost.top, height: ghost.height }}>
+              <span className="cal-tg-ghost-time">{t1} – {t2}</span>
+            </div>;
+          })() : null}
           <div className="cal-tg-gutter cal-tg-hours">
             {Array.from({ length: 24 }, (_, h) => (
               <div className="cal-tg-hour" key={h} style={{ height: HOUR_PX }}><span>{h === 0 ? '' : `${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`}</span></div>
             ))}
           </div>
-          {days.map((day, di) => {
-            const dayItems = layoutDay(timed.filter((o) => sameDay(startOfDay(o._start), day)));
+          {columns.map((col, ci) => {
+            const dayItems = colTimed(col);
+            const showProposed = scheduling && schedStart && schedEnd && sameDay(startOfDay(schedStart), teamsMode ? cursor : col.day);
             return (
-              <div key={di} className="cal-tg-col" onClick={(e) => slotClick(day, e)}>
+              <div key={col.id || ci} className="cal-tg-col" onClick={(e) => slotClick(col, e)}>
                 {Array.from({ length: 24 }, (_, h) => <div key={h} className="cal-tg-line" style={{ top: h * HOUR_PX }} />)}
+
+                {/* every owner's events, laned together, colored by owner + avatar (so you see whose it is) */}
                 {dayItems.map((o) => {
-                  const sMin = o._start.getHours() * 60 + o._start.getMinutes();
-                  const eMin = Math.max(sMin + 20, o._end.getHours() * 60 + o._end.getMinutes() + (o._end.getDate() !== o._start.getDate() ? 1440 : 0));
-                  const top = (sMin / 60) * HOUR_PX;
-                  const height = Math.max(18, ((eMin - sMin) / 60) * HOUR_PX - 2);
+                  const g = blockGeom(o);
                   const w = 100 / (o._cols || 1);
+                  const otherOwner = comparing && !teamsMode && o._owner && !o._owner.isMe;
                   return (
-                    <button type="button" key={o._key} className="cal-tg-ev" title={`${o.title} · ${fmtTimeRange(o._start, o._end)}`}
-                      style={{ top, height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)`, background: o.color }}
-                      onClick={(e) => { e.stopPropagation(); onOpen(o); }}>
-                      <span className="cal-tg-ev-title">{o.title || '(no title)'}</span>
-                      {height > 30 ? <span className="cal-tg-ev-time">{fmtTimeRange(o._start, o._end)}</span> : null}
+                    <button type="button" key={o._tkey || o._key} className={`cal-tg-ev${otherOwner ? ' cal-tg-ev--other' : ''}${o._owner && o._owner.isMe && (!o.recurrence || o.recurrence === 'none') ? ' cal-tg-ev--drag' : ''}${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-tg-ev--${o._rsvp}` : ''}`}
+                      title={`${o.title} · ${fmtTimeRange(o._start, o._end)}${otherOwner ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}
+                      style={{ top: g.top, height: g.height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)`, background: o._color || o.color }}
+                      onPointerDown={(e) => startDrag(e, 'event', o, ci)}
+                      onClick={(e) => { e.stopPropagation(); if (!dragged.current) onOpen(o); }}>
+                      <span className="cal-tg-ev-row">
+                        {otherOwner && g.height > 26 ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.id} size={15} />
+                          : (o._inviter && g.height > 26 ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.id} size={15} /> : null)}
+                        <span className="cal-tg-ev-title">{o.title || '(no title)'}</span>
+                      </span>
+                      {g.height > 30 ? <span className="cal-tg-ev-time">{fmtTimeRange(o._start, o._end)}</span> : null}
                     </button>
                   );
                 })}
-                {sameDay(day, today) ? <div className="cal-tg-now" style={{ top: (nowMins / 60) * HOUR_PX }}><span className="cal-tg-now-dot" /></div> : null}
+
+                {/* the proposed meeting slot while scheduling — draggable to position it precisely */}
+                {showProposed ? (() => {
+                  const sMin = schedStart.getHours() * 60 + schedStart.getMinutes();
+                  const eMin = Math.max(sMin + 15, schedEnd.getHours() * 60 + schedEnd.getMinutes());
+                  return <div className="cal-tg-proposed" style={{ top: (sMin / 60) * HOUR_PX, height: ((eMin - sMin) / 60) * HOUR_PX }}
+                    onPointerDown={(e) => startDrag(e, 'proposed', null, ci)}><span>New meeting</span></div>;
+                })() : null}
+
+                {(teamsMode ? sameDay(colDay, today) : sameDay(col.day, today)) ? <div className="cal-tg-now" style={{ top: (nowMins / 60) * HOUR_PX }}><span className="cal-tg-now-dot" /></div> : null}
               </div>
             );
           })}

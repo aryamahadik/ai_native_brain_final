@@ -169,6 +169,12 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
     catch (err) { setError(err.message); }
     finally { setCodeBusy(false); }
   }
+  async function toggleOpenInvite(on) {
+    setCodeBusy(true);
+    try { setData(await teamApi.setOpenInvite(on)); }
+    catch (err) { setError(err.message); }
+    finally { setCodeBusy(false); }
+  }
   async function changeSeat(userId, seat) {
     setSeatBusy(userId);
     try { setData(await teamApi.setSeatType(userId, seat)); }
@@ -369,12 +375,25 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                             </button>
                           </div>
                         </div>
+                        {/* SUPER INVITE — let anyone with any email join via the code (overrides the domain lock) */}
+                        <div className={`tm-superinvite${data.open_invite ? ' on' : ''}`}>
+                          <div className="tm-superinvite-text">
+                            <div className="tm-superinvite-title">Super invite</div>
+                            <div className="tm-superinvite-sub">Let anyone with <b>any email</b> join with this code — overrides the domain / email-only restriction.</div>
+                          </div>
+                          <label className="tm-switch" title="Super invite">
+                            <input type="checkbox" checked={!!data.open_invite} disabled={codeBusy} onChange={(e) => toggleOpenInvite(e.target.checked)} />
+                            <span className="tm-switch-track"><span className="tm-switch-thumb" /></span>
+                          </label>
+                        </div>
                         <div className="tm-note">
-                          <Icon id={data.org_domain ? 'i-lock' : 'i-info'} />
+                          <Icon id={data.open_invite ? 'i-link' : (data.org_domain ? 'i-lock' : 'i-info')} />
                           <span>
-                            {data.org_domain
-                              ? <>Only people with an <b>@{data.org_domain}</b> email can join with this code.</>
-                              : 'This code is restricted — invite teammates by email (your workspace email is a personal provider, so an open code isn’t allowed).'}
+                            {data.open_invite
+                              ? <>Super invite is <b>on</b> — anyone with any email address can join with this code.</>
+                              : data.org_domain
+                                ? <>Only people with an <b>@{data.org_domain}</b> email can join with this code.</>
+                                : 'This code is restricted — invite teammates by email, or turn on Super invite to let anyone join.'}
                           </span>
                         </div>
                         <div className="tm-codeline">

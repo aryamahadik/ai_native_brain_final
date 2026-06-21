@@ -47,3 +47,15 @@ export async function deleteEvent(id) {
   if (!data?.ok) throw new Error(data?.error || 'Could not delete the event');
   return true;
 }
+
+// AI "find a time" — given the merged busy intervals (minutes-from-midnight) of all attendees on a day,
+// returns up to 3 ranked free slots [{start_min,end_min,label,reason}]. The slot math is deterministic
+// server-side (a suggested time provably has no overlap); the AI only ranks + labels.
+export async function suggestSlots(payload) {
+  try {
+    const data = await call('/api/calendar/suggest-slots', { method: 'POST', body: payload });
+    return { slots: (data && data.slots) || [], note: (data && data.note) || '' };
+  } catch {
+    return { slots: [], note: '' };
+  }
+}

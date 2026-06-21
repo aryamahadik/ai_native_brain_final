@@ -52,6 +52,21 @@ def _active_workspace_id():
         return ""
 
 
+def _active_user():
+    try:
+        return (_ws_context.active_user() if _ws_context else None) or {}
+    except Exception:
+        return {}
+
+
+def _organizer_fields():
+    u = _active_user() or {}
+    name = (u.get("name") or "").strip()
+    email = (u.get("email") or "").strip()
+    return {"id": u.get("id") or u.get("user_id") or "", "name": name or (email.split("@")[0] if email else "Someone"),
+            "email": email}
+
+
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
@@ -95,16 +110,20 @@ def _clean_vis(v):
 
 
 def _norm_guests(raw):
+    """Guests are WORKSPACE MEMBERS — each keeps its `user_id` (the access-control key for meetings). An
+    email/name-only guest still works (legacy / external), it just has no user_id."""
     out = []
     if isinstance(raw, list):
         for g in raw[:100]:
             if isinstance(g, dict):
+                uid = str(g.get("user_id") or "").strip()[:80]
                 email = (g.get("email") or "").strip()[:200]
                 name = (g.get("name") or "").strip()[:160]
-                if email or name:
-                    out.append({"email": email, "name": name})
+                role = g.get("role") if g.get("role") in ("required", "guest") else "guest"
+                if uid or email or name:
+                    out.append({"user_id": uid, "email": email, "name": name, "role": role})
             elif isinstance(g, str) and g.strip():
-                out.append({"email": g.strip()[:200], "name": ""})
+                out.append({"user_id": "", "email": g.strip()[:200], "name": "", "role": "guest"})
     return out
 
 
@@ -139,6 +158,16 @@ def _shape(r):
         "visibility": r.get("visibility") or "default",
         "recurrence": r.get("recurrence") or "none",
         "meet_link": r.get("meet_link") or "",
+        # ── meeting fields (LiveKit video meeting layered on the event) ──
+        "is_meeting": bool(r.get("is_meeting")),
+        "organizer": r.get("organizer") if isinstance(r.get("organizer"), dict) else {},
+        "initiative_id": r.get("initiative_id") or "",
+        "initiative_name": r.get("initiative_name") or "",
+        "meeting_state": r.get("meeting_state") or "scheduled",
+        "rsvps": r.get("rsvps") if isinstance(r.get("rsvps"), dict) else {},
+        "transcript_ref": r.get("transcript_ref") if isinstance(r.get("transcript_ref"), dict) else {},
+        "started_at": r.get("started_at"),
+        "ended_at": r.get("ended_at"),
         "created_at": r.get("created_at"),
         "updated_at": r.get("updated_at"),
     }
@@ -185,6 +214,9 @@ def _payload(data, want_meet):
         "visibility": _clean_vis(data.get("visibility")),
         "recurrence": _clean_recur(data.get("recurrence")),
         "meet_link": (data.get("meet_link") or "").strip()[:200] or (_meet_code() if want_meet else ""),
+        "is_meeting": bool(data.get("is_meeting")),
+        "initiative_id": (data.get("initiative_id") or "").strip()[:80],
+        "initiative_name": (data.get("initiative_name") or "").strip()[:200],
     }
 
 
@@ -196,6 +228,11 @@ def create_event(data, target=None):
         "id": data.get("id") or f"ev_{uuid.uuid4().hex[:12]}",
         "workspace_id": _active_workspace_id(),
         **_payload(data, want_meet),
+        # meeting lifecycle: organizer = the creating member; scheduled until someone starts it
+        "organizer": _organizer_fields(),
+        "meeting_state": "scheduled",
+        "rsvps": {},
+        "notified": False,
         "created_at": now,
         "updated_at": now,
     }
@@ -222,14 +259,21 @@ def update_event(eid, data, target=None):
         "p_allday": p["all_day"], "p_color": p["color"], "p_loc": p["location"],
         "p_descr": p["description"], "p_guests": p["guests"], "p_notif": p["notifications"],
         "p_busy": p["busy"], "p_vis": p["visibility"], "p_recur": p["recurrence"],
-        "p_meet": p["meet_link"] if want_meet else "", "p_up": _now(), "id": eid,
+        "p_meet": p["meet_link"] if want_meet else "", "p_ismtg": p["is_meeting"],
+        "p_initid": p["initiative_id"], "p_initnm": p["initiative_name"], "p_up": _now(), "id": eid,
     }
+    # a RESCHEDULE (start time changed) re-arms the "meeting ready" announcement (the scheduler skips
+    # events already marked notified; clearing it lets the new start time be announced again)
+    set_renotify = ""
+    if p["starts_at"] != (existing.get("start") or ""):
+        set_renotify = ", notified=false"
     try:
         _arcade(
             f"UPDATE {_TYPE} SET title=:p_title, starts_at=:p_start, ends_at=:p_end, all_day=:p_allday, "
             f"color=:p_color, location=:p_loc, description=:p_descr, guests=:p_guests, "
             f"notifications=:p_notif, busy=:p_busy, visibility=:p_vis, recurrence=:p_recur, "
-            f"meet_link=:p_meet, updated_at=:p_up WHERE id=:id",
+            f"meet_link=:p_meet, is_meeting=:p_ismtg, initiative_id=:p_initid, initiative_name=:p_initnm, "
+            f"updated_at=:p_up{set_renotify} WHERE id=:id",
             params, target, kind="command",
         )
     except Exception as e:

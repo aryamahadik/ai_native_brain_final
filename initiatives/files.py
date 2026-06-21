@@ -168,6 +168,9 @@ def _shape(r, full=False):
         "excerpt": r.get("excerpt") or "",
         "freshness": r.get("freshness") if isinstance(r.get("freshness"), dict) else {},
         "applied": r.get("applied") if isinstance(r.get("applied"), dict) else {},
+        "visibility": r.get("visibility") or "workspace",
+        "audience": r.get("audience") if isinstance(r.get("audience"), list) else [],
+        "kind": r.get("kind") or "file",
         "created_at": r.get("created_at"),
     }
     if full:
@@ -195,6 +198,11 @@ def create_file(initiative_id, payload, target=None):
         "excerpt": (payload.get("excerpt") or blocks_excerpt(blocks))[:240],
         "freshness": payload.get("freshness") if isinstance(payload.get("freshness"), dict) else {},
         "applied": payload.get("applied") if isinstance(payload.get("applied"), dict) else {},
+        # row-level visibility: 'workspace' (default, everyone) or 'restricted' (only `audience` user-ids —
+        # used for meeting transcripts, which are private to the meeting's attendees)
+        "visibility": payload.get("visibility") if payload.get("visibility") in ("workspace", "restricted") else "workspace",
+        "audience": [str(x) for x in payload.get("audience")][:200] if isinstance(payload.get("audience"), list) else [],
+        "kind": (payload.get("kind") or "file")[:24],   # file | transcript
         "created_at": _now(),
     }
     _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")

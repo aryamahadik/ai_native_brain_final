@@ -181,6 +181,10 @@ class JoinDefaultReq(BaseModel):
     role: str | None = None   # the role a code-joiner gets (default engineer)
 
 
+class OpenInviteReq(BaseModel):
+    open: bool                # super invite: when True, any email may join via the code
+
+
 class PermsReq(BaseModel):
     permissions: dict   # {permission_key: bool}
 
@@ -677,14 +681,17 @@ def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
         ok_plan, why_plan = _plan_allows_members(owner)
         if not ok_plan:
             return _err(402, why_plan)
-        org_dom = _org_domain(owner)
-        joiner_dom = sec.email_domain((ctx.get("user") or {}).get("email"))
-        if org_dom is None:
-            return _err(403, "This workspace admits teammates by email invitation only — ask an "
-                             "owner or admin to send you an invite.")
-        if joiner_dom != org_dom:
-            return _err(403, f"This invite code only works for @{org_dom} email addresses"
-                             + (f" (your account is @{joiner_dom})." if joiner_dom else "."))
+        # SUPER INVITE: when the workspace has open_invite ON, the code admits ANY email (skip the
+        # org-domain lock). Otherwise the code is domain-locked / email-invite-only.
+        if not target.get("open_invite"):
+            org_dom = _org_domain(owner)
+            joiner_dom = sec.email_domain((ctx.get("user") or {}).get("email"))
+            if org_dom is None:
+                return _err(403, "This workspace admits teammates by email invitation only — ask an "
+                                 "owner or admin to send you an invite.")
+            if joiner_dom != org_dom:
+                return _err(403, f"This invite code only works for @{org_dom} email addresses"
+                                 + (f" (your account is @{joiner_dom})." if joiner_dom else "."))
     # Seat limit: a NEW member consumes a seat from the WORKSPACE OWNER's plan. FAIL-CLOSED +
     # per-owner lock so concurrent joins can't race past max_seats (TOCTOU).
     lock = _acct_lock(f"seat:{owner}") if owner else _acct_lock(f"seat:{ctx['user_id']}")
@@ -935,6 +942,7 @@ def _team_payload(ctx):
         "default_seat": ((ws_row.get("default_seat") or "chat") if ws_row else "chat"),  # seat for code-joiners
         "default_role": ((roles_mod.normalize_role(ws_row.get("default_role")) if ws_row and ws_row.get("default_role") else "engineer")),
         "org_domain": (_org_domain(ws_row.get("owner_id")) if ws_row else None),  # None = code is email-invite-only
+        "open_invite": (bool(ws_row.get("open_invite")) if ws_row else False),     # super invite: any email may join
         "plan_allows_members": (_plan_allows_members(ws_row.get("owner_id"))[0] if ws_row else False),
     }
 
@@ -1043,6 +1051,22 @@ def set_join_default_seat(req: JoinDefaultReq, ctx=Depends(deps.require_user)):
     _act("team.join_defaults_changed", title="Updated invite-link settings", category="team",
          detail=f"{role.title()} · {'Max seat' if st == 'chat' else 'Power seat'}", actor=ctx.get("user"),
          target_type="workspace", target_id=ws_row["id"], target_label=ws_row.get("name"))
+    return JSONResponse(_team_payload(ctx))
+
+
+@router.post("/api/team/open-invite")
+def set_open_invite_ep(req: OpenInviteReq, ctx=Depends(deps.require_user)):
+    """SUPER INVITE toggle: when ON, anyone with ANY email can join via the invite code (bypasses the
+    org-domain restriction). Manager+ only."""
+    ws_row = store.get_workspace_by_id(ctx.get("workspace_id"))
+    if not ws_row:
+        return _err(404, "Workspace not found.")
+    if not _can(ctx, ws_row, "manage_members"):
+        return _err(403, "You don't have permission to manage invitations.")
+    store.set_open_invite(ws_row["id"], req.open)
+    _act("team.open_invite_changed", title=("Enabled super invite" if req.open else "Disabled super invite"),
+         category="team", detail=("Anyone with any email can join via the code" if req.open else "Code restored to email/domain restriction"),
+         actor=ctx.get("user"), target_type="workspace", target_id=ws_row["id"], target_label=ws_row.get("name"))
     return JSONResponse(_team_payload(ctx))
 
 

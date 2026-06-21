@@ -72,7 +72,7 @@
 .iv-table { overflow-x: auto; }
 /* ONE column template, shared by the header row and every data row (so columns always line up);
    every cell is flex + vertically centred so text, pills, bars and avatars sit on one line. */
-.iv-tr { display: grid; grid-template-columns: minmax(200px, 1.8fr) 104px 120px 92px 150px 128px 82px 132px 108px 66px 92px 38px; align-items: stretch; gap: 12px; padding: 0 18px; min-height: 60px; border-bottom: 1px solid var(--hairline); }
+.iv-tr { display: grid; grid-template-columns: minmax(200px, 1.8fr) 104px 120px 92px 150px 128px 82px 132px 108px 66px 66px 92px 38px; align-items: stretch; gap: 12px; padding: 0 18px; min-height: 60px; border-bottom: 1px solid var(--hairline); }
 .iv-tr:last-child { border-bottom: 0; }
 .iv-tr--head { min-height: 40px; background: var(--pearl); }
 .iv-th { display: flex; align-items: center; font-family: var(--font-mono); font-size: var(--t-2xs, 11px); text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-4); font-weight: 400; white-space: nowrap; overflow: hidden; }
@@ -111,6 +111,12 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-tc-lbl { font-size: 8px; color: var(--ink-4); letter-spacing: 0.04em; line-height: 1; }
 
 .iv-avatar { display: inline-grid; place-items: center; border-radius: 50%; border: 1px solid; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; }
+.iv-avatar--empty { color: var(--ink-4); background: var(--pearl); border: 1px dashed var(--hairline-strong); }
+
+/* owner / assignee pair in the detail header */
+.iv-person { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
+.iv-person-lbl { font-family: var(--font-mono); font-size: var(--t-2xs, 10px); text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-4); }
+.iv-kcard-people { display: inline-flex; align-items: center; gap: 5px; }
 
 .iv-menuwrap { position: relative; }
 .iv-menu { z-index: 1000; min-width: 200px; background: var(--canvas); border: 1px solid var(--hairline-strong); border-radius: var(--r-sm); box-shadow: 0 14px 36px rgba(0,0,0,0.18); padding: 5px; }

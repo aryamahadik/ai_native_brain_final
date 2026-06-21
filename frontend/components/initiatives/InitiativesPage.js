@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { listInitiatives, getInitiative, getClusterRecords, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
 import { listProducts } from '@/lib/productsApi';
+import teamApi from '@/lib/teamApi';
 import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
 import FilesView from './FilesView';
@@ -208,6 +209,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
   const [items, setItems] = useState(null);          // null = loading
   const [counts, setCounts] = useState({ total: 0, stale: 0, archived: 0 });
   const [products, setProducts] = useState([]);
+  const [members, setMembers] = useState([]);        // workspace members → assignee picker
   const [error, setError] = useState(null);
   const [view, setView] = useState('table');         // table | kanban | graph
   const [modal, setModal] = useState(false);         // New initiative
@@ -218,6 +220,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
   const [fProduct, setFProduct] = useState('all');
   const [fStage, setFStage] = useState('all');
   const [fOwner, setFOwner] = useState('all');
+  const [fAssignee, setFAssignee] = useState('all');
   const [fCategory, setFCategory] = useState(null);
   const [fImpact, setFImpact] = useState(null);
   const [fAccuracy, setFAccuracy] = useState('any');
@@ -235,11 +238,32 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
 
   useEffect(() => { setItems(null); load(); }, [workspaceId, load]);
 
+  // workspace members → who an initiative can be assigned to (best-effort; empty = self-only)
+  useEffect(() => {
+    let live = true;
+    teamApi.get().then((t) => { if (live) setMembers(t?.members || []); }).catch(() => { if (live) setMembers([]); });
+    return () => { live = false; };
+  }, [workspaceId]);
+
   const owners = useMemo(() => {
     const m = new Map();
     (items || []).forEach((it) => { const o = it.owner || {}; const id = o.id || o.name; if (id && !m.has(id)) m.set(id, o.name || 'Someone'); });
     return [...m.entries()];
   }, [items]);
+
+  // assignee filter options — union of who's actually assigned + every workspace member
+  const assignees = useMemo(() => {
+    const m = new Map();
+    (items || []).forEach((it) => { const a = it.assignee || {}; const id = a.id || a.name; if (id && !m.has(id)) m.set(id, a.name || 'Someone'); });
+    return [...m.entries()];
+  }, [items]);
+
+  // member options the assignee picker offers, deduped by user id
+  const memberOpts = useMemo(() => {
+    const m = new Map();
+    (members || []).forEach((u) => { const id = u.user_id || u.id; if (id && !m.has(id)) m.set(id, { id, name: u.name || (u.email ? u.email.split('@')[0] : 'Someone'), email: u.email || '' }); });
+    return [...m.values()];
+  }, [members]);
 
   const productOpts = useMemo(() => {
     const m = new Map();
@@ -251,11 +275,12 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
   const filtered = useMemo(() => {
     let rows = (items || []).filter((it) => (showArchived ? it.archived : !it.archived));
     const q = search.trim().toLowerCase();
-    if (q) rows = rows.filter((it) => `${it.name} ${it.product_name} ${it.owner?.name || ''}`.toLowerCase().includes(q));
+    if (q) rows = rows.filter((it) => `${it.name} ${it.product_name} ${it.owner?.name || ''} ${it.assignee?.name || ''}`.toLowerCase().includes(q));
     if (fType !== 'all') rows = rows.filter((it) => it.type === fType);
     if (fProduct !== 'all') rows = rows.filter((it) => it.product_id === fProduct);
     if (fStage !== 'all') rows = rows.filter((it) => it.stage === fStage);
     if (fOwner !== 'all') rows = rows.filter((it) => (it.owner?.id || it.owner?.name) === fOwner);
+    if (fAssignee !== 'all') rows = rows.filter((it) => (fAssignee === 'none' ? !(it.assignee?.id || it.assignee?.name) : (it.assignee?.id || it.assignee?.name) === fAssignee));
     if (fCategory) rows = rows.filter((it) => it.category === fCategory);
     if (fImpact) rows = rows.filter((it) => it.impact === fImpact);
     if (fAccuracy === 'high') rows = rows.filter((it) => (it.confidence_pct || 0) >= 70);
@@ -263,7 +288,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
     else if (fAccuracy === 'low') rows = rows.filter((it) => (it.confidence_pct || 0) < 50);
     if (hasValidation) rows = rows.filter((it) => it.source?.thread_id || it.confidence !== 'none');
     return rows;
-  }, [items, search, fType, fProduct, fStage, fOwner, fCategory, fImpact, fAccuracy, hasValidation, showArchived]);
+  }, [items, search, fType, fProduct, fStage, fOwner, fAssignee, fCategory, fImpact, fAccuracy, hasValidation, showArchived]);
 
   const patchItem = (id, next) => setItems((xs) => (xs || []).map((x) => (x.id === id ? { ...x, ...next } : x)));
 
@@ -285,11 +310,11 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
   };
 
   const exportCsv = () => {
-    const cols = ['name', 'type', 'category', 'impact', 'product_name', 'stage', 'signals', 'confidence_pct', 'owner', 'updated_at'];
-    const head = ['Name', 'Type', 'Category', 'Impact', 'Product', 'Stage', 'Signals', 'Confidence %', 'Owner', 'Updated'];
+    const cols = ['name', 'type', 'category', 'impact', 'product_name', 'stage', 'signals', 'confidence_pct', 'owner', 'assignee', 'updated_at'];
+    const head = ['Name', 'Type', 'Category', 'Impact', 'Product', 'Stage', 'Signals', 'Confidence %', 'Owner', 'Assignee', 'Updated'];
     const esc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
     const lines = [head.map(esc).join(',')];
-    filtered.forEach((it) => lines.push(cols.map((c) => esc(c === 'owner' ? it.owner?.name : it[c])).join(',')));
+    filtered.forEach((it) => lines.push(cols.map((c) => esc(c === 'owner' ? it.owner?.name : c === 'assignee' ? it.assignee?.name : it[c])).join(',')));
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = 'initiatives.csv'; a.click(); URL.revokeObjectURL(a.href);
@@ -348,6 +373,8 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
           options={[{ value: 'all', label: 'All stages' }, ...STAGES.map((s) => ({ value: s, label: STAGE_META[s].label }))]} />
         <Select label="Owner" value={fOwner} onChange={setFOwner}
           options={[{ value: 'all', label: 'All owners' }, ...owners.map(([id, name]) => ({ value: id, label: name }))]} />
+        <Select label="Assignee" value={fAssignee} onChange={setFAssignee}
+          options={[{ value: 'all', label: 'All assignees' }, { value: 'none', label: 'Unassigned' }, ...assignees.map(([id, name]) => ({ value: id, label: name }))]} />
         <div className="iv-spacer" />
         <div className="iv-search">
           <Ic k="search" size={15} />
@@ -387,7 +414,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
       {error && <div className="iv-error" role="alert">{error}</div>}
 
       {/* ── body ── */}
-      {view === 'table' && <TableView rows={filtered} products={productOpts} onUpdate={onUpdate} onDelete={onDelete} onOpen={setOpenId} onOpenSource={(it) => onNavigate && it.source?.thread_id && onNavigate('chat')} />}
+      {view === 'table' && <TableView rows={filtered} products={productOpts} members={memberOpts} onUpdate={onUpdate} onDelete={onDelete} onOpen={setOpenId} onOpenSource={(it) => onNavigate && it.source?.thread_id && onNavigate('chat')} />}
       {view === 'kanban' && <KanbanView rows={filtered} onOpen={setOpenId} />}
       {view === 'graph' && (
         <div className="iv-empty">
@@ -413,7 +440,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
 }
 
 // ── Table view ────────────────────────────────────────────────────────────────
-function TableView({ rows, products, onUpdate, onDelete, onOpen, onOpenSource }) {
+function TableView({ rows, products, members, onUpdate, onDelete, onOpen, onOpenSource }) {
   if (!rows.length) return null;
   return (
     <div className="iv-tablewrap">
@@ -429,18 +456,19 @@ function TableView({ rows, products, onUpdate, onDelete, onOpen, onOpenSource })
           <div className="iv-th iv-c-conf">Confidence</div>
           <div className="iv-th iv-c-tc">TC snapshot</div>
           <div className="iv-th iv-c-owner">Owner</div>
+          <div className="iv-th iv-c-assignee">Assignee</div>
           <div className="iv-th iv-c-upd">Updated</div>
           <div className="iv-th iv-c-menu" />
         </div>
-        {rows.map((it) => <Row key={it.id} it={it} products={products} onUpdate={onUpdate} onDelete={onDelete} onOpen={onOpen} onOpenSource={onOpenSource} />)}
+        {rows.map((it) => <Row key={it.id} it={it} products={products} members={members} onUpdate={onUpdate} onDelete={onDelete} onOpen={onOpen} onOpenSource={onOpenSource} />)}
       </div>
     </div>
   );
 }
 
-function Row({ it, products = [], onUpdate, onDelete, onOpen, onOpenSource }) {
+function Row({ it, products = [], members = [], onUpdate, onDelete, onOpen, onOpenSource }) {
   const [menu, setMenu] = useState(false);
-  const [menuView, setMenuView] = useState('main');   // 'main' | 'product'
+  const [menuView, setMenuView] = useState('main');   // 'main' | 'product' | 'assignee'
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const btnRef = useRef(null);
   const menuRef = useRef(null);
@@ -480,7 +508,10 @@ function Row({ it, products = [], onUpdate, onDelete, onOpen, onOpenSource }) {
       <div className="iv-td iv-c-sig">{it.signals.toLocaleString()}</div>
       <div className="iv-td iv-c-conf"><ConfBar pct={it.confidence_pct} /></div>
       <div className="iv-td iv-c-tc"><TcSnapshot tc={it.tc} /></div>
-      <div className="iv-td iv-c-owner"><span className="iv-owner"><Avatar name={it.owner?.name} size={26} /></span></div>
+      <div className="iv-td iv-c-owner"><span className="iv-owner" title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}><Avatar name={it.owner?.name} size={26} /></span></div>
+      <div className="iv-td iv-c-assignee">{it.assignee?.name
+        ? <span className="iv-owner" title={`Assignee · ${it.assignee.name}`}><Avatar name={it.assignee.name} size={26} /></span>
+        : <span className="iv-muted" title="Unassigned">—</span>}</div>
       <div className="iv-td iv-c-upd"><span className="iv-muted">{relTime(it.updated_at)}</span></div>
       <div className="iv-td iv-c-menu">
         <div className="iv-menuwrap">
@@ -501,11 +532,29 @@ function Row({ it, products = [], onUpdate, onDelete, onOpen, onOpenSource }) {
                     {it.product_id && <button className="iv-menu-danger" onClick={() => { setMenu(false); onUpdate(it.id, { product_id: '', product_name: '' }); }}>Remove from product</button>}
                   </div>
                 </>
+              ) : menuView === 'assignee' ? (
+                <>
+                  <button className="iv-menu-back" onClick={() => setMenuView('main')}>‹ {it.assignee?.id || it.assignee?.name ? 'Reassign' : 'Assign to'}</button>
+                  <div className="iv-menu-list">
+                    {members.length === 0 && <div className="iv-menu-empty">No teammates yet — invite members in the Team section.</div>}
+                    {members.map((u) => {
+                      const on = (it.assignee?.id && it.assignee.id === u.id) || (!it.assignee?.id && it.assignee?.name === u.name);
+                      return (
+                        <button key={u.id} className={on ? 'iv-menu-on' : ''}
+                          onClick={() => { setMenu(false); onUpdate(it.id, { assignee: { id: u.id, name: u.name, email: u.email } }); }}>
+                          <Avatar name={u.name} size={18} /> {u.name}{on ? ' ✓' : ''}
+                        </button>
+                      );
+                    })}
+                    {(it.assignee?.id || it.assignee?.name) && <button className="iv-menu-danger" onClick={() => { setMenu(false); onUpdate(it.id, { assignee: {} }); }}>Unassign</button>}
+                  </div>
+                </>
               ) : (
                 <>
                   <button onClick={() => { setMenu(false); onOpen(it.id); }}>Open initiative</button>
                   {!it.archived && <button onClick={() => { setMenu(false); onUpdate(it.id, { stage: nextStage }); }}>Advance to {STAGE_META[nextStage].label}</button>}
                   <button onClick={() => setMenuView('product')}>{it.product_id ? 'Change product' : 'Add to product'}</button>
+                  <button onClick={() => setMenuView('assignee')}>{it.assignee?.id || it.assignee?.name ? 'Reassign' : 'Assign to'}</button>
                   {it.source?.thread_id && <button onClick={() => { setMenu(false); onOpenSource(it); }}>Open source investigation</button>}
                   {it.archived
                     ? <button onClick={() => { setMenu(false); onUpdate(it.id, { archived: false }); }}>Unarchive</button>
@@ -544,7 +593,10 @@ function KanbanView({ rows, onOpen }) {
                     </div>
                     <div className="iv-kcard-foot">
                       <ConfBar pct={it.confidence_pct} />
-                      <Avatar name={it.owner?.name} size={22} />
+                      <span className="iv-kcard-people">
+                        <span title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}><Avatar name={it.owner?.name} size={22} /></span>
+                        {it.assignee?.name && <span title={`Assignee · ${it.assignee.name}`}><Avatar name={it.assignee.name} size={22} /></span>}
+                      </span>
                     </div>
                   </div>
                 );
@@ -696,7 +748,13 @@ function DetailHeader({ it }) {
         <div className="iv-dh-meta">
           <span className="iv-impact"><span className="iv-dot" style={{ background: im.color }} /> {im.label} impact</span>
           <ConfBar pct={it.confidence_pct} />
-          <Avatar name={it.owner?.name} size={28} />
+          <span className="iv-person" title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}>
+            <span className="iv-person-lbl">Owner</span><Avatar name={it.owner?.name} size={28} />
+          </span>
+          <span className="iv-person" title={it.assignee?.name ? `Assignee · ${it.assignee.name}` : 'Unassigned'}>
+            <span className="iv-person-lbl">Assignee</span>
+            {it.assignee?.name ? <Avatar name={it.assignee.name} size={28} /> : <span className="iv-avatar iv-avatar--empty" style={{ width: 28, height: 28 }}>—</span>}
+          </span>
         </div>
       </div>
     </header>

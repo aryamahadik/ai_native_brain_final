@@ -16,6 +16,8 @@ import InitiativesPage from '@/components/initiatives/InitiativesPage';
 import PagesPage from '@/components/pages/PagesPage';
 import CalendarPage from '@/components/calendar/CalendarPage';
 import NotifyHost from '@/components/NotifyHost';
+import MeetingHost from '@/components/calendar/MeetingHost';
+import InboxPage from '@/components/inbox/InboxPage';
 import DataPage from '@/components/data/DataPage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
@@ -265,6 +267,15 @@ export default function App() {
     if (!canChat && activeSection === 'chat') setActiveSection('dashboard');
   }, [canChat, activeSection]);
 
+  // Opening a calendar invite from the Inbox jumps to the Calendar section AND remembers which event to
+  // open — CalendarPage may not be mounted yet, so we capture the id here and pass it down.
+  const [pendingCalEvent, setPendingCalEvent] = useState(null);
+  useEffect(() => {
+    const h = (e) => { setPendingCalEvent((e && e.detail && e.detail.eid) || null); setActiveSection('calendar'); };
+    window.addEventListener('atmos-open-calendar-event', h);
+    return () => window.removeEventListener('atmos-open-calendar-event', h);
+  }, []);
+
   const shell = (content) => (
     <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <MasterPanel
@@ -311,7 +322,8 @@ export default function App() {
     else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
     else if (activeSection === 'initiatives') content = <InitiativesPage workspaceId={activeWorkspaceId} onNavigate={setActiveSection} />;
     else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} />;
-    else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} />;
+    else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
+    else if (activeSection === 'inbox') content = <InboxPage key={activeWorkspaceId} />;
     else if (activeSection === 'data') content = <DataPage />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage
@@ -407,6 +419,7 @@ export default function App() {
       )}
       {transition && <WorkspaceTransition key="wst" {...transition} />}
       <NotifyHost />
+      <MeetingHost />
     </>
   );
 }

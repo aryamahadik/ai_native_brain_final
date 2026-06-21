@@ -34,13 +34,16 @@ except Exception:  # pragma: no cover
 
 _PAGES = "pages"
 _BLOCKS = "page_blocks"
+_COMMENTS = "page_comments"
 
 # block types the editor + renderer support
 BLOCK_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code", "divider",
-               "table", "image", "bookmark", "database", "embed")
-_DB_PROP_TYPES = ("text", "number", "select", "status", "date", "checkbox", "url", "person", "multi_select")
-_EMBED_KINDS = ("initiative", "report", "chat", "teammate", "product")
+               "table", "image", "bookmark", "database", "embed",
+               "equation", "table_of_contents", "subpage", "synced", "columns")
+_DB_PROP_TYPES = ("text", "number", "select", "status", "date", "checkbox", "url", "person", "multi_select",
+                  "formula", "created_time", "last_edited_time", "email", "phone")
+_EMBED_KINDS = ("initiative", "report", "chat", "teammate", "product", "launch", "meeting")
 _TEXT_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code")
 _MAX_BLOCKS = 5000
@@ -96,6 +99,7 @@ def ensure_schema(target=None):
         try:
             _arcade(f"CREATE DOCUMENT TYPE {_PAGES} IF NOT EXISTS", None, target, kind="command")
             _arcade(f"CREATE DOCUMENT TYPE {_BLOCKS} IF NOT EXISTS", None, target, kind="command")
+            _arcade(f"CREATE DOCUMENT TYPE {_COMMENTS} IF NOT EXISTS", None, target, kind="command")
             _ready.add(target)
         except Exception as e:  # pragma: no cover
             print("[pages] ensure_schema failed:", e)
@@ -154,6 +158,16 @@ def _clean_block(b):
                 cpp["options"] = [{"id": (str(o.get("id") or "").strip() or f"o_{uuid.uuid4().hex[:6]}")[:40],
                                    "name": str(o.get("name") or "")[:80], "color": str(o.get("color") or "gray")[:16]}
                                   for o in opts[:50] if isinstance(o, dict)]
+            if pt == "formula":
+                cpp["formula"] = str(p.get("formula") or "")[:2000]
+            if p.get("wrap"):
+                cpp["wrap"] = True
+            try:
+                fz = int(p.get("width"))
+                if 60 <= fz <= 1200:
+                    cpp["width"] = fz
+            except (TypeError, ValueError):
+                pass
             cp.append(cpp)
         if not cp:
             cp = [{"id": "c_name", "name": "Name", "type": "text"}]
@@ -174,19 +188,66 @@ def _clean_block(b):
                 elif isinstance(v, (int, float)):
                     cleaned[k] = v
                 elif isinstance(v, list):
-                    cleaned[k] = [str(x)[:200] for x in v[:50]]
+                    # person cells hold list-of-objects {id,name,avatar}; multi-select holds id strings
+                    cl = []
+                    for x in v[:50]:
+                        if isinstance(x, dict):
+                            cl.append({"id": str(x.get("id") or "")[:80], "name": str(x.get("name") or "")[:160],
+                                       "avatar": str(x.get("avatar") or "")[:16]})
+                        else:
+                            cl.append(str(x)[:200])
+                    cleaned[k] = cl
                 else:
                     cleaned[k] = str(v or "")[:4000]
-            cr.append({"id": (str(r.get("id") or "").strip() or f"r_{uuid.uuid4().hex[:10]}")[:40], "cells": cleaned})
+            row = {"id": (str(r.get("id") or "").strip() or f"r_{uuid.uuid4().hex[:10]}")[:40], "cells": cleaned}
+            if r.get("created_at"):
+                row["created_at"] = str(r.get("created_at"))[:40]
+            if r.get("updated_at"):
+                row["updated_at"] = str(r.get("updated_at"))[:40]
+            cr.append(row)
         out["rows"] = cr
         out["dbtitle"] = str(b.get("dbtitle") or "")[:200]
-        out["view"] = b.get("view") if b.get("view") in ("table", "board", "list") else "table"
+        out["view"] = b.get("view") if b.get("view") in ("table", "board", "gallery", "list") else "table"
+        # display/query config — filters · sorts · group · per-column aggregation · board grouping · freeze
+        flt = b.get("filters") if isinstance(b.get("filters"), list) else []
+        out["filters"] = [{"id": str(f.get("id") or "")[:40], "propId": str(f.get("propId") or "")[:40],
+                           "op": str(f.get("op") or "")[:24], "value": (f.get("value") if not isinstance(f.get("value"), (dict,)) else "")}
+                          for f in flt[:30] if isinstance(f, dict) and f.get("propId")]
+        srt = b.get("sorts") if isinstance(b.get("sorts"), list) else []
+        out["sorts"] = [{"propId": str(s.get("propId") or "")[:40], "dir": "desc" if s.get("dir") == "desc" else "asc"}
+                        for s in srt[:8] if isinstance(s, dict) and s.get("propId")]
+        if b.get("group"):
+            out["group"] = str(b.get("group"))[:40]
+        if b.get("boardGroup"):
+            out["boardGroup"] = str(b.get("boardGroup"))[:40]
+        if b.get("cardProp"):
+            out["cardProp"] = str(b.get("cardProp"))[:40]
+        calc = b.get("calc") if isinstance(b.get("calc"), dict) else {}
+        out["calc"] = {str(k)[:40]: str(v)[:24] for k, v in list(calc.items())[:40]}
+        try:
+            fr = int(b.get("freeze"))
+            if 0 <= fr <= 40:
+                out["freeze"] = fr
+        except (TypeError, ValueError):
+            pass
     elif t == "embed":
         out["kind"] = b.get("kind") if b.get("kind") in _EMBED_KINDS else "initiative"
         out["ref_id"] = str(b.get("ref_id") or "")[:80]
         out["label"] = str(b.get("label") or "")[:300]
         out["meta"] = b.get("meta") if isinstance(b.get("meta"), dict) else {}
     elif t == "divider":
+        pass
+    elif t == "equation":
+        out["latex"] = str(b.get("latex") or "")[:4000]
+    elif t == "table_of_contents":
+        pass
+    elif t == "subpage":
+        out["page_id"] = str(b.get("page_id") or "")[:80]
+        out["label"] = str(b.get("label") or "")[:300]
+        out["icon"] = str(b.get("icon") or "")[:16]
+    elif t == "synced":
+        out["source_id"] = str(b.get("source_id") or "")[:80]
+    elif t == "columns":
         pass
     elif t == "image":
         out["url"] = str(b.get("url") or "")[:2000]
@@ -203,16 +264,18 @@ def _clean_block(b):
         if t == "code":
             out["language"] = str(b.get("language") or "")[:24]
         if t == "callout":
-            out["icon"] = str(b.get("icon") or "💡")[:8]
+            out["icon"] = str(b.get("icon") or "💡")[:16]
         color = b.get("color")
         if isinstance(color, str) and color.strip():
             out["color"] = color.strip()[:24]   # text/highlight color token (e.g. "red", "bg-yellow")
-    # FREE-CANVAS positioning (used only when the page layout is 'canvas') — x/y = absolute coords, w = width.
-    # Preserved on every block type; absent in normal flow pages (backward compatible).
-    for _k in ("x", "y", "w"):
-        _v = b.get(_k)
-        if isinstance(_v, (int, float)) and not isinstance(_v, bool):
-            out[_k] = max(0, min(40000, round(float(_v))))
+    # COLUMN layout — blocks sharing a `row` id (and adjacent in the array) render side-by-side as columns,
+    # each flexing to `span` of the row's width. Absent = a normal full-width block. Backward compatible.
+    _row = b.get("row")
+    if isinstance(_row, str) and _row.strip():
+        out["row"] = _row.strip()[:48]
+    _span = b.get("span")
+    if isinstance(_span, (int, float)) and not isinstance(_span, bool):
+        out["span"] = max(1, min(12, round(float(_span))))
     return out
 
 
@@ -240,6 +303,10 @@ def _shape_page(r):
         # field were already workspace-visible → default 'public' (backward compatible).
         "visibility": r.get("visibility") if r.get("visibility") in ("public", "private") else "public",
         "layout": r.get("layout") if r.get("layout") in ("flow", "canvas") else "flow",  # block layout mode
+        "locked": bool(r.get("locked")),        # page is read-only (edit-locked)
+        "verified": bool(r.get("verified")),    # page marked verified/trusted
+        "is_folder": bool(r.get("is_folder")),  # a container (folder), not a document
+        "kind": r.get("kind") if r.get("kind") in ("page", "folder", "transcript") else ("folder" if r.get("is_folder") else "page"),
         "order": float(r.get("pos") or 0),
         "archived": bool(r.get("archived")),
         "rev": _int(r.get("rev")),
@@ -269,11 +336,12 @@ def _can_see(r):
 
 
 # ── CRUD ───────────────────────────────────────────────────────────────────────────────────────────
-def create_page(title="", icon="", parent_id=None, visibility="private", target=None):
+def create_page(title="", icon="", parent_id=None, visibility="private", is_folder=False, kind=None, target=None):
     target = ensure_schema(target)
     now = _now()
     pid = f"pg_{uuid.uuid4().hex[:12]}"
     vis = visibility if visibility in ("public", "private") else "private"
+    kind = kind if kind in ("page", "folder", "transcript") else ("folder" if is_folder else "page")
     # new pages sort to the top: order = -now-epoch-ish via a descending counter (use a large base − count)
     try:
         rows = _arcade(f"SELECT max(pos) as mx FROM {_PAGES}", None, target)
@@ -282,8 +350,8 @@ def create_page(title="", icon="", parent_id=None, visibility="private", target=
         mx = 0
     doc = {
         "id": pid, "workspace_id": _active_workspace_id(), "owner": _owner_fields(),
-        "parent_id": (parent_id or None), "title": (title or "")[:300], "icon": (icon or "")[:16],
-        "visibility": vis,
+        "parent_id": (parent_id or None), "title": (title or "")[:300], "icon": (icon or "")[:40],
+        "visibility": vis, "is_folder": bool(is_folder), "kind": kind,
         "pos": mx + 1.0, "archived": False, "rev": 0, "created_at": now, "updated_at": now,
     }
     _arcade(f"INSERT INTO {_PAGES} CONTENT :doc", {"doc": doc}, target, kind="command")
@@ -294,6 +362,29 @@ def create_page(title="", icon="", parent_id=None, visibility="private", target=
     page = _shape_page(doc)
     page["blocks"] = seed
     return page
+
+
+_transcript_lock = threading.Lock()
+
+
+def ensure_transcript_folder(target=None):
+    """Find (or create) the per-workspace pinned 'Transcript' folder (kind='transcript'). Idempotent."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_PAGES} WHERE kind='transcript' AND (archived IS NULL OR archived=false) LIMIT 1", None, target)
+        if rows:
+            return _shape_page(rows[0])
+    except Exception as e:
+        print("[pages] transcript folder lookup failed:", e)
+    with _transcript_lock:
+        try:
+            rows = _arcade(f"SELECT FROM {_PAGES} WHERE kind='transcript' AND (archived IS NULL OR archived=false) LIMIT 1", None, target)
+            if rows:
+                return _shape_page(rows[0])
+        except Exception:
+            pass
+        return create_page(title="Transcript", icon="📁", parent_id=None, visibility="public",
+                           is_folder=True, kind="transcript", target=target)
 
 
 def list_pages(include_archived=False, target=None):
@@ -349,10 +440,14 @@ def update_page_meta(pid, patch, target=None):
     if "layout" in patch:
         lv = patch.get("layout")
         sets.append("layout=:pglayout"); params["pglayout"] = lv if lv in ("flow", "canvas") else "flow"
+    if "locked" in patch:
+        sets.append("locked=:pglocked"); params["pglocked"] = bool(patch.get("locked"))
+    if "verified" in patch:
+        sets.append("verified=:pgverif"); params["pgverif"] = bool(patch.get("verified"))
     if "title" in patch:
         sets.append("title=:pgtitle"); params["pgtitle"] = str(patch.get("title") or "")[:300]
     if "icon" in patch:
-        sets.append("icon=:pgicon"); params["pgicon"] = str(patch.get("icon") or "")[:16]
+        sets.append("icon=:pgicon"); params["pgicon"] = str(patch.get("icon") or "")[:40]
     if "cover" in patch:
         sets.append("cover=:pgcover"); params["pgcover"] = str(patch.get("cover") or "")[:2000]
     if "archived" in patch:
@@ -423,7 +518,117 @@ def delete_page(pid, target=None):
             return False
         _arcade(f"DELETE FROM {_PAGES} WHERE id=:id", {"id": pid}, target, kind="command")
         _arcade(f"DELETE FROM {_BLOCKS} WHERE page_id=:id", {"id": pid}, target, kind="command")
+        _arcade(f"DELETE FROM {_COMMENTS} WHERE page_id=:id", {"id": pid}, target, kind="command")
         return True
     except Exception as e:
         print("[pages] delete failed:", e)
         return False
+
+
+# ── COMMENTS (page-level + per-block discussion threads) ──────────────────────────────────────────────
+def _author():
+    u = _active_user() or {}
+    name = (u.get("name") or "").strip()
+    email = (u.get("email") or "").strip()
+    return {"id": u.get("id") or u.get("user_id") or "", "name": name or (email.split("@")[0] if email else "Someone"), "email": email}
+
+
+def _shape_comment(r):
+    return {
+        "id": r.get("id"), "page_id": r.get("page_id"), "block_id": r.get("block_id") or "",
+        "author": r.get("author") if isinstance(r.get("author"), dict) else {},
+        "text": r.get("text") or "", "resolved": bool(r.get("resolved")),
+        "created_at": r.get("created_at"), "updated_at": r.get("updated_at"),
+    }
+
+
+def list_comments(pid, target=None):
+    target = ensure_schema(target)
+    try:
+        prows = _arcade(f"SELECT visibility, owner FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+        if prows and not _can_see(prows[0]):
+            return []
+        rows = _arcade(f"SELECT FROM {_COMMENTS} WHERE page_id=:id ORDER BY created_at ASC LIMIT 1000", {"id": pid}, target)
+        return [_shape_comment(r) for r in rows]
+    except Exception as e:
+        print("[pages] list_comments failed:", e)
+        return []
+
+
+def add_comment(pid, text, block_id="", target=None):
+    target = ensure_schema(target)
+    text = (text or "").strip()[:4000]
+    if not text:
+        return None
+    now = _now()
+    doc = {"id": f"cm_{uuid.uuid4().hex[:12]}", "page_id": pid, "workspace_id": _active_workspace_id(),
+           "block_id": str(block_id or "")[:64], "author": _author(), "text": text, "resolved": False,
+           "created_at": now, "updated_at": now}
+    try:
+        _arcade(f"INSERT INTO {_COMMENTS} CONTENT :doc", {"doc": doc}, target, kind="command")
+    except Exception as e:
+        print("[pages] add_comment failed:", e)
+        return None
+    return _shape_comment(doc)
+
+
+def update_comment(cid, patch, target=None):
+    target = ensure_schema(target)
+    sets, params = [], {"id": cid, "cup": _now()}
+    if "resolved" in patch:
+        sets.append("resolved=:cres"); params["cres"] = bool(patch.get("resolved"))
+    if "text" in patch:
+        sets.append("text=:ctext"); params["ctext"] = str(patch.get("text") or "")[:4000]
+    if not sets:
+        return None
+    sets.append("updated_at=:cup")
+    try:
+        _arcade(f"UPDATE {_COMMENTS} SET {', '.join(sets)} WHERE id=:id", params, target, kind="command")
+        rows = _arcade(f"SELECT FROM {_COMMENTS} WHERE id=:id LIMIT 1", {"id": cid}, target)
+        return _shape_comment(rows[0]) if rows else None
+    except Exception as e:
+        print("[pages] update_comment failed:", e)
+        return None
+
+
+def delete_comment(cid, target=None):
+    target = ensure_schema(target)
+    try:
+        _arcade(f"DELETE FROM {_COMMENTS} WHERE id=:id", {"id": cid}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[pages] delete_comment failed:", e)
+        return False
+
+
+def list_backlinks(pid, target=None):
+    """Pages that LINK TO `pid` — via a `subpage` block (page_id) or a page @mention in any block's text
+    (a `[[pid]]` token). Returns [{id,title,icon}] for the referencing pages."""
+    target = ensure_schema(target)
+    out = []
+    try:
+        rows = _arcade(f"SELECT page_id, blocks FROM {_BLOCKS} LIMIT 5000", None, target)
+        page_meta = {}
+        for r in rows:
+            src = r.get("page_id")
+            if not src or src == pid:
+                continue
+            blocks = r.get("blocks") if isinstance(r.get("blocks"), list) else []
+            hit = False
+            for b in blocks:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "subpage" and b.get("page_id") == pid:
+                    hit = True; break
+                if f"[[{pid}]]" in str(b.get("text") or ""):
+                    hit = True; break
+            if hit:
+                page_meta[src] = True
+        for src in page_meta:
+            prows = _arcade(f"SELECT id, title, icon, visibility, owner FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": src}, target)
+            if prows and _can_see(prows[0]):
+                pr = prows[0]
+                out.append({"id": pr.get("id"), "title": pr.get("title") or "Untitled", "icon": pr.get("icon") or ""})
+    except Exception as e:
+        print("[pages] list_backlinks failed:", e)
+    return out

@@ -29,10 +29,22 @@ export async function listPages() {
   return (d && d.pages) || [];
 }
 
-export async function createPage({ title = '', icon = '', parent_id = null, visibility = 'private' } = {}) {
-  const d = await call('/api/pages', { method: 'POST', body: { title, icon, parent_id, visibility } });
+export async function createPage({ title = '', icon = '', parent_id = null, visibility = 'private', is_folder = false } = {}) {
+  const d = await call('/api/pages', { method: 'POST', body: { title, icon, parent_id, visibility, is_folder } });
   if (!d?.ok || !d.page) throw new Error(d?.error || 'Could not create the page');
   return d.page;
+}
+
+// Find (or create) the pinned per-workspace Transcript folder.
+export async function getTranscriptFolder() {
+  const d = await call('/api/pages/transcript-folder');
+  if (!d?.ok || !d.folder) throw new Error(d?.error || 'Could not load the Transcript folder');
+  return d.folder;
+}
+
+// Move a page/folder under a new parent (null = root). Returns the fresh page meta.
+export async function movePage(pid, parent_id) {
+  return updatePageMeta(pid, { parent_id: parent_id || null });
 }
 
 // Upload a document → server converts (MarkItDown) → appends as Notion blocks. Returns { ok, blocks, rev }.
@@ -65,6 +77,44 @@ export async function updatePageMeta(pid, patch) {
 // Save the whole block array. Returns { ok, rev, blocks } | { conflict, rev, blocks }.
 export async function saveBlocks(pid, blocks, rev) {
   return call(`/api/pages/${encodeURIComponent(pid)}/blocks`, { method: 'POST', body: { blocks, rev } });
+}
+
+// AI Autofill a database column from each row's other cells. Returns string[] (one per row).
+export async function dbAutofill({ rows, target, instruction = '' }) {
+  const d = await call('/api/pages/db/autofill', { method: 'POST', body: { rows, target, instruction } });
+  if (!d?.ok) throw new Error(d?.error || 'AI autofill failed');
+  return d.values || [];
+}
+
+// Inline AI writing assistant — rewrite/summarize/continue/fix/translate a block of text. Returns the new text.
+export async function pageAi({ action = 'improve', text = '', instruction = '', context = '' }) {
+  const d = await call('/api/pages/ai', { method: 'POST', body: { action, text, instruction, context } });
+  if (!d?.ok) throw new Error(d?.error || 'AI is unavailable');
+  return d.text || '';
+}
+
+// ── comments ──
+export async function listComments(pid) {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/comments`);
+  return (d && d.comments) || [];
+}
+export async function addComment(pid, text, block_id = '') {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/comments`, { method: 'POST', body: { text, block_id } });
+  if (!d?.ok) throw new Error(d?.error || 'Could not add comment');
+  return d.comment;
+}
+export async function updateComment(cid, patch) {
+  const d = await call(`/api/pages/comments/${encodeURIComponent(cid)}`, { method: 'POST', body: patch });
+  if (!d?.ok) throw new Error(d?.error || 'Could not update comment');
+  return d.comment;
+}
+export async function deleteComment(cid) {
+  const d = await call(`/api/pages/comments/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+  return !!d?.ok;
+}
+export async function listBacklinks(pid) {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/backlinks`);
+  return (d && d.backlinks) || [];
 }
 
 export async function deletePage(pid) {

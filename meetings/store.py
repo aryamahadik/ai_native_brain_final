@@ -1,0 +1,335 @@
+"""meetings.store — meeting state + RSVPs + audience on the calendar_events doc, plus an inbox
+(notifications) doc type and transcript routing helpers. Per-workspace via auth.context (same pattern as
+calevents/store, products/store). No indexes (small per workspace → scan+sort).
+
+The meeting IS a calendar event; meeting-specific fields are additive columns on `calendar_events`:
+  meeting_state (scheduled|live|ended) · rsvps {user_id: accepted|declined|pending} · audience [user_id]
+  · notified (bool, for the scheduler) · transcript_ref {kind, target_id} · organizer {id,name}
+Inbox notifications live in `meeting_inbox`.
+"""
+import os
+import time
+import uuid
+import json
+import threading
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
+ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
+ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+
+# how early (and how late) a scheduled meeting is announced as "ready to start" in the inbox
+MEETING_READY_LEAD_MIN = int(os.environ.get("MEETING_READY_LEAD_MIN", "5"))
+MEETING_READY_GRACE_MIN = int(os.environ.get("MEETING_READY_GRACE_MIN", "30"))
+MEETING_SCHEDULER = os.environ.get("MEETING_SCHEDULER", "1") == "1"
+MEETING_SCHEDULER_INTERVAL = int(os.environ.get("MEETING_SCHEDULER_INTERVAL", "30"))
+_AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
+
+try:
+    from auth import context as _ws_context
+except Exception:   # pragma: no cover
+    _ws_context = None
+
+_EVT = "calendar_events"
+_INBOX = "meeting_inbox"
+_STATES = ("scheduled", "live", "ended")
+
+
+def _active_db():
+    try:
+        return _ws_context.active_db() if _ws_context else None
+    except Exception:
+        return None
+
+
+def _active_workspace_id():
+    try:
+        return (_ws_context.active_workspace_id() if _ws_context else "") or ""
+    except Exception:
+        return ""
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _arcade(sql, params, target, kind="query"):
+    body = {"command": sql, "language": "sql"}
+    if params:
+        body["params"] = params
+    verb = "command" if kind == "command" else "query"
+    r = httpx.post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body, auth=ARCADE_AUTH, timeout=20)
+    r.raise_for_status()
+    return r.json().get("result", [])
+
+
+_ready = set()
+_lock = threading.Lock()
+
+
+def ensure_schema(target=None):
+    target = target or _active_db() or ARCADE_DB
+    if target in _ready:
+        return target
+    with _lock:
+        if target in _ready:
+            return target
+        try:
+            _arcade(f"CREATE DOCUMENT TYPE {_EVT} IF NOT EXISTS", None, target, kind="command")
+            _arcade(f"CREATE DOCUMENT TYPE {_INBOX} IF NOT EXISTS", None, target, kind="command")
+            _ready.add(target)
+        except Exception as e:
+            print("[meetings] ensure_schema failed:", e)
+    return target
+
+
+# ── event helpers (raw doc, includes the meeting columns calevents._shape drops) ──
+def get_event_raw(eid, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_EVT} WHERE id=:id LIMIT 1", {"id": eid}, target)
+        return rows[0] if rows else None
+    except Exception as e:
+        print("[meetings] get_event_raw failed:", e)
+        return None
+
+
+def _guest_user_ids(ev):
+    out = []
+    for g in (ev.get("guests") or []):
+        if isinstance(g, dict) and g.get("user_id"):
+            out.append(str(g["user_id"]))
+    return out
+
+
+def meeting_audience(ev):
+    """The people who may join + see a meeting's restricted artifacts: organizer + member guests."""
+    ids = set(_guest_user_ids(ev))
+    org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
+    if org.get("id"):
+        ids.add(str(org["id"]))
+    return sorted(ids)
+
+
+def set_meeting_state(eid, state, target=None):
+    if state not in _STATES:
+        return False
+    target = ensure_schema(target)
+    try:
+        params = {"s": state, "u": _now(), "id": eid}
+        extra = ", started_at=:st" if state == "live" else (", ended_at=:et" if state == "ended" else "")
+        if state == "live":
+            params["st"] = _now()
+        elif state == "ended":
+            params["et"] = _now()
+        _arcade(f"UPDATE {_EVT} SET meeting_state=:s, updated_at=:u{extra} WHERE id=:id",
+                params, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] set_meeting_state failed:", e)
+        return False
+
+
+def set_rsvp(eid, user_id, status, target=None):
+    if status not in ("accepted", "declined", "maybe", "pending"):
+        return None
+    target = ensure_schema(target)
+    ev = get_event_raw(eid, target)
+    if not ev:
+        return None
+    rsvps = ev.get("rsvps") if isinstance(ev.get("rsvps"), dict) else {}
+    rsvps[str(user_id)] = status
+    try:
+        _arcade(f"UPDATE {_EVT} SET rsvps=:r, updated_at=:u WHERE id=:id",
+                {"r": rsvps, "u": _now(), "id": eid}, target, kind="command")
+    except Exception as e:
+        print("[meetings] set_rsvp failed:", e)
+    return rsvps
+
+
+def mark_notified(eid, target=None):
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_EVT} SET notified=true WHERE id=:id", {"id": eid}, target, kind="command")
+    except Exception as e:
+        print("[meetings] mark_notified failed:", e)
+
+
+# ── inbox / notifications ──────────────────────────────────────────────────────
+def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None, dedup_key=None, target=None):
+    """Fire-and-forget inbox notification for a single workspace member. Deduped per (user, dedup_key) — or
+    (user, meeting, kind) when no dedup_key — so a re-tick doesn't double-post. The scheduler passes a
+    start-time-aware dedup_key so a RESCHEDULED meeting re-announces (a new start = a new notification)."""
+    if not user_id:
+        return
+    target = ensure_schema(target)
+    wid = workspace_id if workspace_id is not None else _active_workspace_id()
+    dk = dedup_key or (f"{kind}:{meeting_id}" if meeting_id else None)
+    try:
+        if dk:
+            dup = _arcade(f"SELECT count(*) as c FROM {_INBOX} WHERE user_id=:u AND dedup_key=:dk",
+                          {"u": str(user_id), "dk": dk}, target)
+            if dup and dup[0].get("c"):
+                return
+        doc = {"id": f"nb_{uuid.uuid4().hex[:12]}", "workspace_id": wid, "user_id": str(user_id),
+               "kind": kind, "meeting_id": meeting_id, "dedup_key": dk or "", "title": (title or "")[:300],
+               "body": (body or "")[:600], "read": False, "created_at": _now()}
+        _arcade(f"INSERT INTO {_INBOX} CONTENT :doc", {"doc": doc}, target, kind="command")
+    except Exception as e:
+        print("[meetings] notify failed:", e)
+
+
+def list_inbox(user_id, limit=80, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_INBOX} WHERE user_id=:u ORDER BY created_at DESC LIMIT {int(limit)}",
+                       {"u": str(user_id)}, target)
+        return [{"id": r.get("id"), "kind": r.get("kind"), "meeting_id": r.get("meeting_id"),
+                 "title": r.get("title") or "", "body": r.get("body") or "",
+                 "read": bool(r.get("read")), "created_at": r.get("created_at")} for r in rows]
+    except Exception as e:
+        print("[meetings] list_inbox failed:", e)
+        return []
+
+
+def inbox_unread_count(user_id, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT count(*) as c FROM {_INBOX} WHERE user_id=:u AND (read IS NULL OR read=false)",
+                       {"u": str(user_id)}, target)
+        return int(rows[0].get("c")) if rows else 0
+    except Exception:
+        return 0
+
+
+def mark_inbox_read(user_id, ids=None, target=None):
+    target = ensure_schema(target)
+    try:
+        if ids:
+            inlist = ", ".join("'" + str(i).replace("'", "") + "'" for i in ids[:200])
+            _arcade(f"UPDATE {_INBOX} SET read=true WHERE user_id=:u AND id IN [{inlist}]",
+                    {"u": str(user_id)}, target, kind="command")
+        else:
+            _arcade(f"UPDATE {_INBOX} SET read=true WHERE user_id=:u", {"u": str(user_id)}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] mark_inbox_read failed:", e)
+        return False
+
+
+# ── transcript routing receipt (the actual content lands in initiatives.files or pages) ──
+def record_transcript(eid, kind, target_id, target=None):
+    """Stamp the meeting with where its transcript went (kind ∈ initiative|page) for the UI + idempotency."""
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_EVT} SET transcript_ref=:r, updated_at=:u WHERE id=:id",
+                {"r": {"kind": kind, "target_id": target_id, "at": _now()}, "u": _now(), "id": eid},
+                target, kind="command")
+    except Exception as e:
+        print("[meetings] record_transcript failed:", e)
+
+
+# ── scheduler: meetings whose start time is in the announce window and not yet notified ──
+def _parse_iso(s):
+    """Parse an event start (ISO datetime, possibly with Z / milliseconds, or a date-only string) → an
+    aware UTC datetime, or None."""
+    if not s:
+        return None
+    s = str(s).strip()
+    try:
+        if len(s) == 10:                                  # YYYY-MM-DD (all-day; handled by caller anyway)
+            return datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def due_meeting_notifications(target):
+    """For ONE workspace db (`target`): meetings starting within the announce window that haven't been
+    notified yet. Returns [{event, audience}] — the scheduler posts the inbox notifications + marks them.
+    A 'meeting' = an event flagged is_meeting (or one that carries member guests)."""
+    try:
+        target = ensure_schema(target)
+        rows = _arcade(f"SELECT FROM {_EVT} WHERE (notified IS NULL OR notified=false) LIMIT 2000", None, target)
+    except Exception as e:
+        print("[meetings] due scan failed:", e)
+        return []
+    now = datetime.now(timezone.utc)
+    lo = now - timedelta(minutes=MEETING_READY_GRACE_MIN)
+    hi = now + timedelta(minutes=MEETING_READY_LEAD_MIN)
+    out = []
+    for ev in rows:
+        if not (ev.get("is_meeting") or _guest_user_ids(ev)):
+            continue
+        if ev.get("all_day"):
+            continue
+        st = _parse_iso(ev.get("starts_at"))
+        if not st or st < lo or st > hi:
+            continue
+        out.append({"event": ev, "audience": meeting_audience(ev)})
+    return out
+
+
+# ── background scheduler: announce meetings "ready to start" into the inbox ──────
+def list_all_workspaces():
+    """[{id, db_name}] from the global auth DB — so the scheduler can scan every workspace's calendar."""
+    try:
+        rows = _arcade("SELECT id, db_name FROM workspaces LIMIT 5000", None, _AUTH_DB)
+        return [{"id": r.get("id"), "db_name": r.get("db_name")} for r in rows if r.get("db_name")]
+    except Exception as e:
+        print("[meetings] list_all_workspaces failed:", e)
+        return []
+
+
+_sched_started = False
+_sched_lock = threading.Lock()
+
+
+def _scheduler_tick():
+    for ws in list_all_workspaces():
+        db, wid = ws["db_name"], ws["id"]
+        try:
+            due = due_meeting_notifications(db)
+        except Exception as e:
+            print(f"[meetings] scheduler scan {db} failed:", e)
+            continue
+        for d in due:
+            ev = d["event"]
+            eid = ev.get("id")
+            title = ev.get("title") or "Meeting"
+            dk = f"meeting_ready:{eid}:{ev.get('starts_at')}"   # start-aware → a reschedule re-announces
+            for uid in d["audience"]:
+                notify(uid, "meeting_ready", meeting_id=eid, dedup_key=dk,
+                       title=f"“{title}” is ready to start", body="Tap to join the video call.",
+                       workspace_id=wid, target=db)
+            mark_notified(eid, target=db)
+
+
+def _scheduler_loop():
+    while True:
+        try:
+            _scheduler_tick()
+        except Exception as e:
+            print("[meetings] scheduler tick failed:", e)
+        time.sleep(max(10, MEETING_SCHEDULER_INTERVAL))
+
+
+def start_scheduler():
+    """Start the meeting-ready announcer once per process (idempotent). No-op if MEETING_SCHEDULER=0."""
+    global _sched_started
+    if not MEETING_SCHEDULER:
+        return
+    with _sched_lock:
+        if _sched_started:
+            return
+        _sched_started = True
+    t = threading.Thread(target=_scheduler_loop, name="meeting-scheduler", daemon=True)
+    t.start()
+    print("[meetings] scheduler started (interval", MEETING_SCHEDULER_INTERVAL, "s)")

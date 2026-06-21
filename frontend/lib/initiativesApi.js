@@ -1,6 +1,7 @@
 // Initiatives API client — per-workspace, created from a completed investigation (workspace-scoped
 // via the session cookie). An initiative = { id, product_id, product_name, name, type, category,
 //   impact, stage, signals, confidence, confidence_pct, tc:{i,e,c}, owner:{id,name,email,initials},
+//   assignee:{id,name,email,initials} (the person it's handed to; {} = unassigned),
 //   archived, source, snapshot, created_at, updated_at }.
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';

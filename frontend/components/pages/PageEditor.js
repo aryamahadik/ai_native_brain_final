@@ -9,10 +9,18 @@
 */
 
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, memo } from 'react';
-import { getPage, saveBlocks, updatePageMeta, uploadPageDoc } from '@/lib/pagesApi';
+import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, pageAi, listComments } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
 import EmbedBlock from './EmbedBlock';
+import EquationBlock from './EquationBlock';
+import TocBlock from './TocBlock';
+import PageComments from './PageComments';
+import EmojiPicker from './EmojiPicker';
+import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
+import MentionCell from './MentionCell';
+import { renderInto } from './mentionRender';
+import { stripMarks } from './inlineText';
 
 // ── caret / selection helpers ──
 const uid = () => 'b_' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36).slice(-3);
@@ -55,12 +63,27 @@ const TYPES = [
   { type: 'quote', label: 'Quote', hint: 'Capture a quote', icon: '"' },
   { type: 'callout', label: 'Callout', hint: 'Make it stand out', icon: '💡' },
   { type: 'code', label: 'Code', hint: 'A code block', icon: '</>' },
-  { type: 'database', label: 'Database', hint: 'Table with typed properties', icon: '🗃' },
-  { type: 'table', label: 'Table', hint: 'A simple table', icon: '▦' },
+  { type: 'subpage', label: 'Sub-page', hint: 'A nested page inside this one', icon: '📑' },
+  { type: 'database', label: 'Table', hint: 'Database — properties, views, filters, formulas', icon: '🗃' },
+  { type: 'table', label: 'Simple grid', hint: 'Lightweight rows & columns — no properties', icon: '▦' },
+  { type: 'table_of_contents', label: 'Table of contents', hint: 'Auto-linked from your headings', icon: '☰' },
+  { type: 'equation', label: 'Equation', hint: 'Math / LaTeX block', icon: 'ƒ' },
   { type: 'image', label: 'Image', hint: 'Embed by URL', icon: '🖼' },
   { type: 'bookmark', label: 'Bookmark', hint: 'A link card', icon: '🔖' },
   { type: 'divider', label: 'Divider', hint: 'A visual separator', icon: '—' },
+  // ── link a real product entity (inserts a card + a SCOPED picker for that kind only) ──
+  { type: 'embed:initiative', label: 'Initiative', hint: 'Link an initiative', icon: '🎯' },
+  { type: 'embed:product', label: 'Product', hint: 'Link a product', icon: '📦' },
 ];
+// AI writing-assistant actions (block menu → Ask AI)
+const AI_ACTIONS = [
+  { id: 'improve', label: 'Improve writing', icon: '✨' }, { id: 'fix', label: 'Fix grammar', icon: '✓' },
+  { id: 'shorten', label: 'Make shorter', icon: '⤡' }, { id: 'lengthen', label: 'Make longer', icon: '⤢' },
+  { id: 'summarize', label: 'Summarize', icon: '≣' }, { id: 'simplify', label: 'Simplify', icon: '◎' },
+  { id: 'continue', label: 'Continue writing', icon: '⟶' },
+];
+const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage'];
+const isNonText = (t) => NON_TEXT_TYPES.includes(t) || (typeof t === 'string' && t.startsWith('embed:'));
 const PLACEHOLDER = {
   paragraph: "Type '/' for commands…", heading_1: 'Heading 1', heading_2: 'Heading 2', heading_3: 'Heading 3',
   bulleted_list_item: 'List', numbered_list_item: 'List', to_do: 'To-do', toggle: 'Toggle', quote: 'Quote',
@@ -89,53 +112,69 @@ function mdShortcut(text) {
 }
 
 // ── one editable text island per block ──
-const EditableText = memo(function EditableText({ block, n, ph, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, registerEl }) {
+const EditableText = memo(function EditableText({ block, n, ph, locked, members, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, registerEl }) {
   const ref = useRef(null);
   const last = useRef(block.text || '');
   useEffect(() => {
-    if (ref.current) { ref.current.textContent = block.text || ''; last.current = block.text || ''; registerEl(block.id, ref.current); }
+    if (ref.current) { renderInto(ref.current, block.text || '', members); last.current = block.text || ''; registerEl(block.id, ref.current); }
     return () => registerEl(block.id, null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (ref.current && (block.text || '') !== last.current && document.activeElement !== ref.current) {
-      ref.current.textContent = block.text || ''; last.current = block.text || '';
+      renderInto(ref.current, block.text || '', members); last.current = block.text || '';
     }
-  }, [block.text]);
+  }, [block.text]); // eslint-disable-line react-hooks/exhaustive-deps
+  // re-render mention chips once the member list loads (only when this block isn't being edited)
+  useEffect(() => {
+    if (ref.current && document.activeElement !== ref.current) renderInto(ref.current, block.text || '', members);
+  }, [members]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const wrap = (mark) => {
     const r = selRange(ref.current); if (!r) return;
-    const t = ref.current.innerText;
+    const t = ref.current.textContent;
     if (r.start === r.end) { const nt = t.slice(0, r.start) + mark + mark + t.slice(r.start); ref.current.textContent = nt; last.current = nt; onChange(block.id, { text: nt }); setCaret(ref.current, r.start + mark.length); }
     else { const nt = t.slice(0, r.start) + mark + t.slice(r.start, r.end) + mark + t.slice(r.end); ref.current.textContent = nt; last.current = nt; onChange(block.id, { text: nt }); setCaret(ref.current, r.end + mark.length * 2); }
   };
 
   const onInput = () => {
-    const t = ref.current.innerText;
+    const t = ref.current.textContent;
     const sc = mdShortcut(t);
     if (sc) { onMd(block.id, sc); onSlash(null); return; }   // markdown auto-format
     last.current = t; onChange(block.id, { text: t });
     onSlash(t.startsWith('/') ? { id: block.id, el: ref.current, q: t.slice(1) } : null);
+    // @-mention detection: an @ at the start or after whitespace, followed by an in-progress name
+    if (onMention) {
+      const off = caretOffset(ref.current);
+      const m = t.slice(0, off).match(/(?:^|\s)@([\p{L}\p{N}_.'-]*)$/u);
+      if (m) {
+        let rect = null;
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount) { const rr = sel.getRangeAt(0).getBoundingClientRect(); if (rr && (rr.left || rr.top)) rect = { bottom: rr.bottom, left: rr.left }; }
+        if (!rect) { const er = ref.current.getBoundingClientRect(); rect = { bottom: er.bottom, left: er.left }; }
+        onMention({ id: block.id, q: m[1], at: off, start: off - m[1].length - 1, rect });
+      } else onMention(null);
+    }
   };
   const onKeyDown = (e) => {
     const meta = e.metaKey || e.ctrlKey;
     if (meta && (e.key === 'b' || e.key === 'i' || e.key === 'e')) { e.preventDefault(); wrap(e.key === 'b' ? '**' : e.key === 'i' ? '*' : '`'); return; }
     if (e.key === 'Tab') { e.preventDefault(); onIndent(block.id, e.shiftKey ? -1 : 1); return; }
     if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault(); const t = ref.current.innerText; const off = caretOffset(ref.current);
+      e.preventDefault(); const t = ref.current.textContent; const off = caretOffset(ref.current);
       if (t.startsWith('/')) { onSlash(null); return; }
       onEnter(block.id, t.slice(0, off), t.slice(off));
     } else if (e.key === 'Backspace') {
       if (window.getSelection().isCollapsed && caretOffset(ref.current) === 0) { e.preventDefault(); onMerge(block.id); }
     } else if (e.key === 'ArrowUp' && caretOffset(ref.current) === 0) { onArrow(block.id, -1);
-    } else if (e.key === 'ArrowDown' && caretOffset(ref.current) === (ref.current.innerText || '').length) { onArrow(block.id, 1);
+    } else if (e.key === 'ArrowDown' && caretOffset(ref.current) === (ref.current.textContent || '').length) { onArrow(block.id, 1);
     } else if (e.key === 'Escape') { onSlash(null); }
   };
   const color = block.color && COLOR_HEX[block.color];
   return (
-    <div ref={ref} className={`pg-ce pg-ce--${block.type}`} contentEditable suppressContentEditableWarning spellCheck
-      data-ph={n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || '')} role="textbox" style={color ? { color } : undefined}
-      onInput={onInput} onKeyDown={onKeyDown} onMouseUp={() => onSelToolbar(block.id, ref.current)}
-      onBlur={() => { onSlash(null); }} />
+    <div ref={ref} className={`pg-ce pg-ce--${block.type}`} contentEditable={!locked} suppressContentEditableWarning spellCheck
+      data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} role="textbox" style={color ? { color } : undefined}
+      onInput={locked ? undefined : onInput} onKeyDown={locked ? undefined : onKeyDown} onMouseUp={locked ? undefined : () => onSelToolbar(block.id, ref.current)}
+      onBlur={() => { onSlash(null); if (onMention) setTimeout(() => onMention(null), 120); }} />
   );
 });
 
@@ -150,6 +189,12 @@ function EditableTable({ block, onChange }) {
   const addCol = () => onChange(block.id, { header: [...header, ''], rows: rows.map((r) => [...fix(r), '']) });
   const delRow = (ri) => onChange(block.id, { rows: rows.filter((_, i) => i !== ri) });
   const delCol = (ci) => cols > 1 && onChange(block.id, { header: header.filter((_, i) => i !== ci), rows: rows.map((r) => fix(r).filter((_, i) => i !== ci)) });
+  const rnd = (p) => `${p}_${Math.random().toString(36).slice(2, 9)}`;
+  const convert = () => {
+    const props = header.map((h, i) => ({ id: i === 0 ? 'c_name' : rnd('c'), name: h || `Column ${i + 1}`, type: 'text' }));
+    const drows = rows.map((r) => ({ id: rnd('r'), cells: Object.fromEntries(props.map((c, i) => [c.id, fix(r)[i] || ''])), created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
+    onChange(block.id, { type: 'database', dbtitle: block.dbtitle || '', view: 'table', props, rows: drows, header: undefined });
+  };
   return (
     <div className="pg-table-wrap">
       <table className="pg-table">
@@ -158,10 +203,13 @@ function EditableTable({ block, onChange }) {
           <th className="pg-table-addcol"><button title="Add column" onClick={addCol}>+</button></th>
         </tr></thead>
         <tbody>
-          {rows.map((r, ri) => (<tr key={ri}>{fix(r).map((c, ci) => (<td key={ci}><input value={c} onChange={(e) => setCell(ri, ci, e.target.value)} /></td>))}<td className="pg-table-delrow"><button title="Delete row" onClick={() => delRow(ri)}>×</button></td></tr>))}
+          {rows.map((r, ri) => (<tr key={ri}>{fix(r).map((c, ci) => (<td key={ci}><MentionCell className="pg-table-mcell" value={c} onChange={(v) => setCell(ri, ci, v)} /></td>))}<td className="pg-table-delrow"><button title="Delete row" onClick={() => delRow(ri)}>×</button></td></tr>))}
         </tbody>
       </table>
-      <button className="pg-table-addrow" onClick={addRow}>+ Add row</button>
+      <div className="pg-table-foot">
+        <button className="pg-table-addrow" onClick={addRow}>+ Add row</button>
+        <button className="pg-table-convert" onClick={convert} title="Upgrade to a database — typed properties, views, filters, formulas">⇗ Convert to database</button>
+      </div>
     </div>
   );
 }
@@ -197,13 +245,26 @@ function MediaBlock({ block, onChange }) {
   );
 }
 
-function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onAction, onToggleCollapse, registerEl, canvas }) {
-  const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color'
-  const text = <EditableText block={block} n={n} ph={ph} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} registerEl={registerEl} />;
+function SubpageBlock({ block, onOpenPage }) {
+  return (
+    <button type="button" className="pg-subpage" onClick={() => block.page_id && onOpenPage && onOpenPage(block.page_id)}>
+      <span className="pg-subpage-ic">{block.icon || '📄'}</span>
+      <span className="pg-subpage-label">{block.label || 'Untitled'}</span>
+      <span className="pg-subpage-arr">›</span>
+    </button>
+  );
+}
+
+function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, aiBusy, locked, onOpenPage }) {
+  const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
+  const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
   let body;
   if (block.type === 'divider') body = <div className="pg-divider" />;
   else if (block.type === 'database') body = <PageDatabase block={block} onChange={onChange} />;
   else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={onChange} />;
+  else if (block.type === 'subpage') body = <SubpageBlock block={block} onOpenPage={onOpenPage} />;
+  else if (block.type === 'equation') body = <EquationBlock block={block} onChange={onChange} />;
+  else if (block.type === 'table_of_contents') body = <TocBlock headings={headings} onJump={onJump} />;
   else if (block.type === 'table') body = <EditableTable block={block} onChange={onChange} />;
   else if (block.type === 'image' || block.type === 'bookmark') body = <MediaBlock block={block} onChange={onChange} />;
   else if (block.type === 'to_do') body = <div className="pg-todo"><input type="checkbox" checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div className={`pg-todo-text${block.checked ? ' done' : ''}`}>{text}</div></div>;
@@ -217,31 +278,36 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
 
   const pad = (block.depth || 0) * 24;
   return (
-    <div className={`pg-block pg-block--${block.type}`} style={pad && !canvas ? { marginLeft: pad } : undefined}
-      draggable={!canvas && drag.dragId === block.id}
-      onDragOver={canvas ? undefined : (e) => { e.preventDefault(); drag.onOver(block.id); }}
-      onDrop={canvas ? undefined : (e) => { e.preventDefault(); drag.onDrop(block.id); }}>
+    <div className={`pg-block pg-block--${block.type}${dragging ? ' pg-block--dragging' : ''}`} style={pad ? { marginLeft: pad } : undefined}>
       <div className="pg-gutter">
         <button className="pg-add" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}>+</button>
-        <button className="pg-handle-btn" title={canvas ? 'Block actions' : 'Drag to move · click for actions'}
-          onMouseDown={() => { if (!canvas) drag.setDragId(block.id); }} onMouseUp={() => { if (!canvas) drag.setDragId(null); }}
-          onClick={() => setMenu((m) => (m ? null : 'main'))} onBlur={() => setTimeout(() => setMenu(null), 160)}>⠿</button>
+        <button className="pg-handle-btn" title="Drag beside a block to make columns, or above/below to move · click for actions"
+          onPointerDown={(e) => { if (onMoveStart) onMoveStart(e); }}
+          onClick={() => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } setMenu((m) => (m ? null : 'main')); }}
+          onBlur={() => setTimeout(() => setMenu(null), 160)}>⠿</button>
         {menu && (
           <div className="pg-menu">
             {menu === 'main' && (<>
+              {!NON_TEXT_TYPES.includes(block.type) ? <button className="pg-menu-item pg-menu-ai" onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span className="pg-menu-ic">✦</span> Ask AI <span className="pg-menu-arr">›</span></button> : null}
               <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span className="pg-menu-ic">⇄</span> Turn into <span className="pg-menu-arr">›</span></button>
               <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span className="pg-menu-ic">A</span> Color <span className="pg-menu-arr">›</span></button>
               <div className="pg-menu-sep" />
               <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span className="pg-menu-ic">⧉</span> Duplicate</button>
               <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span className="pg-menu-ic">↑</span> Move up</button>
               <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span className="pg-menu-ic">↓</span> Move down</button>
+              {block.row ? <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined }); setMenu(null); }}><span className="pg-menu-ic">⤺</span> Full width</button> : null}
               <div className="pg-menu-sep" />
               <button className="pg-menu-item pg-menu-del" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span className="pg-menu-ic">🗑</span> Delete</button>
+            </>)}
+            {menu === 'ai' && (<>
+              <div className="pg-menu-head">✦ AI assistant</div>
+              {AI_ACTIONS.map((a) => (<button key={a.id} className="pg-menu-item" disabled={aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span className="pg-menu-ic">{a.icon}</span> {a.label}</button>))}
             </>)}
             {menu === 'turn' && TYPES.map((t) => (<button key={t.type} className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span className="pg-menu-ic">{t.icon}</span> {t.label}</button>))}
             {menu === 'color' && COLORS.map((c) => (<button key={c.key} className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span className="pg-menu-sw" style={{ background: c.sw }} /> {c.label}</button>))}
           </div>
         )}
+        {aiBusy ? <span className="pg-ai-spin" title="AI is writing…" /> : null}
       </div>
       <div className="pg-block-body">{body}</div>
     </div>
@@ -251,63 +317,6 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
 const ICONS = ['💡', '⚠️', '✅', '📌', 'ℹ️', '🔥', '⭐', '❓', '📝', '🚀'];
 const nextIcon = (cur) => ICONS[(ICONS.indexOf(cur) + 1) % ICONS.length];
 
-// ── FREE CANVAS layout — drag blocks ANYWHERE (x/y), resize width. Reuses BlockRow (canvas mode) so all
-// editing / slash / turn-into / actions keep working; blocks are absolutely positioned cards on a canvas. ──
-const CANVAS_NOOP_DRAG = { dragId: null, setDragId() {}, onOver() {}, onDrop() {} };
-function CanvasLayout({ blocks, onChange, handlers }) {
-  const canvasRef = useRef(null);
-  const [drag, setDrag] = useState(null);   // { id, x, y, w } live during a move/resize
-  const info = useRef(null);
-
-  const begin = (e, b, mode) => {
-    e.preventDefault(); e.stopPropagation();
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = b.x || 0, y = b.y || 0, w = b.w || 640;
-    info.current = mode === 'move'
-      ? { id: b.id, mode, offX: e.clientX - rect.left - x, offY: e.clientY - rect.top - y, x, y, w }
-      : { id: b.id, mode, startX: e.clientX, w0: w, x, y, w };
-    setDrag({ id: b.id, x, y, w });
-    window.addEventListener('pointermove', onPM);
-    window.addEventListener('pointerup', endPM);
-  };
-  const onPM = (e) => {
-    const i = info.current; if (!i || !canvasRef.current) return;
-    if (i.mode === 'move') {
-      const rect = canvasRef.current.getBoundingClientRect();
-      i.x = Math.max(0, Math.round((e.clientX - rect.left - i.offX) / 8) * 8);
-      i.y = Math.max(0, Math.round((e.clientY - rect.top - i.offY) / 8) * 8);
-    } else {
-      i.w = Math.max(180, Math.min(1600, Math.round((i.w0 + (e.clientX - i.startX)) / 8) * 8));
-    }
-    setDrag({ id: i.id, x: i.x, y: i.y, w: i.w });
-  };
-  const endPM = () => {
-    window.removeEventListener('pointermove', onPM);
-    window.removeEventListener('pointerup', endPM);
-    const i = info.current; info.current = null;
-    if (i) onChange(i.id, i.mode === 'move' ? { x: i.x, y: i.y } : { w: i.w });
-    setDrag(null);
-  };
-
-  let minH = 420;
-  for (const b of blocks) { const y = (drag && drag.id === b.id ? drag.y : b.y) || 0; minH = Math.max(minH, y + 240); }
-
-  return (
-    <div className="pg-canvas" ref={canvasRef} style={{ minHeight: minH }}>
-      {blocks.map((b) => {
-        const live = drag && drag.id === b.id ? drag : null;
-        const x = live ? live.x : (b.x || 0), y = live ? live.y : (b.y || 0), w = live ? live.w : (b.w || 640);
-        return (
-          <div key={b.id} className={`pg-cblock${live ? ' dragging' : ''}`} style={{ left: x, top: y, width: w }}>
-            <button className="pg-cgrip" onPointerDown={(e) => begin(e, b, 'move')} title="Drag to move anywhere">⠿</button>
-            <BlockRow block={b} n={null} canvas drag={CANVAS_NOOP_DRAG} onChange={onChange} {...handlers} />
-            <span className="pg-cresize" onPointerDown={(e) => begin(e, b, 'resize')} title="Drag to resize width" />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 function SlashMenu({ state, onPick, onClose }) {
   const q = (state.q || '').toLowerCase();
@@ -335,7 +344,7 @@ function SelToolbar({ tb, onMark }) {
 
 const EMOJIS = ['📄', '📝', '📌', '⭐', '🚀', '💡', '🔥', '📊', '🎯', '🧠', '📁', '✅', '⚙️', '🔍', '📈', '🗂️'];
 
-export default function PageEditor({ pid, onMeta }) {
+export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubpage, onCreateChild }) {
   const [page, setPage] = useState(null);
   const [err, setErr] = useState(null);
   const [blocks, setBlocks] = useState([]);
@@ -343,17 +352,22 @@ export default function PageEditor({ pid, onMeta }) {
   const [icon, setIcon] = useState('');
   const [cover, setCover] = useState('');
   const [slash, setSlash] = useState(null);
+  const [mention, setMention] = useState(null);
+  const [members, setMembers] = useState(cachedMembers());
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [coverEdit, setCoverEdit] = useState(false);
   const [saved, setSaved] = useState('saved');
   const [tb, setTb] = useState(null);   // selection toolbar
   const [dragId, setDragId] = useState(null);
   const [visibility, setVisibility] = useState('public');
-  const [layout, setLayout] = useState('flow');   // 'flow' (linear) | 'canvas' (free positioning)
+  const [locked, setLocked] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [aiBusy, setAiBusy] = useState(null);     // block id currently being AI-processed
+  const [showComments, setShowComments] = useState(false);
+  const [commentCount, setCommentCount] = useState(0);
   const [importing, setImporting] = useState(false);
   const overId = useRef(null);
   const importRef = useRef(null);
-  const layoutRef = useRef('flow');
 
   const revRef = useRef(0);
   const blockEls = useRef(new Map());
@@ -368,20 +382,25 @@ export default function PageEditor({ pid, onMeta }) {
       if (!live) return;
       setPage(p); setBlocks(p.blocks && p.blocks.length ? p.blocks : [{ id: uid(), type: 'paragraph', text: '' }]);
       setTitle(p.title || ''); setIcon(p.icon || ''); setCover(p.cover || ''); setVisibility(p.visibility || 'public');
-      setLayout(p.layout || 'flow'); layoutRef.current = p.layout || 'flow';
+      setLocked(!!p.locked); setVerified(!!p.verified);
       revRef.current = p.rev || 0; setSaved('saved');
     }).catch((e) => { if (live) setErr(e.message || 'Could not load the page'); });
+    setShowComments(false);
+    listComments(pid).then((c) => { if (live) setCommentCount(c.filter((x) => !x.resolved).length); }).catch(() => {});
     return () => { live = false; };
   }, [pid]);
 
   useLayoutEffect(() => {
     if (focusAfter.current) {
       const { id, caret } = focusAfter.current; const el = blockEls.current.get(id);
-      if (el) { el.focus(); setCaret(el, caret != null ? caret : (el.innerText || '').length); }
+      if (el) { el.focus(); setCaret(el, caret != null ? caret : (el.textContent || '').length); }
       focusAfter.current = null;
     }
   });
   const registerEl = useCallback((id, el) => { if (el) blockEls.current.set(id, el); else blockEls.current.delete(id); }, []);
+
+  // workspace members (for @mention chips) — loaded once, shared with the mention menu via the module cache
+  useEffect(() => { let live = true; loadMembers().then((m) => { if (live && m && m.length) setMembers(m); }); return () => { live = false; }; }, []);
 
   const flush = useCallback(async () => {
     const toSave = pendingBlocks.current; if (!toSave) return; pendingBlocks.current = null; setSaved('saving');
@@ -394,32 +413,89 @@ export default function PageEditor({ pid, onMeta }) {
   }, [pid]);
   const queueSave = useCallback((next) => { pendingBlocks.current = next; setSaved('saving'); clearTimeout(saveTimer.current); saveTimer.current = setTimeout(flush, 350); }, [flush]);
   useEffect(() => () => { clearTimeout(saveTimer.current); if (pendingBlocks.current) flush(); }, [flush]);
-  // CANVAS mode: every block must have x/y/w. Any block missing a position (new inserts, or all blocks the
-  // first time you switch to canvas) is stacked below the lowest positioned one — so nothing piles at 0,0.
-  const withCanvasPositions = useCallback((arr) => {
-    let maxY = 0;
-    for (const b of arr) if (typeof b.y === 'number') maxY = Math.max(maxY, b.y + 64);
-    let cursor = maxY;
+  const commit = useCallback((updater) => { setBlocks((prev) => { const next = typeof updater === 'function' ? updater(prev) : updater; queueSave(next); return next; }); }, [queueSave]);
+
+  // ── COLUMN drag — grab a block's ⠿ handle and drop it ABOVE/BELOW a block (own row) or on its LEFT/
+  // RIGHT edge (side-by-side column). Columns in a row flex to share width (no overlap, auto-adapting).
+  // A <4px move = a click (opens the block menu). Spans normalized equal; a 1-block row drops its row id. ──
+  const blocksRef = useRef(null);
+  const [drop, setDrop] = useState(null);          // { id, zone:'left'|'right'|'top'|'bottom' }
+  const dragInfo = useRef(null);
+  const dropRef = useRef(null);
+  const dragMovedRef = useRef(false);
+
+  const normalizeSpans = useCallback((arr) => {
+    const counts = {};
+    for (const b of arr) if (b.row) counts[b.row] = (counts[b.row] || 0) + 1;
     return arr.map((b) => {
-      if (typeof b.x === 'number' && typeof b.y === 'number') return (typeof b.w === 'number' ? b : { ...b, w: 640 });
-      const placed = { ...b, x: 64, y: cursor, w: b.w || 640 };
-      cursor += 72;
-      return placed;
+      if (!b.row) return b.span != null ? (() => { const { span, ...r } = b; return r; })() : b;
+      if (counts[b.row] <= 1) { const { row, span, ...r } = b; return r; }   // solo column → back to full width
+      return b.span === 1 ? b : { ...b, span: 1 };                            // equal share
     });
   }, []);
-  const commit = useCallback((updater) => {
-    setBlocks((prev) => {
-      let next = typeof updater === 'function' ? updater(prev) : updater;
-      if (layoutRef.current === 'canvas') next = withCanvasPositions(next);
-      queueSave(next); return next;
-    });
-  }, [queueSave, withCanvasPositions]);
 
-  const setPageLayout = useCallback((mode) => {
-    layoutRef.current = mode; setLayout(mode);
-    updatePageMeta(pid, { layout: mode }).then((p) => onMeta && onMeta(p)).catch(() => {});
-    commit((prev) => prev.slice());   // re-commit → blocks get positions on switch to canvas
-  }, [commit, pid, onMeta]);
+  const applyDrop = useCallback((srcId, targetId, zone) => {
+    commit((prev) => {
+      let arr = prev.slice();
+      const si = arr.findIndex((b) => b.id === srcId); if (si < 0) return prev;
+      const [src] = arr.splice(si, 1);
+      const ti = arr.findIndex((b) => b.id === targetId); if (ti < 0) return prev;
+      const tgt = arr[ti];
+      if (zone === 'left' || zone === 'right') {
+        let rowId = tgt.row;
+        if (!rowId) { rowId = `row_${Math.random().toString(36).slice(2, 9)}`; arr[ti] = { ...tgt, row: rowId, span: 1 }; }
+        arr.splice(zone === 'left' ? ti : ti + 1, 0, { ...src, row: rowId, span: 1 });
+      } else {
+        const { row, span, ...solo } = src;                                  // own full-width row
+        const rid = tgt.row; let at = zone === 'top' ? ti : ti + 1;
+        if (rid) { if (zone === 'top') { while (at > 0 && arr[at - 1].row === rid) at -= 1; } else { while (at < arr.length && arr[at].row === rid) at += 1; } }
+        arr.splice(at, 0, solo);
+      }
+      return normalizeSpans(arr);
+    });
+  }, [commit, normalizeSpans]);
+
+  const onColMove = useCallback((e) => {
+    const inf = dragInfo.current; const cont = blocksRef.current; if (!inf || !cont) return;
+    if (!inf.moved && Math.hypot(e.clientX - inf.sx, e.clientY - inf.sy) < 4) return;
+    if (!inf.moved) { inf.moved = true; dragMovedRef.current = true; setDragId(inf.id); }
+    // Find the drop target. Prefer the column directly under the cursor (X+Y); but if the cursor is in a
+    // row's vertical band yet horizontally OUTSIDE the columns (i.e. in the page's left/right PADDING — the
+    // natural place you drag to make a side column), fall back to the nearest column in that row. Without
+    // this, dropping on the far right of the page hit empty padding → no target → "rejected".
+    let target = null;          // column the cursor is inside (X & Y)
+    let rowFallback = null;     // a column in the cursor's Y band (used when the cursor is in horizontal padding)
+    for (const el of cont.querySelectorAll('.pg-col')) {
+      if (el.dataset.bid === inf.id) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;   // skip a collapsed/0-size column (rx/ry would be NaN)
+      if (e.clientY < r.top || e.clientY > r.bottom) continue;   // not in this row's vertical band
+      if (e.clientX >= r.left && e.clientX <= r.right) { target = { el, r }; break; }
+      const d = Math.min(Math.abs(e.clientX - r.left), Math.abs(e.clientX - r.right));
+      if (!rowFallback || d < rowFallback.d) rowFallback = { el, r, d };
+    }
+    const t = target || rowFallback;
+    if (t) {
+      const { r } = t;
+      const rx = (e.clientX - r.left) / r.width;
+      const ry = r.height > 0 ? (e.clientY - r.top) / r.height : 0.5;
+      // beyond the column horizontally (in padding) → force that side; inside → outer ~30% = a column, middle = reorder
+      const zone = e.clientX > r.right ? 'right' : e.clientX < r.left ? 'left'
+        : rx < 0.3 ? 'left' : rx > 0.7 ? 'right' : (ry < 0.5 ? 'top' : 'bottom');
+      const d = { id: t.el.dataset.bid, zone }; dropRef.current = d; setDrop(d);
+    } else { dropRef.current = null; setDrop(null); }
+  }, []);
+  const endColMove = useCallback(() => {
+    window.removeEventListener('pointermove', onColMove); window.removeEventListener('pointerup', endColMove);
+    const inf = dragInfo.current; const d = dropRef.current; dragInfo.current = null; dropRef.current = null;
+    setDragId(null); setDrop(null);
+    if (inf && inf.moved && d && d.id && d.id !== inf.id) applyDrop(inf.id, d.id, d.zone);
+  }, [onColMove, applyDrop]);
+  const startColMove = useCallback((e, block) => {
+    dragInfo.current = { id: block.id, sx: e.clientX, sy: e.clientY, moved: false };
+    dragMovedRef.current = false;
+    window.addEventListener('pointermove', onColMove); window.addEventListener('pointerup', endColMove);
+  }, [onColMove, endColMove]);
 
   const onChange = useCallback((id, patch) => commit((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b))), [commit]);
 
@@ -460,18 +536,26 @@ export default function PageEditor({ pid, onMeta }) {
 
   const onArrow = useCallback((id, dir) => {
     const i = blocks.findIndex((b) => b.id === id); const t = blocks[i + dir];
-    if (t) { const el = blockEls.current.get(t.id); if (el) { el.focus(); setCaret(el, dir < 0 ? (el.innerText || '').length : 0); } }
+    if (t) { const el = blockEls.current.get(t.id); if (el) { el.focus(); setCaret(el, dir < 0 ? (el.textContent || '').length : 0); } }
   }, [blocks]);
 
   const onIndent = useCallback((id, dir) => {
     commit((prev) => prev.map((b) => (b.id === id ? { ...b, depth: Math.max(0, Math.min(6, (b.depth || 0) + dir)) } : b)));
-    setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.innerText || '').length); }, 0);
+    setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.textContent || '').length); }, 0);
   }, [commit]);
 
   const onToggleCollapse = useCallback((id) => commit((prev) => prev.map((b) => (b.id === id ? { ...b, collapsed: !b.collapsed } : b))), [commit]);
 
+  const insertSubpage = useCallback(async (id) => {
+    if (!onCreateChild) { toast('Sub-pages are available from the page list', { type: 'info' }); return; }
+    const child = await onCreateChild('');
+    if (!child) return;
+    commit((prev) => prev.map((b) => (b.id === id ? { id: b.id, type: 'subpage', page_id: child.id, label: child.title || 'Untitled', icon: child.icon || '📄' } : b)));
+  }, [onCreateChild, commit]);
+
   const onAction = useCallback((id, action, arg) => {
     if (action === 'turn') {
+      if (arg === 'subpage') { insertSubpage(id); return; }
       commit((prev) => prev.map((b) => {
         if (b.id !== id) return b;
         if (arg === 'table') return { id: b.id, type: 'table', header: ['', ''], rows: [['', ''], ['', '']] };
@@ -479,6 +563,9 @@ export default function PageEditor({ pid, onMeta }) {
           props: [{ id: 'c_name', name: 'Name', type: 'text' }, { id: `c_${Math.random().toString(36).slice(2, 8)}`, name: 'Status', type: 'status', options: [] }],
           rows: [{ id: `r_${Math.random().toString(36).slice(2, 9)}`, cells: {} }, { id: `r_${Math.random().toString(36).slice(2, 9)}`, cells: {} }] };
         if (arg === 'embed') return { id: b.id, type: 'embed', kind: 'initiative', ref_id: '', label: '', meta: {} };
+        if (typeof arg === 'string' && arg.startsWith('embed:')) return { id: b.id, type: 'embed', kind: arg.slice(6), ref_id: '', label: '', meta: {} };
+        if (arg === 'equation') return { id: b.id, type: 'equation', latex: '' };
+        if (arg === 'table_of_contents') return { id: b.id, type: 'table_of_contents' };
         if (arg === 'divider') return { id: b.id, type: 'divider' };
         if (arg === 'image' || arg === 'bookmark') return { id: b.id, type: arg, url: '' };
         const nb = { id: b.id, type: arg, text: b.text || '', depth: b.depth };
@@ -486,7 +573,7 @@ export default function PageEditor({ pid, onMeta }) {
         if (arg === 'code') nb.language = ''; if (arg === 'callout') nb.icon = '💡';
         return nb;
       }));
-      if (!['divider', 'table', 'database', 'embed', 'image', 'bookmark'].includes(arg)) setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.innerText || '').length); }, 0);
+      if (!isNonText(arg)) setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.textContent || '').length); }, 0);
       return;
     }
     commit((prev) => {
@@ -498,12 +585,12 @@ export default function PageEditor({ pid, onMeta }) {
       if (action === 'down' && i < arr.length - 1) { [arr[i + 1], arr[i]] = [arr[i], arr[i + 1]]; return arr; }
       return arr;
     });
-  }, [commit]);
+  }, [commit, insertSubpage]);
 
   const onSlashPick = useCallback((id, type) => {
     setSlash(null);
     onAction(id, 'turn', type);
-    if (['divider', 'image', 'bookmark', 'table', 'database', 'embed'].includes(type)) {
+    if (isNonText(type)) {
       // for non-text inserts, drop a fresh paragraph after so the user can keep typing
       commit((prev) => { const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const arr = [...prev]; const para = { id: uid(), type: 'paragraph', text: '' }; arr.splice(i + 1, 0, para); focusAfter.current = { id: para.id, caret: 0 }; return arr; });
     } else {
@@ -522,7 +609,7 @@ export default function PageEditor({ pid, onMeta }) {
     setTb({ id, el, top: rect.top - 40, left: Math.max(8, rect.left) });
   }, []);
   const onMark = useCallback((mark) => {
-    if (!tb) return; const el = tb.el; const r = selRange(el); if (!r) return; const t = el.innerText;
+    if (!tb) return; const el = tb.el; const r = selRange(el); if (!r) return; const t = el.textContent;
     const nt = r.start === r.end ? t.slice(0, r.start) + mark + mark + t.slice(r.start) : t.slice(0, r.start) + mark + t.slice(r.start, r.end) + mark + t.slice(r.end);
     el.textContent = nt; onChange(tb.id, { text: nt }); setCaret(el, r.end + mark.length * 2); setTb(null);
   }, [tb, onChange]);
@@ -545,6 +632,79 @@ export default function PageEditor({ pid, onMeta }) {
     setVisibility(next); saveMeta({ visibility: next });
   }, [visibility, saveMeta]);
 
+  const toggleLocked = useCallback(() => { setLocked((v) => { const n = !v; saveMeta({ locked: n }); toast(n ? 'Page locked — editing disabled' : 'Page unlocked', { type: 'info' }); return n; }); }, [saveMeta]);
+  const toggleVerified = useCallback(() => { setVerified((v) => { const n = !v; saveMeta({ verified: n }); return n; }); }, [saveMeta]);
+
+  // ── inline AI writing assistant — rewrite/continue a block's text in place ──
+  const onAi = useCallback(async (id, action) => {
+    const b = blocks.find((x) => x.id === id); if (!b) return;
+    setAiBusy(id);
+    try {
+      const ctx = blocks.filter((x) => x.id !== id && x.text).slice(0, 8).map((x) => x.text).join('\n').slice(0, 1400);
+      const out = await pageAi({ action, text: b.text || '', context: ctx });
+      if (out) {
+        if (action === 'continue') {
+          // append as a NEW paragraph after the block
+          commit((prev) => { const i = prev.findIndex((x) => x.id === id); if (i < 0) return prev; const arr = [...prev]; const nb = { id: uid(), type: 'paragraph', text: out }; arr.splice(i + 1, 0, nb); return arr; });
+        } else {
+          const el = blockEls.current.get(id); if (el) el.textContent = out;
+          onChange(id, { text: out });
+        }
+        toast('AI updated the text', { type: 'success' });
+      }
+    } catch (e) { toast(e.message || 'AI is unavailable', { type: 'error' }); }
+    setAiBusy(null);
+  }, [blocks, commit, onChange]);
+
+  // jump to a heading block (TOC) — scroll it into view + focus
+  const onJump = useCallback((id) => { const el = blockEls.current.get(id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus(); } }, []);
+
+  // insert an @mention (replaces the "@query" being typed with "@Name ", rendered as an avatar chip).
+  // Side effects MUST be outside setState — React StrictMode double-invokes updaters, which would mutate
+  // the DOM twice (dup the name). Bounds are guarded against any stale offset.
+  const onMentionPick = useCallback((member) => {
+    const m = mention;
+    if (m && member && member.name) {
+      const el = blockEls.current.get(m.id);
+      if (el) {
+        const t = el.textContent;
+        const start = Math.max(0, Math.min(m.start, t.length));
+        const at = Math.max(start, Math.min(m.at, t.length));
+        const insert = `@${member.name} `;
+        const nt = t.slice(0, start) + insert + t.slice(at);
+        onChange(m.id, { text: nt });
+        renderInto(el, nt, members.length ? members : [member]);
+        setCaret(el, start + insert.length);
+      }
+    }
+    setMention(null);
+  }, [mention, onChange, members]);
+
+  // ── page-level AI — summarize the whole page or extract action items ──
+  const [pageAiMenu, setPageAiMenu] = useState(false);
+  const [pageAiBusy, setPageAiBusy] = useState(false);
+  const runPageAi = useCallback(async (kind) => {
+    setPageAiMenu(false); setPageAiBusy(true);
+    try {
+      const text = blocks.map((b) => stripMarks(b.text || '')).filter(Boolean).join('\n').slice(0, 8000);
+      if (!text.trim()) { toast('Write some content first', { type: 'info' }); setPageAiBusy(false); return; }
+      if (kind === 'summarize') {
+        const out = await pageAi({ action: 'summarize', text });
+        commit((prev) => [{ id: uid(), type: 'callout', icon: '📝', text: out, color: 'blue' }, ...prev]);
+        toast('Summary added at the top', { type: 'success' });
+      } else if (kind === 'actions') {
+        const out = await pageAi({ action: 'custom', instruction: 'Extract the concrete action items as a plain list, one item per line, no numbering or bullet characters.', text });
+        const items = out.split('\n').map((l) => l.replace(/^[-*\d.)\s]+/, '').trim()).filter(Boolean).slice(0, 20);
+        if (!items.length) { toast('No action items found', { type: 'info' }); }
+        else commit((prev) => [...prev, { id: uid(), type: 'heading_3', text: 'Action items' }, ...items.map((t) => ({ id: uid(), type: 'to_do', text: t, checked: false }))]);
+        toast(`${items.length} action item${items.length === 1 ? '' : 's'} added`, { type: 'success' });
+      }
+    } catch (e) { toast(e.message || 'AI is unavailable', { type: 'error' }); }
+    setPageAiBusy(false);
+  }, [blocks, commit]);
+
+  const wordCount = blocks.reduce((s, b) => s + (b.text ? stripMarks(b.text).trim().split(/\s+/).filter(Boolean).length : 0), 0);
+
   const onImportFile = useCallback(async (e) => {
     const f = e.target.files && e.target.files[0]; if (e.target) e.target.value = '';
     if (!f) return;
@@ -566,57 +726,121 @@ export default function PageEditor({ pid, onMeta }) {
     if (hideUnder != null) { if ((b.depth || 0) > hideUnder) { hidden.add(b.id); continue; } else hideUnder = null; }
     if (b.type === 'toggle' && b.collapsed) hideUnder = (b.depth || 0);
   }
+  // headings → table-of-contents entries (level 1-3)
+  const headings = blocks
+    .filter((b) => ['heading_1', 'heading_2', 'heading_3'].includes(b.type) && (b.text || '').trim())
+    .map((b) => ({ id: b.id, level: Number(b.type.slice(-1)), text: b.text }));
+  // group consecutive blocks sharing a `row` id into horizontal rows (columns); others are full-width rows
   let num = 0;
+  const rows = [];
+  let curRow = null;
+  for (const b of blocks) {
+    if (hidden.has(b.id)) continue;
+    if (b.type === 'numbered_list_item') num += 1; else num = 0;
+    const item = { b, n: b.type === 'numbered_list_item' ? num : null };
+    const rid = b.row || null;
+    if (rid && curRow && curRow.rid === rid) curRow.items.push(item);
+    else { curRow = { rid: rid || `solo-${b.id}`, items: [item] }; rows.push(curRow); }
+  }
   return (
-    <div className="pg-editor">
-      <div className="pg-saving">{saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}</div>
+    <div className={`pg-editor${locked ? ' pg-editor--locked' : ''}`}>
+      <div className="pg-saving">{verified ? <span className="pg-verified-pill" title="This page is marked verified">✔ Verified</span> : null}{locked ? <span className="pg-locked-pill" title="This page is locked (read-only)">🔒 Locked</span> : null}{wordCount > 0 ? <span className="pg-wordcount">{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}{saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}</div>
+      {crumbs && crumbs.length > 1 ? (
+        <nav className="pg-crumbs" aria-label="Breadcrumb">
+          {crumbs.map((c, i) => (
+            <span key={c.id} className="pg-crumb-seg">
+              {i > 0 ? <span className="pg-crumb-sep">/</span> : null}
+              <button type="button" className={`pg-crumb${i === crumbs.length - 1 ? ' pg-crumb--cur' : ''}`} onClick={() => i !== crumbs.length - 1 && onOpenCrumb && onOpenCrumb(c.id)}>
+                <span className="pg-crumb-ic">{c.icon || '📄'}</span>{c.title || 'Untitled'}
+              </button>
+            </span>
+          ))}
+        </nav>
+      ) : null}
       {cover ? (
         <div className="pg-cover" style={{ backgroundImage: `url(${cover})` }}>
-          <button className="pg-cover-x" onClick={() => { setCover(''); saveMeta({ cover: '' }); }}>Remove cover</button>
+          <div className="pg-cover-tools">
+            <button onClick={() => setCoverEdit((v) => !v)}>Change cover</button>
+            <button onClick={() => { setCover(''); saveMeta({ cover: '' }); }}>Remove</button>
+          </div>
         </div>
       ) : null}
       <div className="pg-doc">
-        <div className="pg-titlebar">
-          <button className="pg-icon" onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
-          {!cover && <button className="pg-addcover" onClick={() => setCoverEdit((v) => !v)}>＋ Add cover</button>}
-          <button className={`pg-vis pg-vis--${visibility}`} onClick={toggleVisibility}
-            title={visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>
-            {visibility === 'private' ? '🔒 Private' : '🌐 Public'}
-          </button>
-          <button className="pg-import" onClick={() => importRef.current && importRef.current.click()} disabled={importing} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">
-            {importing ? 'Importing…' : '⬆ Import doc'}
-          </button>
-          <button className={`pg-layout pg-layout--${layout}`} onClick={() => setPageLayout(layout === 'canvas' ? 'flow' : 'canvas')}
-            title={layout === 'canvas' ? 'Free canvas — drag blocks anywhere. Click for the linear document layout.' : 'Linear document. Click for a FREE CANVAS where you drag blocks anywhere (left/right/top/bottom).'}>
-            {layout === 'canvas' ? '⬚ Canvas' : '▤ Flow'}
-          </button>
-          <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
-          {emojiOpen && (<div className="pg-emoji" onMouseLeave={() => setEmojiOpen(false)}>{EMOJIS.map((e) => <button key={e} onClick={() => { setIcon(e); setEmojiOpen(false); saveMeta({ icon: e }); }}>{e}</button>)}</div>)}
+        <div className="pg-toptools">
+          {!cover ? (
+            <button className="pg-tbtn pg-tbtn--ghost" onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image"><span className="pg-tbtn-ic">🖼</span> Add cover</button>
+          ) : <span aria-hidden="true" />}
+          <div className="pg-toptools-right">
+            <div className="pg-pageai-wrap">
+              <button className={`pg-tbtn pg-tbtn--ai${pageAiBusy ? ' busy' : ''}`} onClick={() => setPageAiMenu((v) => !v)} disabled={pageAiBusy} title="AI tools for this page">
+                <span className="pg-tbtn-ic">✦</span> {pageAiBusy ? 'Thinking…' : 'AI'}
+              </button>
+              {pageAiMenu ? (
+                <div className="pg-pageai-menu" onMouseLeave={() => setPageAiMenu(false)}>
+                  <button onClick={() => runPageAi('summarize')}>📝 Summarize page</button>
+                  <button onClick={() => runPageAi('actions')}>✅ Extract action items</button>
+                </div>
+              ) : null}
+            </div>
+            <button className={`pg-tbtn${showComments ? ' on' : ''}`} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">
+              <span className="pg-tbtn-ic">💬</span>{commentCount > 0 ? ` ${commentCount}` : ''}
+            </button>
+            <button className={`pg-tbtn${verified ? ' on' : ''}`} onClick={toggleVerified} title={verified ? 'Verified — click to unverify' : 'Mark this page as verified/trusted'}>
+              <span className="pg-tbtn-ic">✔</span> {verified ? 'Verified' : 'Verify'}
+            </button>
+            <button className={`pg-tbtn${locked ? ' on' : ''}`} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>
+              <span className="pg-tbtn-ic">{locked ? '🔒' : '🔓'}</span> {locked ? 'Locked' : 'Lock'}
+            </button>
+            <button className={`pg-tbtn${visibility === 'private' ? ' on' : ''}`} onClick={toggleVisibility}
+              title={visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>
+              <span className="pg-tbtn-ic">{visibility === 'private' ? '🔒' : '🌐'}</span> {visibility === 'private' ? 'Private' : 'Public'}
+            </button>
+            <button className="pg-tbtn" onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">
+              <span className="pg-tbtn-ic">⬆</span> {importing ? 'Importing…' : 'Import'}
+            </button>
+            <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
+          </div>
           {coverEdit && (<div className="pg-coveredit"><input autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
         </div>
-        <input className="pg-title" value={title} placeholder="Untitled"
-          onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
+        <div className="pg-titlerow">
+          <button className="pg-icon" onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
+          {emojiOpen && (
+            <EmojiPicker
+              onPick={(e) => { setIcon(e); setEmojiOpen(false); saveMeta({ icon: e }); }}
+              onRemove={() => { setIcon(''); setEmojiOpen(false); saveMeta({ icon: '' }); }}
+              onClose={() => setEmojiOpen(false)} />
+          )}
+          <input className="pg-title" value={title} placeholder="Untitled"
+            onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
+        </div>
 
-        {layout === 'canvas' ? (
-          <CanvasLayout blocks={blocks} onChange={onChange}
-            handlers={{ onEnter, onMerge, onArrow, onSlash: setSlash, onIndent, onMd, onSelToolbar, onAction, onToggleCollapse, registerEl }} />
-        ) : (
-          <div className="pg-blocks">
-            {blocks.map((b) => {
-              if (b.type === 'numbered_list_item') num += 1; else num = 0;
-              if (hidden.has(b.id)) return null;
-              return (<BlockRow key={b.id} block={b} n={b.type === 'numbered_list_item' ? num : null}
-                drag={dragApi} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
-                onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar}
-                onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl} />);
-            })}
-          </div>
-        )}
-        <div className="pg-addspace" onClick={addAtEnd}>+ Add a block</div>
+        <div className="pg-blocks" ref={blocksRef}>
+          {rows.map((row) => (
+            <div className={`pg-row${row.items.length > 1 ? ' pg-row--cols' : ''}`} key={row.rid}>
+              {row.items.map(({ b, n }) => {
+                const dz = drop && drop.id === b.id ? drop.zone : null;
+                return (
+                  <div className="pg-col" data-bid={b.id} style={{ flex: `${b.span || 1} 1 0%` }} key={b.id}>
+                    {dz ? <span className={`pg-drop pg-drop--${dz}`} aria-hidden="true" /> : null}
+                    <BlockRow block={b} n={n} drag={dragApi} dragging={dragId === b.id}
+                      onMoveStart={(e) => startColMove(e, b)} dragMovedRef={dragMovedRef}
+                      onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
+                      onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
+                      onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
+                      headings={headings} onJump={onJump} onAi={onAi} aiBusy={aiBusy === b.id} locked={locked} onOpenPage={onOpenCrumb} />
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+        {!locked ? <div className="pg-addspace" onClick={addAtEnd}>+ Add a block</div> : null}
       </div>
       {slash && <SlashMenu state={slash} onPick={onSlashPick} onClose={() => setSlash(null)} />}
+      {mention && <MentionMenu state={mention} onPick={onMentionPick} onClose={() => setMention(null)} />}
       <SelToolbar tb={tb} onMark={onMark} />
+      {showComments ? <PageComments pid={pid} onClose={() => setShowComments(false)} onCount={setCommentCount} onOpenPage={onOpenCrumb} /> : null}
     </div>
   );
 }

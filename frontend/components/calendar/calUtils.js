@@ -14,6 +14,13 @@ export const EVENT_COLORS = [
   { name: 'Tomato', hex: '#d50000' },
 ];
 
+// Does an event/occurrence belong to user `uid` — i.e. they organize it or are a guest? The single
+// source of truth for "whose calendar is this" (the teams overlay + the availability timeline share it).
+export const eventOwnedBy = (ev, uid) => !!uid && (
+  String((ev.organizer || {}).id || '') === String(uid)
+  || (Array.isArray(ev.guests) && ev.guests.some((g) => String((g || {}).user_id || '') === String(uid)))
+);
+
 export const pad2 = (n) => String(n).padStart(2, '0');
 export const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 export const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);

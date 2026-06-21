@@ -119,6 +119,10 @@ export function avatarIdForSeed(seed) {
 export function resolveAvatarId(id, seed) {
   return indexOfId(id) >= 0 ? id : avatarIdForSeed(seed || id || 'user');
 }
+// the raw SVG string for an avatar — for places that build DOM directly (e.g. mention chips in contentEditable)
+export function avatarSvgString(id, seed) {
+  return svgFor(resolveAvatarId(id, seed));
+}
 
 /** A character avatar. `id` = a1…a100; falls back to a seed-derived default.
  *  Renders a DiceBear SVG inside a sized box; the box clips to its radius. */

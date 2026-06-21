@@ -33,7 +33,7 @@ import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, Form
+from fastapi import FastAPI, UploadFile, File, Form, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -56,6 +56,7 @@ import auth.context as _auth_ctx  # per-request active-workspace DB routing (set
 import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
 import products  # per-workspace Product entities (container that owns a product's data; coverage toggles)
 import calevents  # per-workspace Calendar events (Google-Calendar-style; NOT activity-logged by design)
+import meetings  # in-app LiveKit video meetings layered on calendar events (tokens/state/inbox/transcript)
 import initiatives  # per-workspace Initiative entities (created from a completed investigation)
 import pages as pages_store  # per-workspace user-authored Notion-like pages (block tree in ArcadeDB)
 from initiatives import source_links as _source_links  # per-integration deep links for signal rows
@@ -434,6 +435,16 @@ def heal_chat_threads():
 
 app = FastAPI(title="Atmosphor backend")
 
+
+@app.on_event("startup")
+def _start_meeting_scheduler():
+    # background announcer: posts "meeting ready to start" into each workspace's inbox at start time
+    try:
+        meetings.start_scheduler()
+    except Exception as e:
+        print("[meetings] scheduler start failed:", e)
+
+
 # ── Auth + per-workspace isolation ───────────────────────────────────────────
 # Provision the global auth DB, mount /api/auth/* + /api/workspaces*, and add the session/
 # workspace middleware. The middleware is added BEFORE CORS so CORSMiddleware stays OUTERMOST
@@ -790,8 +801,11 @@ class CalEventIn(BaseModel):
     busy: bool = True          # busy vs free (transparency)
     visibility: str = "default"  # default | public | private
     recurrence: str = "none"   # none | daily | weekly | monthly | yearly
-    meet: bool = False         # add a Google-Meet link
+    meet: bool = False         # add a Google-Meet link (legacy field; LiveKit is the in-app path)
     meet_link: str = ""
+    is_meeting: bool = False   # an in-app LiveKit video meeting (vs a plain calendar block)
+    initiative_id: str = ""    # optional link → governs required-participant gate + transcript routing
+    initiative_name: str = ""
 
 
 @app.get("/api/calendar/events")
@@ -803,25 +817,85 @@ def list_cal_events_ep():
         return {"events": []}
 
 
+def _meeting_initiative_gate(data):
+    """When a meeting LINKS an initiative, the initiative's assignee (else owner) is auto-added as a
+    REQUIRED guest — so "schedule requires that person" holds automatically. Returns (data, error)."""
+    if not (data.get("is_meeting") and (data.get("initiative_id") or "").strip()):
+        data["initiative_id"] = ""
+        data["initiative_name"] = ""
+        return data, None
+    iid = data["initiative_id"].strip()
+    try:
+        it = initiatives.get_initiative(iid)
+    except Exception:
+        it = None
+    if not it:
+        return data, "The selected initiative no longer exists."
+    data["initiative_name"] = it.get("name") or ""
+    assignee = it.get("assignee") if isinstance(it.get("assignee"), dict) else {}
+    req_person = assignee if assignee.get("id") else (it.get("owner") if isinstance(it.get("owner"), dict) else {})
+    ruid = str((req_person or {}).get("id") or "")
+    if not ruid:
+        return data, "This initiative has no owner/assignee with an account to invite — assign it first."
+    guests = [g for g in (data.get("guests") or []) if isinstance(g, dict)]
+    found = next((g for g in guests if str(g.get("user_id")) == ruid), None)
+    if found:
+        found["role"] = "required"
+    else:
+        guests.insert(0, {"user_id": ruid, "name": req_person.get("name") or "",
+                          "email": req_person.get("email") or "", "role": "required"})
+    data["guests"] = guests
+    return data, None
+
+
+def _notify_event_invites(ev):
+    """When an event with guests is saved, drop an INVITE into each guest's inbox (so it appears in the
+    bell + the inbox and links back to the calendar). Skips the organizer/self; deduped per (event, guest)."""
+    if not isinstance(ev, dict):
+        return
+    me = _my_id()
+    org = (ev.get("organizer") or {}).get("id")
+    inviter = (ev.get("organizer") or {}).get("name") or "Someone"
+    title = (ev.get("title") or "an event").strip()[:120]
+    for g in (ev.get("guests") or []):
+        uid = str((g or {}).get("user_id") or "")
+        if not uid or uid == str(me) or uid == str(org):
+            continue
+        try:
+            meetings.store.notify(uid, "invite", meeting_id=ev.get("id"),
+                                  title=f"{inviter} invited you", body=title,
+                                  dedup_key=f"invite:{ev.get('id')}:{uid}")
+        except Exception as e:                                    # noqa: BLE001
+            print("invite notify failed:", e)
+
+
 @app.post("/api/calendar/events")
 def create_cal_event_ep(req: CalEventIn):
+    data, gate_err = _meeting_initiative_gate(req.dict())
+    if gate_err:
+        return {"ok": False, "error": gate_err}
     try:
-        ev = calevents.create_event(req.dict())
+        ev = calevents.create_event(data)
     except Exception as e:
         print("create_cal_event failed:", e)
         return {"ok": False, "error": str(e)}
+    _notify_event_invites(ev)
     return {"ok": True, "event": ev}
 
 
 @app.post("/api/calendar/events/{eid}")
 def update_cal_event_ep(eid: str, req: CalEventIn):
+    data, gate_err = _meeting_initiative_gate(req.dict())
+    if gate_err:
+        return {"ok": False, "error": gate_err}
     try:
-        ev = calevents.update_event(eid, req.dict())
+        ev = calevents.update_event(eid, data)
     except Exception as e:
         print("update_cal_event failed:", e)
         return {"ok": False, "error": str(e)}
     if not ev:
         return {"ok": False, "error": "not found"}
+    _notify_event_invites(ev)                                     # newly-added guests get invited
     return {"ok": True, "event": ev}
 
 
@@ -833,6 +907,388 @@ def delete_cal_event_ep(eid: str):
         print("delete_cal_event failed:", e)
         return {"ok": False, "error": str(e)}
     return {"ok": True}
+
+
+# ── AI "find a time" — suggest free slots when everyone is available ─────────────────────────────────
+# The FRONTEND computes each attendee's busy blocks (it already has the workspace calendar) and sends the
+# MERGED busy intervals (minutes-from-midnight) for the chosen day. The backend computes the free gaps
+# DETERMINISTICALLY (so a suggested time is NEVER hallucinated — it provably has zero overlap), then a
+# short AI call only RANKS + LABELS the top 3. AI down ⇒ deterministic top-3 fallback. Fully grounded.
+class SuggestSlotsIn(BaseModel):
+    date: str = ""                 # YYYY-MM-DD (local) — for labels only
+    duration_min: int = 60
+    busy: list = []                # [[startMin, endMin], …] merged busy of ALL attendees (incl. organizer)
+    attendees: list = []           # display names — context for the AI's reasons
+    day_start_min: int = 480       # 08:00
+    day_end_min: int = 1200        # 20:00
+
+
+def _fmt_min(m):
+    m = max(0, min(1439, int(m)))
+    h, mn = divmod(m, 60)
+    ap = "AM" if h < 12 else "PM"
+    return f"{h % 12 or 12}:{mn:02d} {ap}"
+
+
+def _free_gaps(busy, lo, hi):
+    """Complement of the (possibly overlapping) busy intervals within [lo, hi]."""
+    iv = []
+    for b in busy or []:
+        try:
+            s, e = int(b[0]), int(b[1])
+        except Exception:
+            continue
+        s, e = max(lo, min(s, e)), min(hi, max(s, e))
+        if e > s:
+            iv.append((s, e))
+    iv.sort()
+    merged = []
+    for s, e in iv:
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    gaps, cur = [], lo
+    for s, e in merged:
+        if s > cur:
+            gaps.append((cur, s))
+        cur = max(cur, e)
+    if cur < hi:
+        gaps.append((cur, hi))
+    return gaps
+
+
+@app.post("/api/calendar/suggest-slots")
+def suggest_slots_ep(req: SuggestSlotsIn):
+    dur = max(15, min(600, int(req.duration_min or 60)))
+    lo = max(0, min(1439, int(req.day_start_min or 480)))
+    hi = max(lo + dur, min(1440, int(req.day_end_min or 1200)))
+    gaps = _free_gaps(req.busy, lo, hi)
+    # candidate start times: every 30 min within each free gap where the meeting fits
+    cands = []
+    for gs, ge in gaps:
+        t = gs
+        while t + dur <= ge:
+            cands.append(t)
+            t += 30
+        if (ge - dur) > gs and (ge - dur) not in cands:   # also offer the latest-fit in the gap
+            cands.append(ge - dur)
+    cands = sorted(set(cands))[:16]
+    if not cands:
+        return {"ok": True, "slots": [], "note": "No open slot fits everyone on this day — try another date or a shorter meeting."}
+    det = [{"start_min": t, "end_min": t + dur, "label": f"{_fmt_min(t)} – {_fmt_min(t + dur)}",
+            "reason": "Everyone is free"} for t in cands]
+    # short AI rank/label of the top 3 (grounded — it can only choose from `cands`)
+    try:
+        names = ", ".join([str(n)[:40] for n in (req.attendees or [])][:12]) or "the attendees"
+        listing = "\n".join(f"{i}. {_fmt_min(t)}–{_fmt_min(t + dur)}" for i, t in enumerate(cands))
+        prompt = (
+            f"You are a scheduling assistant. A {dur}-minute meeting needs a time on {req.date or 'the chosen day'} "
+            f"for: {names}. Every slot below is a time when ALL of them are free:\n{listing}\n\n"
+            "Pick the 3 BEST slots (prefer mid-morning or early-afternoon focus times, avoid right at the edges of "
+            "the day and the lunch hour ~12–1pm when possible). Reply ONLY with JSON: "
+            '{"picks":[{"i":<index>,"reason":"<≤8 words why>"}, …]} with exactly 3 items, best first.')
+        raw = _nvidia_complete([{"role": "user", "content": prompt}], max_tokens=400, reasoning_effort="low")
+        import json as _json, re as _re
+        mt = _re.search(r"\{.*\}", raw, _re.S)
+        picks = (_json.loads(mt.group(0)) if mt else {}).get("picks") or []
+        slots, seen = [], set()
+        for p in picks:
+            if not isinstance(p, dict):
+                continue
+            try:
+                i = int(p.get("i", -1))
+            except (TypeError, ValueError):     # a malformed pick is skipped, not fatal to the ranking
+                continue
+            if 0 <= i < len(cands) and i not in seen:
+                seen.add(i)
+                t = cands[i]
+                slots.append({"start_min": t, "end_min": t + dur,
+                              "label": f"{_fmt_min(t)} – {_fmt_min(t + dur)}",
+                              "reason": (str(p.get("reason") or "").strip()[:60] or "Everyone is free")})
+            if len(slots) >= 3:
+                break
+        if slots:
+            return {"ok": True, "slots": slots}
+    except Exception as e:
+        print("suggest-slots AI failed (using deterministic):", e)
+    # fallback: spread 3 deterministic picks across the day
+    idxs = sorted(set([0, len(det) // 2, len(det) - 1]))[:3]
+    return {"ok": True, "slots": [det[i] for i in idxs]}
+
+
+# ── In-app video meetings (LiveKit) ──────────────────────────────────────────────────────────────────
+# A meeting = a calendar event with is_meeting. Room name encodes the WORKSPACE DB so the global LiveKit
+# webhook (no request context) can target the right per-workspace DB: mtg_<db>__<eid>.
+def _me():
+    try:
+        return _auth_ctx.active_user() or {}
+    except Exception:
+        return {}
+
+
+def _my_id():
+    u = _me()
+    return str(u.get("id") or u.get("user_id") or "")
+
+
+def _meeting_room(eid):
+    db = _auth_ctx.active_db() or ARCADE_DB
+    return f"mtg_{db}__{eid}"
+
+
+def _parse_meeting_room(room):
+    if not room or not room.startswith("mtg_") or "__" not in room:
+        return None, None
+    db, eid = room[4:].split("__", 1)
+    return db, eid
+
+
+def _valid_workspace_db(db):
+    """True only if `db` is a REAL workspace database — so a server-to-server caller (webhook/agent) can't
+    aim a write at an arbitrary ArcadeDB name (the room-name binding must point at a real workspace)."""
+    if not db:
+        return False
+    try:
+        return db in {w.get("db_name") for w in meetings.store.list_all_workspaces()}
+    except Exception:
+        return False
+
+
+class RsvpIn(BaseModel):
+    status: str = "accepted"
+
+
+@app.get("/api/meetings/config")
+def meetings_config_ep():
+    return {"ok": True, "configured": meetings.livekit.is_configured()}
+
+
+@app.post("/api/meetings/{eid}/join")
+def meeting_join_ep(eid: str):
+    if not meetings.livekit.is_configured():
+        return {"ok": False, "error": "Video meetings aren’t configured yet — add LIVEKIT_URL/KEY/SECRET."}
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Meeting not found."}
+    if ev.get("meeting_state") == "ended":
+        return {"ok": False, "error": "This meeting has ended."}
+    org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
+    is_org = str(org.get("id")) == uid
+    audience = meetings.store.meeting_audience(ev)
+    member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
+    # invited members + organizer may join; an ad-hoc meeting with no member guests is open to the workspace
+    if member_guests and uid not in audience and not is_org:
+        return {"ok": False, "error": "You’re not invited to this meeting."}
+    room = _meeting_room(eid)
+    me = _me()
+    name = (me.get("name") or me.get("email") or "Guest")[:80]
+    token = meetings.livekit.access_token(uid, room, name=name, metadata=json.dumps({"name": name, "uid": uid}))
+    if not token:
+        return {"ok": False, "error": "Could not mint a meeting token."}
+    if (ev.get("meeting_state") or "scheduled") != "live":   # first join flips it live
+        meetings.store.set_meeting_state(eid, "live")
+        for g in audience:                                    # tell everyone else it's live → join
+            if g != uid:
+                meetings.store.notify(g, "meeting_live", meeting_id=eid,
+                                      title=f"“{ev.get('title') or 'Meeting'}” has started",
+                                      body=f"{name} started the meeting — tap to join.")
+    return {"ok": True, "url": meetings.livekit.public_url(), "token": token, "room": room,
+            "identity": uid, "name": name, "is_organizer": is_org, "title": ev.get("title") or "Meeting"}
+
+
+@app.post("/api/meetings/{eid}/end")
+def meeting_end_ep(eid: str):
+    uid = _my_id()
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Meeting not found."}
+    org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
+    if str(org.get("id")) != uid:
+        return {"ok": False, "error": "Only the organizer can end the meeting for everyone."}
+    meetings.livekit.delete_room(_meeting_room(eid))
+    meetings.store.set_meeting_state(eid, "ended")
+    return {"ok": True}
+
+
+@app.post("/api/meetings/{eid}/rsvp")
+def meeting_rsvp_ep(eid: str, req: RsvpIn):
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Event not found."}
+    if uid not in meetings.store.meeting_audience(ev):     # only the organizer/guests may respond
+        return {"ok": False, "error": "You're not on the guest list for this event."}
+    status = (req.status or "accepted").strip()
+    if status not in ("accepted", "declined", "maybe", "pending"):   # never store a non-canonical value
+        status = "pending"                                           # (the UI normalizes to these four)
+    rsvps = meetings.store.set_rsvp(eid, uid, status)
+    # tell the ORGANIZER how this guest responded (so a decline isn't silent on their side)
+    org = str((ev.get("organizer") or {}).get("id") or "")
+    if org and org != str(uid):
+        who = next((g.get("name") for g in (ev.get("guests") or [])
+                    if str((g or {}).get("user_id")) == str(uid) and (g or {}).get("name")), None) or "A guest"
+        verb = {"accepted": "is going to", "declined": "declined", "maybe": "might attend"}.get(status, "responded to")
+        try:
+            meetings.store.notify(org, "rsvp", meeting_id=eid, title=f"{who} {verb}",
+                                  body=(ev.get("title") or "your event"), dedup_key=f"rsvp:{eid}:{uid}:{status}")
+        except Exception as e:                                # noqa: BLE001
+            print("rsvp notify failed:", e)
+    return {"ok": True, "rsvps": rsvps or {}}
+
+
+@app.post("/api/meetings/webhook")
+async def meeting_webhook_ep(request: Request):
+    """LiveKit Cloud → here (global, NOT in a workspace request context). Verified via the API secret; the
+    room name carries the workspace DB so we update the right event."""
+    body = await request.body()
+    auth = request.headers.get("authorization") or request.headers.get("Authorization") or ""
+    evt = meetings.livekit.verify_webhook(body, auth)
+    if not evt:
+        return {"ok": False}
+    room = (evt.get("room") or {}).get("name") or ""
+    db, eid = _parse_meeting_room(room)
+    if eid and _valid_workspace_db(db) and evt.get("event") == "room_finished":
+        try:
+            meetings.store.set_meeting_state(eid, "ended", target=db)
+        except Exception as e:
+            print("meeting webhook end failed:", e)
+    return {"ok": True}
+
+
+@app.get("/api/workspace/members")
+def workspace_members_ep():
+    """Workspace members for the meeting guest picker (any member can list — not owner-gated like Team)."""
+    wid = _auth_ctx.active_workspace_id()
+    if not wid:
+        return {"ok": True, "members": []}
+    try:
+        from auth import store as _astore
+        rows = _astore.list_members_with_users(wid)
+    except Exception as e:
+        print("workspace members failed:", e)
+        rows = []
+    me = _my_id()
+    members = []
+    for r in rows:
+        u = (r or {}).get("user") or {}
+        uid = str(u.get("id") or "")
+        if not uid:
+            continue
+        members.append({"id": uid, "name": u.get("name") or (u.get("email") or "").split("@")[0] or "Member",
+                        "email": u.get("email") or "", "avatar": u.get("avatar") or "",
+                        "role": (r.get("member") or {}).get("role") or "member",
+                        "is_me": uid == me})
+    return {"ok": True, "members": members}
+
+
+@app.get("/api/inbox")
+def inbox_list_ep():
+    uid = _my_id()
+    if not uid:
+        return {"ok": True, "items": [], "unread": 0}
+    return {"ok": True, "items": meetings.store.list_inbox(uid), "unread": meetings.store.inbox_unread_count(uid)}
+
+
+@app.get("/api/inbox/unread")
+def inbox_unread_ep():
+    uid = _my_id()
+    return {"ok": True, "unread": (meetings.store.inbox_unread_count(uid) if uid else 0)}
+
+
+class InboxReadIn(BaseModel):
+    ids: list = []
+
+
+@app.post("/api/inbox/read")
+def inbox_read_ep(req: InboxReadIn):
+    uid = _my_id()
+    if uid:
+        meetings.store.mark_inbox_read(uid, req.ids or None)
+    return {"ok": True}
+
+
+# ── Transcript ingestion (the LiveKit transcription agent POSTs here, server-to-server) ──────────────
+# Authenticated by a shared secret (X-Agent-Token == MEETING_AGENT_TOKEN), NOT a session — so it bypasses
+# the auth gate (whitelisted in middleware). The room name carries the workspace DB so we route correctly.
+MEETING_AGENT_TOKEN = os.environ.get("MEETING_AGENT_TOKEN", "").strip()
+
+
+@app.post("/api/meetings/transcript")
+async def meeting_transcript_ep(request: Request):
+    import hmac
+    provided = (request.headers.get("x-agent-token") or "").strip()
+    if not MEETING_AGENT_TOKEN or not hmac.compare_digest(provided, MEETING_AGENT_TOKEN):
+        return {"ok": False, "error": "unauthorized"}
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    # db/eid come ONLY from the verified room name (NOT a payload override) + the db must be a real
+    # workspace — so a holder of the shared agent token can't write into an arbitrary cross-workspace DB.
+    db, eid = _parse_meeting_room((payload.get("room") or "").strip())
+    if not (db and eid and _valid_workspace_db(db)):
+        return {"ok": False, "error": "invalid room"}
+    ev = meetings.store.get_event_raw(eid, target=db)
+    if not ev:
+        return {"ok": False, "error": "meeting not found"}
+    if (ev.get("transcript_ref") or {}).get("target_id"):     # idempotent — already routed
+        return {"ok": True, "routed": "already", "ref": ev.get("transcript_ref")}
+    text = (payload.get("transcript") or "").strip()
+    if not text and isinstance(payload.get("segments"), list):
+        text = "\n\n".join(f"**{(s.get('speaker') or 'Speaker')}:** {(s.get('text') or '')}"
+                           for s in payload["segments"] if isinstance(s, dict) and s.get("text"))
+    if not text:
+        return {"ok": False, "error": "empty transcript"}
+    title = (payload.get("title") or ev.get("title") or "Meeting").strip()[:200]
+    blocks = initiatives.files.markdown_to_blocks(text)
+    audience = meetings.store.meeting_audience(ev)
+    iid = (ev.get("initiative_id") or "").strip()
+    # An ATTENDEE-RESTRICTED transcript (initiative linked) must NOT be copied to a workspace-wide Pages
+    # page — Pages have no per-user audience, so that page would be visible to every member. For those,
+    # the restricted initiative file below is the private, attendees-only copy. A non-initiative meeting
+    # has nothing to restrict to, so it gets a Pages › Transcript page (workspace-visible by nature).
+    restricted = bool(iid and audience)
+    try:
+        pid = None
+        if not restricted:
+            try:
+                folder = pages_store.ensure_transcript_folder(target=db)
+                pg = pages_store.create_page(title=f"Transcript — {title}", icon="🎙️",
+                                             parent_id=(folder or {}).get("id"), target=db)
+                pid = (pg or {}).get("id")
+                if pid:
+                    pages_store.save_blocks(pid, blocks, target=db)
+            except Exception as _pe:                              # noqa: BLE001
+                print("transcript page failed:", _pe)
+        if iid:
+            # → ALSO attach to the linked INITIATIVE, RESTRICTED to the meeting's attendees, + log to its
+            #    activity feed (which is itself only visible to people in that workspace/initiative).
+            f = initiatives.files.create_file(iid, {
+                "name": f"Transcript — {title}", "ext": "txt", "engine": "livekit", "kind": "transcript",
+                "blocks": blocks, "chars": len(text), "size_bytes": len(text.encode("utf-8")),
+                "excerpt": initiatives.files.blocks_excerpt(blocks),
+                "visibility": "restricted", "audience": audience,
+            }, target=db)
+            try:
+                import activity as _activity
+                _activity.record_for(db, "meeting.transcript", title=f"Meeting transcript added — {title}",
+                                     detail="Transcript attached to this initiative (visible to meeting attendees).",
+                                     category="initiative", actor=None, target_type="initiative", target_id=iid)
+            except Exception as _ae:                              # noqa: BLE001
+                print("transcript activity log failed:", _ae)
+            meetings.store.record_transcript(eid, "initiative", iid, target=db)
+            return {"ok": True, "routed": "initiative", "initiative_id": iid, "file_id": (f or {}).get("id"), "page_id": pid}
+        meetings.store.record_transcript(eid, "page", pid or "", target=db)
+        return {"ok": True, "routed": "page", "page_id": pid}
+    except Exception as e:
+        print("transcript route failed:", e)
+        return {"ok": False, "error": str(e)}
 
 
 # ── Initiatives — created from a completed investigation, bound to a product ─────
@@ -853,6 +1309,7 @@ class InitiativeUpdate(BaseModel):
     stage: str | None = None
     archived: bool | None = None
     product_id: str | None = None   # assign/change the bound product ("" to unbind)
+    assignee: dict | None = None    # assign/reassign the person it's handed to ({} to unassign)
 
 
 class HypothesisAnchor(BaseModel):
@@ -865,6 +1322,7 @@ class PageCreate(BaseModel):
     icon: str | None = ""
     parent_id: str | None = None
     visibility: str | None = "private"   # 'private' (owner-only) | 'public' (whole workspace)
+    is_folder: bool | None = False       # a container (folder), not a document
 
 
 class PageMetaUpdate(BaseModel):
@@ -876,6 +1334,8 @@ class PageMetaUpdate(BaseModel):
     parent_id: str | None = None
     visibility: str | None = None        # 'public' | 'private'
     layout: str | None = None            # 'flow' (linear) | 'canvas' (free positioning)
+    locked: bool | None = None           # read-only / edit-locked
+    verified: bool | None = None         # marked verified / trusted
 
 
 class BlocksSave(BaseModel):
@@ -1985,10 +2445,19 @@ async def initiative_upload_file_ep(iid: str, file: UploadFile = File(...)):
     return await run_in_threadpool(_process_initiative_file, iid, file.filename, data)
 
 
+def _file_visible(f):
+    """Row-level visibility: a 'restricted' file (a meeting transcript) is visible ONLY to its audience —
+    the meeting's attendees. Normal 'workspace' files are visible to everyone in the workspace."""
+    if (f or {}).get("visibility") != "restricted":
+        return True
+    return _my_id() in [str(x) for x in (f.get("audience") or [])]
+
+
 @app.get("/api/initiatives/{iid}/files")
 def initiative_list_files_ep(iid: str):
     try:
-        return {"ok": True, "files": initiatives.files.list_files(iid)}
+        files = [f for f in initiatives.files.list_files(iid) if _file_visible(f)]
+        return {"ok": True, "files": files}
     except Exception as e:                                    # noqa: BLE001
         print("list initiative files failed:", e)
         return {"ok": False, "error": str(e), "files": []}
@@ -2000,6 +2469,8 @@ def initiative_get_file_ep(iid: str, fid: str):
         f = initiatives.files.get_file(iid, fid)
     except Exception as e:                                    # noqa: BLE001
         return {"ok": False, "error": str(e)}
+    if f and not _file_visible(f):                            # a transcript you weren't in the meeting for
+        return {"ok": False, "error": "not found"}
     return {"ok": True, "file": f} if f else {"ok": False, "error": "not found"}
 
 
@@ -2029,15 +2500,27 @@ def list_pages_ep():
 
 @app.post("/api/pages")
 def create_page_ep(req: PageCreate):
+    is_folder = bool(req.is_folder)
     try:
         pg = pages_store.create_page(title=req.title or "", icon=req.icon or "", parent_id=req.parent_id,
-                                     visibility=(req.visibility or "private"))
+                                     visibility=(req.visibility or "private"), is_folder=is_folder)
     except Exception as e:                                    # noqa: BLE001
         print("create page failed:", e)
         return {"ok": False, "error": str(e)}
-    activity.record("page.created", title="Created a page", detail=pg.get("title") or "Untitled",
+    activity.record("page.created", title=("Created a folder" if is_folder else "Created a page"),
+                    detail=pg.get("title") or ("Untitled folder" if is_folder else "Untitled"),
                     target_type="page", target_id=pg.get("id"), target_label=pg.get("title") or "Untitled")
     return {"ok": True, "page": pg}
+
+
+@app.get("/api/pages/transcript-folder")
+def transcript_folder_ep():
+    """Find (or create) the pinned per-workspace Transcript folder."""
+    try:
+        return {"ok": True, "folder": pages_store.ensure_transcript_folder()}
+    except Exception as e:                                    # noqa: BLE001
+        print("transcript folder failed:", e)
+        return {"ok": False, "error": str(e)}
 
 
 @app.get("/api/pages/{pid}")
@@ -2071,6 +2554,60 @@ def save_page_blocks_ep(pid: str, req: BlocksSave):
     return res
 
 
+class PageCommentReq(BaseModel):
+    text: str = ""
+    block_id: str = ""
+
+
+class PageCommentUpdate(BaseModel):
+    text: str | None = None
+    resolved: bool | None = None
+
+
+@app.get("/api/pages/{pid}/comments")
+def list_page_comments_ep(pid: str):
+    try:
+        return {"ok": True, "comments": pages_store.list_comments(pid)}
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e), "comments": []}
+
+
+@app.post("/api/pages/{pid}/comments")
+def add_page_comment_ep(pid: str, req: PageCommentReq):
+    try:
+        c = pages_store.add_comment(pid, req.text or "", block_id=req.block_id or "")
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "comment": c} if c else {"ok": False, "error": "Empty comment"}
+
+
+@app.post("/api/pages/comments/{cid}")
+def update_page_comment_ep(cid: str, req: PageCommentUpdate):
+    patch = {k: v for k, v in req.dict().items() if v is not None}
+    try:
+        c = pages_store.update_comment(cid, patch)
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "comment": c} if c else {"ok": False, "error": "not found"}
+
+
+@app.delete("/api/pages/comments/{cid}")
+def delete_page_comment_ep(cid: str):
+    try:
+        ok = pages_store.delete_comment(cid)
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    return {"ok": ok}
+
+
+@app.get("/api/pages/{pid}/backlinks")
+def page_backlinks_ep(pid: str):
+    try:
+        return {"ok": True, "backlinks": pages_store.list_backlinks(pid)}
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e), "backlinks": []}
+
+
 @app.post("/api/pages/{pid}/upload")
 async def upload_page_doc_ep(pid: str, file: UploadFile = File(...)):
     """Upload a document → convert to MARKDOWN (MarkItDown primary, via chat_files' type-adaptive extractor)
@@ -2099,6 +2636,94 @@ async def upload_page_doc_ep(pid: str, file: UploadFile = File(...)):
         return {"ok": False, "error": saved.get("error") or "save failed", **saved}
     return {"ok": True, "blocks": saved.get("blocks"), "rev": saved.get("rev"),
             "engine": res.get("engine"), "name": fname}
+
+
+class DbAutofillReq(BaseModel):
+    rows: list = []          # [{ "Prop Name": value, ... }] — the other cells of each row (context)
+    target: dict = {}        # { name, type, options:[{name}] } — the property to fill
+    instruction: str = ""    # optional user hint
+
+
+@app.post("/api/pages/db/autofill")
+def db_autofill_ep(req: DbAutofillReq):
+    """AI Autofill a database column — read each row's other cells + the target property, return a value
+    per row. For select/status it picks an option name; for number a number; for text a short value."""
+    tgt = req.target or {}
+    name = (tgt.get("name") or "value")
+    ptype = tgt.get("type") or "text"
+    opts = [str(o.get("name") or "") for o in (tgt.get("options") or []) if isinstance(o, dict) and o.get("name")]
+    rows = (req.rows or [])[:60]
+    if not rows:
+        return {"ok": True, "values": []}
+    opt_line = (f" Choose ONE from these exact options: {opts}." if opts and ptype in ("select", "status") else "")
+    type_line = {"number": " Return a plain number.", "date": " Return an ISO date (YYYY-MM-DD).",
+                 "checkbox": " Return true or false.", "url": " Return a URL.", "email": " Return an email.",
+                 }.get(ptype, " Return a short value (a few words max).")
+    sys = ("You fill in ONE database property for each row from the row's other fields. Return ONLY a JSON "
+           "array of strings, one per row, in order — no prose, no keys.")
+    payload = {"property": name, "type": ptype, "rows": rows, "instruction": (req.instruction or "")[:400]}
+    usr = (f"Fill the property \"{name}\" (type {ptype}).{opt_line}{type_line} "
+           f"There are {len(rows)} rows.\n{json.dumps(payload)[:6000]}\nReturn a JSON array of {len(rows)} values.")
+    try:
+        raw = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
+                               max_tokens=1200, reasoning_effort="low", seed=7)
+        m = re.search(r"\[.*\]", raw or "", re.DOTALL)
+        vals = json.loads(m.group(0)) if m else []
+        vals = [(("" if v is None else str(v))[:400]) for v in vals][:len(rows)]
+        while len(vals) < len(rows):
+            vals.append("")
+        return {"ok": True, "values": vals}
+    except Exception as e:                                    # noqa: BLE001
+        print("db_autofill failed:", e)
+        return {"ok": False, "error": "AI autofill is unavailable right now."}
+
+
+class PageAiReq(BaseModel):
+    action: str = "improve"     # improve | summarize | shorten | lengthen | fix | continue | simplify | translate | custom
+    text: str = ""
+    instruction: str = ""        # for custom / translate target language
+    context: str = ""            # optional surrounding page text
+
+
+_PAGE_AI_PROMPTS = {
+    "improve": "Rewrite the text to be clearer, more polished, and well-structured. Keep the meaning and roughly the length.",
+    "summarize": "Summarize the text concisely, capturing the key points.",
+    "shorten": "Make the text shorter and punchier without losing the core meaning.",
+    "lengthen": "Expand the text with more detail and elaboration, staying on topic.",
+    "fix": "Fix spelling, grammar, and punctuation. Keep the wording and meaning otherwise unchanged.",
+    "continue": "Continue writing naturally from where the text leaves off, in the same voice and style.",
+    "simplify": "Rewrite the text in simpler, plainer language that anyone can understand.",
+    "translate": "Translate the text accurately into the requested language.",
+}
+
+
+@app.post("/api/pages/ai")
+def page_ai_ep(req: PageAiReq):
+    """Inline writing assistant for Pages — rewrite/summarize/continue/fix/translate a block of text."""
+    text = (req.text or "").strip()
+    action = req.action if (req.action in _PAGE_AI_PROMPTS or req.action == "custom") else "improve"
+    if action != "continue" and not text:
+        return {"ok": False, "error": "Nothing to work with — write some text first."}
+    task = (_PAGE_AI_PROMPTS.get(action) or "Rewrite the text as instructed.")
+    if action == "custom":
+        task = f"Apply this instruction to the text: {(req.instruction or 'Improve it.')[:400]}"
+    if action == "translate":
+        task = f"Translate the text into {(req.instruction or 'English')[:60]}."
+    sys = ("You are a writing assistant inside a document editor. Return ONLY the resulting text — no preamble, "
+           "no quotes, no markdown fences, no explanation. Preserve simple inline markdown (**bold**, *italic*, "
+           "`code`) where it helps.")
+    ctx = f"\n\nSurrounding context (do not repeat it):\n{(req.context or '')[:1500]}" if req.context else ""
+    usr = f"{task}\n\nText:\n{text[:6000]}{ctx}"
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
+                               max_tokens=1400, reasoning_effort="low", seed=11)
+        out = (out or "").strip().strip('"').strip()
+        if out.startswith("```"):
+            out = re.sub(r"^```[a-zA-Z]*\n?|\n?```$", "", out).strip()
+        return {"ok": True, "text": out}
+    except Exception as e:                                    # noqa: BLE001
+        print("page_ai failed:", e)
+        return {"ok": False, "error": "The writing assistant is unavailable right now."}
 
 
 @app.delete("/api/pages/{pid}")

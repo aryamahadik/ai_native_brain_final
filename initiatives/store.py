@@ -122,6 +122,21 @@ def _owner_fields():
             "initials": _initials(display)}
 
 
+def _norm_person(p):
+    """Normalize an assignee object from a client patch → {id,name,email,initials}. The OWNER is the
+    reporter (who created the initiative, server-derived); the ASSIGNEE is whoever it's handed to (a
+    workspace member, set by the user). Empty/missing → {} (= unassigned)."""
+    if not isinstance(p, dict):
+        return {}
+    name = (p.get("name") or "").strip()
+    email = (p.get("email") or "").strip()
+    pid = (p.get("id") or p.get("user_id") or "").strip()
+    if not (name or email or pid):
+        return {}
+    display = name or (email.split("@")[0] if email else "Someone")
+    return {"id": pid, "name": display, "email": email, "initials": _initials(display)}
+
+
 def _clean(v, allowed, default):
     return v if v in allowed else default
 
@@ -288,6 +303,7 @@ def _shape(r, detail=False):
         "confidence_pct": _int(r.get("confidence_pct")),
         "tc": r.get("tc") if isinstance(r.get("tc"), dict) else {},
         "owner": r.get("owner") if isinstance(r.get("owner"), dict) else {},
+        "assignee": r.get("assignee") if isinstance(r.get("assignee"), dict) else {},
         "archived": bool(r.get("archived")),
         "source": r.get("source") if isinstance(r.get("source"), dict) else {},
         "snapshot": r.get("snapshot") if isinstance(r.get("snapshot"), dict) else {},
@@ -344,6 +360,7 @@ def create_from_investigation(payload, target=None):
         "confidence_pct": d["confidence_pct"],
         "tc": d["tc"],
         "owner": _owner_fields(),
+        "assignee": {},   # unassigned at create; the user assigns a workspace member later
         "archived": False,
         "source": {
             "thread_id": (payload.get("thread_id") or "")[:120],
@@ -463,6 +480,9 @@ def update_initiative(iid, patch, target=None):
         rpid, rname = _product_name((patch.get("product_id") or "").strip() or None, target)
         sets.append("product_id=:ppid"); params["ppid"] = rpid or ""
         sets.append("product_name=:ppname"); params["ppname"] = rname or ""
+    if "assignee" in patch:
+        # assign / reassign / unassign ({} clears) — normalized to {id,name,email,initials}
+        sets.append("assignee=:passignee"); params["passignee"] = _norm_person(patch.get("assignee"))
     if not sets:
         return existing
     sets.append("updated_at=:pup")

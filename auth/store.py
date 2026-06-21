@@ -405,6 +405,13 @@ def set_join_defaults(workspace_id, role, seat_type):
           {"role": role, "seat": seat_type, "id": workspace_id})
 
 
+def set_open_invite(workspace_id, on):
+    """SUPER INVITE: when ON, anyone with ANY email can join via the code (bypasses the org-domain lock).
+    Schemaless boolean column (like role_permissions/description)."""
+    db.ac("UPDATE workspaces SET open_invite = :v WHERE id = :id",
+          {"v": bool(on), "id": workspace_id})
+
+
 def regenerate_invite(workspace_id):
     """Rotate the workspace invite code (old links stop working). Returns the new code."""
     code = sec.invite_code()

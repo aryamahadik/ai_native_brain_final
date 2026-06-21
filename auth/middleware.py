@@ -35,10 +35,11 @@ def _internal_ok(scope):
     tok = os.environ.get("ATMOS_INTERNAL_TOKEN")
     if not tok:
         return False
+    import hmac
     for name, value in scope.get("headers", []):
         if name == b"x-atmos-internal":
             try:
-                return value.decode("latin-1") == tok
+                return hmac.compare_digest(value.decode("latin-1"), tok)
             except Exception:
                 return False
     return False
@@ -52,6 +53,12 @@ _PUBLIC_EXACT = {
     # Google Sign-In: the flow STARTS unauthenticated, so login/callback + the providers probe
     # must be reachable without a session. They only ever MINT a session — they never read data.
     "/api/auth/providers", "/api/auth/google/login", "/api/auth/google/callback",
+    # LiveKit Cloud → our meeting webhook: NO session cookie (server-to-server). It is authenticated by
+    # the LiveKit-signed JWT (verified against LIVEKIT_API_SECRET in the handler), not by our session.
+    "/api/meetings/webhook",
+    # The transcription agent → our transcript ingest: server-to-server, authenticated by a shared
+    # X-Agent-Token (== MEETING_AGENT_TOKEN), not a session.
+    "/api/meetings/transcript",
     "/docs", "/openapi.json", "/redoc",
 }
 

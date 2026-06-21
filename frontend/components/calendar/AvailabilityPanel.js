@@ -1,0 +1,244 @@
+'use client';
+
+/*
+  AvailabilityPanel — the Google-Calendar-style "Find a time" assistant inside the event editor.
+  Shows every attendee's schedule for a day as a colored timeline (each person in their own color),
+  draws the proposed meeting slot across all lanes with a live conflict check, lets you page day-to-day,
+  and asks the AI to suggest free slots (where everyone is available) that you tap to apply.
+
+  Pure presentational + client-side busy computation from the already-loaded workspace events — no
+  per-keystroke backend calls except the (debounced) AI slot suggestion.
+*/
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import Avatar from '@/lib/avatars';
+import { suggestSlots } from '@/lib/calendarApi';
+import {
+  WEEKDAYS, MONTHS_SHORT, startOfDay, addDays, sameDay, dateKey, expandEvents, fmtTime, eventOwnedBy,
+} from './calUtils';
+
+const minOfDay = (d) => d.getHours() * 60 + d.getMinutes();
+
+// merge [ [s,e], … ] (minutes) into non-overlapping sorted intervals
+function mergeIntervals(list) {
+  const s = list.filter((iv) => iv[1] > iv[0]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const iv of s) {
+    if (out.length && iv[0] <= out[out.length - 1][1]) out[out.length - 1][1] = Math.max(out[out.length - 1][1], iv[1]);
+    else out.push([iv[0], iv[1]]);
+  }
+  return out;
+}
+
+// busy blocks (minutes-from-midnight) for one attendee on `date`, from the workspace events
+function attendeeBusy(uid, allEvents, date, excludeId) {
+  const ds = startOfDay(date);
+  const de = addDays(ds, 1);
+  const mine = (allEvents || []).filter((ev) => ev.id !== excludeId && ev.busy !== false && eventOwnedBy(ev, uid));
+  const occ = expandEvents(mine, ds, de);
+  const blocks = [];
+  let allDay = null;
+  for (const o of occ) {
+    if (o.allDay) { allDay = o.title || 'All day'; continue; }
+    const s = Math.max(ds.getTime(), o._start.getTime());
+    const e = Math.min(de.getTime(), o._end.getTime());
+    const sm = Math.round((s - ds.getTime()) / 60000);
+    const em = Math.round((e - ds.getTime()) / 60000);
+    if (em > sm) blocks.push({ s: sm, e: em, title: o.title || 'Busy', color: o.color });
+  }
+  blocks.sort((a, b) => a.s - b.s);
+  return { blocks, allDay };
+}
+
+function Chev({ dir }) {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      {dir === 'l' ? <path d="M10 3 5 8l5 5" /> : <path d="M6 3l5 5-5 5" />}
+    </svg>
+  );
+}
+const Sparkle = () => (
+  <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+    <path d="M8 1l1.4 3.6L13 6l-3.6 1.4L8 11 6.6 7.4 3 6l3.6-1.4L8 1z" />
+  </svg>
+);
+
+export default function AvailabilityPanel({ attendees, allEvents, excludeEventId, start, end, onPickSlot, compact }) {
+  const [viewDate, setViewDate] = useState(() => startOfDay(start || new Date()));
+  const [aiSlots, setAiSlots] = useState([]);
+  const [aiNote, setAiNote] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const reqRef = useRef(0);
+
+  // keep the panel's day in sync when the proposed start moves to a new day (e.g. via the date field)
+  useEffect(() => { if (start) setViewDate(startOfDay(start)); }, [start && dateKey(start)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const durMin = Math.max(15, Math.round(((end?.getTime() || 0) - (start?.getTime() || 0)) / 60000) || 60);
+
+  // per-attendee busy for the viewed day
+  const lanes = useMemo(() => (attendees || []).map((a) => ({
+    ...a, ...attendeeBusy(a.id, allEvents, viewDate, excludeEventId),
+  })), [attendees, allEvents, viewDate, excludeEventId]);
+
+  // display window: 7am–9pm, widened to include any busy block or the proposed slot
+  const [winStart, winEnd] = useMemo(() => {
+    let lo = 7 * 60; let hi = 21 * 60;
+    for (const ln of lanes) for (const b of ln.blocks) { lo = Math.min(lo, b.s); hi = Math.max(hi, b.e); }
+    if (start && sameDay(viewDate, start)) { lo = Math.min(lo, minOfDay(start)); hi = Math.max(hi, minOfDay(end || start)); }
+    lo = Math.max(0, Math.floor(lo / 60) * 60);
+    hi = Math.min(1440, Math.ceil(hi / 60) * 60);
+    if (hi - lo < 240) hi = Math.min(1440, lo + 240);
+    return [lo, hi];
+    // durMin in deps: extending the end time on the same day must widen the window so the proposed-slot
+    // band (which uses the live slotE) stays aligned with the memoized span.
+  }, [lanes, start && dateKey(start), end && dateKey(end), viewDate, durMin]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const span = Math.max(60, winEnd - winStart);
+  const pct = (m) => `${((m - winStart) / span) * 100}%`;
+  const hours = [];                                  // hourly gridlines
+  for (let h = Math.ceil(winStart / 60); h * 60 <= winEnd; h += 1) hours.push(h);
+  // axis LABELS every 2h (every 3h for a very wide window) so they never overlap in the panel
+  const labelStep = span > 13 * 60 ? 3 : 2;
+  const labelHours = hours.filter((h) => h % labelStep === 0);
+
+  // proposed slot (only drawn on the day it falls on)
+  const showSlot = start && end && sameDay(viewDate, start);
+  const slotS = showSlot ? minOfDay(start) : null;
+  const slotE = showSlot ? Math.max(slotS + 15, minOfDay(end)) : null;
+
+  // conflict: any attendee busy block overlaps the proposed slot
+  const conflictIds = useMemo(() => {
+    const out = new Set();
+    if (!showSlot) return out;
+    for (const ln of lanes) {
+      if (ln.allDay) { out.add(ln.id); continue; }
+      if (ln.blocks.some((b) => b.s < slotE && b.e > slotS)) out.add(ln.id);
+    }
+    return out;
+  }, [lanes, showSlot, slotS, slotE]);
+
+  // AI suggestions — merged busy of everyone, debounced on attendees/day/duration
+  const attKey = (attendees || []).map((a) => a.id).join(',');
+  const fetchSuggest = useCallback(async () => {
+    const myReq = ++reqRef.current;
+    setAiLoading(true); setAiNote('');
+    const merged = mergeIntervals((attendees || []).flatMap((a) => {
+      const { blocks, allDay } = attendeeBusy(a.id, allEvents, viewDate, excludeEventId);
+      if (allDay) return [[0, 1440]];
+      return blocks.map((b) => [b.s, b.e]);
+    }));
+    const r = await suggestSlots({
+      date: dateKey(viewDate), duration_min: durMin, busy: merged,
+      attendees: (attendees || []).map((a) => a.name || a.email || 'Member'),
+      day_start_min: 7 * 60, day_end_min: 21 * 60,    // match the 7am–9pm display window
+    });
+    if (myReq !== reqRef.current) return;           // a newer request superseded this one
+    setAiSlots(r.slots || []); setAiNote(r.note || ''); setAiLoading(false);
+  }, [attendees, allEvents, viewDate, excludeEventId, durMin]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const t = setTimeout(fetchSuggest, 450);
+    return () => clearTimeout(t);
+  }, [attKey, dateKey(viewDate), durMin, allEvents]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const applySlot = (slot) => {
+    const s = new Date(viewDate.getFullYear(), viewDate.getMonth(), viewDate.getDate(),
+      Math.floor(slot.start_min / 60), slot.start_min % 60);
+    const e = new Date(viewDate.getFullYear(), viewDate.getMonth(), viewDate.getDate(),
+      Math.floor(slot.end_min / 60), slot.end_min % 60);
+    onPickSlot(s, e);
+  };
+
+  const isToday = sameDay(viewDate, new Date());
+  const anyConflict = conflictIds.size > 0;
+
+  return (
+    <div className="cal-avail">
+      {!compact ? (
+        <div className="cal-avail-hd">
+          <div className="cal-avail-nav">
+            <button type="button" className="cal-iconbtn" onClick={() => setViewDate(addDays(viewDate, -1))} aria-label="Previous day"><Chev dir="l" /></button>
+            <span className="cal-avail-date">{WEEKDAYS[viewDate.getDay()]}, {MONTHS_SHORT[viewDate.getMonth()]} {viewDate.getDate()}</span>
+            <button type="button" className="cal-iconbtn" onClick={() => setViewDate(addDays(viewDate, 1))} aria-label="Next day"><Chev dir="r" /></button>
+            {!isToday ? <button type="button" className="cal-avail-today" onClick={() => setViewDate(startOfDay(new Date()))}>Today</button> : null}
+          </div>
+          {showSlot ? (
+            <span className={`cal-avail-status${anyConflict ? ' bad' : ' ok'}`}>
+              {anyConflict ? `${conflictIds.size} conflict${conflictIds.size > 1 ? 's' : ''}` : 'Everyone free'}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* the per-person timeline — hidden in compact mode (the main calendar grid already shows it) */}
+      {!compact ? (
+        <div className="cal-avail-grid">
+          <div className="cal-avail-axis" style={{ marginLeft: 'var(--cal-lane-label, 118px)' }}>
+            {labelHours.map((h) => (
+              <span key={h} className="cal-avail-tick" style={{ left: pct(h * 60) }}>
+                {fmtTime(new Date(2000, 0, 1, h, 0))}
+              </span>
+            ))}
+          </div>
+          <div className="cal-avail-lanes">
+            {lanes.map((ln) => (
+              <div className="cal-avail-lane" key={ln.id}>
+                <div className="cal-avail-who" title={ln.email || ln.name}>
+                  <Avatar id={ln.avatar} seed={ln.email || ln.id} size={22} />
+                  <span className="cal-avail-who-name">{ln.isMe ? 'You' : (ln.name || ln.email || 'Member')}</span>
+                </div>
+                <div className="cal-avail-track">
+                  {hours.map((h) => <span key={h} className="cal-avail-gl" style={{ left: pct(h * 60) }} />)}
+                  {ln.allDay ? (
+                    <span className="cal-avail-block allday" style={{ left: 0, width: '100%', background: ln.color }} title={`All day · ${ln.allDay}`} />
+                  ) : ln.blocks.map((b, i) => (
+                    <span key={i} className={`cal-avail-block${showSlot && b.s < slotE && b.e > slotS ? ' clash' : ''}`}
+                      style={{ left: pct(b.s), width: `${((Math.min(b.e, winEnd) - Math.max(b.s, winStart)) / span) * 100}%`, background: ln.color }}
+                      title={`${b.title} · ${fmtTime(new Date(2000, 0, 1, Math.floor(b.s / 60), b.s % 60))}–${fmtTime(new Date(2000, 0, 1, Math.floor(b.e / 60), b.e % 60))}`} />
+                  ))}
+                </div>
+              </div>
+            ))}
+            {showSlot ? (
+              <div className={`cal-avail-slot${anyConflict ? ' bad' : ''}`}
+                style={{ left: `calc(var(--cal-lane-label, 118px) + (100% - var(--cal-lane-label, 118px)) * ${(slotS - winStart) / span})`,
+                  width: `calc((100% - var(--cal-lane-label, 118px)) * ${(slotE - slotS) / span})` }} />
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* compact mode shows just a one-line free/conflict status above the AI suggestions */}
+      {compact && showSlot ? (
+        <span className={`cal-avail-statusline${anyConflict ? ' bad' : ' ok'}`}>
+          {anyConflict ? `${conflictIds.size} conflict${conflictIds.size > 1 ? 's' : ''} at this time` : 'Everyone is free at this time'}
+        </span>
+      ) : null}
+
+      {/* AI suggestions */}
+      <div className="cal-avail-ai">
+        <div className="cal-avail-ai-hd">
+          <span className="cal-avail-ai-ttl"><Sparkle /> Suggested times</span>
+          <button type="button" className="cal-avail-refresh" onClick={fetchSuggest} disabled={aiLoading} aria-label="Refresh suggestions">
+            {aiLoading ? 'Finding…' : 'Refresh'}
+          </button>
+        </div>
+        {aiLoading ? (
+          <div className="cal-avail-ai-rows">
+            {[0, 1, 2].map((i) => <span key={i} className="cal-avail-chip skel" />)}
+          </div>
+        ) : aiSlots.length ? (
+          <div className="cal-avail-ai-rows">
+            {aiSlots.map((s, i) => (
+              <button type="button" key={i} className="cal-avail-chip" onClick={() => applySlot(s)} title={s.reason || 'Everyone free'}>
+                <b>{s.label}</b>
+                {s.reason ? <small>{s.reason}</small> : null}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="cal-avail-ai-empty">{aiNote || 'No free slot fits on this day — try another date.'}</div>
+        )}
+      </div>
+    </div>
+  );
+}

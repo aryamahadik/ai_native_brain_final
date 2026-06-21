@@ -55,6 +55,10 @@ export const teamApi = {
   setJoinDefault(seat_type, role) {
     return call('/api/team/join-default', { method: 'POST', body: { seat_type, role } });
   },
+  // SUPER INVITE toggle: when on, ANY email may join via the code (bypasses the org-domain restriction).
+  setOpenInvite(open) {
+    return call('/api/team/open-invite', { method: 'POST', body: { open } });
+  },
 };
 
 export default teamApi;
