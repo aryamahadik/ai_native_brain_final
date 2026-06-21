@@ -587,7 +587,7 @@ export function FunnelChartView({ data, encoding, citations, onOpenCitation }) {
               <span className="rb-funnel-drop">
                 {drop != null ? (
                   drop > 0 ? <><b>−{drop}%</b></> : <span style={{ color: 'var(--success)' }}>+{Math.abs(drop)}%</span>
-                ) : '—'}
+                ) : ''}
               </span>
             </div>
           );

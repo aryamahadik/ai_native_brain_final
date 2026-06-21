@@ -299,7 +299,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
               <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span className="pg-menu-ic">⧉</span> Duplicate</button>
               <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span className="pg-menu-ic">↑</span> Move up</button>
               <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span className="pg-menu-ic">↓</span> Move down</button>
-              {block.row ? <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined }); setMenu(null); }}><span className="pg-menu-ic">⤺</span> Full width</button> : null}
+              {block.row ? <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined, col: undefined }); setMenu(null); }}><span className="pg-menu-ic">⤺</span> Full width</button> : null}
               <div className="pg-menu-sep" />
               <button className="pg-menu-item pg-menu-del" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span className="pg-menu-ic">🗑</span> Delete</button>
             </>)}
@@ -429,31 +429,43 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const dragMovedRef = useRef(false);
 
   const normalizeSpans = useCallback((arr) => {
-    const counts = {};
-    for (const b of arr) if (b.row) counts[b.row] = (counts[b.row] || 0) + 1;
+    const colsByRow = {};   // row → set of distinct column keys (a column may hold several STACKED blocks)
+    for (const b of arr) if (b.row) (colsByRow[b.row] = colsByRow[b.row] || new Set()).add(b.col || b.id);
     return arr.map((b) => {
-      if (!b.row) return b.span != null ? (() => { const { span, ...r } = b; return r; })() : b;
-      if (counts[b.row] <= 1) { const { row, span, ...r } = b; return r; }   // solo column → back to full width
-      return b.span === 1 ? b : { ...b, span: 1 };                            // equal share
+      if (!b.row) { if (b.span == null && b.col == null) return b; const { span, col, ...r } = b; return r; }
+      const nCols = (colsByRow[b.row] || new Set()).size;
+      if (nCols <= 1) { const { row, span, col, ...r } = b; return r; }   // single column → back to full width
+      return b.span === 1 ? b : { ...b, span: 1 };                        // equal-width columns
     });
   }, []);
 
   const applyDrop = useCallback((srcId, targetId, zone) => {
     commit((prev) => {
-      let arr = prev.slice();
+      const arr = prev.slice();
       const si = arr.findIndex((b) => b.id === srcId); if (si < 0) return prev;
       const [src] = arr.splice(si, 1);
       const ti = arr.findIndex((b) => b.id === targetId); if (ti < 0) return prev;
       const tgt = arr[ti];
+      const rnd = () => Math.random().toString(36).slice(2, 9);
+      const colKey = (b) => (b && (b.col || b.id));
       if (zone === 'left' || zone === 'right') {
+        // a NEW column beside the target's column
         let rowId = tgt.row;
-        if (!rowId) { rowId = `row_${Math.random().toString(36).slice(2, 9)}`; arr[ti] = { ...tgt, row: rowId, span: 1 }; }
-        arr.splice(zone === 'left' ? ti : ti + 1, 0, { ...src, row: rowId, span: 1 });
+        if (!rowId) { rowId = `row_${rnd()}`; arr[ti] = { ...tgt, row: rowId, col: tgt.id, span: 1 }; }
+        const cur = arr[ti]; const tCol = colKey(cur);
+        let s = ti; while (s > 0 && arr[s - 1].row === rowId && colKey(arr[s - 1]) === tCol) s -= 1;
+        let en = ti; while (en < arr.length - 1 && arr[en + 1].row === rowId && colKey(arr[en + 1]) === tCol) en += 1;
+        arr.splice(zone === 'left' ? s : en + 1, 0, { ...src, row: rowId, col: `col_${rnd()}`, span: 1 });
+      } else if (tgt.row) {
+        // STACK within the target's column (above/below the target block), same row + col
+        const cid = colKey(tgt);
+        if (!tgt.col) arr[ti] = { ...tgt, col: cid };
+        const { span, ...rest } = src;
+        arr.splice(zone === 'top' ? ti : ti + 1, 0, { ...rest, row: tgt.row, col: cid });
       } else {
-        const { row, span, ...solo } = src;                                  // own full-width row
-        const rid = tgt.row; let at = zone === 'top' ? ti : ti + 1;
-        if (rid) { if (zone === 'top') { while (at > 0 && arr[at - 1].row === rid) at -= 1; } else { while (at < arr.length && arr[at].row === rid) at += 1; } }
-        arr.splice(at, 0, solo);
+        // target is full-width → a plain full-width reorder
+        const { row, col, span, ...solo } = src;
+        arr.splice(zone === 'top' ? ti : ti + 1, 0, solo);
       }
       return normalizeSpans(arr);
     });
@@ -467,39 +479,42 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     // row's vertical band yet horizontally OUTSIDE the columns (i.e. in the page's left/right PADDING — the
     // natural place you drag to make a side column), fall back to the nearest column in that row. Without
     // this, dropping on the far right of the page hit empty padding → no target → "rejected".
-    let target = null;          // { el, r } — the column under the cursor X, in the cursor's ROW band
-    let rowFallback = null;     // nearest column by X in that row (cursor in the horizontal padding / gap)
-    for (const rowEl of cont.querySelectorAll('.pg-row')) {
+    // Resolve the drop target in 3 levels: the ROW under the cursor (Y band) → the COLUMN under the cursor
+    // (X) → the BLOCK in that column nearest the cursor (Y). left/right = a NEW column (uses the COLUMN's X
+    // edges); top/bottom = STACK within the column / reorder (uses the BLOCK's Y, so dropping below a block
+    // lands under it inside its column — the fix for "can't drop under the right table, goes bottom-left").
+    let colEl = null, colR = null, rowFallbackCol = null;
+    for (const rowEl of cont.querySelectorAll(':scope > .pg-row')) {
       const rr = rowEl.getBoundingClientRect();
-      if (rr.height < 1 || e.clientY < rr.top || e.clientY > rr.bottom) continue;   // not this row's vertical band
-      for (const el of rowEl.querySelectorAll('.pg-col')) {
-        if (el.dataset.bid === inf.id) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width < 1) continue;
-        // Column found by X within the cursor's ROW band (so a drop BELOW a SHORT column still targets the
-        // column under the cursor, not the taller neighbour). The zone uses the COLUMN's OWN rect, so ry
-        // reflects position within THAT column (a drop low on / below it → 'bottom', clamped past its edge).
-        if (e.clientX >= r.left && e.clientX <= r.right) { target = { el, r }; break; }
-        const d = Math.min(Math.abs(e.clientX - r.left), Math.abs(e.clientX - r.right));
-        if (!rowFallback || d < rowFallback.d) rowFallback = { el, r, d };
+      if (rr.height < 1 || e.clientY < rr.top || e.clientY > rr.bottom) continue;
+      for (const el of rowEl.querySelectorAll(':scope > .pg-col')) {
+        const cr = el.getBoundingClientRect();
+        if (cr.width < 1) continue;
+        if (e.clientX >= cr.left && e.clientX <= cr.right) { colEl = el; colR = cr; break; }
+        const d = Math.min(Math.abs(e.clientX - cr.left), Math.abs(e.clientX - cr.right));
+        if (!rowFallbackCol || d < rowFallbackCol.d) rowFallbackCol = { el, cr, d };
       }
-      break;   // the cursor is in exactly one row's vertical band
+      break;
     }
-    const t = target || rowFallback;
-    if (t) {
-      const { r } = t;
-      const rx = (e.clientX - r.left) / r.width;
-      const ry = r.height > 0 ? (e.clientY - r.top) / r.height : 0.5;
-      // ZONE: top/bottom (reorder) is PRIORITY by vertical position — the top/bottom ~30% bands are ALWAYS a
-      // move, so a drop low on a block reliably lands BELOW it (the old "outer 30% X = column, regardless of
-      // Y" made a bottom-left drop become a LEFT column → the bug). A column only forms from the vertical
-      // MIDDLE band + a narrow horizontal edge (or by dragging beyond the block into the page padding).
-      const zone = e.clientX > r.right ? 'right' : e.clientX < r.left ? 'left'
-        : ry < 0.3 ? 'top' : ry > 0.7 ? 'bottom'
-        : rx < 0.18 ? 'left' : rx > 0.82 ? 'right'
-        : (ry < 0.5 ? 'top' : 'bottom');
-      const d = { id: t.el.dataset.bid, zone }; dropRef.current = d; setDrop(d);
-    } else { dropRef.current = null; setDrop(null); }
+    if (!colEl && rowFallbackCol) { colEl = rowFallbackCol.el; colR = rowFallbackCol.cr; }
+    if (!colEl) { dropRef.current = null; setDrop(null); return; }
+    let blkEl = null, blkR = null, best = Infinity;          // the block in the column nearest the cursor Y
+    for (const bel of colEl.querySelectorAll(':scope > .pg-colitem')) {
+      if (bel.dataset.bid === inf.id) continue;
+      const br = bel.getBoundingClientRect();
+      if (br.height < 1) continue;
+      if (e.clientY >= br.top && e.clientY <= br.bottom) { blkEl = bel; blkR = br; break; }
+      const d = e.clientY < br.top ? br.top - e.clientY : e.clientY - br.bottom;
+      if (d < best) { best = d; blkEl = bel; blkR = br; }
+    }
+    if (!blkEl) { dropRef.current = null; setDrop(null); return; }
+    const rx = (e.clientX - colR.left) / colR.width;          // X relative to the COLUMN → left/right = new column
+    const ry = blkR.height > 0 ? (e.clientY - blkR.top) / blkR.height : 0.5;   // Y relative to the BLOCK → top/bottom = stack
+    const zone = e.clientX > colR.right ? 'right' : e.clientX < colR.left ? 'left'
+      : ry < 0.3 ? 'top' : ry > 0.7 ? 'bottom'
+      : rx < 0.18 ? 'left' : rx > 0.82 ? 'right'
+      : (ry < 0.5 ? 'top' : 'bottom');
+    const d = { id: blkEl.dataset.bid, zone }; dropRef.current = d; setDrop(d);
   }, []);
   const endColMove = useCallback(() => {
     window.removeEventListener('pointermove', onColMove); window.removeEventListener('pointerup', endColMove);
@@ -747,7 +762,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const headings = blocks
     .filter((b) => ['heading_1', 'heading_2', 'heading_3'].includes(b.type) && (b.text || '').trim())
     .map((b) => ({ id: b.id, level: Number(b.type.slice(-1)), text: b.text }));
-  // group consecutive blocks sharing a `row` id into horizontal rows (columns); others are full-width rows
+  // group consecutive blocks sharing a `row` id into horizontal rows; within a row, group by `col` into
+  // vertical COLUMNS (a column may STACK several blocks; a block with no col = its own single-block column).
   let num = 0;
   const rows = [];
   let curRow = null;
@@ -758,6 +774,15 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     const rid = b.row || null;
     if (rid && curRow && curRow.rid === rid) curRow.items.push(item);
     else { curRow = { rid: rid || `solo-${b.id}`, items: [item] }; rows.push(curRow); }
+  }
+  for (const row of rows) {
+    const cols = []; const map = {};
+    for (const it of row.items) {
+      const key = it.b.col || it.b.id;
+      if (!map[key]) { map[key] = { key, span: it.b.span || 1, items: [] }; cols.push(map[key]); }
+      map[key].items.push(it);
+    }
+    row.cols = cols;
   }
   return (
     <div className={`pg-editor${locked ? ' pg-editor--locked' : ''}`}>
@@ -834,21 +859,25 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
 
         <div className="pg-blocks" ref={blocksRef}>
           {rows.map((row) => (
-            <div className={`pg-row${row.items.length > 1 ? ' pg-row--cols' : ''}`} key={row.rid}>
-              {row.items.map(({ b, n }) => {
-                const dz = drop && drop.id === b.id ? drop.zone : null;
-                return (
-                  <div className="pg-col" data-bid={b.id} style={{ flex: `${b.span || 1} 1 0%` }} key={b.id}>
-                    {dz ? <span className={`pg-drop pg-drop--${dz}`} aria-hidden="true" /> : null}
-                    <BlockRow block={b} n={n} drag={dragApi} dragging={dragId === b.id}
-                      onMoveStart={(e) => startColMove(e, b)} dragMovedRef={dragMovedRef}
-                      onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
-                      onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
-                      onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
-                      headings={headings} onJump={onJump} onAi={onAi} aiBusy={aiBusy === b.id} locked={locked} onOpenPage={onOpenCrumb} />
-                  </div>
-                );
-              })}
+            <div className={`pg-row${row.cols.length > 1 ? ' pg-row--cols' : ''}`} key={row.rid}>
+              {row.cols.map((col) => (
+                <div className="pg-col" data-colkey={col.key} style={{ flex: `${col.span || 1} 1 0%` }} key={col.key}>
+                  {col.items.map(({ b, n }) => {
+                    const dz = drop && drop.id === b.id ? drop.zone : null;
+                    return (
+                      <div className="pg-colitem" data-bid={b.id} key={b.id}>
+                        {dz ? <span className={`pg-drop pg-drop--${dz}`} aria-hidden="true" /> : null}
+                        <BlockRow block={b} n={n} drag={dragApi} dragging={dragId === b.id}
+                          onMoveStart={(e) => startColMove(e, b)} dragMovedRef={dragMovedRef}
+                          onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
+                          onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
+                          onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
+                          headings={headings} onJump={onJump} onAi={onAi} aiBusy={aiBusy === b.id} locked={locked} onOpenPage={onOpenCrumb} />
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           ))}
         </div>

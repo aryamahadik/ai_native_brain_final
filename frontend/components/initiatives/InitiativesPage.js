@@ -120,9 +120,9 @@ const colorFor = (k) => AV_COLORS[hashOf(k || '?') % AV_COLORS.length];
 const initialsOf = (n) => { const p = (n || '?').trim().split(/\s+/); return ((p[0]?.[0] || '') + (p[1]?.[0] || '')).toUpperCase() || '?'; };
 
 function relTime(ts) {
-  if (!ts) return '—';
+  if (!ts) return '';
   const d = new Date(ts.includes('Z') || ts.includes('+') ? ts : `${ts}Z`);
-  if (isNaN(d)) return '—';
+  if (isNaN(d)) return '';
   const s = Math.floor((Date.now() - d.getTime()) / 1000);
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
@@ -503,7 +503,7 @@ function Row({ it, products = [], members = [], onUpdate, onDelete, onOpen, onOp
       <div className="iv-td iv-c-type"><span className={`iv-pill iv-pill--${tm.tone}`}>{tm.label}</span></div>
       <div className="iv-td iv-c-cat"><span className="iv-cat"><Ic k={cm.icon} size={12} /> {cm.label}</span></div>
       <div className="iv-td iv-c-impact"><span className="iv-impact"><span className="iv-dot" style={{ background: im.color }} /> {im.label}</span></div>
-      <div className="iv-td iv-c-product">{it.product_name ? <span className="iv-product"><span className="iv-product-dot" style={{ background: colorFor(it.product_id || it.product_name) }} /> {it.product_name}</span> : <span className="iv-muted">—</span>}</div>
+      <div className="iv-td iv-c-product">{it.product_name ? <span className="iv-product"><span className="iv-product-dot" style={{ background: colorFor(it.product_id || it.product_name) }} /> {it.product_name}</span> : <span className="iv-muted"></span>}</div>
       <div className="iv-td iv-c-stage"><span className="iv-stage" style={{ color: sm.color, background: `${sm.color}16` }}><span className="iv-dot" style={{ background: sm.color }} /> {sm.label}</span></div>
       <div className="iv-td iv-c-sig">{it.signals.toLocaleString()}</div>
       <div className="iv-td iv-c-conf"><ConfBar pct={it.confidence_pct} /></div>
@@ -511,7 +511,7 @@ function Row({ it, products = [], members = [], onUpdate, onDelete, onOpen, onOp
       <div className="iv-td iv-c-owner"><span className="iv-owner" title={it.owner?.name ? `Owner · ${it.owner.name}` : 'Owner'}><Avatar name={it.owner?.name} size={26} /></span></div>
       <div className="iv-td iv-c-assignee">{it.assignee?.name
         ? <span className="iv-owner" title={`Assignee · ${it.assignee.name}`}><Avatar name={it.assignee.name} size={26} /></span>
-        : <span className="iv-muted" title="Unassigned">—</span>}</div>
+        : <span className="iv-muted" title="Unassigned"></span>}</div>
       <div className="iv-td iv-c-upd"><span className="iv-muted">{relTime(it.updated_at)}</span></div>
       <div className="iv-td iv-c-menu">
         <div className="iv-menuwrap">
@@ -601,7 +601,7 @@ function KanbanView({ rows, onOpen }) {
                   </div>
                 );
               })}
-              {col.length === 0 && <div className="iv-kcol-empty">—</div>}
+              {col.length === 0 && <div className="iv-kcol-empty"></div>}
             </div>
           </div>
         );
@@ -753,7 +753,7 @@ function DetailHeader({ it }) {
           </span>
           <span className="iv-person" title={it.assignee?.name ? `Assignee · ${it.assignee.name}` : 'Unassigned'}>
             <span className="iv-person-lbl">Assignee</span>
-            {it.assignee?.name ? <Avatar name={it.assignee.name} size={28} /> : <span className="iv-avatar iv-avatar--empty" style={{ width: 28, height: 28 }}>—</span>}
+            {it.assignee?.name ? <Avatar name={it.assignee.name} size={28} /> : <span className="iv-avatar iv-avatar--empty" style={{ width: 28, height: 28 }}></span>}
           </span>
         </div>
       </div>
@@ -913,8 +913,8 @@ function ClusterRecordsView({ iid, cluster, onClose }) {
                     <div className="iv-rc-sub">{INT_LABEL(r.integration)} · {r.stream}</div>
                   </div>
                 </div>
-                <div className="iv-rec-td iv-rc-route"><span className={`iv-route iv-route--${(r.route || 'x').toLowerCase()}`}>{r.route || '—'}</span></div>
-                <div className="iv-rec-td iv-rc-ext"><span className="iv-recmono">{r.external_id || '—'}</span></div>
+                <div className="iv-rec-td iv-rc-route"><span className={`iv-route iv-route--${(r.route || 'x').toLowerCase()}`}>{r.route || ''}</span></div>
+                <div className="iv-rec-td iv-rc-ext"><span className="iv-recmono">{r.external_id || ''}</span></div>
                 <div className="iv-rec-td iv-rc-src">
                   {r.source_url ? (
                     <a href={r.source_url} target="_blank" rel="noopener noreferrer" className="iv-rc-link" title="Open source record"
@@ -1181,7 +1181,7 @@ function ValidateNodePanel({ node, graph, onClear }) {
         {node.kind === 'signal' && <div className="iv-vmeta-row"><span>Source</span><b>{INT_LABEL(node.integration)}{node.stream ? ` · ${node.stream}` : ''}</b></div>}
         {node.kind === 'signal' && node.outcome && <div className="iv-vmeta-row"><span>Outcome</span><b>{node.outcome}</b></div>}
         {node.kind === 'cluster' && <div className="iv-vmeta-row"><span>Signals</span><b>{(node.count || 0).toLocaleString()}</b></div>}
-        {node.kind === 'entity' && <div className="iv-vmeta-row"><span>Type</span><b>{node.entity_type || '—'}</b></div>}
+        {node.kind === 'entity' && <div className="iv-vmeta-row"><span>Type</span><b>{node.entity_type || ''}</b></div>}
         <div className="iv-vmeta-row"><span>Connections</span><b>{rel.length}</b></div>
       </div>
       {rel.length > 0 && (

@@ -215,7 +215,7 @@
   text-transform: uppercase;
   white-space: nowrap;
   overflow: hidden;
-  color: var(--ink-4);
+  color: var(--ink-3);
   transition: height var(--dur-3) var(--ease-out),
               padding var(--dur-3) var(--ease-out),
               opacity var(--dur-1) var(--ease);
@@ -239,16 +239,17 @@
   animation: fadeInLeft var(--dur-3) var(--ease-out) both;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.master-nav-item:hover { background: var(--pearl); color: var(--ink); }
+/* hover must be visible on the stone rail (in dark, --pearl == --stone → no visible hover);
+   mix the rail toward ink for a subtle, theme-correct lift. */
+.master-nav-item:hover { background: color-mix(in oklab, var(--stone), var(--ink) 8%); color: var(--ink); }
 .master-nav-item:focus-visible { outline: none; box-shadow: var(--ring); }
 
 /* Active = a faint pale-blue wash on the white-card surface + a single boxy DEEP-GREEN
    left-marker (the COHERE product-band signal). Flat — no shadow, boxy marker. */
 .master-nav-item--active {
-  background: var(--canvas);
+  background: var(--accent-weak);
   color: var(--ink);
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  font-weight: 600;
 }
 .master-nav-item--active::before {
   content: "";
@@ -256,7 +257,7 @@
   left: 0; top: 50%;
   width: 3px; height: 18px;
   border-radius: 0 var(--r-xs) var(--r-xs) 0;
-  background: var(--deep-green);
+  background: var(--accent);
   transform: translateY(-50%);
 }
 /* In the collapsed rail the marker hugs the rail edge instead of the row edge */
@@ -269,9 +270,11 @@
   justify-content: center;
   flex-shrink: 0;
 }
-.master-nav-icon .ic { width: 17px; height: 17px; color: var(--ink-4); }
-.master-nav-item:hover .master-nav-icon .ic { color: var(--ink-2); }
-.master-nav-item--active .master-nav-icon .ic { color: var(--deep-green); }
+/* icons must read clearly in BOTH themes — ink-3 at rest (ink-4 vanished on the dark stone field),
+   full ink on hover, and the action ACCENT when active (deep-green was near-black in dark mode). */
+.master-nav-icon .ic { width: 18px; height: 18px; color: var(--ink-3); }
+.master-nav-item:hover .master-nav-icon .ic { color: var(--ink); }
+.master-nav-item--active .master-nav-icon .ic { color: var(--accent); }
 
 .master-nav-label {
   flex: 1;
@@ -345,7 +348,7 @@
   border-radius: var(--r-sm); cursor: pointer; text-align: left;
   transition: background var(--dur-1) var(--ease);
 }
-.master-nav-account:hover { background: var(--pearl); }
+.master-nav-account:hover { background: color-mix(in oklab, var(--stone), var(--ink) 8%); }
 .master-nav-account:hover .master-account-name { color: var(--ink); }
 .master-nav-account:focus-visible { outline: none; box-shadow: var(--ring); }
 
@@ -360,16 +363,16 @@
   border: none;
   background: transparent;
   border-radius: var(--r-sm);
-  color: var(--ink-4);
+  color: var(--ink-3);
   font-size: var(--t-sm);
   text-align: left;
   cursor: pointer;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.master-collapse-btn:hover { background: var(--pearl); color: var(--ink-2); }
+.master-collapse-btn:hover { background: color-mix(in oklab, var(--stone), var(--ink) 8%); color: var(--ink-2); }
 .master-collapse-btn:focus-visible { outline: none; box-shadow: var(--ring); }
-.master-collapse-btn .master-nav-icon .ic { color: var(--ink-4); }
-.master-collapse-btn:hover .master-nav-icon .ic { color: var(--ink-2); }
+.master-collapse-btn .master-nav-icon .ic { color: var(--ink-3); }
+.master-collapse-btn:hover .master-nav-icon .ic { color: var(--ink); }
 
 /* ── Collapsed rail: icons stay put; everything textual fades + clips away (seamless) ── */
 .master-panel--collapsed .master-panel-nav,
@@ -381,22 +384,27 @@
 .master-panel--collapsed .master-panel-foot { padding-left: 10px; padding-right: 10px; }
 .master-panel--collapsed .master-nav-account { padding-left: 0; padding-right: 0; gap: 0; justify-content: center; }
 .master-panel--collapsed .master-nav-item,
-.master-panel--collapsed .master-collapse-btn { padding: 3px 0; gap: 0; justify-content: center; }
-/* tighter vertical rhythm in the slim rail (icons were too far apart) + a STABLE scrollbar
-   gutter on BOTH sides so the centered icons line up with the workspace logo whether or not
-   the nav scrolls (a one-sided scrollbar was nudging every icon left of centre). */
+.master-panel--collapsed .master-collapse-btn { padding: 1px 0; gap: 0; justify-content: center; }
+/* TIGHT vertical rhythm in the slim rail (the icons were too far apart → the 19-item list ran past
+   the bottom of a laptop and forced a scroll). No inter-item gap, minimal group spacing, and a
+   STABLE scrollbar gutter on BOTH sides so centered icons stay aligned with the workspace logo. */
 .master-panel--collapsed .master-panel-nav {
-  gap: 1px;
+  gap: 0;
+  padding-top: 6px; padding-bottom: 6px;
   scrollbar-gutter: stable both-edges;
 }
-.master-panel--collapsed .master-nav-group + .master-nav-group { margin-top: 4px; }
+.master-panel--collapsed .master-nav-group + .master-nav-group { margin-top: 2px; }
+/* trim the chrome too so all the icons fit without scrolling */
+.master-panel--collapsed .master-panel-brand { height: 50px; }
+.master-panel--collapsed .master-workspace { padding-top: 8px; }
+.master-panel--collapsed .master-panel-foot { padding-top: 8px; padding-bottom: 10px; }
 /* collapsed: every icon sits in a centered boxy hit-area; the ACTIVE one gets ONE clean
    centered box (no offset full-width fill, no protruding marker) so the rail reads aligned. */
-.master-panel--collapsed .master-nav-icon { width: 36px; height: 32px; border-radius: var(--r-sm); }
+.master-panel--collapsed .master-nav-icon { width: 36px; height: 30px; border-radius: var(--r-sm); }
 .master-panel--collapsed .master-nav-item--active { background: transparent; box-shadow: none; }
 .master-panel--collapsed .master-nav-item--active::before { display: none; }
 .master-panel--collapsed .master-nav-item--active .master-nav-icon {
-  background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  background: var(--accent-weak); box-shadow: inset 0 0 0 1px var(--accent-weak-line);
 }
 .master-panel--collapsed .master-nav-label,
 .master-panel--collapsed .master-nav-num,
@@ -464,10 +472,13 @@
 /* a do-not-disturb / in-a-call dot gets the Discord "minus bar" / hollow look */
 .master-status-dot.master-status--dnd::after { content: ''; position: absolute; inset: 0; margin: auto; width: 6px; height: 2px; border-radius: 1px; background: #fff; }
 .master-status-dot.master-status--invisible { background: var(--parchment); box-shadow: inset 0 0 0 2px var(--ink-4); }
+/* FIXED so it escapes the rail's overflow clip (esp. the narrow collapsed rail). JS supplies
+   left/bottom from the avatar's rect; these are the fallback. */
 .master-status-menu {
-  position: absolute; bottom: 22px; left: -2px; transform: none;
-  width: 256px; background: var(--canvas); border: 1px solid var(--hairline-strong);
-  border-radius: var(--r-md); box-shadow: 0 14px 38px rgba(0,0,0,.32); padding: 6px; z-index: 120;
+  position: fixed; bottom: 64px; left: 14px;
+  width: 248px; max-width: calc(100vw - 24px);
+  background: var(--canvas); border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-md); box-shadow: var(--shadow-pop); padding: 6px; z-index: 600;
   display: flex; flex-direction: column; gap: 1px; cursor: default;
 }
 .master-status-head { font-size: var(--t-xs, 11px); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); padding: 6px 10px 4px; }

@@ -119,7 +119,7 @@ function KpiTile({ kpi }) {
   const color = intentColor(kpi?.intent);
   const spark = sparkColor(kpi?.intent);
 
-  const valueText = numeric ? fmtNumber(display) : (kpi?.value ?? '—');
+  const valueText = numeric ? fmtNumber(display) : (kpi?.value ?? '');
   const hasDelta = kpi?.delta !== null && kpi?.delta !== undefined && kpi?.delta !== '';
   const deltaNum = typeof kpi?.delta === 'number' ? kpi.delta : null;
   const deltaSign = deltaNum !== null && deltaNum > 0 ? '+' : '';

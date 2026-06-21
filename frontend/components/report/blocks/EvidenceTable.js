@@ -29,7 +29,7 @@ function entailMeta(icon) {
 
 /* Format an nli_score (0–1) to 3 dp, tabular. Missing → em-dash. */
 function fmtScore(v) {
-  if (v == null || Number.isNaN(Number(v))) return '—';
+  if (v == null || Number.isNaN(Number(v))) return '';
   return Number(v).toFixed(3);
 }
 
@@ -45,7 +45,7 @@ function EntailBadge({ icon }) {
 }
 
 function SourceTag({ integration }) {
-  if (!integration) return <span className="rb-evtable-src rb-evtable-src--muted">—</span>;
+  if (!integration) return <span className="rb-evtable-src rb-evtable-src--muted"></span>;
   return (
     <span className="rb-evtable-src">
       <span className="rb-evtable-srcdot" aria-hidden="true" style={{ background: intColor(integration) }} />
@@ -249,7 +249,7 @@ function Cell({ col, row, onOpenCitation }) {
   if (col.type === 'integration') {
     const it = row?.[col.key];
     if (!it) {
-      return <td className="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--muted">—</td>;
+      return <td className="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--muted"></td>;
     }
     return (
       <td className="rb-evtable-td rb-evtable-td--nowrap">
@@ -265,7 +265,7 @@ function Cell({ col, row, onOpenCitation }) {
     const v = row?.[col.key];
     return (
       <td className="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--when rb-mono rb-tnum">
-        {v || '—'}
+        {v || ''}
       </td>
     );
   }

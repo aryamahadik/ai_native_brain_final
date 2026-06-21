@@ -139,7 +139,7 @@ function Swimlane({ lanes, onOpenCitation }) {
             <div className="cc-lane" key={`${lane.integration || 'lane'}-${li}`}>
               <div className="cc-lane-label" title={lane.integration || ''}>
                 <span className="cc-lane-dot" style={{ background: color }} />
-                <span className="cc-lane-name">{cleanLabel(lane.integration) || '—'}</span>
+                <span className="cc-lane-name">{cleanLabel(lane.integration) || ''}</span>
                 {events.length > 1 ? (
                   <span className="cc-lane-count rb-tnum">{events.length}</span>
                 ) : null}
@@ -444,14 +444,14 @@ function StepCards({ steps, onOpenCitation }) {
                       The connector rail down the left binds the three rows into
                       one hop without a bordered card. */}
                   <span className="cc-step-rail" aria-hidden="true" />
-                  <span className="cc-step-node cc-step-from">{cleanLabel(s.from_label) || '—'}</span>
+                  <span className="cc-step-node cc-step-from">{cleanLabel(s.from_label) || ''}</span>
                   <span className={`cc-step-edge cc-step-edge--${s.style || 'solid'}`}>
                     <span className="cc-step-edge-name">{humanizeEdge(s.edge)}</span>
                     {showSpan ? (
                       <span className="cc-step-span" title={span}>“{span}”</span>
                     ) : null}
                   </span>
-                  <span className="cc-step-node cc-step-to">{cleanLabel(s.to_label) || '—'}</span>
+                  <span className="cc-step-node cc-step-to">{cleanLabel(s.to_label) || ''}</span>
                 </li>
               );
             })}

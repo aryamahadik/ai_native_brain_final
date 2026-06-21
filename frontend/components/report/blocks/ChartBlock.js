@@ -82,7 +82,7 @@ function FallbackTable({ data, encoding }) {
 }
 
 function formatCell(v) {
-  if (v === null || v === undefined || v === '') return '—';
+  if (v === null || v === undefined || v === '') return '';
   if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toFixed(2);
   return cleanLabel(String(v));
 }

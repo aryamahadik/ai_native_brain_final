@@ -255,7 +255,7 @@ export default function InlineScheduler({
           {!allDay ? (
             <div className="cal-sched-times">
               <Dropdown className="cal-time-dd" value={timeVal(start)} onChange={changeStartTime} options={TIME_OPTS} ariaLabel="Start time" />
-              <span className="cal-when-to">–</span>
+              <span className="cal-when-to">to</span>
               <Dropdown className="cal-time-dd" value={timeVal(end)} onChange={changeEndTime} options={TIME_OPTS} ariaLabel="End time" />
             </div>
           ) : null}

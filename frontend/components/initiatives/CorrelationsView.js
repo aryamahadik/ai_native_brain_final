@@ -176,7 +176,7 @@ function Card({ p, days, open, onToggle }) {
           )}
 
           <div className="iv-cor-grid">
-            <Section label="How they relate">{p.how_they_relate || '—'}</Section>
+            <Section label="How they relate">{p.how_they_relate || ''}</Section>
             {p.mechanism ? <Section label="Mechanism">{p.mechanism}</Section> : null}
             <Section label="Signal detail">
               <div className="iv-cor-detail">

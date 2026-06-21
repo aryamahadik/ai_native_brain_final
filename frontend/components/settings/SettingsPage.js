@@ -54,12 +54,12 @@ const initials = (name, email) => {
   return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || base[0]?.toUpperCase() || '?';
 };
 const fmtDate = (iso) => {
-  if (!iso) return '—';
+  if (!iso) return '';
   const d = new Date(iso.includes?.('T') ? iso : String(iso).replace(' ', 'T'));
-  if (isNaN(d)) return '—';
+  if (isNaN(d)) return '';
   return d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
 };
-const fmtNum = (n) => (n == null ? '—' : Number(n).toLocaleString());
+const fmtNum = (n) => (n == null ? '' : Number(n).toLocaleString());
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', manager: 'Manager', engineer: 'Engineer', viewer: 'Viewer', member: 'Member' };
 const ROLE_COLOR = { owner: '#1863dc', admin: '#5b6ee1', manager: '#0e8a9b', engineer: '#2f9e6b', viewer: '#8a8478', member: '#8a8478' };
 
@@ -741,7 +741,7 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
       </Card>
 
       <Card title="About">
-        <Row label="Owner"><span className="set-static">{detail?.owner?.name || detail?.owner?.email || '—'}{detail?.owner?.is_me && <span className="set-tag set-tag--quiet" style={{ marginLeft: 8 }}>You</span>}</span></Row>
+        <Row label="Owner"><span className="set-static">{detail?.owner?.name || detail?.owner?.email || ''}{detail?.owner?.is_me && <span className="set-tag set-tag--quiet" style={{ marginLeft: 8 }}>You</span>}</span></Row>
         <Row label="Members"><span className="set-static">{fmtNum(detail?.member_count)} {detail?.member_count === 1 ? 'person' : 'people'}</span></Row>
         <Row label="Created"><span className="set-static">{fmtDate(detail?.created_at)}</span></Row>
       </Card>
@@ -980,7 +980,7 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
           <div className="set-usage" key={u.label}>
             <span className="set-usage-ico"><Icon id={u.icon} /></span>
             <div className="set-usage-num">
-              {u.used == null ? '—' : fmtNum(u.used)}
+              {u.used == null ? '' : fmtNum(u.used)}
               <span className="set-usage-of"> / {_limitLabel(u.limit)}</span>
             </div>
             <div className="set-usage-label">{u.label}</div>

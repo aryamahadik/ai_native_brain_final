@@ -19,7 +19,7 @@ const TAB_SHORT = {
 };
 
 function tabLabel(v) {
-  return TAB_SHORT[v.type] || (v.title || '').split('—')[0].trim() || v.id;
+  return TAB_SHORT[v.type] || (v.title || '').split('')[0].trim() || v.id;
 }
 
 function NodeDetail({ nodeId }) {

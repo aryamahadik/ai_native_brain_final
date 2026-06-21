@@ -18,9 +18,9 @@ const initials = (name, email) => {
   return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || base[0]?.toUpperCase() || '?';
 };
 const fmtDate = (iso) => {
-  if (!iso) return '—';
+  if (!iso) return '';
   const d = new Date(iso.includes('T') ? iso : iso.replace(' ', 'T'));
-  if (isNaN(d)) return '—';
+  if (isNaN(d)) return '';
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
@@ -270,7 +270,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
               <div className="tm-plan-info">
                 <div className="tm-plan-eyebrow">Plan</div>
                 <div className="tm-plan-name">
-                  {data.plan?.name || '—'}
+                  {data.plan?.name || ''}
                   {membersLocked && <span className="tm-plan-pill">Single seat</span>}
                 </div>
                 <div className="tm-plan-sub">

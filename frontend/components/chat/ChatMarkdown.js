@@ -90,7 +90,7 @@ function RecordRow({ rec }) {
         {rec.integration}<span className="cw-rec-stream">/{rec.stream}</span>
       </span>
       <span className="cw-rec-main">
-        <span className="cw-rec-title">{rec.title || '—'}</span>
+        <span className="cw-rec-title">{rec.title || ''}</span>
         {(rec.id || rec.date) && (
           <span className="cw-rec-meta">
             {rec.id ? <code className="cw-rec-id">{rec.id}</code> : null}

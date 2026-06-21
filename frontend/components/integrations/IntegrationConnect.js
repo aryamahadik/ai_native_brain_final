@@ -11,7 +11,7 @@ import {
 import { listProducts, createProduct, setProductIntegration } from '@/lib/productsApi';
 import Dropdown from '@/components/ui/Dropdown';
 
-const fmt = (n) => (n == null ? '—' : n.toLocaleString());
+const fmt = (n) => (n == null ? '' : n.toLocaleString());
 const initials = (name) => (name || '?').slice(0, 2).toUpperCase();
 const titleCase = (s) => (s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -280,7 +280,7 @@ function AddPicker({ items, onPick, onClose }) {
 // ── detail helpers: dates, tabs, overview cells, sync chart, activity ─────────
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const parseTs = (ts) => { if (!ts) return null; const d = new Date(ts); return isNaN(d) ? null : d; };
-const dateShort = (ts) => { const d = parseTs(ts); return d ? `${MON[d.getMonth()]} ${d.getDate()}` : '—'; };
+const dateShort = (ts) => { const d = parseTs(ts); return d ? `${MON[d.getMonth()]} ${d.getDate()}` : ''; };
 const dateTime = (ts) => { const d = parseTs(ts); if (!d) return ''; let h = d.getHours(); const ap = h < 12 ? 'AM' : 'PM'; h = h % 12 || 12; return `${MON[d.getMonth()]} ${d.getDate()}, ${h}:${String(d.getMinutes()).padStart(2, '0')} ${ap}`; };
 
 const AUTH_LABEL = { oauth2: 'OAuth 2.0', oauth: 'OAuth 2.0', pat: 'Personal access token', api_key: 'API key',
@@ -756,8 +756,8 @@ function Detail({ slug, onBack, toast, connectedCount }) {
           <div className="ig-ov-stats">
             <Stat k="Last sync" v={dateShort(cinfo.last_sync_at)} sub={cinfo.last_sync_at ? dateTime(cinfo.last_sync_at) : 'never synced'} />
             <Stat k="Events today" v={fmt(eventsToday)} sub="ingested" />
-            <Stat k="Uptime 30d" v={uptime == null ? '—' : `${uptime.toFixed(2)}%`} sub="availability" />
-            <Stat k="Latency p95" v="—" sub="response time" />
+            <Stat k="Uptime 30d" v={uptime == null ? '' : `${uptime.toFixed(2)}%`} sub="availability" />
+            <Stat k="Latency p95" v="" sub="response time" />
             <div className="ig-ov-stat ig-ov-stat--freq">
               <div className="ig-ov-k">Sync frequency</div>
               <div className="ig-ov-freqrow">
@@ -774,12 +774,12 @@ function Detail({ slug, onBack, toast, connectedCount }) {
                 <h3 className="ig-serif">About this connection</h3>
                 <p className="ig-ov-desc">{detail.description || 'No description provided for this source.'}</p>
                 <div className="ig-ov-facts">
-                  <Fact2 k="Account" v={detail.api_base_url || '—'} mono />
-                  <Fact2 k="DLT endpoint" v={endpoint || detail.dlt_source || '—'} mono />
+                  <Fact2 k="Account" v={detail.api_base_url || ''} mono />
+                  <Fact2 k="DLT endpoint" v={endpoint || detail.dlt_source || ''} mono />
                   <Fact2 k="Auth" v={authLabel(detail.auth_type)} meta={cinfo.has_credentials ? 'Installed' : 'Not installed'} />
-                  <Fact2 k="Last test" v={cinfo.last_test_status ? (cinfo.last_test_status === 'live' ? 'Live' : 'Failed') : '—'} meta={cinfo.last_test_at ? dateShort(cinfo.last_test_at) : ''} />
+                  <Fact2 k="Last test" v={cinfo.last_test_status ? (cinfo.last_test_status === 'live' ? 'Live' : 'Failed') : ''} meta={cinfo.last_test_at ? dateShort(cinfo.last_test_at) : ''} />
                   <Fact2 k="Streams" v={`${enabledCount} of ${detail.streams.length} enabled`} meta={`${fmt(totalRecords)} records`} />
-                  <Fact2 k="Plan" v={`${connectedCount ?? '—'} of ∞ integrations`} />
+                  <Fact2 k="Plan" v={`${connectedCount ?? ''} of ∞ integrations`} />
                 </div>
               </section>
 

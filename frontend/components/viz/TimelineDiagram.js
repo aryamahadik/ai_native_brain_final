@@ -39,7 +39,7 @@ export default function TimelineDiagram({ events = [], onSelect, selectedId }) {
               className={`iviz-tlt-row${sel === ev.id ? ' iviz-tlt-row--on' : ''}${ev.id ? ' iviz-tlt-row--click' : ''}`}
               onClick={() => pick(ev.id)}
             >
-              <td className="iviz-tlt-time">{fmtTime(ev.time) || '—'}</td>
+              <td className="iviz-tlt-time">{fmtTime(ev.time) || ''}</td>
               <td className="iviz-tlt-src">{ev.source || ev.integration || 'record'}</td>
               <td className="iviz-tlt-ref">{ev.ref || ''}</td>
               {hasTags && (

@@ -50,8 +50,6 @@ export const NAV_LABELS = Object.fromEntries(
   NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label]))
 );
 
-const avatarOf = (name) => (name || '?').trim().charAt(0).toUpperCase() || '?';
-
 export default function MasterPanel({
   activeSection,
   onSectionChange,
@@ -76,7 +74,22 @@ export default function MasterPanel({
   const wsRef = useRef(null);
   const [presence, setPresenceState] = useState('online');
   const [statusOpen, setStatusOpen] = useState(false);
+  const [statusPos, setStatusPos] = useState(null);   // fixed-position coords so the menu escapes the rail (incl. collapsed)
   const statusRef = useRef(null);
+
+  // open the status menu anchored above the avatar via FIXED positioning — works whether the rail is
+  // expanded or the narrow collapsed rail (which clips overflow), so the menu is never cramped/clipped.
+  const toggleStatus = (e) => {
+    e.stopPropagation();
+    setStatusOpen((s) => {
+      const next = !s;
+      if (next && statusRef.current) {
+        const r = statusRef.current.getBoundingClientRect();
+        setStatusPos({ left: Math.round(r.left), bottom: Math.round(window.innerHeight - r.top + 8) });
+      }
+      return next;
+    });
+  };
 
   // presence (online/idle/dnd/invisible) is set from here and read by the Live Chat section
   useEffect(() => { setPresenceState(getPresence()); return onPresence(setPresenceState); }, []);
@@ -275,13 +288,13 @@ export default function MasterPanel({
             role="button"
             tabIndex={0}
             title="Set your status"
-            onClick={(e) => { e.stopPropagation(); setStatusOpen((s) => !s); }}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); setStatusOpen((s) => !s); } }}
+            onClick={toggleStatus}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleStatus(e); } }}
           >
             <Avatar id={user?.avatar} seed={user?.email || user?.name} size={32} rounded={false} />
             <span className={`master-status-dot master-status--${presence}`} aria-hidden="true" />
             {statusOpen && (
-              <span className="master-status-menu" onClick={(e) => e.stopPropagation()}>
+              <span className="master-status-menu" style={statusPos ? { left: statusPos.left, bottom: statusPos.bottom } : undefined} onClick={(e) => e.stopPropagation()}>
                 <span className="master-status-head">Set yourself as</span>
                 {PRESENCE_OPTIONS.map((o) => (
                   <span key={o.id} className={`master-status-item ${presence === o.id ? 'sel' : ''}`}

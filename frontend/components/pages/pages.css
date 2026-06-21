@@ -683,8 +683,10 @@
 .pg-handle-btn:active { cursor: grabbing; }
 .pg-row { display: flex; align-items: flex-start; gap: 0; width: 100%; }
 .pg-row--cols { gap: 18px; }
-.pg-col { flex: 1 1 0%; min-width: 0; position: relative; }   /* min-width:0 lets tables/content shrink + scroll, never overflow */
+.pg-col { flex: 1 1 0%; min-width: 0; position: relative; display: flex; flex-direction: column; }   /* min-width:0 lets tables/content shrink + scroll; a column STACKS its blocks vertically */
 .pg-row--cols > .pg-col { padding: 2px 0; }
+.pg-colitem { position: relative; }                            /* the drop indicator + each stacked block */
+.pg-col > .pg-colitem + .pg-colitem { margin-top: 6px; }       /* gap between STACKED blocks in one column */
 .pg-block--dragging { opacity: 0.45; }
 /* drop indicators while dragging a block onto a target column */
 .pg-drop { position: absolute; z-index: 8; background: var(--accent); border-radius: 3px; pointer-events: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }

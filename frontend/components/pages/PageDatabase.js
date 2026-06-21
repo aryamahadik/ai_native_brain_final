@@ -173,11 +173,11 @@ function aggregate(kind, prop, props, rows) {
     case 'unique': return `${new Set(nonEmpty).size}`;
     case 'pct_filled': return rows.length ? `${Math.round((nonEmpty.length / rows.length) * 100)}%` : '0%';
     case 'sum': return `${round(nums.reduce((a, b) => a + b, 0))}`;
-    case 'avg': return nums.length ? `${round(nums.reduce((a, b) => a + b, 0) / nums.length)}` : '–';
-    case 'min': return nums.length ? `${Math.min(...nums)}` : '–';
-    case 'max': return nums.length ? `${Math.max(...nums)}` : '–';
-    case 'range': return nums.length ? `${round(Math.max(...nums) - Math.min(...nums))}` : '–';
-    case 'median': { if (!nums.length) return '–'; const s = [...nums].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return `${round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2)}`; }
+    case 'avg': return nums.length ? `${round(nums.reduce((a, b) => a + b, 0) / nums.length)}` : '';
+    case 'min': return nums.length ? `${Math.min(...nums)}` : '';
+    case 'max': return nums.length ? `${Math.max(...nums)}` : '';
+    case 'range': return nums.length ? `${round(Math.max(...nums) - Math.min(...nums))}` : '';
+    case 'median': { if (!nums.length) return ''; const s = [...nums].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return `${round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2)}`; }
     case 'checked': return `${vals.filter((v) => v === true).length}`;
     case 'pct_checked': return rows.length ? `${Math.round((vals.filter((v) => v === true).length / rows.length) * 100)}%` : '0%';
     default: return '';
@@ -224,7 +224,7 @@ function Cell({ prop, props, row, onSet, onAddOption, wrap }) {
   const raw = (row.cells || {})[prop.id];
   if (READONLY_TYPES.includes(t)) {
     const txt = cellText(prop, props, row);
-    return <div className={`pgdb-cell pgdb-readonly${wrap ? ' wrap' : ''}${t === 'formula' ? ' pgdb-formula' : ''}`}>{txt || <span className="pgdb-empty">–</span>}</div>;
+    return <div className={`pgdb-cell pgdb-readonly${wrap ? ' wrap' : ''}${t === 'formula' ? ' pgdb-formula' : ''}`}>{txt || <span className="pgdb-empty"></span>}</div>;
   }
   if (t === 'checkbox') return <div className="pgdb-cell pgdb-cell--check"><input type="checkbox" checked={!!raw} onChange={(e) => onSet(e.target.checked)} /></div>;
   if (t === 'number') return <input className="pgdb-cell pgdb-input" type="number" value={raw ?? ''} onChange={(e) => onSet(e.target.value === '' ? '' : Number(e.target.value))} />;
@@ -317,7 +317,7 @@ function ColMenu({ prop, props, onClose, onPatch, onSort, onHide, onInsert, onDu
     <div className="pgdb-medit">
       {prop.type === 'formula' ? (
         <>
-          <textarea className="pgdb-formula-input" placeholder='e.g.  {Price} * {Qty}   ·   if({Done}, "✓", "—")' value={prop.formula || ''} onChange={(e) => onPatch({ formula: e.target.value })} rows={2} />
+          <textarea className="pgdb-formula-input" placeholder='e.g.  {Price} * {Qty}   ·   if({Done}, "✓", "")' value={prop.formula || ''} onChange={(e) => onPatch({ formula: e.target.value })} rows={2} />
           <div className="pgdb-formula-hint">Refs: {props.filter((p) => p.id !== prop.id).slice(0, 5).map((p) => `{${p.name}}`).join('  ')} · {FORMULA_FUNCS.slice(0, 6).join(', ')}…</div>
         </>
       ) : OPTION_TYPES.includes(prop.type) ? (

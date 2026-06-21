@@ -279,6 +279,11 @@ def _clean_block(b):
     _row = b.get("row")
     if isinstance(_row, str) and _row.strip():
         out["row"] = _row.strip()[:48]
+    # COLUMN within a row: blocks sharing the SAME (row, col) STACK vertically inside one column. Absent =
+    # the block is its own single-block column (legacy). Must persist or stacking is lost on reload.
+    _col = b.get("col")
+    if isinstance(_col, str) and _col.strip():
+        out["col"] = _col.strip()[:48]
     _span = b.get("span")
     if isinstance(_span, (int, float)) and not isinstance(_span, bool):
         out["span"] = max(1, min(12, round(float(_span))))

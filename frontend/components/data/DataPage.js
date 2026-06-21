@@ -35,7 +35,7 @@ const ENTITY_COLORS = {
 const NODE_TYPE_LABEL = { signal: 'Signal', entity: 'Entity', topic: 'Topic', umbrella: 'Umbrella' };
 function hashHue(s) { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
 const integColor = (slug) => (slug ? (INTEGRATION_COLORS[slug] || `hsl(${hashHue(slug)} 47% 62%)`) : '#8a8680');
-const integName = (slug) => INTEGRATION_NAMES[slug] || (slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : '—');
+const integName = (slug) => INTEGRATION_NAMES[slug] || (slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : '');
 const titleCase = (s) => (s || '').replace(/[_-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 function nodeColor(r) {
   if (r.node_type === 'entity') return ENTITY_COLORS[r.entity_type] || '#9aa0a6';
@@ -43,11 +43,11 @@ function nodeColor(r) {
   return integColor(r.integration);
 }
 const cleanLabel = (s) => (s || '').replace(/\*\*/g, '').replace(/`/g, '').trim();
-const fmtNum = (n) => (n == null ? '—' : Number(n).toLocaleString());
+const fmtNum = (n) => (n == null ? '' : Number(n).toLocaleString());
 function fmtWhen(iso) {
-  if (!iso) return '—';
+  if (!iso) return '';
   const d = new Date(String(iso).includes('T') ? iso : String(iso).replace(' ', 'T'));
-  if (isNaN(d)) return '—';
+  if (isNaN(d)) return '';
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 function toScalar(v) {
@@ -175,7 +175,7 @@ export default function DataPage() {
             {STATS.map((s) => (
               <div key={s.key} className={`data-stat${s.key === 'nodes' ? ' data-stat--lead' : ''}`}>
                 <dt className="data-stat-label">{s.label}</dt>
-                <dd className="data-stat-num">{facets ? fmtNum(facets?.totals?.[s.key]) : '—'}</dd>
+                <dd className="data-stat-num">{facets ? fmtNum(facets?.totals?.[s.key]) : ''}</dd>
               </div>
             ))}
           </dl>
@@ -344,15 +344,15 @@ function Cell({ col, row }) {
     case 'type': return <TypeBadge row={row} />;
     case 'integration': return row.integration
       ? <span className="data-pill"><span className="data-dot" style={{ background: integColor(row.integration) }} />{integName(row.integration)}</span>
-      : <span className="data-muted">—</span>;
-    case 'stream': return row.stream ? <span className="data-mono">{titleCase(row.stream)}</span> : <span className="data-muted">—</span>;
+      : <span className="data-muted"></span>;
+    case 'stream': return row.stream ? <span className="data-mono">{titleCase(row.stream)}</span> : <span className="data-muted"></span>;
     case 'route': return row.route
       ? <span className={`data-route data-route--${row.route}`}>{row.route}</span>
-      : <span className="data-muted">—</span>;
+      : <span className="data-muted"></span>;
     case 'when': return <span className="data-muted">{fmtWhen(row.created_at)}</span>;
     case 'etype': return row.entity_type
       ? <span className="data-pill"><span className="data-dot" style={{ background: ENTITY_COLORS[row.entity_type] || '#9aa0a6' }} />{titleCase(row.entity_type)}</span>
-      : <span className="data-muted">—</span>;
+      : <span className="data-muted"></span>;
     case 'mentions': return <span className="data-num">{fmtNum(row.source_count)}</span>;
     case 'members': return <span className="data-num">{fmtNum(row.member_count)}</span>;
     default: return null;

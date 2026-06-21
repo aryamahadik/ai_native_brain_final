@@ -391,7 +391,7 @@ function StageDetail({ stage }) {
               <span className={`inv-assess ${h.assessment}`}>{(h.assessment || '').replace('_', ' ')}</span>
               <b>{h.id}</b> {h.statement}
               {(h.for?.length || h.against?.length) ?
-                <div className="inv-dim">for: {(h.for || []).join(', ') || '—'} · against: {(h.against || []).join(', ') || '—'}</div> : null}
+                <div className="inv-dim">for: {(h.for || []).join(', ') || ''} · against: {(h.against || []).join(', ') || ''}</div> : null}
             </div>
           ))}
           {d.timeline?.length > 0 && (

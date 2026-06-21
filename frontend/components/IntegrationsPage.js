@@ -52,7 +52,7 @@ function itemStr(x) {
 function Field({ label, value }) {
   let body;
   if (value == null || value === '') {
-    body = <span className="wt-muted">—</span>;
+    body = <span className="wt-muted"></span>;
   } else if (Array.isArray(value)) {
     body = value.length
       ? <div className="wt-chips">{value.map((x, i) => <span className="wt-chip" key={i}>{itemStr(x)}</span>)}</div>
