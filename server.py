@@ -1226,7 +1226,8 @@ def meeting_join_ep(eid: str):
             # recording = is this meeting's transcript being captured + saved; can_record = may I toggle it
             # (organizer only); initiative_id = the linked initiative (drives the transcript routing).
             "recording": bool(ev.get("transcript_recording")), "can_record": is_org,
-            "initiative_id": ev.get("initiative_id") or "", "initiative_name": ev.get("initiative_name") or ""}
+            "initiative_id": ev.get("initiative_id") or "", "initiative_name": ev.get("initiative_name") or "",
+            "ends_at": ev.get("ends_at") or ""}     # scheduled end → the in-room "time's up" overtime nudge
 
 
 @app.post("/api/meetings/{eid}/end")

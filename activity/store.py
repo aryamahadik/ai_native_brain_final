@@ -108,6 +108,7 @@ def _actor_fields(actor):
         "actor_id": a.get("id") or a.get("user_id") or "",
         "actor_name": name or (email.split("@")[0] if email else "Someone"),
         "actor_email": email,
+        "actor_avatar": a.get("avatar") or "",
     }
 
 
@@ -116,7 +117,7 @@ def _insert(target, row):
     try:
         ensure_schema(target)
         cols = ("id=:id, ts=:ts, seq=:seq, actor_id=:actor_id, actor_name=:actor_name, "
-                "actor_email=:actor_email, category=:category, action=:action, title=:title, "
+                "actor_email=:actor_email, actor_avatar=:actor_avatar, category=:category, action=:action, title=:title, "
                 "detail=:detail, target_type=:target_type, target_id=:target_id, "
                 "target_label=:target_label, meta=:meta, workspace_id=:workspace_id, "
                 "visibility=:visibility, audience=:audience")
@@ -238,7 +239,7 @@ def _shape(r):
     return {
         "id": r.get("id"),
         "ts": r.get("ts"),
-        "actor": {"id": r.get("actor_id"), "name": r.get("actor_name"), "email": r.get("actor_email")},
+        "actor": {"id": r.get("actor_id"), "name": r.get("actor_name"), "email": r.get("actor_email"), "avatar": r.get("actor_avatar") or ""},
         "category": r.get("category") or "other",
         "action": r.get("action"),
         "title": r.get("title"),

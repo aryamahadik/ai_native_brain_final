@@ -467,25 +467,37 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     // row's vertical band yet horizontally OUTSIDE the columns (i.e. in the page's left/right PADDING — the
     // natural place you drag to make a side column), fall back to the nearest column in that row. Without
     // this, dropping on the far right of the page hit empty padding → no target → "rejected".
-    let target = null;          // column the cursor is inside (X & Y)
-    let rowFallback = null;     // a column in the cursor's Y band (used when the cursor is in horizontal padding)
-    for (const el of cont.querySelectorAll('.pg-col')) {
-      if (el.dataset.bid === inf.id) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 1 || r.height < 1) continue;   // skip a collapsed/0-size column (rx/ry would be NaN)
-      if (e.clientY < r.top || e.clientY > r.bottom) continue;   // not in this row's vertical band
-      if (e.clientX >= r.left && e.clientX <= r.right) { target = { el, r }; break; }
-      const d = Math.min(Math.abs(e.clientX - r.left), Math.abs(e.clientX - r.right));
-      if (!rowFallback || d < rowFallback.d) rowFallback = { el, r, d };
+    let target = null;          // { el, r } — the column under the cursor X, in the cursor's ROW band
+    let rowFallback = null;     // nearest column by X in that row (cursor in the horizontal padding / gap)
+    for (const rowEl of cont.querySelectorAll('.pg-row')) {
+      const rr = rowEl.getBoundingClientRect();
+      if (rr.height < 1 || e.clientY < rr.top || e.clientY > rr.bottom) continue;   // not this row's vertical band
+      for (const el of rowEl.querySelectorAll('.pg-col')) {
+        if (el.dataset.bid === inf.id) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1) continue;
+        // Column found by X within the cursor's ROW band (so a drop BELOW a SHORT column still targets the
+        // column under the cursor, not the taller neighbour). The zone uses the COLUMN's OWN rect, so ry
+        // reflects position within THAT column (a drop low on / below it → 'bottom', clamped past its edge).
+        if (e.clientX >= r.left && e.clientX <= r.right) { target = { el, r }; break; }
+        const d = Math.min(Math.abs(e.clientX - r.left), Math.abs(e.clientX - r.right));
+        if (!rowFallback || d < rowFallback.d) rowFallback = { el, r, d };
+      }
+      break;   // the cursor is in exactly one row's vertical band
     }
     const t = target || rowFallback;
     if (t) {
       const { r } = t;
       const rx = (e.clientX - r.left) / r.width;
       const ry = r.height > 0 ? (e.clientY - r.top) / r.height : 0.5;
-      // beyond the column horizontally (in padding) → force that side; inside → outer ~30% = a column, middle = reorder
+      // ZONE: top/bottom (reorder) is PRIORITY by vertical position — the top/bottom ~30% bands are ALWAYS a
+      // move, so a drop low on a block reliably lands BELOW it (the old "outer 30% X = column, regardless of
+      // Y" made a bottom-left drop become a LEFT column → the bug). A column only forms from the vertical
+      // MIDDLE band + a narrow horizontal edge (or by dragging beyond the block into the page padding).
       const zone = e.clientX > r.right ? 'right' : e.clientX < r.left ? 'left'
-        : rx < 0.3 ? 'left' : rx > 0.7 ? 'right' : (ry < 0.5 ? 'top' : 'bottom');
+        : ry < 0.3 ? 'top' : ry > 0.7 ? 'bottom'
+        : rx < 0.18 ? 'left' : rx > 0.82 ? 'right'
+        : (ry < 0.5 ? 'top' : 'bottom');
       const d = { id: t.el.dataset.bid, zone }; dropRef.current = d; setDrop(d);
     } else { dropRef.current = null; setDrop(null); }
   }, []);

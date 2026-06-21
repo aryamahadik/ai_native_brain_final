@@ -13,6 +13,8 @@ import IdentityGrid from '@/components/identity/IdentityGrid';
 import { Avatar } from '@/lib/avatars';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { confirmDialog } from '@/lib/notify';
+import { NOTIF_SETTINGS, getNotifPrefs, setNotifPref, desktopPermission, requestDesktopPermission } from '@/lib/notifications';
+import { PRESENCE_OPTIONS } from '@/lib/presence';
 
 // Render the generated art inside an existing avatar box: drop the color fallback + clip to its radius.
 const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0, borderColor: 'transparent' };
@@ -556,39 +558,76 @@ function SecurityPane({ notify, onLogout }) {
   );
 }
 
-/* ── Notifications (device preferences) ──────────────────────────────────────── */
-const NOTIF_KEY = 'atmos_notif_prefs';
-const NOTIF_OPTS = [
-  { id: 'investigation_done', label: 'Investigation finished', help: 'When a deep root-cause investigation completes.' },
-  { id: 'scrape_done',        label: 'Web scrape finished',    help: 'When a conversational web scrape wraps up.' },
-  { id: 'sync_status',        label: 'Integration syncs',      help: 'When an integration finishes syncing — or fails.' },
-  { id: 'mentions',           label: 'New product mentions',   help: 'When the web turns up fresh mentions of your products.' },
-  { id: 'weekly_digest',      label: 'Weekly digest',          help: 'A Monday summary of the week across your workspace.' },
-];
+/* ── Notifications (device preferences — the SAME store lib/notifications enforces) ───── */
 function NotificationsPane({ notify }) {
-  const [prefs, setPrefs] = useState(() => {
-    const base = Object.fromEntries(NOTIF_OPTS.map((o) => [o.id, true]));
-    try { return { ...base, ...JSON.parse(localStorage.getItem(NOTIF_KEY) || '{}') }; } catch { return base; }
-  });
-  const set = (id, v) => {
-    const next = { ...prefs, [id]: v };
-    setPrefs(next);
-    try { localStorage.setItem(NOTIF_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-    notify('Notification preferences saved.');
+  const [prefs, setPrefs] = useState(() => getNotifPrefs());
+  const [perm, setPerm] = useState('default');
+  useEffect(() => { setPerm(desktopPermission()); }, []);
+
+  const set = (id, v) => { const next = setNotifPref(id, v); setPrefs(next); notify('Notification preferences saved.'); };
+
+  const onDesktop = async (v) => {
+    if (v) {
+      const p = await requestDesktopPermission();
+      setPerm(p);
+      if (p !== 'granted') {
+        notify(p === 'denied'
+          ? 'Desktop notifications are blocked in your browser — enable them in site settings.'
+          : 'Permission not granted.', { type: 'warning' });
+        return; // don't flip the toggle on if not granted
+      }
+    }
+    set('desktop', v);
   };
+
+  const delivery = NOTIF_SETTINGS.filter((o) => o.kind === 'channel');
+  const events = NOTIF_SETTINGS.filter((o) => o.kind === 'event');
+
   return (
     <div className="set-section">
-      <PaneHeader eyebrow="Account" title="Notifications" desc="Choose what Atmos surfaces to you. Saved on this device." />
-      <Card>
-        {NOTIF_OPTS.map((o) => (
+      <PaneHeader eyebrow="Account" title="Notifications" desc="Choose how and what Atmosphor alerts you about. Your status (set from your avatar) can mute these — see below. Saved on this device." />
+
+      <Card title="Delivery">
+        {delivery.map((o) => {
+          const isDesktop = o.id === 'desktop';
+          const blocked = isDesktop && perm === 'denied';
+          const help = isDesktop && blocked ? 'Blocked in your browser — allow notifications in site settings to enable.' : o.help;
+          return (
+            <Row key={o.id} label={o.label} help={help}>
+              <Switch on={isDesktop ? (perm === 'granted' && !!prefs.desktop) : !!prefs[o.id]}
+                onChange={(v) => (isDesktop ? onDesktop(v) : set(o.id, v))} disabled={blocked} label={o.label} />
+            </Row>
+          );
+        })}
+      </Card>
+
+      <Card title="Notify me about">
+        {events.map((o) => (
           <Row key={o.id} label={o.label} help={o.help}>
             <Switch on={!!prefs[o.id]} onChange={(v) => set(o.id, v)} label={o.label} />
+          </Row>
+        ))}
+      </Card>
+
+      <Card title="Your status controls notifications">
+        <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--ink-3)' }}>
+          Set your status from your profile avatar in the sidebar. It overrides everything above:
+        </p>
+        {PRESENCE_OPTIONS.map((s) => (
+          <Row key={s.id} label={(
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ width: 10, height: 10, borderRadius: '50%', background: s.color, display: 'inline-block' }} />
+              {s.label}
+            </span>
+          )} help={s.desc}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: s.notify === 'none' ? 'var(--danger, #b30000)' : 'var(--ink-3)', whiteSpace: 'nowrap' }}>{POLICY_LABEL[s.notify]}</span>
           </Row>
         ))}
       </Card>
     </div>
   );
 }
+const POLICY_LABEL = { all: 'All alerts', mentions: 'Mentions & DMs', urgent: 'Urgent only', none: 'Muted' };
 
 /* ── Workspace general ───────────────────────────────────────────────────────── */
 function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAddWorkspace, onDeleteWorkspace, onLeaveWorkspace }) {

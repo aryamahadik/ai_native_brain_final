@@ -6,6 +6,7 @@ import { listInitiatives } from '@/lib/initiativesApi';
 import './products.css';
 import { confirmDialog } from '@/lib/notify';
 import Dropdown from '@/components/ui/Dropdown';
+import { Avatar as RealAvatar } from '@/lib/avatars';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — for the product's Initiatives tab.
 const INITIATIVE_STAGE = {
@@ -81,13 +82,8 @@ function Logo({ slug, name, size = 22 }) {
   );
 }
 
-function Avatar({ name, size = 24 }) {
-  const c = colorFor(name || '?');
-  return (
-    <span className="pr-avatar" style={{ width: size, height: size, background: `${c}1f`, color: c, borderColor: `${c}55` }}>
-      {initials(name)}
-    </span>
-  );
+function Avatar({ name, avatar, size = 24 }) {
+  return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name} style={{ borderRadius: '50%' }} />;
 }
 
 

@@ -127,6 +127,19 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const myId = join.identity;
   const myName = join.name || 'You';
 
+  // overtime nudge: when the scheduled end passes, show a dismissible "time's up" banner — the meeting
+  // keeps going (productivity reminder only, matches the inbox nudge the scheduler sends).
+  const endMs = useRef(join.ends_at ? Date.parse(join.ends_at) : 0).current;
+  const [overtime, setOvertime] = useState(false);
+  const [otDismissed, setOtDismissed] = useState(false);
+  useEffect(() => {
+    if (!endMs) return undefined;
+    const check = () => setOvertime(Date.now() > endMs);
+    check();
+    const t = setInterval(check, 15000);
+    return () => clearInterval(t);
+  }, [endMs]);
+
   const enc = useRef(new TextEncoder());
   const dec = useRef(new TextDecoder());
   const publish = useCallback((topic, obj, reliable = true) => {
@@ -317,6 +330,12 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
 
         <div className="mtg-body">
           <div className="mtg-stage">
+            {status === 'connected' && overtime && !otDismissed && (
+              <div className="mtg-overtime" role="status">
+                <span>⏰ Scheduled time is up — wrap up or keep going.</span>
+                <button className="mtg-overtime-x" onClick={() => setOtDismissed(true)} aria-label="Dismiss">✕</button>
+              </div>
+            )}
             {status === 'connecting' && <div className="mtg-state"><span className="mtg-spin" /> Connecting…</div>}
             {status === 'error' && (
               <div className="mtg-state mtg-state--err">

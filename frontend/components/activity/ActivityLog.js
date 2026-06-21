@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import './activity.css';
 import { getActivity } from '@/lib/activityApi';
+import { Avatar } from '@/lib/avatars';
 
 // ── category & action presentation ───────────────────────────────────────────
 // Minimal + premium: monochrome line icons (from the global #i-* sprite) — NO rainbow tints. The
@@ -348,9 +349,8 @@ function Row({ e }) {
       </div>
       <div className="act-body">
         <div className="act-line">
-          <span className="act-avatar" style={{ background: `${ac}1a`, color: ac, borderColor: `${ac}40` }}>
-            {initials(actor.name, actor.email)}
-          </span>
+          <Avatar id={actor.avatar} seed={actor.email || actor.name} size={24} rounded
+            title={actor.name} className="act-avatar" style={{ borderRadius: '50%' }} />
           <span className="act-text">
             <b className="act-actor">{actor.name || 'Someone'}</b>{' '}
             <span className="act-action">{lowerFirst(e.title)}</span>

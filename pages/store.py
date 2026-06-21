@@ -617,7 +617,7 @@ def _author():
     u = _active_user() or {}
     name = (u.get("name") or "").strip()
     email = (u.get("email") or "").strip()
-    return {"id": u.get("id") or u.get("user_id") or "", "name": name or (email.split("@")[0] if email else "Someone"), "email": email}
+    return {"id": u.get("id") or u.get("user_id") or "", "name": name or (email.split("@")[0] if email else "Someone"), "email": email, "avatar": u.get("avatar") or ""}
 
 
 def _shape_comment(r):

@@ -106,7 +106,9 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
               {started ? 'Join now' : (amOrg ? 'Start meeting' : 'Join meeting')}
             </button>
           ) : ended ? (
-            <div className="cal-evpop-hint">This meeting has ended.</div>
+            <div className="cal-evpop-hint">{occ.ended_reason === 'not_started'
+              ? 'This meeting wasn’t held — the organizer didn’t start it in time.'
+              : 'This meeting has ended.'}</div>
           ) : waitingForOrg ? (
             <div className="cal-evpop-hint">The meeting time has started, but the organizer hasn’t joined yet — <b>Join</b> appears the moment they start.</div>
           ) : joinWaiting ? (

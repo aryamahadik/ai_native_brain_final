@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { listInitiatives, getInitiative, getClusterRecords, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
 import { listProducts } from '@/lib/productsApi';
 import teamApi from '@/lib/teamApi';
+import { Avatar as RealAvatar } from '@/lib/avatars';
 import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
 import FilesView from './FilesView';
@@ -164,9 +165,8 @@ function Ic({ k, size = 16, fill = false }) {
   );
 }
 
-function Avatar({ name, size = 26 }) {
-  const c = colorFor(name);
-  return <span className="iv-avatar" style={{ width: size, height: size, background: `${c}1c`, color: c, borderColor: `${c}50` }}>{initialsOf(name)}</span>;
+function Avatar({ name, avatar, size = 26 }) {
+  return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name} style={{ borderRadius: '50%' }} />;
 }
 
 // confidence bar coloured by band (data colours kept per theme rule)

@@ -888,6 +888,7 @@ def _team_payload(ctx):
         r = "owner" if (ws_row and u["id"] == ws_row.get("owner_id")) else roles_mod.normalize_role(m.get("role"))
         members.append({
             "user_id": u["id"], "name": u.get("name"), "email": u.get("email"),
+            "avatar": u.get("avatar"),
             "role": r, "tag": m.get("tag"), "joined_at": m.get("joined_at"),
             "seat_type": (m.get("seat_type") or "chat"),   # 'chat' (Max) | 'power'
             "is_owner": r == "owner", "is_me": u["id"] == ctx["user_id"],

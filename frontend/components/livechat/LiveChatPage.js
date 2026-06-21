@@ -11,11 +11,12 @@ import { Avatar, roomTitle, roomPeerId } from './util';
 import { toast } from '@/lib/notify';
 import * as e2ee from '@/lib/e2ee';
 import Icon from './icons';
-import { getPresence, onPresence } from '@/lib/presence';
+import { getPresence, onPresence, coarsePresence } from '@/lib/presence';
+import { notify } from '@/lib/notifications';
 
 const SEND_LIMIT = 80;
 
-export default function LiveChatPage({ user, workspaceName }) {
+export default function LiveChatPage({ user, workspaceName, openTarget, onConsumeOpen }) {
   const wsName = workspaceName || user?.name || 'Workspace';
   const [boot, setBoot] = useState(null);          // {me, is_admin, roster, categories, channels, rooms, presence}
   const [mode, setMode] = useState('server');      // 'server' | 'dm'
@@ -104,15 +105,15 @@ export default function LiveChatPage({ user, workspaceName }) {
     offs.push(s.on('category_delete', (m) => setBoot((b) => b ? { ...b, categories: (b.categories || []).filter((c) => c.id !== m.id) } : b)));
     offs.push(s.on('room_new', (m) => setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b)));
     offs.push(s.on('room_update', (m) => setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b)));
-    offs.push(s.on('reconnect', () => { refreshUnread(); s.presence(getPresence()); const v = viewRef.current; if (v) reloadView(v); }));
-    offs.push(s.on('open', () => s.presence(getPresence())));
+    offs.push(s.on('reconnect', () => { refreshUnread(); s.presence(coarsePresence(getPresence())); const v = viewRef.current; if (v) reloadView(v); }));
+    offs.push(s.on('open', () => s.presence(coarsePresence(getPresence()))));
     s.connect();
     return () => { offs.forEach((f) => f()); s.close(); sockRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boot ? boot.me?.id : null]);
 
   // presence is controlled from the MasterPanel account button; mirror it here + broadcast it
-  useEffect(() => onPresence((s) => { setMyStatus(s); if (sockRef.current) sockRef.current.presence(s); }), []);
+  useEffect(() => onPresence((s) => { setMyStatus(s); if (sockRef.current) sockRef.current.presence(coarsePresence(s)); }), []);
 
   // prune stale typing every 2s
   useEffect(() => {
@@ -154,11 +155,21 @@ export default function LiveChatPage({ user, workspaceName }) {
     if (!sameView(msg)) {
       // bump unread for the other parent
       const key = `${msg.scope}:${msg.parent_id}`;
+      const mention = (msg.mentions || []).includes(me) || msg.mention_everyone;
       setUnread((u) => {
         const cur = u[key] || { unread: 0, mentions: 0 };
-        const mention = (msg.mentions || []).includes(me) || msg.mention_everyone;
         return { ...u, [key]: { unread: (cur.unread || 0) + 1, mentions: (cur.mentions || 0) + (mention ? 1 : 0), last_seq: msg.seq } };
       });
+      // notification (respects presence status + per-type settings; DND suppresses)
+      if (msg.author_id && msg.author_id !== me) {
+        const isRoom = msg.scope === 'room';
+        const kind = isRoom ? 'dm' : (mention ? 'mention' : 'message');
+        const snippet = msg.e2ee ? '🔒 Encrypted message' : msg.gif ? 'Sent a GIF'
+          : msg.sticker ? 'Sent a sticker' : (msg.content || 'Sent a message').slice(0, 140);
+        const title = kind === 'mention' ? `${msg.author_name} mentioned you` : (msg.author_name || 'New message');
+        notify({ kind, title, body: snippet, tag: key,
+          onClick: () => window.dispatchEvent(new CustomEvent('atmos-open-livechat', { detail: { scope: msg.scope, parent_id: msg.parent_id } })) });
+      }
       return;
     }
     setMessages((ms) => mergeMessage(ms, msg, nonce));
@@ -195,6 +206,16 @@ export default function LiveChatPage({ user, workspaceName }) {
     }
     await loadMessages(v);
   }, [rosterMap, me]);
+
+  // deep-link: a clicked chat notification asks us to open a specific channel/room
+  useEffect(() => {
+    if (!boot || !openTarget || !openTarget.parent_id) return;
+    const { scope, parent_id } = openTarget;
+    if (scope === 'room') { const r = (boot.rooms || []).find((x) => x.id === parent_id); if (r) openRoom(r); }
+    else { const c = (boot.channels || []).find((x) => x.id === parent_id); if (c) openChannel(c); }
+    onConsumeOpen && onConsumeOpen();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTarget, boot]);
 
   async function loadMessages(v) {
     setMessages([]); setHasMore(false); setE2eeMap({});

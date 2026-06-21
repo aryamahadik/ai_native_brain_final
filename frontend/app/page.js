@@ -29,6 +29,7 @@ import AccountModal from '@/components/auth/AccountModal';
 import WorkspaceTransition from '@/components/WorkspaceTransition';
 import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
+import { inboxUnread } from '@/lib/meetingsApi';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
@@ -277,12 +278,33 @@ export default function App() {
     return () => window.removeEventListener('atmos-open-calendar-event', h);
   }, []);
 
+  // Clicking a chat notification (desktop or toast) jumps to Live chat AND opens that conversation.
+  const [pendingLiveChat, setPendingLiveChat] = useState(null);
+  useEffect(() => {
+    const h = (e) => { setPendingLiveChat((e && e.detail) || null); setActiveSection('livechat'); };
+    window.addEventListener('atmos-open-livechat', h);
+    return () => window.removeEventListener('atmos-open-livechat', h);
+  }, []);
+
+  // Live Inbox unread count → the sidebar badge (was hardcoded). Polls on focus + every 45s.
+  const [inboxCount, setInboxCount] = useState(0);
+  useEffect(() => {
+    if (!activeWorkspaceId) { setInboxCount(0); return undefined; }
+    let alive = true;
+    const tick = () => { inboxUnread().then((n) => { if (alive) setInboxCount(n || 0); }).catch(() => {}); };
+    tick();
+    const onFocus = () => { if (document.visibilityState !== 'hidden') tick(); };
+    window.addEventListener('focus', onFocus);
+    const t = setInterval(onFocus, 45000);
+    return () => { alive = false; clearInterval(t); window.removeEventListener('focus', onFocus); };
+  }, [activeWorkspaceId]);
+
   const shell = (content) => (
     <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <MasterPanel
         activeSection={activeSection}
         onSectionChange={setActiveSection}
-        reviewCount={3}
+        reviewCount={inboxCount}
         workspaces={workspaces}
         activeWorkspaceId={activeWorkspaceId}
         user={session?.user}
@@ -324,7 +346,7 @@ export default function App() {
     else if (activeSection === 'initiatives') content = <InitiativesPage workspaceId={activeWorkspaceId} onNavigate={setActiveSection} />;
     else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
-    else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} />;
+    else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} />;
     else if (activeSection === 'inbox') content = <InboxPage key={activeWorkspaceId} />;
     else if (activeSection === 'data') content = <DataPage />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (

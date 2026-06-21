@@ -6,6 +6,7 @@ import teamApi from '@/lib/teamApi';
 import workspaceApi from '@/lib/workspaceApi';
 import { confirmDialog } from '@/lib/notify';
 import Dropdown from '@/components/ui/Dropdown';
+import { Avatar as RealAvatar } from '@/lib/avatars';
 
 // Avatar palette — deterministic per person, gives the roster a designed feel (action-blue led, Cohere editorial).
 const AVATAR_COLORS = ['#1863dc', '#0e8a9b', '#2f9e6b', '#7a59c0', '#b8862f', '#3b7dd8', '#0d7a6a', '#9b5bb0'];
@@ -27,13 +28,10 @@ function Icon({ id }) {
   return <svg className="ic" aria-hidden="true"><use href={`#${id}`} /></svg>;
 }
 
-function Avatar({ name, email, size = 36 }) {
-  const c = avatarColor(email || name);
-  return (
-    <span className="tm-avatar" style={{ width: size, height: size, background: `${c}1f`, color: c, borderColor: `${c}55` }}>
-      {initials(name, email)}
-    </span>
-  );
+function Avatar({ name, email, avatar, size = 36 }) {
+  // canonical DiceBear avatar (same as the rest of the app); seed-derived when no id picked yet
+  return <RealAvatar id={avatar} seed={email || name} size={size} rounded title={name || email}
+    style={{ borderRadius: '50%' }} />;
 }
 
 function RoleBadge({ role, meta }) {
@@ -457,7 +455,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                 {members.map((m) => (
                   <div className="tm-tr" key={m.user_id}>
                     <div className="tm-td tm-col-member">
-                      <Avatar name={m.name} email={m.email} />
+                      <Avatar name={m.name} email={m.email} avatar={m.avatar} />
                       <div className="tm-member-id">
                         <div className="tm-member-name">{m.name || m.email}{m.is_me && <span className="tm-you">You</span>}</div>
                         <div className="tm-member-email">{m.email}</div>

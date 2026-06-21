@@ -71,7 +71,7 @@ class Manager:
                 for uid in self.conns.get(workspace_id, {}).keys()]
 
     def set_status(self, conn, status):
-        if status not in ("online", "idle", "dnd"):
+        if status not in ("online", "idle", "dnd", "offline"):
             status = "online"
         conn.status = status
         self._status.setdefault(conn.workspace_id, {})[conn.user_id] = status

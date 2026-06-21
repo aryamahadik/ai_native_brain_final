@@ -268,29 +268,33 @@ export default function MasterPanel({
           title={user?.email ? `Account — ${user.email}` : 'Account'}
           onClick={() => onOpenAccount?.()}
         >
-          <span className="master-account-avatar" aria-hidden="true" style={ART_BOX}>
+          <span
+            ref={statusRef}
+            className="master-account-avatar master-account-avatar--status"
+            style={{ ...ART_BOX, overflow: 'visible' }}
+            role="button"
+            tabIndex={0}
+            title="Set your status"
+            onClick={(e) => { e.stopPropagation(); setStatusOpen((s) => !s); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); setStatusOpen((s) => !s); } }}
+          >
             <Avatar id={user?.avatar} seed={user?.email || user?.name} size={32} rounded={false} />
-            <span
-              ref={statusRef}
-              className={`master-status-dot master-status--${presence}`}
-              role="button"
-              tabIndex={0}
-              title={`Status: ${(PRESENCE_OPTIONS.find((o) => o.id === presence) || {}).label || 'Online'}`}
-              onClick={(e) => { e.stopPropagation(); setStatusOpen((s) => !s); }}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); setStatusOpen((s) => !s); } }}
-            >
-              {statusOpen && (
-                <span className="master-status-menu" onClick={(e) => e.stopPropagation()}>
-                  {PRESENCE_OPTIONS.map((o) => (
-                    <span key={o.id} className={`master-status-item ${presence === o.id ? 'sel' : ''}`}
-                      onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
-                      <span className={`master-status-swatch master-status--${o.id}`} />
-                      {o.label}
+            <span className={`master-status-dot master-status--${presence}`} aria-hidden="true" />
+            {statusOpen && (
+              <span className="master-status-menu" onClick={(e) => e.stopPropagation()}>
+                <span className="master-status-head">Set yourself as</span>
+                {PRESENCE_OPTIONS.map((o) => (
+                  <span key={o.id} className={`master-status-item ${presence === o.id ? 'sel' : ''}`}
+                    onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
+                    <span className={`master-status-swatch master-status--${o.id}`} />
+                    <span className="master-status-text">
+                      <span className="master-status-label">{o.label}</span>
+                      <span className="master-status-desc">{o.desc}</span>
                     </span>
-                  ))}
-                </span>
-              )}
-            </span>
+                  </span>
+                ))}
+              </span>
+            )}
           </span>
           <span className="master-account-meta">
             <span className="master-account-name">{user?.name || user?.email || 'Account'}</span>

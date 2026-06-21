@@ -6,6 +6,7 @@ import { useState, useEffect, useRef } from 'react';
 import { listComments, addComment, updateComment, deleteComment, listBacklinks } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import MentionMenu from './MentionMenu';
+import { Avatar } from '@/lib/avatars';
 
 function initials(name) { return (name || '?').trim().slice(0, 2).toUpperCase(); }
 function rel(ts) {
@@ -93,7 +94,7 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
           visible.map((c) => (
             <div key={c.id} className={`pg-comment${c.resolved ? ' resolved' : ''}`}>
               <div className="pg-comment-top">
-                <span className="pg-comment-av">{initials(c.author?.name)}</span>
+                <Avatar id={c.author?.avatar} seed={c.author?.email || c.author?.name} size={26} rounded className="pg-comment-av" style={{ borderRadius: '50%' }} />
                 <span className="pg-comment-author">{c.author?.name || 'Someone'}</span>
                 <span className="pg-comment-time">{rel(c.created_at)}</span>
               </div>

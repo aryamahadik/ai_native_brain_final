@@ -285,6 +285,43 @@ def main():
         check("open meeting flips to live on first join",
               mstore.get_event_raw(eid5, target=db).get("meeting_state") == "live")
 
+        # ============ CASE 5 — lifecycle: expire never-started + overtime nudge live meetings ============
+        print("\n[case 5] meeting lifecycle: auto-close un-started + 'time's up' nudge for live overtime")
+        from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+        now = _dt.now(_tz.utc)
+        def iso(delta): return (now + delta).strftime("%Y-%m-%dT%H:%M:%S")
+        def seed_lc(tag, starts, ends, state="scheduled", recurrence="none", overtime_notified=False):
+            ev_id = f"ev_lc_{tag}_{uuid.uuid4().hex[:6]}"
+            mstore._arcade("INSERT INTO calendar_events CONTENT :doc", {"doc": {
+                "id": ev_id, "title": f"LC {tag}", "starts_at": starts, "ends_at": ends, "all_day": False,
+                "is_meeting": True, "organizer": ORG, "guests": [G1], "meeting_state": state,
+                "recurrence": recurrence, "overtime_notified": overtime_notified,
+                "created_at": mstore._now(), "updated_at": mstore._now()}}, db, kind="command")
+            return ev_id
+
+        e_expire   = seed_lc("expire",   iso(_td(hours=-2)), iso(_td(hours=-1)))                       # scheduled, ended 1h ago
+        e_future   = seed_lc("future",   iso(_td(days=2)),   iso(_td(days=2, minutes=30)))            # scheduled, future
+        e_recur    = seed_lc("recur",    iso(_td(hours=-2)), iso(_td(hours=-1)), recurrence="weekly")  # recurring → never auto-close
+        e_liveover = seed_lc("liveover", iso(_td(hours=-2)), iso(_td(hours=-1)), state="live")         # live, past its end
+        e_liveok   = seed_lc("liveok",   iso(_td(minutes=-5)), iso(_td(hours=2)), state="live")        # live, ends later
+
+        lc = mstore.due_meeting_lifecycle(db)
+        over_ids = [d["event"]["id"] for d in lc["overtime"]]
+        check("never-started PAST meeting is flagged to EXPIRE", e_expire in lc["expire"], lc["expire"])
+        check("FUTURE scheduled meeting is NOT expired", e_future not in lc["expire"])
+        check("RECURRING meeting is NOT auto-closed", e_recur not in lc["expire"] and e_recur not in over_ids)
+        check("LIVE meeting past its end is flagged for OVERTIME nudge", e_liveover in over_ids, over_ids)
+        check("LIVE meeting ending later is NOT in overtime", e_liveok not in over_ids)
+
+        mstore.mark_expired(e_expire, target=db)
+        ev_ex = mstore.get_event_raw(e_expire, target=db)
+        check("expired meeting → ended + reason not_started",
+              ev_ex.get("meeting_state") == "ended" and ev_ex.get("ended_reason") == "not_started", ev_ex)
+        mstore.mark_overtime_notified(e_liveover, target=db)
+        lc2 = mstore.due_meeting_lifecycle(db)
+        check("expired meeting is no longer rescanned", e_expire not in lc2["expire"])
+        check("overtime nudge fires only ONCE", e_liveover not in [d["event"]["id"] for d in lc2["overtime"]])
+
     finally:
         try:
             _server_cmd(f"drop database {db}")

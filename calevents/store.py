@@ -170,6 +170,10 @@ def _shape(r):
         "transcript_ref": r.get("transcript_ref") if isinstance(r.get("transcript_ref"), dict) else {},
         "started_at": r.get("started_at"),
         "ended_at": r.get("ended_at"),
+        # why a meeting ended: '' (normal end) or 'not_started' (auto-closed — the organizer never started it
+        # within the window). 'overtime_notified' = a live meeting was nudged that its scheduled time is up.
+        "ended_reason": r.get("ended_reason") or "",
+        "overtime_notified": bool(r.get("overtime_notified")),
         "created_at": r.get("created_at"),
         "updated_at": r.get("updated_at"),
     }
@@ -266,11 +270,14 @@ def update_event(eid, data, target=None):
         "p_ooo": p["out_of_office"],
         "p_initid": p["initiative_id"], "p_initnm": p["initiative_name"], "p_up": _now(), "id": eid,
     }
-    # a RESCHEDULE (start time changed) re-arms the "meeting ready" announcement (the scheduler skips
-    # events already marked notified; clearing it lets the new start time be announced again)
+    # a RESCHEDULE re-arms the lifecycle announcements (the scheduler skips events already marked): a
+    # changed START re-arms the "meeting ready" notice; a changed START or END re-arms the "scheduled time
+    # is up" overtime nudge (so a moved meeting nudges again at its NEW end).
     set_renotify = ""
     if p["starts_at"] != (existing.get("start") or ""):
-        set_renotify = ", notified=false"
+        set_renotify += ", notified=false"
+    if p["starts_at"] != (existing.get("start") or "") or p["ends_at"] != (existing.get("end") or ""):
+        set_renotify += ", overtime_notified=false"
     try:
         _arcade(
             f"UPDATE {_TYPE} SET title=:p_title, starts_at=:p_start, ends_at=:p_end, all_day=:p_allday, "

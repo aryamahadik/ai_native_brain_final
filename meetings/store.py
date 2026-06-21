@@ -29,6 +29,7 @@ MEETING_READY_LEAD_MIN = int(os.environ.get("MEETING_READY_LEAD_MIN", "5"))
 MEETING_READY_GRACE_MIN = int(os.environ.get("MEETING_READY_GRACE_MIN", "30"))
 MEETING_SCHEDULER = os.environ.get("MEETING_SCHEDULER", "1") == "1"
 MEETING_SCHEDULER_INTERVAL = int(os.environ.get("MEETING_SCHEDULER_INTERVAL", "30"))
+MEETING_OVERTIME_NOTIFY = os.environ.get("MEETING_OVERTIME_NOTIFY", "1") == "1"   # nudge live meetings past their end
 _AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
 
 try:
@@ -329,6 +330,29 @@ def record_transcript(eid, kind, target_id, target=None):
         print("[meetings] record_transcript failed:", e)
 
 
+def mark_expired(eid, target=None):
+    """Auto-close a meeting the organizer NEVER started within its window → ended (reason 'not_started') so
+    the calendar shows it done/grey and the 'waiting to start' UI resolves. Idempotent."""
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_EVT} SET meeting_state='ended', ended_reason='not_started', ended_at=:t, updated_at=:t WHERE id=:id",
+                {"t": _now(), "id": eid}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] mark_expired failed:", e)
+        return False
+
+
+def mark_overtime_notified(eid, target=None):
+    """Mark that a LIVE meeting has been nudged 'scheduled time is up' (one-time; re-armed on reschedule)."""
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_EVT} SET overtime_notified=true, updated_at=:t WHERE id=:id",
+                {"t": _now(), "id": eid}, target, kind="command")
+    except Exception as e:
+        print("[meetings] mark_overtime_notified failed:", e)
+
+
 # ── scheduler: meetings whose start time is in the announce window and not yet notified ──
 def _parse_iso(s):
     """Parse an event start (ISO datetime, possibly with Z / milliseconds, or a date-only string) → an
@@ -371,6 +395,46 @@ def due_meeting_notifications(target):
     return out
 
 
+def _is_single_meeting(ev):
+    """A timed, non-recurring video meeting — the only kind we auto-close / nudge (a recurring base event
+    has no per-occurrence model, so flipping its state would wrongly kill the whole series)."""
+    if not (ev.get("is_meeting") or _guest_user_ids(ev)):
+        return False
+    if ev.get("all_day"):
+        return False
+    return (ev.get("recurrence") or "none") == "none"
+
+
+def due_meeting_lifecycle(target):
+    """For ONE workspace db: meetings whose SCHEDULED end has passed. Returns:
+      expire   = [eid, …]            — never started + window fully closed → auto-close as ended/not_started
+      overtime = [{event, audience}] — LIVE + past its scheduled end + not yet nudged → one-time 'time's up'
+    The meeting KEEPS GOING when live (we only nudge); only a never-started meeting is closed."""
+    try:
+        target = ensure_schema(target)
+        rows = _arcade(f"SELECT FROM {_EVT} LIMIT 4000", None, target)
+    except Exception as e:
+        print("[meetings] lifecycle scan failed:", e)
+        return {"expire": [], "overtime": []}
+    now = datetime.now(timezone.utc)
+    expire, overtime = [], []
+    for ev in rows:
+        if (ev.get("meeting_state") or "scheduled") == "ended":
+            continue
+        if not _is_single_meeting(ev):
+            continue
+        en = _parse_iso(ev.get("ends_at")) or _parse_iso(ev.get("starts_at"))
+        if not en:
+            continue
+        if (ev.get("meeting_state") or "scheduled") == "live":
+            if MEETING_OVERTIME_NOTIFY and now > en and not ev.get("overtime_notified"):
+                overtime.append({"event": ev, "audience": meeting_audience(ev)})
+        else:                                   # scheduled / never started → expire once the window closes
+            if now > en + timedelta(minutes=MEETING_READY_GRACE_MIN):
+                expire.append(ev.get("id"))
+    return {"expire": expire, "overtime": overtime}
+
+
 # ── background scheduler: announce meetings "ready to start" into the inbox ──────
 def list_all_workspaces():
     """[{id, db_name}] from the global auth DB — so the scheduler can scan every workspace's calendar."""
@@ -404,6 +468,25 @@ def _scheduler_tick():
                        title=f"“{title}” is ready to start", body="Tap to join the video call.",
                        workspace_id=wid, target=db)
             mark_notified(eid, target=db)
+        # lifecycle: auto-close never-started meetings + nudge live meetings past their scheduled end
+        try:
+            lc = due_meeting_lifecycle(db)
+        except Exception as e:
+            print(f"[meetings] lifecycle {db} failed:", e)
+            lc = {"expire": [], "overtime": []}
+        for eid in lc["expire"]:
+            mark_expired(eid, target=db)
+        for d in lc["overtime"]:
+            ev = d["event"]
+            eid = ev.get("id")
+            title = ev.get("title") or "Meeting"
+            dk = f"overtime:{eid}:{ev.get('ends_at')}"          # end-aware → a reschedule re-arms the nudge
+            for uid in d["audience"]:
+                notify(uid, "meeting_overtime", meeting_id=eid, dedup_key=dk,
+                       title="Scheduled time is up",
+                       body=f"“{title}” has reached its scheduled end — wrap up or keep going.",
+                       workspace_id=wid, target=db)
+            mark_overtime_notified(eid, target=db)
 
 
 def _scheduler_loop():

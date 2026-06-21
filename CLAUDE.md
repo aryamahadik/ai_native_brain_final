@@ -1294,6 +1294,60 @@ be `left:50%/translateX(-50%)` (the avatar sits at the sidebar's far left → me
 anchor it `left:-2px`. Verified live: cobalt-themed Discord layout, clean SVG icons throughout, no
 bottom profile panel, green presence dot + 4-status menu on the master panel, prominent authors.
 
+## 0ad. AVATAR CONSISTENCY + PRESENCE STATUS + NOTIFICATION SYSTEM (BUILT 2026-06-21)
+
+User asks: real user avatars EVERYWHERE (not initials), a status picker on the MasterPanel avatar
+(online/away/busy/in-call/DND/invisible), and those statuses WIRED into notifications (DND = no
+notifications), plus broader notification settings.
+
+**(1) Avatar consistency.** A 3-agent audit found several surfaces rendering colored INITIALS instead
+of the canonical DiceBear `lib/avatars` Avatar. Fixed both ends: BACKEND now returns the user's
+`avatar` id where users appear — `auth/routes.py` `_team_payload` members, `activity/store.py`
+`_actor_fields`+INSERT cols+serialization (`actor_avatar`), `pages/store.py` `_author()` (comment
+authors). FRONTEND replaced initials with the canonical Avatar (circular, `rounded`+`borderRadius:50%`)
+in TeamPage (member rows pass `m.avatar`), ActivityLog (actor.avatar), PageComments (author.avatar),
+ProductsPage + InitiativesPage (owner is free-text → seed-derived real cartoon). MessageItem resolves
+the author avatar from the LIVE `rosterMap` (snapshot fallback) so a user's avatar matches across
+messages/member-list/master-panel. Verified: Team shows 3 distinct real avatars; Alex's matches the
+MasterPanel exactly. (Calendar/mentions/settings/onboarding already used the canonical Avatar.)
+
+**(2) Presence status.** `lib/presence.js` rebuilt with 5 rich statuses, each carrying a `color`, a
+`dot` (coarse online|idle|dnd|offline for the realtime layer), a `desc`, and a `notify` POLICY:
+**online**=all · **away**=mentions&DMs · **dnd**=none · **in_call**=urgent only · **invisible**=all
+(but appears offline). `coarsePresence()` maps rich→dot; `notifyPolicy()` gives the current policy.
+The MasterPanel status menu now opens on **clicking the AVATAR** (was the dot) — a rich popover (label
++ color swatch + description per status). GOTCHA: the avatar span uses `ART_BOX` (`overflow:hidden`)
+to clip the avatar SVG — that also CLIPPED the popup menu (its child) to a 32px box → invisible. Fix:
+set the status-avatar span `overflow:'visible'` (the RealAvatar self-clips, so the outer span doesn't
+need it). LiveChatPage broadcasts `coarsePresence(getPresence())` over the WS (so others see the right
+dot; invisible→offline → lands in the member-list Offline group; realtime `set_status` now accepts
+'offline'). MasterPanel.css got the rich dot colors (away/in_call/invisible) + the DND minus-bar.
+
+**(3) Notification dispatcher.** NEW `lib/notifications.js` = the ONE entrypoint `notify({kind, title,
+body, urgent, onClick})`. `shouldNotify(kind)` gates on BOTH the presence `notifyPolicy()` AND the
+per-type setting — **DND suppresses everything**, away→mentions/DMs only, in_call→urgent only. When
+allowed it fires up to 3 ways: an in-app toast (`lib/notify`), a browser **desktop Notification** (only
+when enabled + permission granted + `document.hidden`), and a synthesized **sound** (Web Audio, no
+asset). Wired into `LiveChatPage.onIncomingMessage`: an off-view message that's a DM or @mentions you
+calls `notify(...)` (kind dm|mention|message); the desktop notif's onClick dispatches
+`atmos-open-livechat` → `app/page.js` switches to Live chat + `LiveChatPage` opens that exact
+conversation (`openTarget` prop, mirrors the calendar deep-link).
+
+**(4) Settings.** The Notifications pane (`SettingsPage.js`) now reads/writes the SAME store the
+dispatcher uses (`getNotifPrefs`/`setNotifPref` from `lib/notifications`): a **Delivery** card (Desktop
+notifications — requests permission, shows "Blocked" when denied; Sound), a **Notify me about** card
+(mentions, DMs, all-messages, meetings, investigation/scrape/sync/digest), and a **Your status
+controls notifications** card explaining each status's policy. Also wired the **Inbox badge** to the
+real unread count (`meetingsApi.inboxUnread()` polled in page.js; was hardcoded `3`).
+
+**Verified live** (ephemeral 3-member test workspace, cleaned up + DBs dropped): Team shows real
+distinct avatars matching the master panel; the avatar-click status menu shows all 5 statuses with
+descriptions; selecting DND turns the dot red + sets `presence='dnd'` (policy `none` → all
+notifications suppressed); Settings → Notifications renders the 3 cards + 10 toggles. Everything
+compiles (backend py + `next/babel`). GOTCHA: the live `server.py` (reload=True) watches the whole repo
+so every frontend save reloads the BACKEND and bounces the dev session to the workspace chooser (§0d) —
+test in a settled window.
+
 **AVATAR FIX (2026-06-21, user: "the avatars are not visible — put the exact user avatar throughout"):**
 livechat's `util.js` `Avatar` was drawing colored INITIALS instead of the real DiceBear character
 avatars the rest of the app uses (`lib/avatars.js`). Fixed: the livechat Avatar now renders
