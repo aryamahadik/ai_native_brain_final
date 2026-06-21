@@ -36,6 +36,7 @@ export default function MeetingHost() {
   return (
     <MeetingRoom
       join={active.join}
+      eid={active.eid}
       isOrganizer={!!active.join.is_organizer}
       onEndForAll={() => endMeeting(active.eid)}
       onClose={() => setActive(null)}

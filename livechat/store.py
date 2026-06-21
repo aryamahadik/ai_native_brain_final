@@ -1,0 +1,870 @@
+"""livechat.store — per-workspace Discord-style chat persistence on ArcadeDB.
+
+The workspace IS the "server" (guild). Inside it:
+  · lc_categories  — collapsible channel groups
+  · lc_channels    — text channels (public, or private = visible only to listed members)
+  · lc_rooms       — DM (1:1) and GROUP DM rooms
+  · lc_messages    — messages in a channel OR a room (+ threads via thread_id)
+  · lc_reactions   — one row per (message, emoji, user)
+  · lc_read        — per (user, scope, parent) last-read cursor for unread badges
+  · lc_attachments — uploaded-file metadata (bytes live on disk)
+  · lc_devices     — per-user E2EE device public keys (opt-in 1:1 DM encryption)
+  · lc_emojis      — custom workspace emoji
+
+Workspace-scoped EXACTLY like calevents/products/activity: every read/write targets the ACTIVE
+workspace DB via the auth.context contextvar, falling back to global `atmos` when unscoped.
+
+ArcadeDB conventions honored (see CLAUDE.md): NO indexes (scan+sort+limit; UPSERT = DELETE+INSERT);
+create = INSERT … CONTENT :doc (whole dict, nested lists/objects persist natively); UPDATE … SET
+uses NEUTRAL `:p_*` param names (a placeholder literally `:name`/`:desc`/`:status` misparses /
+collides with a keyword); reserved-ish column names avoided (`is_private` not `private`,
+`starts`/`ends` style). Message CONTENT is encrypted at rest via livechat.crypto.
+"""
+import hashlib
+import json
+import os
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+from dotenv import load_dotenv
+
+from . import crypto
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
+ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
+ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"),
+               os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+
+try:
+    from auth import context as _ws_context
+except Exception:
+    _ws_context = None
+
+try:
+    import auth.store as _auth_store
+except Exception:
+    _auth_store = None
+
+_TYPES = ("lc_categories", "lc_channels", "lc_rooms", "lc_messages",
+          "lc_reactions", "lc_read", "lc_attachments", "lc_devices", "lc_emojis")
+
+_MSG_CAP = 80          # default page size for a channel/room scroll
+_LIST_CAP = 5000       # safety cap on scans
+
+
+# ── context helpers ──────────────────────────────────────────────────────────
+def _active_db():
+    try:
+        return _ws_context.active_db() if _ws_context else None
+    except Exception:
+        return None
+
+
+def active_workspace_id():
+    try:
+        return (_ws_context.active_workspace_id() if _ws_context else "") or ""
+    except Exception:
+        return ""
+
+
+def active_user():
+    try:
+        return (_ws_context.active_user() if _ws_context else None) or {}
+    except Exception:
+        return {}
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _seq():
+    # microsecond order key — monotonic enough for single-process ordering
+    return int(time.time() * 1_000_000)
+
+
+def _arcade(sql, params, target, kind="query", timeout=20, retries=4):
+    body = {"command": sql, "language": "sql"}
+    if params:
+        body["params"] = params
+    verb = "command" if kind == "command" else "query"
+    url = f"{ARCADE_URL}/api/v1/{verb}/{target}"
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            r = httpx.post(url, json=body, auth=ARCADE_AUTH, timeout=timeout)
+            low = (r.text or "").lower()
+            if r.status_code == 500 and "duplicate" in low and attempt > 0:
+                return []
+            transient = r.status_code in (409, 425, 429, 500, 502, 503, 504) and (
+                r.status_code != 500 or any(h in low for h in (
+                    "concurrent", "rollback", "mvcc", "being modified", "cannot modif",
+                    "timeout", "lock", "service unavailable", "try again")))
+            if transient and attempt < retries:
+                last = RuntimeError(f"arcade transient {r.status_code}")
+                time.sleep(0.1 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            return r.json().get("result", [])
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
+                httpx.RemoteProtocolError) as e:
+            last = e
+            if attempt < retries:
+                time.sleep(0.1 * (attempt + 1))
+                continue
+            raise
+    if last:
+        raise last
+    return []
+
+
+# ── schema ───────────────────────────────────────────────────────────────────
+_ready = set()
+_lock = threading.Lock()
+
+
+def ensure_schema(target=None):
+    target = target or _active_db() or ARCADE_DB
+    if target in _ready:
+        return target
+    with _lock:
+        if target in _ready:
+            return target
+        ok = True
+        for t in _TYPES:
+            try:
+                _arcade(f"CREATE DOCUMENT TYPE {t} IF NOT EXISTS", None, target, kind="command")
+            except Exception as e:
+                ok = False
+                print(f"[livechat] ensure_schema {t} failed:", e)
+        # only cache success — a transient failure on a brand-new DB is retried on the next call
+        # instead of being silently marked done (which would leave a type missing → 500s).
+        if ok:
+            _ready.add(target)
+    return target
+
+
+def bootstrap(target=None):
+    """Make sure the default 'TEXT CHANNELS' category + a public #general exist (Discord's
+    default channel). Idempotent — runs cheaply on first section load."""
+    target = ensure_schema(target)
+    try:
+        cats = _arcade("SELECT FROM lc_categories LIMIT 1", None, target)
+        if not cats:
+            create_category({"name": "Text Channels"}, target)
+        chans = _arcade("SELECT FROM lc_channels LIMIT 1", None, target)
+        if not chans:
+            cat = _arcade("SELECT FROM lc_categories ORDER BY position LIMIT 1", None, target)
+            cid = cat[0].get("id") if cat else ""
+            create_channel({
+                "name": "general", "topic": "Welcome to the workspace — say hi 👋",
+                "category_id": cid, "is_private": False,
+            }, target, system=True)
+    except Exception as e:
+        print("[livechat] bootstrap failed:", e)
+    return target
+
+
+# ── categories ────────────────────────────────────────────────────────────────
+def list_categories(target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_categories ORDER BY position ASC LIMIT 500", None, target)
+    return [_shape_category(r) for r in rows]
+
+
+def create_category(data, target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT max(position) AS m FROM lc_categories", None, target)
+    pos = ((rows[0].get("m") if rows else None) or 0) + 1
+    doc = {
+        "id": data.get("id") or f"cat_{uuid.uuid4().hex[:12]}",
+        "name": (data.get("name") or "New Category").strip()[:100],
+        "position": int(data.get("position") if data.get("position") is not None else pos),
+        "created_at": _now(),
+    }
+    _arcade("INSERT INTO lc_categories CONTENT :doc", {"doc": doc}, target, kind="command")
+    return _shape_category(doc)
+
+
+def update_category(cid, data, target=None):
+    target = ensure_schema(target)
+    name = (data.get("name") or "").strip()[:100]
+    if name:
+        _arcade("UPDATE lc_categories SET name=:p_name WHERE id=:id",
+                {"p_name": name, "id": cid}, target, kind="command")
+    if data.get("position") is not None:
+        _arcade("UPDATE lc_categories SET position=:p_pos WHERE id=:id",
+                {"p_pos": int(data["position"]), "id": cid}, target, kind="command")
+    rows = _arcade("SELECT FROM lc_categories WHERE id=:id LIMIT 1", {"id": cid}, target)
+    return _shape_category(rows[0]) if rows else None
+
+
+def delete_category(cid, target=None):
+    target = ensure_schema(target)
+    # orphan its channels into "no category" rather than deleting them
+    _arcade("UPDATE lc_channels SET category_id='' WHERE category_id=:id", {"id": cid},
+            target, kind="command")
+    _arcade("DELETE FROM lc_categories WHERE id=:id", {"id": cid}, target, kind="command")
+    return True
+
+
+def _shape_category(r):
+    return {"id": r.get("id"), "name": r.get("name") or "",
+            "position": r.get("position") or 0}
+
+
+# ── channels ──────────────────────────────────────────────────────────────────
+def list_channels(user_id=None, is_admin=False, target=None):
+    """All channels the user can see. Private channels are visible only to their member_ids
+    (admins see all). Filtered in Python (workspace-scale) to avoid list-containment SQL quirks."""
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_channels WHERE archived=false ORDER BY position ASC LIMIT 2000",
+                   None, target)
+    out = []
+    for r in rows:
+        if r.get("is_private") and not is_admin:
+            members = r.get("member_ids") or []
+            if user_id not in members:
+                continue
+        out.append(_shape_channel(r))
+    return out
+
+
+def get_channel(cid, target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_channels WHERE id=:id LIMIT 1", {"id": cid}, target)
+    return _shape_channel(rows[0]) if rows else None
+
+
+def can_view_channel(cid, user_id, is_admin=False, target=None):
+    ch = get_channel(cid, target)
+    if not ch:
+        return False
+    if not ch.get("is_private") or is_admin:
+        return True
+    return user_id in (ch.get("member_ids") or [])
+
+
+def create_channel(data, target=None, system=False):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT max(position) AS m FROM lc_channels", None, target)
+    pos = ((rows[0].get("m") if rows else None) or 0) + 1
+    me = active_user()
+    name = _slug_channel(data.get("name") or "new-channel")
+    doc = {
+        "id": data.get("id") or f"chan_{uuid.uuid4().hex[:12]}",
+        "kind": data.get("kind") if data.get("kind") in ("text", "announcement") else "text",
+        "name": name,
+        "topic": (data.get("topic") or "").strip()[:1024],
+        "category_id": data.get("category_id") or "",
+        "is_private": bool(data.get("is_private")),
+        "member_ids": list(dict.fromkeys(data.get("member_ids") or [])),
+        "position": int(data.get("position") if data.get("position") is not None else pos),
+        "slowmode": int(data.get("slowmode") or 0),
+        "archived": False,
+        "created_by": "" if system else (me.get("id") or ""),
+        "created_at": _now(),
+        "updated_at": _now(),
+        "last_message_at": "",
+    }
+    # the creator is always a member of a private channel they make
+    if doc["is_private"] and not system:
+        cid = me.get("id")
+        if cid and cid not in doc["member_ids"]:
+            doc["member_ids"].append(cid)
+    _arcade("INSERT INTO lc_channels CONTENT :doc", {"doc": doc}, target, kind="command")
+    return _shape_channel(doc)
+
+
+def update_channel(cid, data, target=None):
+    target = ensure_schema(target)
+    sets, params = [], {"id": cid}
+    if data.get("name"):
+        sets.append("name=:p_name"); params["p_name"] = _slug_channel(data["name"])
+    if "topic" in data:
+        sets.append("topic=:p_topic"); params["p_topic"] = (data.get("topic") or "").strip()[:1024]
+    if "category_id" in data:
+        sets.append("category_id=:p_cat"); params["p_cat"] = data.get("category_id") or ""
+    if "slowmode" in data:
+        sets.append("slowmode=:p_slow"); params["p_slow"] = int(data.get("slowmode") or 0)
+    if "is_private" in data:
+        sets.append("is_private=:p_priv"); params["p_priv"] = bool(data.get("is_private"))
+    if "member_ids" in data:
+        sets.append("member_ids=:p_mem")
+        params["p_mem"] = list(dict.fromkeys(data.get("member_ids") or []))
+    if "position" in data:
+        sets.append("position=:p_pos"); params["p_pos"] = int(data["position"])
+    if "archived" in data:
+        sets.append("archived=:p_arch"); params["p_arch"] = bool(data.get("archived"))
+    sets.append("updated_at=:p_up"); params["p_up"] = _now()
+    _arcade(f"UPDATE lc_channels SET {', '.join(sets)} WHERE id=:id", params, target, kind="command")
+    return get_channel(cid, target)
+
+
+def delete_channel(cid, target=None):
+    target = ensure_schema(target)
+    _arcade("DELETE FROM lc_messages WHERE scope='channel' AND parent_id=:id", {"id": cid},
+            target, kind="command")
+    _arcade("DELETE FROM lc_channels WHERE id=:id", {"id": cid}, target, kind="command")
+    return True
+
+
+def _slug_channel(s):
+    s = (s or "").strip().lower()
+    out = []
+    for ch in s:
+        if ch.isalnum():
+            out.append(ch)
+        elif ch in (" ", "-", "_"):
+            out.append("-")
+    slug = "".join(out).strip("-")
+    while "--" in slug:
+        slug = slug.replace("--", "-")
+    return (slug or "channel")[:100]
+
+
+def _shape_channel(r):
+    return {
+        "id": r.get("id"), "kind": r.get("kind") or "text", "name": r.get("name") or "",
+        "topic": r.get("topic") or "", "category_id": r.get("category_id") or "",
+        "is_private": bool(r.get("is_private")), "member_ids": r.get("member_ids") or [],
+        "position": r.get("position") or 0, "slowmode": r.get("slowmode") or 0,
+        "archived": bool(r.get("archived")), "created_by": r.get("created_by") or "",
+        "last_message_at": r.get("last_message_at") or "", "created_at": r.get("created_at") or "",
+    }
+
+
+# ── rooms (DM + group DM) ───────────────────────────────────────────────────────
+def _dm_id(a, b):
+    pair = "|".join(sorted([str(a), str(b)]))
+    return "dm_" + hashlib.sha1(pair.encode()).hexdigest()[:20]
+
+
+def get_or_create_dm(peer_id, target=None):
+    """Open (or create) the 1:1 DM room between the current user and `peer_id`."""
+    target = ensure_schema(target)
+    me = active_user().get("id")
+    if not me or not peer_id or me == peer_id:
+        return None
+    rid = _dm_id(me, peer_id)
+    rows = _arcade("SELECT FROM lc_rooms WHERE id=:id LIMIT 1", {"id": rid}, target)
+    if rows:
+        return _shape_room(rows[0])
+    doc = {
+        "id": rid, "kind": "dm", "name": "", "icon": "",
+        "member_ids": sorted([me, peer_id]), "owner_id": "",
+        "e2ee": False, "created_at": _now(), "updated_at": _now(), "last_message_at": _now(),
+    }
+    _arcade("INSERT INTO lc_rooms CONTENT :doc", {"doc": doc}, target, kind="command")
+    return _shape_room(doc)
+
+
+def create_group(member_ids, name="", target=None, seed_message=None):
+    """Create a GROUP DM. The creator is always a member + owner. `seed_message` (optional) is the
+    text/forward that triggered the group (Discord's 'forward to multiple people' flow)."""
+    target = ensure_schema(target)
+    me = active_user().get("id")
+    members = list(dict.fromkeys([me] + [m for m in (member_ids or []) if m and m != me]))
+    if len(members) < 2:
+        return None
+    doc = {
+        "id": f"grp_{uuid.uuid4().hex[:14]}", "kind": "group",
+        "name": (name or "").strip()[:100], "icon": "",
+        "member_ids": members, "owner_id": me, "e2ee": False,
+        "created_at": _now(), "updated_at": _now(), "last_message_at": _now(),
+    }
+    _arcade("INSERT INTO lc_rooms CONTENT :doc", {"doc": doc}, target, kind="command")
+    room = _shape_room(doc)
+    if seed_message:
+        create_message({"scope": "room", "parent_id": room["id"], **seed_message}, target)
+    return room
+
+
+def list_rooms(user_id=None, target=None):
+    """All DM/group rooms the user belongs to, newest activity first."""
+    target = ensure_schema(target)
+    uid = user_id or active_user().get("id")
+    rows = _arcade("SELECT FROM lc_rooms ORDER BY last_message_at DESC LIMIT 2000", None, target)
+    out = [_shape_room(r) for r in rows if uid in (r.get("member_ids") or [])]
+    return out
+
+
+def get_room(rid, target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_rooms WHERE id=:id LIMIT 1", {"id": rid}, target)
+    return _shape_room(rows[0]) if rows else None
+
+
+def is_room_member(rid, user_id, target=None):
+    r = get_room(rid, target)
+    return bool(r and user_id in (r.get("member_ids") or []))
+
+
+def update_room(rid, data, target=None):
+    target = ensure_schema(target)
+    sets, params = [], {"id": rid}
+    if "name" in data:
+        sets.append("name=:p_name"); params["p_name"] = (data.get("name") or "").strip()[:100]
+    if "icon" in data:
+        sets.append("icon=:p_icon"); params["p_icon"] = (data.get("icon") or "")[:512]
+    if "member_ids" in data:
+        sets.append("member_ids=:p_mem")
+        params["p_mem"] = list(dict.fromkeys(data.get("member_ids") or []))
+    if "e2ee" in data:
+        sets.append("e2ee=:p_e2e"); params["p_e2e"] = bool(data.get("e2ee"))
+    sets.append("updated_at=:p_up"); params["p_up"] = _now()
+    _arcade(f"UPDATE lc_rooms SET {', '.join(sets)} WHERE id=:id", params, target, kind="command")
+    return get_room(rid, target)
+
+
+def add_room_members(rid, new_ids, target=None):
+    r = get_room(rid, target)
+    if not r:
+        return None
+    members = list(dict.fromkeys((r.get("member_ids") or []) + [i for i in (new_ids or []) if i]))
+    return update_room(rid, {"member_ids": members}, target)
+
+
+def remove_room_member(rid, uid, target=None):
+    r = get_room(rid, target)
+    if not r:
+        return None
+    members = [m for m in (r.get("member_ids") or []) if m != uid]
+    if not members:
+        _arcade("DELETE FROM lc_messages WHERE scope='room' AND parent_id=:id", {"id": rid},
+                target, kind="command")
+        _arcade("DELETE FROM lc_rooms WHERE id=:id", {"id": rid}, target, kind="command")
+        return {"deleted": True}
+    return update_room(rid, {"member_ids": members}, target)
+
+
+def _shape_room(r):
+    return {
+        "id": r.get("id"), "kind": r.get("kind") or "dm", "name": r.get("name") or "",
+        "icon": r.get("icon") or "", "member_ids": r.get("member_ids") or [],
+        "owner_id": r.get("owner_id") or "", "e2ee": bool(r.get("e2ee")),
+        "last_message_at": r.get("last_message_at") or "", "created_at": r.get("created_at") or "",
+    }
+
+
+def _touch_parent(scope, parent_id, target):
+    """Bump last_message_at so DM/room lists sort by recency."""
+    try:
+        tbl = "lc_rooms" if scope == "room" else "lc_channels"
+        _arcade(f"UPDATE {tbl} SET last_message_at=:p_t WHERE id=:id",
+                {"p_t": _now(), "id": parent_id}, target, kind="command")
+    except Exception:
+        pass
+
+
+# ── messages ──────────────────────────────────────────────────────────────────
+def create_message(data, target=None):
+    target = ensure_schema(target)
+    me = active_user()
+    scope = data.get("scope") if data.get("scope") in ("channel", "room") else "channel"
+    parent_id = data.get("parent_id") or ""
+    kind = data.get("kind") if data.get("kind") in ("text", "gif", "sticker", "system") else "text"
+    content_in = (data.get("content") or "")
+    e2ee = bool(data.get("e2ee"))
+    if e2ee:
+        # client-encrypted: store verbatim (server cannot read it), marked so decrypt() skips it
+        stored = content_in if content_in.startswith("e2e:") else ("e2e:" + content_in)
+    else:
+        stored = crypto.encrypt(content_in[:8000])
+    doc = {
+        "id": data.get("id") or f"msg_{uuid.uuid4().hex[:16]}",
+        "scope": scope, "parent_id": parent_id,
+        "thread_id": data.get("thread_id") or "",
+        "author_id": me.get("id") or data.get("author_id") or "system",
+        "author_name": data.get("author_name") or me.get("name") or (
+            (me.get("email") or "").split("@")[0] if me.get("email") else "Someone"),
+        "author_avatar": data.get("author_avatar") or me.get("avatar") or "",
+        "kind": kind,
+        "content": stored,
+        "e2ee": e2ee,
+        "mentions": list(dict.fromkeys(data.get("mentions") or [])),
+        "mention_everyone": bool(data.get("mention_everyone")),
+        "reply_to": data.get("reply_to") or "",
+        "attachments": _norm_attachments(data.get("attachments")),
+        "gif": _norm_media(data.get("gif")),
+        "sticker": _norm_media(data.get("sticker")),
+        "embeds": data.get("embeds") if isinstance(data.get("embeds"), list) else [],
+        "pinned": False, "edited": False, "deleted": False,
+        "created_at": _now(), "updated_at": _now(), "seq": _seq(),
+    }
+    _arcade("INSERT INTO lc_messages CONTENT :doc", {"doc": doc}, target, kind="command")
+    _touch_parent(scope, parent_id, target)
+    return _shape_message(doc, {})
+
+
+def list_messages(scope, parent_id, thread_id="", before=None, since=None,
+                  limit=_MSG_CAP, target=None):
+    target = ensure_schema(target)
+    limit = max(1, min(int(limit or _MSG_CAP), 200))
+    params = {"s": scope, "p": parent_id, "t": thread_id or ""}
+    where = "scope=:s AND parent_id=:p AND thread_id=:t"
+    if since is not None:
+        params["c"] = int(since)
+        rows = _arcade(
+            f"SELECT FROM lc_messages WHERE {where} AND seq>:c ORDER BY seq ASC LIMIT {limit}",
+            params, target)
+    elif before is not None:
+        params["c"] = int(before)
+        rows = _arcade(
+            f"SELECT FROM lc_messages WHERE {where} AND seq<:c ORDER BY seq DESC LIMIT {limit}",
+            params, target)
+        rows = list(reversed(rows))
+    else:
+        rows = _arcade(
+            f"SELECT FROM lc_messages WHERE {where} ORDER BY seq DESC LIMIT {limit}", params, target)
+        rows = list(reversed(rows))
+    reactions = _reactions_for([r.get("id") for r in rows], target)
+    return [_shape_message(r, reactions) for r in rows]
+
+
+def get_message(mid, target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_messages WHERE id=:id LIMIT 1", {"id": mid}, target)
+    if not rows:
+        return None
+    return _shape_message(rows[0], _reactions_for([mid], target))
+
+
+def edit_message(mid, content, mentions=None, target=None):
+    target = ensure_schema(target)
+    row = _raw_message(mid, target)
+    if not row:
+        return None
+    stored = row.get("content") if row.get("e2ee") else crypto.encrypt((content or "")[:8000])
+    if row.get("e2ee"):
+        stored = (content if content.startswith("e2e:") else "e2e:" + content)
+    _arcade("UPDATE lc_messages SET content=:p_c, mentions=:p_m, edited=true, updated_at=:p_up "
+            "WHERE id=:id",
+            {"p_c": stored, "p_m": list(dict.fromkeys(mentions or [])), "p_up": _now(), "id": mid},
+            target, kind="command")
+    return get_message(mid, target)
+
+
+def delete_message(mid, hard=False, target=None):
+    target = ensure_schema(target)
+    if hard:
+        _arcade("DELETE FROM lc_reactions WHERE message_id=:id", {"id": mid}, target, kind="command")
+        _arcade("DELETE FROM lc_messages WHERE id=:id", {"id": mid}, target, kind="command")
+        return True
+    _arcade("UPDATE lc_messages SET deleted=true, content=:p_c, attachments=[], gif=null, "
+            "sticker=null, edited=false, updated_at=:p_up WHERE id=:id",
+            {"p_c": "", "p_up": _now(), "id": mid}, target, kind="command")
+    return True
+
+
+def set_pin(mid, pinned, target=None):
+    target = ensure_schema(target)
+    _arcade("UPDATE lc_messages SET pinned=:p_pin, updated_at=:p_up WHERE id=:id",
+            {"p_pin": bool(pinned), "p_up": _now(), "id": mid}, target, kind="command")
+    return get_message(mid, target)
+
+
+def list_pins(scope, parent_id, target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_messages WHERE scope=:s AND parent_id=:p AND pinned=true "
+                   "AND deleted=false ORDER BY seq DESC LIMIT 200",
+                   {"s": scope, "p": parent_id}, target)
+    reactions = _reactions_for([r.get("id") for r in rows], target)
+    return [_shape_message(r, reactions) for r in rows]
+
+
+def thread_summary(scope, parent_id, target=None):
+    """For each thread root in this channel: reply count + last reply seq."""
+    target = ensure_schema(target)
+    rows = _arcade("SELECT thread_id, count(*) AS c, max(seq) AS last FROM lc_messages "
+                   "WHERE scope=:s AND parent_id=:p AND thread_id<>'' AND deleted=false "
+                   "GROUP BY thread_id LIMIT 1000", {"s": scope, "p": parent_id}, target)
+    return {r.get("thread_id"): {"count": r.get("c") or 0, "last": r.get("last") or 0}
+            for r in rows if r.get("thread_id")}
+
+
+def search_messages(scope, parent_id, query, limit=50, target=None):
+    """Scan + decrypt + substring match (content is encrypted at rest, so search is app-side).
+    E2EE messages are unsearchable by design (the server can't read them)."""
+    target = ensure_schema(target)
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    rows = _arcade("SELECT FROM lc_messages WHERE scope=:s AND parent_id=:p AND deleted=false "
+                   "ORDER BY seq DESC LIMIT 4000", {"s": scope, "p": parent_id}, target)
+    out, ids = [], []
+    for r in rows:
+        if r.get("e2ee"):
+            continue
+        text = crypto.decrypt(r.get("content") or "")
+        if q in (text or "").lower():
+            ids.append(r.get("id"))
+            out.append(r)
+        if len(out) >= limit:
+            break
+    reactions = _reactions_for(ids, target)
+    return [_shape_message(r, reactions) for r in out]
+
+
+def _raw_message(mid, target):
+    rows = _arcade("SELECT FROM lc_messages WHERE id=:id LIMIT 1", {"id": mid}, target)
+    return rows[0] if rows else None
+
+
+def _norm_attachments(items):
+    out = []
+    for a in (items or [])[:10]:
+        if not isinstance(a, dict):
+            continue
+        out.append({
+            "id": a.get("id") or f"att_{uuid.uuid4().hex[:10]}",
+            "filename": (a.get("filename") or "file")[:200],
+            "content_type": (a.get("content_type") or "application/octet-stream")[:100],
+            "size": int(a.get("size") or 0),
+            "width": int(a.get("width") or 0), "height": int(a.get("height") or 0),
+            "url": (a.get("url") or "")[:1024],
+            "is_spoiler": bool(a.get("is_spoiler")),
+        })
+    return out
+
+
+def _norm_media(m):
+    if not isinstance(m, dict) or not m.get("url"):
+        return None
+    return {
+        "url": (m.get("url") or "")[:2048],
+        "preview": (m.get("preview") or m.get("url") or "")[:2048],
+        "width": int(m.get("width") or 0), "height": int(m.get("height") or 0),
+        "name": (m.get("name") or "")[:120], "id": (m.get("id") or "")[:120],
+    }
+
+
+def _shape_message(r, reactions_map):
+    e2ee = bool(r.get("e2ee"))
+    raw = r.get("content") or ""
+    if r.get("deleted"):
+        content = ""
+    elif e2ee:
+        content = raw[4:] if raw.startswith("e2e:") else raw  # ciphertext for the client to decrypt
+    else:
+        content = crypto.decrypt(raw)
+    rid = r.get("id")
+    return {
+        "id": rid, "scope": r.get("scope"), "parent_id": r.get("parent_id"),
+        "thread_id": r.get("thread_id") or "",
+        "author_id": r.get("author_id"), "author_name": r.get("author_name"),
+        "author_avatar": r.get("author_avatar") or "",
+        "kind": r.get("kind") or "text",
+        "content": content, "e2ee": e2ee,
+        "mentions": r.get("mentions") or [], "mention_everyone": bool(r.get("mention_everyone")),
+        "reply_to": r.get("reply_to") or "",
+        "attachments": r.get("attachments") or [],
+        "gif": r.get("gif"), "sticker": r.get("sticker"),
+        "embeds": r.get("embeds") or [],
+        "pinned": bool(r.get("pinned")), "edited": bool(r.get("edited")),
+        "deleted": bool(r.get("deleted")),
+        "reactions": (reactions_map or {}).get(rid, []),
+        "created_at": r.get("created_at"), "updated_at": r.get("updated_at"),
+        "seq": r.get("seq") or 0,
+    }
+
+
+# ── reactions ─────────────────────────────────────────────────────────────────
+def add_reaction(mid, emoji, target=None):
+    target = ensure_schema(target)
+    uid = active_user().get("id")
+    if not uid or not emoji:
+        return None
+    emoji = str(emoji)[:64]
+    exists = _arcade("SELECT FROM lc_reactions WHERE message_id=:m AND emoji=:e AND user_id=:u LIMIT 1",
+                     {"m": mid, "e": emoji, "u": uid}, target)
+    if not exists:
+        doc = {"id": f"rx_{uuid.uuid4().hex[:14]}", "message_id": mid, "emoji": emoji,
+               "user_id": uid, "created_at": _now()}
+        _arcade("INSERT INTO lc_reactions CONTENT :doc", {"doc": doc}, target, kind="command")
+    return _reactions_for([mid], target).get(mid, [])
+
+
+def remove_reaction(mid, emoji, target=None):
+    target = ensure_schema(target)
+    uid = active_user().get("id")
+    _arcade("DELETE FROM lc_reactions WHERE message_id=:m AND emoji=:e AND user_id=:u",
+            {"m": mid, "e": str(emoji)[:64], "u": uid}, target, kind="command")
+    return _reactions_for([mid], target).get(mid, [])
+
+
+def _reactions_for(message_ids, target):
+    ids = [i for i in (message_ids or []) if i]
+    if not ids:
+        return {}
+    # ArcadeDB supports `field IN :list`
+    rows = _arcade("SELECT FROM lc_reactions WHERE message_id IN :ids LIMIT 20000",
+                   {"ids": ids}, target)
+    agg = {}
+    for r in rows:
+        m, e, u = r.get("message_id"), r.get("emoji"), r.get("user_id")
+        bucket = agg.setdefault(m, {})
+        bucket.setdefault(e, []).append(u)
+    out = {}
+    for m, emap in agg.items():
+        out[m] = [{"emoji": e, "users": us, "count": len(us)} for e, us in emap.items()]
+    return out
+
+
+# ── read state / unread badges ─────────────────────────────────────────────────
+def _read_id(uid, scope, parent_id):
+    return f"{uid}:{scope}:{parent_id}"
+
+
+def set_read(scope, parent_id, last_seq, target=None):
+    target = ensure_schema(target)
+    uid = active_user().get("id")
+    if not uid:
+        return None
+    rid = _read_id(uid, scope, parent_id)
+    _arcade("DELETE FROM lc_read WHERE id=:id", {"id": rid}, target, kind="command")
+    doc = {"id": rid, "user_id": uid, "scope": scope, "parent_id": parent_id,
+           "last_seq": int(last_seq or 0), "last_read_at": _now()}
+    _arcade("INSERT INTO lc_read CONTENT :doc", {"doc": doc}, target, kind="command")
+    return doc
+
+
+def get_read_map(user_id=None, target=None):
+    target = ensure_schema(target)
+    uid = user_id or active_user().get("id")
+    rows = _arcade("SELECT FROM lc_read WHERE user_id=:u LIMIT 5000", {"u": uid}, target)
+    return {f"{r.get('scope')}:{r.get('parent_id')}": int(r.get("last_seq") or 0) for r in rows}
+
+
+def unread_counts(user_id=None, channel_ids=None, room_ids=None, target=None):
+    """For each visible channel/room: {unread, mentions, last_seq}. Computed by comparing the
+    user's read cursor to the latest message seq per parent (scan-based; workspace scale)."""
+    target = ensure_schema(target)
+    uid = user_id or active_user().get("id")
+    read = get_read_map(uid, target)
+    out = {}
+
+    def _scan(scope, pid):
+        key = f"{scope}:{pid}"
+        last_read = read.get(key, 0)
+        rows = _arcade("SELECT seq, mentions, mention_everyone, author_id FROM lc_messages "
+                       "WHERE scope=:s AND parent_id=:p AND deleted=false AND seq>:c "
+                       "ORDER BY seq ASC LIMIT 500",
+                       {"s": scope, "p": pid, "c": last_read}, target)
+        unread = 0
+        mentions = 0
+        last = last_read
+        for r in rows:
+            if r.get("author_id") == uid:
+                last = max(last, r.get("seq") or 0)
+                continue
+            unread += 1
+            if uid in (r.get("mentions") or []) or r.get("mention_everyone"):
+                mentions += 1
+            last = max(last, r.get("seq") or 0)
+        out[key] = {"unread": unread, "mentions": mentions, "last_seq": last}
+
+    for cid in (channel_ids or []):
+        _scan("channel", cid)
+    for rid in (room_ids or []):
+        _scan("room", rid)
+    return out
+
+
+# ── attachments (metadata; bytes on disk) ──────────────────────────────────────
+def create_attachment(meta, target=None):
+    target = ensure_schema(target)
+    doc = {
+        "id": meta.get("id") or f"att_{uuid.uuid4().hex[:12]}",
+        "message_id": meta.get("message_id") or "",
+        "filename": (meta.get("filename") or "file")[:200],
+        "content_type": (meta.get("content_type") or "application/octet-stream")[:100],
+        "size": int(meta.get("size") or 0),
+        "width": int(meta.get("width") or 0), "height": int(meta.get("height") or 0),
+        "stored_path": meta.get("stored_path") or "",
+        "is_spoiler": bool(meta.get("is_spoiler")),
+        "uploaded_by": active_user().get("id") or "",
+        "workspace_id": active_workspace_id(),
+        "created_at": _now(),
+    }
+    _arcade("INSERT INTO lc_attachments CONTENT :doc", {"doc": doc}, target, kind="command")
+    return doc
+
+
+def get_attachment(aid, target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_attachments WHERE id=:id LIMIT 1", {"id": aid}, target)
+    return rows[0] if rows else None
+
+
+# ── E2EE device public keys ─────────────────────────────────────────────────────
+def register_device(device_id, pub_jwk, target=None):
+    target = ensure_schema(target)
+    uid = active_user().get("id")
+    if not uid or not device_id:
+        return None
+    did = f"{uid}:{device_id}"
+    _arcade("DELETE FROM lc_devices WHERE id=:id", {"id": did}, target, kind="command")
+    doc = {"id": did, "user_id": uid, "device_id": device_id,
+           "pub_jwk": json.dumps(pub_jwk) if not isinstance(pub_jwk, str) else pub_jwk,
+           "created_at": _now()}
+    _arcade("INSERT INTO lc_devices CONTENT :doc", {"doc": doc}, target, kind="command")
+    return {"device_id": device_id}
+
+
+def get_devices(user_id, target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_devices WHERE user_id=:u LIMIT 50", {"u": user_id}, target)
+    out = []
+    for r in rows:
+        try:
+            jwk = json.loads(r.get("pub_jwk")) if isinstance(r.get("pub_jwk"), str) else r.get("pub_jwk")
+        except Exception:
+            jwk = None
+        if jwk:
+            out.append({"user_id": r.get("user_id"), "device_id": r.get("device_id"), "pub_jwk": jwk})
+    return out
+
+
+# ── custom emoji ────────────────────────────────────────────────────────────────
+def list_emojis(target=None):
+    target = ensure_schema(target)
+    rows = _arcade("SELECT FROM lc_emojis ORDER BY created_at ASC LIMIT 500", None, target)
+    return [{"id": r.get("id"), "name": r.get("name"), "url": r.get("url")} for r in rows]
+
+
+def create_emoji(name, url, target=None):
+    target = ensure_schema(target)
+    doc = {"id": f"emj_{uuid.uuid4().hex[:10]}", "name": (name or "")[:60], "url": (url or "")[:1024],
+           "created_by": active_user().get("id") or "", "created_at": _now()}
+    _arcade("INSERT INTO lc_emojis CONTENT :doc", {"doc": doc}, target, kind="command")
+    return {"id": doc["id"], "name": doc["name"], "url": doc["url"]}
+
+
+# ── workspace roster (reuses auth membership) ────────────────────────────────────
+def roster(target=None):
+    """The workspace members — the people you can DM / add to channels & groups."""
+    wid = active_workspace_id()
+    if not wid or not _auth_store:
+        return []
+    try:
+        rows = _auth_store.list_members_with_users(wid)
+    except Exception as e:
+        print("[livechat] roster failed:", e)
+        return []
+    out = []
+    for mu in rows:
+        u = mu.get("user") or {}
+        m = mu.get("member") or {}
+        out.append({
+            "id": u.get("id"), "name": u.get("name") or (u.get("email") or "").split("@")[0],
+            "email": u.get("email") or "", "avatar": u.get("avatar") or "",
+            "role": m.get("role") or "member", "tag": m.get("tag") or "",
+        })
+    return out

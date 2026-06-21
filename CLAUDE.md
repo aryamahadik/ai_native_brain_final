@@ -1217,6 +1217,101 @@ from account overrides, list_workspaces N+1, impersonate-token GC, misleading se
 rejected. Verified live in the preview against the real 9 accounts (login both themes · plan change + discount
 + limit override all write + audit · all 8 sections · 0 console errors). `admin-portal/README.md` has run steps.
 
+## 0ac. LIVE CHAT — Discord-style real-time team chat (BUILT 2026-06-21, full spec LIVECHAT.md)
+
+The **Live chat** nav section (was placeholder) is a full Discord text-chat clone in the host theme:
+the workspace IS the "server" — a default public **#general** + admin-created public/**private**
+channels in collapsible categories, plus **1:1 DMs**, **group DMs**, and the Discord
+**forward-a-message-to-≥2-people-→-creates-a-group** flow. Reactions, an emoji picker (463 emoji,
+categories+search+skin-tones), GIFs (Tenor/Giphy proxy), built-in emoji-glyph stickers, replies,
+edit/delete/pin, mentions+@everyone, threads-model, unread+mention badges, presence
+(online/idle/dnd/offline), typing indicators, member list, search, file uploads, link unfurl. Live
+delivery is **native WebSockets** (no external broker).
+
+**NEW backend package `livechat/`** (workspace-scoped via the `auth.context` contextvar, same as
+calevents/products): `store.py` (9 ArcadeDB doc types `lc_*`; **no indexes**, INSERT CONTENT +
+neutral `:p_*` SET params, `_seq()` µs order key), `crypto.py` (**AES-256-GCM at-rest** on
+`lc_messages.content`, `lc1:` envelope; key `LIVECHAT_ENC_KEY` or generated `.livechat_enc_key`),
+`realtime.py` (in-process connection Manager: per-conn outbound queue+writer task, presence,
+thread-safe `publish()` via `run_coroutine_threadsafe` so SYNC REST handlers broadcast onto the
+loop — **single uvicorn worker**), `api_routes.py` (all `/api/livechat/*` + the `/api/livechat/ws`
+WebSocket; the WS authenticates its OWN handshake from the `atmos_session` cookie because the ASGI
+gate skips websockets, and enforces an **Origin allowlist** = CSWSH defense before accept).
+Registered in `server.py` via `from livechat import api_routes; api_routes.register(app)` (right
+after the ingest register). `matrix_adapter.py` = OPTIONAL Tuwunel/Matrix E2EE-federation bridge,
+off unless `LIVECHAT_MATRIX=1`.
+
+**Frontend `components/livechat/`**: LiveChatPage (shell+socket+state), Sidebars (ServerSidebar +
+DirectSidebar), ChatArea (header/list/pins/search/typing/composer), MessageItem, Composer,
+ExpressionPicker, MemberList, modals (create-channel/new-conversation/forward), markdown.js,
+emojiData.js, stickers.js, util.js, livechat.css (`lc-` prefix, host V7 tokens, dark+light). Clients
+`lib/livechatApi.js` (REST), `lib/livechatSocket.js` (WS reconnect+heartbeat+outbox),
+`lib/e2ee.js` (Web-Crypto ECDH+AES-GCM 1:1-DM E2EE). Wired in `app/page.js` as
+`activeSection==='livechat'`, keyed by workspace id.
+
+**GOTCHA fixed:** the markdown renderer's inline emoji `<span class="lc-emoji">` collided with the
+emoji-picker BUTTON class `.lc-emoji` (width:100%/aspect-ratio:1 → blew each inline emoji into its
+own full-width centered block) → renamed the picker button to **`.lc-emoji-btn`**; `.lc-emoji` is
+now inline-only. Also removed the message-list bottom spacer (few messages anchor at top like
+Discord) and pass the real **workspaceName** (was showing the user's name as the server name).
+
+**SECURITY (SOC 2-aligned, default = transport + at-rest + audit + RBAC + per-workspace isolation,
+NOT blanket E2EE** — the product's AI/search reads chat content): TLS+WSS+Origin-allowlist in
+transit; AES-256-GCM at rest; admin-gated channel mgmt + member-gated private channels; channel
+create/delete audited via `activity.record`. **Opt-in true E2EE for 1:1 DMs** (browser Web Crypto,
+non-extractable key in IndexedDB, server stores only `e2e:` ciphertext, device pubkeys in
+`lc_devices`). **Optional Matrix/Tuwunel** Olm/Megolm bridge via `matrix_adapter.py` + `matrix-js-sdk`
+(the standards-based E2EE/federation path; user supplies `MATRIX_BASE_URL`/`MATRIX_SERVER_NAME`/
+`MATRIX_ACCESS_TOKEN` + a Tuwunel homeserver — docker run + env in the adapter header).
+
+**The ONE external API to supply:** `TENOR_API_KEY` (or `GIPHY_API_KEY`) in `.env` enables the GIF
+picker; without it the GIF tab shows a "set the key" note (everything else works keyless). Knobs:
+`LIVECHAT_ENC_KEY`, `LIVECHAT_MAX_UPLOAD` (25MB), `LIVECHAT_WS_ORIGINS`, `LIVECHAT_MATRIX`+`MATRIX_*`.
+
+**Verified:** backend integration test on a scratch DB 20/20 (bootstrap/#general, at-rest encrypt
+round-trip, send/list, reaction aggregation, edit/pin/delete, private-channel RBAC, idempotent DM,
+group+forward-seed, unread+mark-read, search) + dropped. Live UI E2E on an ephemeral test account
+(+teammate, cleaned up, DBs dropped): Discord layout in the host dark theme, live markdown send
+(bold/emoji/spoiler/code), WS presence (online/offline), member list w/ owner crown, emoji picker,
+admin create of a private member-gated channel, DM send — 0 console errors.
+
+**POLISH PASS (2026-06-21, per user feedback "match OUR theme not Discord's, de-glitch icons, move
+presence to the master panel, make it alive"):** (1) **Theme** — the livechat surfaces are now
+DERIVED from the platform design tokens via `color-mix(in oklab, var(--canvas), var(--ink) N%)` (so
+it tracks the app in light+dark; no more hardcoded Discord greys) and all active/accent states use
+`var(--accent)` (cobalt); headers use `--font-display` (Fraunces). (2) **Icons** — the glitchy
+emoji-glyph buttons (📌👥➤✉😊…) were ALL replaced by a clean inline-SVG set matching the platform
+sprite style: NEW `components/livechat/icons.js` (`<Icon name size />`, 24-grid, stroke=currentColor,
+round caps) used across rail/sidebar/header/composer/message-toolbar/picker. (3) **Profile relocated**
+— the bottom-of-sidebar UserPanel was REMOVED from both sidebars; presence (online/idle/dnd/invisible)
+now lives on the **MasterPanel account button** as a status dot + popover menu (NEW `lib/presence.js`
+= localStorage + `atmos-presence-change` event; MasterPanel renders the dot/menu, LiveChatPage
+subscribes via `onPresence` and broadcasts over the WS on connect + change). (4) **Alive header/composer**
+— search has an inset magnifier + focus-expand, the members/pins toggles get an accent active state,
+the composer has an accent focus-glow + paper-plane send. (5) **Authors prominent** — `.lc-msg-author`
+bumped (weight 650, strong ink) + colored avatars per user. GOTCHA: the master status menu must NOT
+be `left:50%/translateX(-50%)` (the avatar sits at the sidebar's far left → menu clipped off-screen);
+anchor it `left:-2px`. Verified live: cobalt-themed Discord layout, clean SVG icons throughout, no
+bottom profile panel, green presence dot + 4-status menu on the master panel, prominent authors.
+
+**AVATAR FIX (2026-06-21, user: "the avatars are not visible — put the exact user avatar throughout"):**
+livechat's `util.js` `Avatar` was drawing colored INITIALS instead of the real DiceBear character
+avatars the rest of the app uses (`lib/avatars.js`). Fixed: the livechat Avatar now renders
+`<RealAvatar id={avatar} seed={…} rounded={false} style={{borderRadius:'50%'}}>` (the SAME
+`lib/avatars` component as the MasterPanel/team/settings), with a presence-dot overlay + a group
+glyph for group DMs. The avatar id already flowed through (`store.roster()[].avatar`, bootstrap
+`me.avatar`, message `author_avatar`); every call site now passes `avatar=` (+ `seed=email||name`
+for the no-avatar fallback): MessageItem (resolves from the LIVE `rosterMap[author_id]` so a user's
+avatar matches everywhere, snapshot as fallback), MemberList, DirectSidebar (DM = peer's avatar,
+group = glyph), ChatArea DM header, Composer mention autocomplete, and the create/new-conv/forward
+modals. So every user shows their real chosen cartoon avatar across the whole live-chat UI. **Also
+hardened the first-open path:** a brand-new workspace's FIRST `/api/livechat/bootstrap` provisions
+9 ArcadeDB types and can hit a transient → was surfacing as a 500 ("Failed to fetch", since a 500
+bypasses CORS — §0z). Fix: `store.ensure_schema` only caches `_ready` when ALL types created (a
+transient is retried next call, not silently marked done), and `LiveChatPage` retries bootstrap up
+to 4× with backoff (also rides over the §0d dev-reload race). Verified: real avatars render in the
+message author, member list, and master panel (all consistent); bootstrap 200 with `me.avatar:a7`.
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

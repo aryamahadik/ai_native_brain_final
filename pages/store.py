@@ -305,9 +305,11 @@ def _shape_page(r):
         "cover": r.get("cover") or "",
         "parent_id": r.get("parent_id") or None,
         "owner": r.get("owner") if isinstance(r.get("owner"), dict) else {},
-        # 'public' = visible to the whole workspace; 'private' = only the owner. Legacy pages with no
-        # field were already workspace-visible → default 'public' (backward compatible).
-        "visibility": r.get("visibility") if r.get("visibility") in ("public", "private") else "public",
+        # 'public' = visible to the whole workspace; 'private' = only the owner; 'restricted' = only the
+        # users in `audience` (+ the owner) — used for meeting-transcript pages (attendees only). Legacy
+        # pages with no field were already workspace-visible → default 'public' (backward compatible).
+        "visibility": r.get("visibility") if r.get("visibility") in ("public", "private", "restricted") else "public",
+        "audience": [str(x) for x in r.get("audience")] if isinstance(r.get("audience"), list) else [],
         "layout": r.get("layout") if r.get("layout") in ("flow", "canvas") else "flow",  # block layout mode
         "locked": bool(r.get("locked")),        # page is read-only (edit-locked)
         "verified": bool(r.get("verified")),    # page marked verified/trusted
@@ -327,26 +329,35 @@ def _current_uid():
 
 
 def _can_see(r):
-    """Security gate: a PRIVATE page is visible only to its owner; PUBLIC pages to the whole workspace.
-    Workspace isolation is already enforced by the per-workspace DB; this adds the per-user private layer."""
-    vis = r.get("visibility") if r.get("visibility") in ("public", "private") else "public"
+    """Security gate: a PRIVATE page is visible only to its owner; a RESTRICTED page only to its `audience`
+    (+ the owner) — e.g. a meeting transcript visible to the meeting's attendees; PUBLIC pages to the whole
+    workspace. Workspace isolation is already enforced by the per-workspace DB; this adds the per-user layer."""
+    vis = r.get("visibility") if r.get("visibility") in ("public", "private", "restricted") else "public"
     if vis == "public":
         return True
     owner = r.get("owner") if isinstance(r.get("owner"), dict) else {}
     oid = owner.get("id") or ""
     uid = _current_uid()
-    # if we can't identify the user (auth off / legacy), don't hide — fail open within the workspace
+    if vis == "restricted":
+        # attendee-scoped: only audience user-ids (+ the owner/organizer) see it. Fail open ONLY when we
+        # truly can't identify the user (auth off / single-user dev) — otherwise a non-attendee is hidden.
+        if not uid:
+            return True
+        aud = [str(x) for x in (r.get("audience") or [])]
+        return (uid in aud) or (bool(oid) and oid == uid)
+    # private — if we can't identify the user (auth off / legacy), don't hide — fail open within the workspace
     if not uid or not oid:
         return True
     return oid == uid
 
 
 # ── CRUD ───────────────────────────────────────────────────────────────────────────────────────────
-def create_page(title="", icon="", parent_id=None, visibility="private", is_folder=False, kind=None, target=None):
+def create_page(title="", icon="", parent_id=None, visibility="private", is_folder=False, kind=None,
+                target=None, audience=None, owner=None):
     target = ensure_schema(target)
     now = _now()
     pid = f"pg_{uuid.uuid4().hex[:12]}"
-    vis = visibility if visibility in ("public", "private") else "private"
+    vis = visibility if visibility in ("public", "private", "restricted") else "private"
     kind = kind if kind in ("page", "folder", "transcript", "initiatives") else ("folder" if is_folder else "page")
     # new pages sort to the top: order = -now-epoch-ish via a descending counter (use a large base − count)
     try:
@@ -355,9 +366,14 @@ def create_page(title="", icon="", parent_id=None, visibility="private", is_fold
     except Exception:
         mx = 0
     doc = {
-        "id": pid, "workspace_id": _active_workspace_id(), "owner": _owner_fields(),
+        # owner may be passed explicitly (e.g. a meeting-transcript page created in a background thread with
+        # no request context → set the organizer as owner); otherwise it's the active request user.
+        "id": pid, "workspace_id": _active_workspace_id(),
+        "owner": owner if isinstance(owner, dict) and owner.get("id") else _owner_fields(),
         "parent_id": (parent_id or None), "title": (title or "")[:300], "icon": (icon or "")[:40],
-        "visibility": vis, "is_folder": bool(is_folder), "kind": kind,
+        "visibility": vis,
+        "audience": [str(x) for x in audience][:300] if isinstance(audience, list) else [],
+        "is_folder": bool(is_folder), "kind": kind,
         "pos": mx + 1.0, "archived": False, "rev": 0, "created_at": now, "updated_at": now,
     }
     _arcade(f"INSERT INTO {_PAGES} CONTENT :doc", {"doc": doc}, target, kind="command")
@@ -417,6 +433,43 @@ def ensure_initiatives_folder(target=None):
                            is_folder=True, kind="initiatives", target=target)
 
 
+_date_folder_lock = threading.Lock()
+
+
+def ensure_date_folder(date_str, target=None):
+    """Find (or create) a 'YYYY-MM-DD' subfolder UNDER the pinned Transcript folder. Idempotent — so all
+    the meetings on one day land in the same date folder (Transcript / <date> / <meeting page>). The date
+    folder is a normal workspace-visible container; the meeting pages inside carry their own per-attendee
+    'restricted' visibility, so a non-attendee sees the (possibly empty) date folder but not the pages."""
+    target = ensure_schema(target)
+    folder = ensure_transcript_folder(target=target)
+    parent_id = (folder or {}).get("id")
+    if not parent_id:
+        return None
+    date_str = (str(date_str or "").strip() or _now()[:10])[:32]
+
+    def _find():
+        try:
+            rows = _arcade(
+                f"SELECT FROM {_PAGES} WHERE parent_id=:p AND title=:t AND is_folder=true "
+                f"AND (archived IS NULL OR archived=false) LIMIT 1",
+                {"p": parent_id, "t": date_str}, target)
+            return _shape_page(rows[0]) if rows else None
+        except Exception as e:
+            print("[pages] date folder lookup failed:", e)
+            return None
+
+    f = _find()
+    if f:
+        return f
+    with _date_folder_lock:
+        f = _find()
+        if f:
+            return f
+        return create_page(title=date_str, icon="📅", parent_id=parent_id, visibility="public",
+                           is_folder=True, kind="folder", target=target)
+
+
 def list_pages(include_archived=False, target=None):
     target = ensure_schema(target)
     where = "" if include_archived else " WHERE (archived IS NULL OR archived = false)"
@@ -466,7 +519,9 @@ def update_page_meta(pid, patch, target=None):
     sets, params = [], {"id": pid, "pgup": _now()}
     if "visibility" in patch:
         v = patch.get("visibility")
-        sets.append("visibility=:pgvis"); params["pgvis"] = v if v in ("public", "private") else "public"
+        sets.append("visibility=:pgvis"); params["pgvis"] = v if v in ("public", "private", "restricted") else "public"
+    if "audience" in patch and isinstance(patch.get("audience"), list):
+        sets.append("audience=:pgaud"); params["pgaud"] = [str(x) for x in patch.get("audience")][:300]
     if "layout" in patch:
         lv = patch.get("layout")
         sets.append("layout=:pglayout"); params["pglayout"] = lv if lv in ("flow", "canvas") else "flow"

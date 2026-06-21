@@ -1,0 +1,446 @@
+'use client';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import './livechat.css';
+import api from '@/lib/livechatApi';
+import { createLiveChatSocket } from '@/lib/livechatSocket';
+import { ServerSidebar, DirectSidebar } from './Sidebars';
+import ChatArea from './ChatArea';
+import MemberList from './MemberList';
+import { CreateChannelModal, NewConversationModal, ForwardModal } from './modals';
+import { Avatar, roomTitle, roomPeerId } from './util';
+import { toast } from '@/lib/notify';
+import * as e2ee from '@/lib/e2ee';
+import Icon from './icons';
+import { getPresence, onPresence } from '@/lib/presence';
+
+const SEND_LIMIT = 80;
+
+export default function LiveChatPage({ user, workspaceName }) {
+  const wsName = workspaceName || user?.name || 'Workspace';
+  const [boot, setBoot] = useState(null);          // {me, is_admin, roster, categories, channels, rooms, presence}
+  const [mode, setMode] = useState('server');      // 'server' | 'dm'
+  const [view, setView] = useState(null);          // {kind, id, channel?, room?, title, topic}
+  const [messages, setMessages] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [unread, setUnread] = useState({});
+  const [presence, setPresence] = useState({});
+  const [typing, setTyping] = useState({});        // viewId -> {uid -> {name, ts}}
+  const [myStatus, setMyStatus] = useState(() => (typeof window !== 'undefined' ? getPresence() : 'online'));
+  const [membersOpen, setMembersOpen] = useState(true);
+  const [e2eeMap, setE2eeMap] = useState({});
+  const [modal, setModal] = useState(null);        // {kind, ...}
+  const [lightbox, setLightbox] = useState(null);
+  const [error, setError] = useState('');
+
+  const sockRef = useRef(null);
+  const viewRef = useRef(null);
+  const peerKeysRef = useRef({});                  // roomId -> [pubJwk]
+  const e2eePlainRef = useRef({});                 // local cache of my own outgoing plaintext (mid -> text)
+
+  const me = boot?.me?.id;
+  const isAdmin = !!boot?.is_admin;
+  const rosterMap = useMemo(() => {
+    const m = {};
+    (boot?.roster || []).forEach((u) => { m[u.id] = u; });
+    if (boot?.me) m[boot.me.id] = { ...(m[boot.me.id] || {}), id: boot.me.id, name: boot.me.name, avatar: boot.me.avatar };
+    return m;
+  }, [boot]);
+
+  useEffect(() => { viewRef.current = view; }, [view]);
+
+  // ── bootstrap ──
+  useEffect(() => {
+    let dead = false;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      try {
+        // retry a few times — the very first bootstrap on a brand-new workspace provisions 9 DB
+        // types (a rare transient), and the dev server reloads on file save (§0d race).
+        let b = null, lastErr = null;
+        for (let attempt = 0; attempt < 4 && !dead; attempt++) {
+          try { b = await api.bootstrap(); lastErr = null; break; }
+          catch (err) { lastErr = err; await sleep(500 * (attempt + 1)); }
+        }
+        if (dead) return;
+        if (!b) throw (lastErr || new Error('Could not load chat'));
+        setBoot(b);
+        setPresence(presenceMapFrom(b.presence));
+        // pick a default view: first channel
+        const first = (b.channels || [])[0];
+        if (first) openChannel(first, b);
+        // E2EE device registration (best-effort)
+        if (e2ee.e2eeSupported()) {
+          try { const dev = await e2ee.getOrCreateDevice(); await api.registerDevice(dev.deviceId, dev.publicJwk); }
+          catch (err) { /* e2ee just won't be available */ }
+        }
+      } catch (e) {
+        setError(e.message || 'Could not load chat');
+      }
+    })();
+    return () => { dead = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── socket ──
+  useEffect(() => {
+    if (!boot) return;
+    const s = createLiveChatSocket();
+    sockRef.current = s;
+    const offs = [];
+    offs.push(s.on('ready', (m) => setPresence(presenceMapFrom(m.presence))));
+    offs.push(s.on('presence', (m) => setPresence(presenceMapFrom(m.users))));
+    offs.push(s.on('message', (m) => onIncomingMessage(m.message, m.nonce)));
+    offs.push(s.on('message_update', (m) => updateMsg(m.message)));
+    offs.push(s.on('message_delete', (m) => { if (sameView(m)) setMessages((ms) => ms.map((x) => x.id === m.id ? { ...x, deleted: true, content: '' } : x)); }));
+    offs.push(s.on('reaction', (m) => { if (sameView(m)) setMessages((ms) => ms.map((x) => x.id === m.message_id ? { ...x, reactions: m.reactions } : x)); }));
+    offs.push(s.on('typing', (m) => onTypingEvent(m)));
+    offs.push(s.on('read', (m) => { setUnread((u) => ({ ...u, [`${m.scope}:${m.parent_id}`]: { ...(u[`${m.scope}:${m.parent_id}`] || {}), unread: 0, mentions: 0 } })); }));
+    offs.push(s.on('channel_new', (m) => setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b)));
+    offs.push(s.on('channel_update', (m) => setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b)));
+    offs.push(s.on('channel_delete', (m) => setBoot((b) => b ? { ...b, channels: (b.channels || []).filter((c) => c.id !== m.id) } : b)));
+    offs.push(s.on('category_new', (m) => setBoot((b) => b ? { ...b, categories: upsert(b.categories, m.category) } : b)));
+    offs.push(s.on('category_update', (m) => setBoot((b) => b ? { ...b, categories: upsert(b.categories, m.category) } : b)));
+    offs.push(s.on('category_delete', (m) => setBoot((b) => b ? { ...b, categories: (b.categories || []).filter((c) => c.id !== m.id) } : b)));
+    offs.push(s.on('room_new', (m) => setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b)));
+    offs.push(s.on('room_update', (m) => setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b)));
+    offs.push(s.on('reconnect', () => { refreshUnread(); s.presence(getPresence()); const v = viewRef.current; if (v) reloadView(v); }));
+    offs.push(s.on('open', () => s.presence(getPresence())));
+    s.connect();
+    return () => { offs.forEach((f) => f()); s.close(); sockRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boot ? boot.me?.id : null]);
+
+  // presence is controlled from the MasterPanel account button; mirror it here + broadcast it
+  useEffect(() => onPresence((s) => { setMyStatus(s); if (sockRef.current) sockRef.current.presence(s); }), []);
+
+  // prune stale typing every 2s
+  useEffect(() => {
+    const t = setInterval(() => {
+      setTyping((tp) => {
+        const now = Date.now(); let changed = false; const next = {};
+        for (const vid of Object.keys(tp)) {
+          const users = {};
+          for (const uid of Object.keys(tp[vid])) {
+            if (now - tp[vid][uid].ts < 8000) users[uid] = tp[vid][uid]; else changed = true;
+          }
+          if (Object.keys(users).length) next[vid] = users;
+        }
+        return changed ? next : tp;
+      });
+    }, 2000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => { if (boot) refreshUnread(); /* eslint-disable-next-line */ }, [boot ? (boot.channels || []).length + (boot.rooms || []).length : 0]);
+
+  const refreshUnread = useCallback(async () => {
+    try { setUnread(await api.getUnread()); } catch { /* ignore */ }
+  }, []);
+
+  function sameView(m) { const v = viewRef.current; return v && m.scope === (v.kind === 'room' ? 'room' : 'channel') && m.parent_id === v.id; }
+
+  // ── decrypt helper for e2ee ──
+  const decryptInto = useCallback(async (msg) => {
+    if (!msg.e2ee) return;
+    if (msg.author_id === me && e2eePlainRef.current[msg.id] != null) {
+      setE2eeMap((mp) => ({ ...mp, [msg.id]: e2eePlainRef.current[msg.id] })); return;
+    }
+    try { const txt = await e2ee.decryptEnvelope(msg.content); setE2eeMap((mp) => ({ ...mp, [msg.id]: txt })); }
+    catch { /* leave undefined → shows lock placeholder */ }
+  }, [me]);
+
+  function onIncomingMessage(msg, nonce) {
+    if (!sameView(msg)) {
+      // bump unread for the other parent
+      const key = `${msg.scope}:${msg.parent_id}`;
+      setUnread((u) => {
+        const cur = u[key] || { unread: 0, mentions: 0 };
+        const mention = (msg.mentions || []).includes(me) || msg.mention_everyone;
+        return { ...u, [key]: { unread: (cur.unread || 0) + 1, mentions: (cur.mentions || 0) + (mention ? 1 : 0), last_seq: msg.seq } };
+      });
+      return;
+    }
+    setMessages((ms) => mergeMessage(ms, msg, nonce));
+    if (msg.e2ee) decryptInto(msg);
+    // I'm viewing it → mark read
+    markReadDebounced(msg.seq);
+  }
+
+  function updateMsg(msg) { if (sameView(msg)) setMessages((ms) => ms.map((x) => x.id === msg.id ? { ...x, ...msg } : x)); }
+
+  function onTypingEvent(m) {
+    if (m.user && m.user.id === me) return;
+    const vid = m.parent_id;
+    setTyping((tp) => ({ ...tp, [vid]: { ...(tp[vid] || {}), [m.user.id]: { name: m.user.name, ts: Date.now() } } }));
+  }
+
+  // ── open views ──
+  const openChannel = useCallback(async (channel, b) => {
+    setMode('server');
+    const v = { kind: 'channel', id: channel.id, channel, title: channel.name, topic: channel.topic };
+    setView(v); viewRef.current = v;
+    await loadMessages(v);
+  }, []);
+
+  const openRoom = useCallback(async (room) => {
+    setMode('dm');
+    const title = roomTitle(room, rosterMap, me);
+    const v = { kind: 'room', id: room.id, room, title, topic: '' };
+    setView(v); viewRef.current = v;
+    // load peer keys for e2ee dm
+    if (room.kind === 'dm' && room.e2ee) {
+      const peer = roomPeerId(room, me);
+      if (peer) { try { const devs = await api.getDevices(peer); peerKeysRef.current[room.id] = devs.map((d) => d.pub_jwk); } catch { /* */ } }
+    }
+    await loadMessages(v);
+  }, [rosterMap, me]);
+
+  async function loadMessages(v) {
+    setMessages([]); setHasMore(false); setE2eeMap({});
+    try {
+      const msgs = await api.listMessages({ scope: v.kind === 'room' ? 'room' : 'channel', parent_id: v.id, limit: SEND_LIMIT });
+      setMessages(msgs);
+      setHasMore(msgs.length >= SEND_LIMIT);
+      msgs.forEach((m) => { if (m.e2ee) decryptInto(m); });
+      const maxSeq = msgs.length ? msgs[msgs.length - 1].seq : 0;
+      doMarkRead(v, maxSeq);
+    } catch (e) { toast(e.message || 'Could not load messages', { type: 'error' }); }
+  }
+
+  async function reloadView(v) {
+    try {
+      const msgs = await api.listMessages({ scope: v.kind === 'room' ? 'room' : 'channel', parent_id: v.id, limit: SEND_LIMIT });
+      setMessages(msgs); setHasMore(msgs.length >= SEND_LIMIT);
+      msgs.forEach((m) => { if (m.e2ee) decryptInto(m); });
+    } catch { /* ignore */ }
+  }
+
+  const onLoadMore = useCallback(async () => {
+    const v = viewRef.current;
+    if (!v || !messages.length) return;
+    setLoadingMore(true);
+    try {
+      const older = await api.listMessages({ scope: v.kind === 'room' ? 'room' : 'channel', parent_id: v.id, before: messages[0].seq, limit: SEND_LIMIT });
+      if (older.length) { setMessages((ms) => [...older, ...ms]); older.forEach((m) => { if (m.e2ee) decryptInto(m); }); }
+      setHasMore(older.length >= SEND_LIMIT);
+    } catch { /* ignore */ }
+    setLoadingMore(false);
+  }, [messages, decryptInto]);
+
+  // ── read state ──
+  function doMarkRead(v, seq) {
+    if (!v || !seq) return;
+    const key = `${v.kind === 'room' ? 'room' : 'channel'}:${v.id}`;
+    setUnread((u) => ({ ...u, [key]: { unread: 0, mentions: 0, last_seq: seq } }));
+    api.markRead(v.kind === 'room' ? 'room' : 'channel', v.id, seq).catch(() => {});
+  }
+  const markReadTimer = useRef(null);
+  function markReadDebounced(seq) {
+    if (markReadTimer.current) clearTimeout(markReadTimer.current);
+    markReadTimer.current = setTimeout(() => { const v = viewRef.current; if (v) doMarkRead(v, seq); }, 400);
+  }
+
+  // ── send ──
+  const onSend = useCallback(async (payload) => {
+    const v = viewRef.current;
+    if (!v) return;
+    const scope = v.kind === 'room' ? 'room' : 'channel';
+    const nonce = `n_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+    let body = { ...payload, scope, parent_id: v.id, nonce };
+
+    // E2EE for a secret DM
+    if (v.room && v.room.e2ee && payload.kind === 'text' && payload.content) {
+      const keys = peerKeysRef.current[v.id];
+      if (keys && keys.length) {
+        try {
+          const ct = await e2ee.encryptForPeers(keys, payload.content);
+          body = { ...body, content: ct, e2ee: true };
+        } catch (e) { toast('Could not encrypt — sending may fail', { type: 'warning' }); }
+      } else {
+        toast('The other person hasn’t enabled secure messaging yet.', { type: 'warning' });
+      }
+    }
+
+    // optimistic
+    const temp = {
+      id: nonce, _temp: true, nonce, scope, parent_id: v.id, thread_id: '',
+      author_id: me, author_name: boot.me.name, author_avatar: boot.me.avatar,
+      kind: payload.kind || 'text', content: payload.content || '', e2ee: !!body.e2ee,
+      mentions: payload.mentions || [], reply_to: payload.reply_to || '',
+      attachments: payload.attachments || [], gif: payload.gif || null, sticker: payload.sticker || null,
+      reactions: [], created_at: new Date().toISOString(), seq: Date.now() * 1000, _pending: true,
+    };
+    setMessages((ms) => [...ms, temp]);
+    if (body.e2ee && payload.content) { /* remember plaintext to show my own message */ e2eePlainRef.current[nonce] = payload.content; setE2eeMap((mp) => ({ ...mp, [nonce]: payload.content })); }
+
+    try {
+      const saved = await api.sendMessage(body);
+      // carry my own plaintext to the real id (e2ee can't decrypt my outgoing)
+      if (body.e2ee && payload.content) { e2eePlainRef.current[saved.id] = payload.content; setE2eeMap((mp) => ({ ...mp, [saved.id]: payload.content })); }
+      setMessages((ms) => mergeMessage(ms, saved, nonce));
+    } catch (e) {
+      toast(e.message || 'Message failed to send', { type: 'error' });
+      setMessages((ms) => ms.filter((m) => m.id !== nonce));
+    }
+  }, [boot, me]);
+
+  const onTyping = useCallback(() => {
+    const v = viewRef.current;
+    if (v && sockRef.current) sockRef.current.typing(v.kind === 'room' ? 'room' : 'channel', v.id);
+  }, []);
+
+  // ── message actions ──
+  const onReact = useCallback(async (mid, emoji) => { try { const r = await api.addReaction(mid, emoji); setMessages((ms) => ms.map((m) => m.id === mid ? { ...m, reactions: r } : m)); } catch { /* */ } }, []);
+  const onUnreact = useCallback(async (mid, emoji) => { try { const r = await api.removeReaction(mid, emoji); setMessages((ms) => ms.map((m) => m.id === mid ? { ...m, reactions: r } : m)); } catch { /* */ } }, []);
+  const onEdit = useCallback(async (mid, content) => {
+    const v = viewRef.current;
+    let body = content;
+    if (v && v.room && v.room.e2ee) { const keys = peerKeysRef.current[v.id]; if (keys && keys.length) { try { body = await e2ee.encryptForPeers(keys, content); e2eePlainRef.current[mid] = content; setE2eeMap((mp) => ({ ...mp, [mid]: content })); } catch { /* */ } } }
+    try { const m = await api.editMessage(mid, body); setMessages((ms) => ms.map((x) => x.id === mid ? { ...x, ...m } : x)); } catch (e) { toast(e.message, { type: 'error' }); }
+  }, []);
+  const onDelete = useCallback(async (mid) => { try { await api.deleteMessage(mid); setMessages((ms) => ms.map((m) => m.id === mid ? { ...m, deleted: true, content: '' } : m)); } catch (e) { toast(e.message, { type: 'error' }); } }, []);
+  const onPin = useCallback(async (mid, pinned) => { try { const m = await api.pinMessage(mid, pinned); setMessages((ms) => ms.map((x) => x.id === mid ? { ...x, ...m } : x)); toast(pinned ? 'Pinned' : 'Unpinned', { type: 'success' }); } catch (e) { toast(e.message, { type: 'error' }); } }, []);
+
+  const onJumpTo = useCallback((mid) => {
+    const el = document.getElementById(`lcmsg-${mid}`);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.style.transition = 'background .2s'; el.style.background = 'var(--lc-mention)'; setTimeout(() => { el.style.background = ''; }, 1200); }
+  }, []);
+
+  // ── channels / categories ──
+  const onCreateChannel = useCallback(async (fields) => {
+    try { const ch = await api.createChannel(fields); setBoot((b) => ({ ...b, channels: upsert(b.channels, ch) })); setModal(null); openChannel(ch); }
+    catch (e) { toast(e.message || 'Could not create channel', { type: 'error' }); }
+  }, [openChannel]);
+  const onDeleteChannel = useCallback(async (cid) => {
+    try { await api.deleteChannel(cid); setBoot((b) => ({ ...b, channels: (b.channels || []).filter((c) => c.id !== cid) })); if (viewRef.current && viewRef.current.id === cid) { const next = (boot.channels || []).find((c) => c.id !== cid); if (next) openChannel(next); } }
+    catch (e) { toast(e.message, { type: 'error' }); }
+  }, [boot, openChannel]);
+
+  // ── DMs / groups ──
+  const onOpenDM = useCallback(async (peerId) => {
+    try { const room = await api.openDM(peerId); setBoot((b) => ({ ...b, rooms: upsert(b.rooms, room) })); openRoom(room); }
+    catch (e) { toast(e.message, { type: 'error' }); }
+  }, [openRoom]);
+  const onCreateGroup = useCallback(async (ids, name) => {
+    try { const res = await api.createGroup(ids, name); if (res.room) { setBoot((b) => ({ ...b, rooms: upsert(b.rooms, res.room) })); openRoom(res.room); setModal(null); } else toast(res.error || 'Could not create group', { type: 'error' }); }
+    catch (e) { toast(e.message, { type: 'error' }); }
+  }, [openRoom]);
+
+  const onForward = useCallback(async ({ people, channels: chans }, message) => {
+    setModal(null);
+    const payload = { content: message.content || '', kind: message.kind || 'text', gif: message.gif, sticker: message.sticker, attachments: message.attachments || [] };
+    try {
+      for (const cid of (chans || [])) { await api.sendMessage({ scope: 'channel', parent_id: cid, ...payload }); }
+      if ((people || []).length === 1) {
+        const room = await api.openDM(people[0]);
+        await api.sendMessage({ scope: 'room', parent_id: room.id, ...payload });
+        setBoot((b) => ({ ...b, rooms: upsert(b.rooms, room) }));
+      } else if ((people || []).length >= 2) {
+        const res = await api.createGroup(people, '', message.id);
+        if (res.room) setBoot((b) => ({ ...b, rooms: upsert(b.rooms, res.room) }));
+      }
+      toast('Forwarded', { type: 'success' });
+    } catch (e) { toast(e.message || 'Forward failed', { type: 'error' }); }
+  }, []);
+
+  // ── derived ──
+  const channels = boot?.channels || [];
+  const categories = boot?.categories || [];
+  const rooms = useMemo(() => (boot?.rooms || []).slice().sort((a, b) => (b.last_message_at || '').localeCompare(a.last_message_at || '')), [boot]);
+  const memberList = useMemo(() => {
+    if (!view) return [];
+    if (view.kind === 'room') return (view.room.member_ids || []).map((id) => rosterMap[id]).filter(Boolean);
+    if (view.channel && view.channel.is_private) return (view.channel.member_ids || []).map((id) => rosterMap[id]).filter(Boolean);
+    return boot?.roster || [];
+  }, [view, boot, rosterMap]);
+  const typingUsers = useMemo(() => {
+    if (!view) return [];
+    const t = typing[view.id] || {};
+    return Object.values(t).map((x) => x.name);
+  }, [typing, view]);
+
+  if (error) return <div className="lc-root"><div className="lc-empty"><div className="lc-empty-emoji">⚠️</div><div>{error}</div></div></div>;
+  if (!boot) return <div className="lc-root"><div className="lc-loading"><div className="lc-spinner" /></div></div>;
+
+  return (
+    <div className="lc-root">
+      {/* server rail */}
+      <div className="lc-rail">
+        <button className={`lc-rail-btn lc-rail-dm ${mode === 'dm' ? 'lc-active' : ''}`} title="Direct Messages" onClick={() => { setMode('dm'); const r = rooms[0]; if (r) openRoom(r); else setView(null); }}><Icon name="message" size={22} /></button>
+        <div className="lc-rail-divider" />
+        <button className={`lc-rail-btn lc-rail-ws ${mode === 'server' ? 'lc-active' : ''}`} title={wsName} onClick={() => { setMode('server'); const c = channels[0]; if (c) openChannel(c); }}>
+          {wsName.slice(0, 2).toUpperCase()}
+        </button>
+      </div>
+
+      {/* sidebar */}
+      {mode === 'server' ? (
+        <ServerSidebar workspaceName={wsName} categories={categories} channels={channels}
+          activeId={view && view.kind === 'channel' ? view.id : null} unread={unread} isAdmin={isAdmin}
+          onSelectChannel={(c) => openChannel(c)} onCreateChannel={(catId) => setModal({ kind: 'channel', catId })}
+          onDeleteChannel={onDeleteChannel} />
+      ) : (
+        <DirectSidebar rooms={rooms} roster={boot.roster} activeId={view && view.kind === 'room' ? view.id : null}
+          unread={unread} rosterMap={rosterMap} presence={presence} me={me}
+          onSelectRoom={(r) => openRoom(r)} onNewConversation={() => setModal({ kind: 'newconv' })}
+          onOpenDM={onOpenDM} />
+      )}
+
+      {/* main */}
+      <div className="lc-main">
+        {view ? (
+          <div className="lc-body">
+            <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
+              isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
+              channels={channels} hasMore={hasMore} loadingMore={loadingMore}
+              lastReadSeq={(unread[`${view.kind === 'room' ? 'room' : 'channel'}:${view.id}`] || {}).last_seq || 0}
+              onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}
+              onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
+              onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={() => {}}
+              onToggleMembers={() => setMembersOpen((o) => !o)} membersOpen={membersOpen} onJumpTo={onJumpTo} />
+            {membersOpen && view.kind !== 'room' && (
+              <MemberList members={memberList} presence={presence} me={me} onOpenDM={onOpenDM} onOpenProfile={() => {}} />
+            )}
+          </div>
+        ) : (
+          <div className="lc-empty"><div className="lc-empty-emoji">💬</div><h2 style={{ margin: 0 }}>No conversation open</h2><p>Pick a channel or start a DM.</p></div>
+        )}
+      </div>
+
+      {/* modals */}
+      {modal?.kind === 'channel' && (
+        <CreateChannelModal roster={boot.roster} categories={categories} me={me}
+          onCreate={(f) => onCreateChannel({ ...f, category_id: f.category_id || modal.catId || '' })} onClose={() => setModal(null)} />
+      )}
+      {modal?.kind === 'newconv' && (
+        <NewConversationModal roster={boot.roster} me={me} onClose={() => setModal(null)} onOpenDM={(id) => { setModal(null); onOpenDM(id); }} onCreateGroup={onCreateGroup} />
+      )}
+      {modal?.kind === 'forward' && (
+        <ForwardModal message={modal.msg} roster={boot.roster} channels={channels} me={me} onClose={() => setModal(null)} onForward={onForward} />
+      )}
+
+      {/* lightbox */}
+      {lightbox && (
+        <div className="lc-scrim" style={{ zIndex: 700 }} onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="" style={{ maxWidth: '90vw', maxHeight: '90vh', borderRadius: 8 }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── helpers ──
+function presenceMapFrom(users) { const m = {}; (users || []).forEach((u) => { m[u.id] = u.status || 'online'; }); return m; }
+function upsert(list, item) { const arr = (list || []).filter((x) => x.id !== item.id); arr.push(item); return arr; }
+function mergeMessage(ms, msg, nonce) {
+  // replace optimistic temp (by nonce) or an existing copy (by id); else append, keeping seq order
+  let replaced = false;
+  let out = ms.map((m) => {
+    if ((nonce && m.nonce === nonce) || m.id === msg.id) { replaced = true; return msg; }
+    return m;
+  });
+  if (!replaced) out = [...ms, msg];
+  out.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+  return out;
+}

@@ -33,3 +33,7 @@ Thumbs.db
 # chat durability file-backup (host-side, contains chat data)
 .chat_backup/
 .creds/
+
+# live chat
+.livechat_enc_key
+livechat_uploads/

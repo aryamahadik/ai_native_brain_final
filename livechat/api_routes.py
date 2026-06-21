@@ -1,0 +1,718 @@
+"""livechat.api_routes — REST + WebSocket endpoints for the live chat section.
+
+register(app) mounts everything under /api/livechat/*. The ASGI AuthMiddleware already gates the
+HTTP routes (session + active workspace) and binds the workspace-DB contextvar; the WebSocket
+route is NOT gated by that middleware (it only handles http scopes), so /ws authenticates the
+handshake itself from the session cookie and binds the context for the connection's lifetime.
+"""
+import ipaddress
+import os
+import re
+import socket
+import uuid
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+from anyio import to_thread
+from fastapi import (WebSocket, WebSocketDisconnect, UploadFile, File, Form,
+                     Query, Body, Request, HTTPException)
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+
+from . import store, realtime, crypto
+
+try:
+    from auth import context as actx
+    from auth import deps as adeps
+    from auth import store as astore
+    from auth import security as asec
+except Exception:  # pragma: no cover
+    actx = adeps = astore = asec = None
+
+try:
+    import activity
+except Exception:
+    activity = None
+
+_UPLOAD_DIR = Path(__file__).resolve().parent.parent / "livechat_uploads"
+_MAX_UPLOAD = int(os.environ.get("LIVECHAT_MAX_UPLOAD", str(25 * 1024 * 1024)))  # 25 MB
+_ADMIN_ROLES = {"owner", "admin"}
+
+# WebSocket Origin allowlist (CSWSH defense — same-origin policy does NOT protect a raw WS upgrade,
+# so we must validate the Origin header BEFORE accepting). Mirrors the server's CORS allowlist; add
+# extra origins via LIVECHAT_WS_ORIGINS (comma-separated).
+_WS_ORIGINS = {
+    "http://localhost:3007", "http://127.0.0.1:3007",
+    "http://localhost:3000", "http://127.0.0.1:3000",
+    "http://localhost:3001", "http://127.0.0.1:3001",
+}
+for _o in (os.environ.get("LIVECHAT_WS_ORIGINS", "") or "").split(","):
+    _o = _o.strip()
+    if _o:
+        _WS_ORIGINS.add(_o)
+
+
+def _ws_origin_ok(ws):
+    origin = ws.headers.get("origin")
+    if not origin:
+        return True  # native/non-browser clients send no Origin; cookie auth still gates them
+    return origin in _WS_ORIGINS
+
+
+# ── context / auth helpers ──────────────────────────────────────────────────────
+def _me():
+    try:
+        return actx.active_user() or {}
+    except Exception:
+        return {}
+
+
+def _wid():
+    try:
+        return actx.active_workspace_id() or ""
+    except Exception:
+        return ""
+
+
+def _role():
+    me, wid = _me(), _wid()
+    if not (me and wid and astore):
+        return "member"
+    try:
+        m = astore.get_membership(me.get("id"), wid)
+        return (m or {}).get("role") or "member"
+    except Exception:
+        return "member"
+
+
+def _is_admin():
+    return _role() in _ADMIN_ROLES
+
+
+def _require_admin():
+    if not _is_admin():
+        raise HTTPException(status_code=403, detail="Admins only")
+
+
+def _log(action, **kw):
+    if activity:
+        try:
+            activity.record(action, category="livechat", **kw)
+        except Exception:
+            pass
+
+
+# ── broadcast helpers ───────────────────────────────────────────────────────────
+def _channel_recipients(channel):
+    """None = everyone in the workspace (public channel); else the private member list."""
+    if channel and channel.get("is_private"):
+        return channel.get("member_ids") or []
+    return None
+
+
+def _publish(recipients, payload):
+    realtime.publish(_wid(), recipients, payload)
+
+
+# ── pydantic bodies ───────────────────────────────────────────────────────────
+class CategoryIn(BaseModel):
+    name: str = ""
+    position: int | None = None
+
+
+class ChannelIn(BaseModel):
+    name: str = ""
+    topic: str = ""
+    kind: str = "text"
+    category_id: str = ""
+    is_private: bool = False
+    member_ids: list = []
+    slowmode: int = 0
+    position: int | None = None
+    archived: bool | None = None
+
+
+class MediaIn(BaseModel):
+    url: str = ""
+    preview: str = ""
+    width: int = 0
+    height: int = 0
+    name: str = ""
+    id: str = ""
+
+
+class MessageIn(BaseModel):
+    scope: str = "channel"            # 'channel' | 'room'
+    parent_id: str = ""
+    thread_id: str = ""
+    content: str = ""
+    kind: str = "text"               # text | gif | sticker
+    mentions: list = []
+    mention_everyone: bool = False
+    reply_to: str = ""
+    attachments: list = []
+    gif: dict | None = None
+    sticker: dict | None = None
+    e2ee: bool = False
+    nonce: str = ""                  # client temp id, echoed back for optimistic-dedup
+
+
+class EditIn(BaseModel):
+    content: str = ""
+    mentions: list = []
+
+
+class DMIn(BaseModel):
+    peer_id: str = ""
+
+
+class GroupIn(BaseModel):
+    member_ids: list = []
+    name: str = ""
+    forward_message_id: str = ""     # 'forward to multiple people → new group' seed
+
+
+class RoomUpdateIn(BaseModel):
+    name: str | None = None
+    icon: str | None = None
+    add_member_ids: list | None = None
+    remove_member_id: str | None = None
+    e2ee: bool | None = None
+
+
+class ReactionIn(BaseModel):
+    emoji: str = ""
+
+
+class ReadIn(BaseModel):
+    scope: str = "channel"
+    parent_id: str = ""
+    last_seq: int = 0
+
+
+class DeviceIn(BaseModel):
+    device_id: str = ""
+    pub_jwk: dict = {}
+
+
+def register(app):
+    # ── roster + bootstrap ─────────────────────────────────────────────────────
+    @app.get("/api/livechat/bootstrap")
+    def lc_bootstrap():
+        store.bootstrap()
+        me = _me()
+        return {
+            "me": {"id": me.get("id"), "name": me.get("name"),
+                   "email": me.get("email"), "avatar": me.get("avatar")},
+            "is_admin": _is_admin(),
+            "roster": store.roster(),
+            "categories": store.list_categories(),
+            "channels": store.list_channels(me.get("id"), _is_admin()),
+            "rooms": store.list_rooms(me.get("id")),
+            "presence": realtime.manager.online_users(_wid()),
+            "e2ee_capable": True,
+            "at_rest_encrypted": crypto.available(),
+        }
+
+    @app.get("/api/livechat/roster")
+    def lc_roster():
+        return {"roster": store.roster()}
+
+    # ── categories (admin) ──────────────────────────────────────────────────────
+    @app.post("/api/livechat/categories")
+    def lc_create_category(req: CategoryIn):
+        _require_admin()
+        cat = store.create_category(req.dict())
+        _publish(None, {"type": "category_new", "category": cat})
+        return {"ok": True, "category": cat}
+
+    @app.post("/api/livechat/categories/{cid}")
+    def lc_update_category(cid: str, req: CategoryIn):
+        _require_admin()
+        cat = store.update_category(cid, req.dict())
+        _publish(None, {"type": "category_update", "category": cat})
+        return {"ok": True, "category": cat}
+
+    @app.delete("/api/livechat/categories/{cid}")
+    def lc_delete_category(cid: str):
+        _require_admin()
+        store.delete_category(cid)
+        _publish(None, {"type": "category_delete", "id": cid})
+        return {"ok": True}
+
+    # ── channels ──────────────────────────────────────────────────────────────
+    @app.get("/api/livechat/channels")
+    def lc_channels():
+        me = _me()
+        return {"channels": store.list_channels(me.get("id"), _is_admin()),
+                "categories": store.list_categories()}
+
+    @app.post("/api/livechat/channels")
+    def lc_create_channel(req: ChannelIn):
+        _require_admin()
+        ch = store.create_channel(req.dict())
+        _log("livechat.channel_created", title="Created a channel",
+             detail=("#" + ch.get("name")), target_type="channel", target_id=ch.get("id"),
+             target_label=ch.get("name"),
+             meta={"private": ch.get("is_private")})
+        _publish(_channel_recipients(ch), {"type": "channel_new", "channel": ch})
+        return {"ok": True, "channel": ch}
+
+    @app.post("/api/livechat/channels/{cid}")
+    def lc_update_channel(cid: str, req: ChannelIn):
+        _require_admin()
+        body = {k: v for k, v in req.dict().items() if v is not None}
+        ch = store.update_channel(cid, body)
+        if ch:
+            _publish(None, {"type": "channel_update", "channel": ch})
+        return {"ok": bool(ch), "channel": ch}
+
+    @app.delete("/api/livechat/channels/{cid}")
+    def lc_delete_channel(cid: str):
+        _require_admin()
+        ch = store.get_channel(cid)
+        store.delete_channel(cid)
+        _log("livechat.channel_deleted", title="Deleted a channel",
+             detail=("#" + (ch or {}).get("name", "")), target_type="channel", target_id=cid)
+        _publish(None, {"type": "channel_delete", "id": cid})
+        return {"ok": True}
+
+    # ── DM + group rooms ──────────────────────────────────────────────────────
+    @app.post("/api/livechat/dm")
+    def lc_open_dm(req: DMIn):
+        room = store.get_or_create_dm(req.peer_id)
+        if not room:
+            return {"ok": False, "error": "Cannot open DM"}
+        _publish(room.get("member_ids"), {"type": "room_new", "room": room})
+        return {"ok": True, "room": room}
+
+    @app.post("/api/livechat/groups")
+    def lc_create_group(req: GroupIn):
+        seed = None
+        if req.forward_message_id:
+            src = store.get_message(req.forward_message_id)
+            if src and not src.get("e2ee"):
+                seed = {"content": src.get("content") or "", "kind": src.get("kind") or "text",
+                        "gif": src.get("gif"), "sticker": src.get("sticker"),
+                        "attachments": src.get("attachments") or []}
+        room = store.create_group(req.member_ids, req.name, seed_message=seed)
+        if not room:
+            return {"ok": False, "error": "A group needs at least 2 other people"}
+        _publish(room.get("member_ids"), {"type": "room_new", "room": room})
+        return {"ok": True, "room": room}
+
+    @app.get("/api/livechat/rooms")
+    def lc_rooms():
+        return {"rooms": store.list_rooms(_me().get("id"))}
+
+    @app.post("/api/livechat/rooms/{rid}")
+    def lc_update_room(rid: str, req: RoomUpdateIn):
+        me = _me().get("id")
+        if not store.is_room_member(rid, me):
+            raise HTTPException(403, "Not a member of this room")
+        body = {}
+        if req.name is not None:
+            body["name"] = req.name
+        if req.icon is not None:
+            body["icon"] = req.icon
+        if req.e2ee is not None:
+            body["e2ee"] = req.e2ee
+        room = None
+        if body:
+            room = store.update_room(rid, body)
+        if req.add_member_ids:
+            room = store.add_room_members(rid, req.add_member_ids)
+        if req.remove_member_id:
+            room = store.remove_room_member(rid, req.remove_member_id)
+        if room and not room.get("deleted"):
+            _publish(room.get("member_ids"), {"type": "room_update", "room": room})
+        return {"ok": True, "room": room}
+
+    @app.post("/api/livechat/rooms/{rid}/leave")
+    def lc_leave_room(rid: str):
+        me = _me().get("id")
+        res = store.remove_room_member(rid, me)
+        if res and not res.get("deleted"):
+            _publish(res.get("member_ids"), {"type": "room_update", "room": res})
+        return {"ok": True}
+
+    # ── messages ────────────────────────────────────────────────────────────────
+    def _guard_scope(scope, parent_id):
+        me = _me().get("id")
+        if scope == "room":
+            if not store.is_room_member(parent_id, me):
+                raise HTTPException(403, "Not a member of this conversation")
+        else:
+            if not store.can_view_channel(parent_id, me, _is_admin()):
+                raise HTTPException(403, "You cannot view this channel")
+
+    @app.get("/api/livechat/messages")
+    def lc_messages(scope: str = Query("channel"), parent_id: str = Query(""),
+                    thread_id: str = Query(""), before: int | None = Query(None),
+                    since: int | None = Query(None), limit: int = Query(80)):
+        _guard_scope(scope, parent_id)
+        msgs = store.list_messages(scope, parent_id, thread_id, before, since, limit)
+        return {"messages": msgs}
+
+    @app.post("/api/livechat/messages")
+    def lc_send(req: MessageIn):
+        _guard_scope(req.scope, req.parent_id)
+        body = req.dict()
+        nonce = body.pop("nonce", "")
+        msg = store.create_message(body)
+        # recipients
+        if req.scope == "room":
+            room = store.get_room(req.parent_id)
+            recips = (room or {}).get("member_ids")
+        else:
+            recips = _channel_recipients(store.get_channel(req.parent_id))
+        _publish(recips, {"type": "message", "message": msg, "nonce": nonce})
+        return {"ok": True, "message": msg}
+
+    @app.post("/api/livechat/messages/{mid}/edit")
+    def lc_edit(mid: str, req: EditIn):
+        existing = store.get_message(mid)
+        if not existing:
+            raise HTTPException(404, "Message not found")
+        if existing.get("author_id") != _me().get("id"):
+            raise HTTPException(403, "You can only edit your own messages")
+        msg = store.edit_message(mid, req.content, req.mentions)
+        recips = _recips_for_msg(msg)
+        _publish(recips, {"type": "message_update", "message": msg})
+        return {"ok": True, "message": msg}
+
+    @app.delete("/api/livechat/messages/{mid}")
+    def lc_delete(mid: str):
+        existing = store.get_message(mid)
+        if not existing:
+            return {"ok": True}
+        if existing.get("author_id") != _me().get("id") and not _is_admin():
+            raise HTTPException(403, "You cannot delete this message")
+        store.delete_message(mid)
+        recips = _recips_for_msg(existing)
+        _publish(recips, {"type": "message_delete", "id": mid,
+                          "scope": existing.get("scope"), "parent_id": existing.get("parent_id")})
+        return {"ok": True}
+
+    @app.post("/api/livechat/messages/{mid}/pin")
+    def lc_pin(mid: str, pinned: bool = Body(True, embed=True)):
+        existing = store.get_message(mid)
+        if not existing:
+            raise HTTPException(404, "Message not found")
+        msg = store.set_pin(mid, pinned)
+        _publish(_recips_for_msg(msg), {"type": "message_update", "message": msg})
+        return {"ok": True, "message": msg}
+
+    @app.get("/api/livechat/pins")
+    def lc_pins(scope: str = Query("channel"), parent_id: str = Query("")):
+        _guard_scope(scope, parent_id)
+        return {"pins": store.list_pins(scope, parent_id)}
+
+    @app.get("/api/livechat/threads")
+    def lc_threads(scope: str = Query("channel"), parent_id: str = Query("")):
+        _guard_scope(scope, parent_id)
+        return {"threads": store.thread_summary(scope, parent_id)}
+
+    @app.get("/api/livechat/search")
+    def lc_search(scope: str = Query("channel"), parent_id: str = Query(""), q: str = Query("")):
+        _guard_scope(scope, parent_id)
+        return {"results": store.search_messages(scope, parent_id, q)}
+
+    def _recips_for_msg(msg):
+        if not msg:
+            return None
+        if msg.get("scope") == "room":
+            room = store.get_room(msg.get("parent_id"))
+            return (room or {}).get("member_ids")
+        return _channel_recipients(store.get_channel(msg.get("parent_id")))
+
+    # ── reactions ────────────────────────────────────────────────────────────────
+    @app.post("/api/livechat/messages/{mid}/react")
+    def lc_react(mid: str, req: ReactionIn):
+        existing = store.get_message(mid)
+        if not existing:
+            raise HTTPException(404, "Message not found")
+        reactions = store.add_reaction(mid, req.emoji)
+        _publish(_recips_for_msg(existing), {"type": "reaction", "message_id": mid,
+                 "reactions": reactions, "scope": existing.get("scope"),
+                 "parent_id": existing.get("parent_id")})
+        return {"ok": True, "reactions": reactions}
+
+    @app.delete("/api/livechat/messages/{mid}/react")
+    def lc_unreact(mid: str, emoji: str = Query("")):
+        existing = store.get_message(mid)
+        if not existing:
+            return {"ok": True}
+        reactions = store.remove_reaction(mid, emoji)
+        _publish(_recips_for_msg(existing), {"type": "reaction", "message_id": mid,
+                 "reactions": reactions, "scope": existing.get("scope"),
+                 "parent_id": existing.get("parent_id")})
+        return {"ok": True, "reactions": reactions}
+
+    # ── read state / unread ───────────────────────────────────────────────────────
+    @app.post("/api/livechat/read")
+    def lc_read(req: ReadIn):
+        store.set_read(req.scope, req.parent_id, req.last_seq)
+        # sync the user's other devices
+        _publish([_me().get("id")], {"type": "read", "scope": req.scope,
+                 "parent_id": req.parent_id, "last_seq": req.last_seq})
+        return {"ok": True}
+
+    @app.get("/api/livechat/unread")
+    def lc_unread():
+        me = _me().get("id")
+        chans = [c["id"] for c in store.list_channels(me, _is_admin())]
+        rooms = [r["id"] for r in store.list_rooms(me)]
+        return {"unread": store.unread_counts(me, chans, rooms)}
+
+    # ── file upload + serve ─────────────────────────────────────────────────────
+    @app.post("/api/livechat/upload")
+    async def lc_upload(file: UploadFile = File(...),
+                        is_spoiler: str = Form("false")):
+        wid = _wid()
+        data = await file.read()
+        if len(data) > _MAX_UPLOAD:
+            raise HTTPException(413, f"File too large (max {_MAX_UPLOAD // (1024*1024)} MB)")
+        aid = f"att_{uuid.uuid4().hex[:14]}"
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", (file.filename or "file"))[:120]
+        ws_dir = _UPLOAD_DIR / re.sub(r"[^A-Za-z0-9_-]", "_", wid or "global")
+        ws_dir.mkdir(parents=True, exist_ok=True)
+        path = ws_dir / f"{aid}_{safe_name}"
+
+        def _save_meta():
+            with open(path, "wb") as fh:
+                fh.write(data)
+            return store.create_attachment({
+                "id": aid, "filename": file.filename or safe_name,
+                "content_type": file.content_type or "application/octet-stream",
+                "size": len(data), "stored_path": str(path),
+                "is_spoiler": str(is_spoiler).lower() == "true",
+            })
+        meta = await to_thread.run_sync(_save_meta)
+        meta["url"] = f"/api/livechat/files/{aid}"
+        return {"ok": True, "attachment": meta}
+
+    @app.get("/api/livechat/files/{aid}")
+    def lc_file(aid: str):
+        meta = store.get_attachment(aid)
+        if not meta:
+            raise HTTPException(404, "Not found")
+        # workspace isolation: the attachment lives in the active workspace DB, so a foreign
+        # attachment id is simply not found above.
+        path = meta.get("stored_path") or ""
+        if not path or not os.path.exists(path):
+            raise HTTPException(404, "File missing")
+        return FileResponse(path, media_type=meta.get("content_type") or "application/octet-stream",
+                            filename=meta.get("filename") or "file")
+
+    # ── GIFs (Tenor) ──────────────────────────────────────────────────────────────
+    @app.get("/api/livechat/gifs")
+    async def lc_gifs(q: str = Query(""), pos: str = Query(""), limit: int = Query(24)):
+        key = os.environ.get("TENOR_API_KEY") or os.environ.get("GIPHY_API_KEY")
+        provider = "tenor" if os.environ.get("TENOR_API_KEY") else (
+            "giphy" if os.environ.get("GIPHY_API_KEY") else "")
+        if not provider:
+            return {"results": [], "next": "", "configured": False,
+                    "note": "Set TENOR_API_KEY (or GIPHY_API_KEY) in .env to enable the GIF picker."}
+        try:
+            if provider == "tenor":
+                base = "https://tenor.googleapis.com/v2"
+                url = f"{base}/{'search' if q else 'featured'}"
+                params = {"key": key, "limit": min(int(limit or 24), 50),
+                          "media_filter": "gif,tinygif,nanogif", "client_key": "atmos_livechat"}
+                if q:
+                    params["q"] = q
+                if pos:
+                    params["pos"] = pos
+                async with httpx.AsyncClient(timeout=10) as cli:
+                    r = await cli.get(url, params=params)
+                r.raise_for_status()
+                data = r.json()
+                results = []
+                for it in data.get("results", []):
+                    mf = it.get("media_formats", {})
+                    full = mf.get("gif", {})
+                    prev = mf.get("tinygif", {}) or mf.get("nanogif", {}) or full
+                    if full.get("url"):
+                        dims = full.get("dims") or [0, 0]
+                        results.append({"url": full["url"], "preview": prev.get("url") or full["url"],
+                                        "width": dims[0], "height": dims[1],
+                                        "name": it.get("content_description") or ""})
+                return {"results": results, "next": data.get("next") or "", "configured": True}
+            else:  # giphy
+                base = "https://api.giphy.com/v1/gifs"
+                url = f"{base}/{'search' if q else 'trending'}"
+                params = {"api_key": key, "limit": min(int(limit or 24), 50)}
+                if q:
+                    params["q"] = q
+                if pos:
+                    params["offset"] = pos
+                async with httpx.AsyncClient(timeout=10) as cli:
+                    r = await cli.get(url, params=params)
+                r.raise_for_status()
+                data = r.json()
+                results = []
+                for it in data.get("data", []):
+                    img = it.get("images", {})
+                    full = img.get("original", {})
+                    prev = img.get("fixed_width_small", {}) or full
+                    if full.get("url"):
+                        results.append({"url": full["url"], "preview": prev.get("url") or full["url"],
+                                        "width": int(full.get("width") or 0),
+                                        "height": int(full.get("height") or 0),
+                                        "name": it.get("title") or ""})
+                off = (data.get("pagination", {}) or {}).get("offset", 0) + len(results)
+                return {"results": results, "next": str(off), "configured": True}
+        except Exception as e:
+            print("[livechat] gif search failed:", e)
+            return {"results": [], "next": "", "configured": True, "error": str(e)}
+
+    # ── E2EE device keys ───────────────────────────────────────────────────────────
+    @app.post("/api/livechat/devices")
+    def lc_register_device(req: DeviceIn):
+        res = store.register_device(req.device_id, req.pub_jwk)
+        return {"ok": bool(res)}
+
+    @app.get("/api/livechat/devices/{user_id}")
+    def lc_get_devices(user_id: str):
+        return {"devices": store.get_devices(user_id)}
+
+    # ── custom emoji ────────────────────────────────────────────────────────────────
+    @app.get("/api/livechat/emojis")
+    def lc_emojis():
+        return {"emojis": store.list_emojis()}
+
+    # ── link unfurl (SSRF-guarded) ───────────────────────────────────────────────────
+    @app.get("/api/livechat/unfurl")
+    async def lc_unfurl(url: str = Query("")):
+        info = await _unfurl(url)
+        return {"embed": info}
+
+    # ── WEBSOCKET ─────────────────────────────────────────────────────────────────
+    @app.websocket("/api/livechat/ws")
+    async def lc_ws(ws: WebSocket):
+        realtime.set_loop(__import__("asyncio").get_running_loop())
+        # CSWSH defense: reject a cross-site upgrade before doing anything else
+        if not _ws_origin_ok(ws):
+            await ws.close(code=4403)
+            return
+        # authenticate the handshake from the session cookie (the ASGI gate skips websockets)
+        token = ws.cookies.get(asec.SESSION_COOKIE) if asec else None
+        ctx = None
+        if token:
+            try:
+                ctx = await to_thread.run_sync(adeps.resolve, token)
+            except Exception as e:
+                print("[livechat.ws] resolve error:", e)
+        if not ctx or not ctx.get("workspace_id"):
+            await ws.close(code=4401)
+            return
+        # bind the workspace context for this connection's whole lifetime (propagates into
+        # to_thread.run_sync store calls)
+        actx.set_active(ctx["db_name"], ctx["kg_db_name"], ctx["workspace_id"], ctx["user"])
+        await ws.accept()
+        conn = realtime.Connection(ws, ctx["workspace_id"], ctx["user"])
+        realtime.manager.register(conn)
+        # announce presence
+        _publish(None, realtime.presence_payload(ctx["workspace_id"]))
+        await conn.enqueue({"type": "ready", "user": {
+            "id": ctx["user"].get("id"), "name": ctx["user"].get("name"),
+            "avatar": ctx["user"].get("avatar")},
+            "presence": realtime.manager.online_users(ctx["workspace_id"])})
+
+        import asyncio
+
+        async def _writer():
+            try:
+                while conn.alive:
+                    payload = await conn.queue.get()
+                    await ws.send_json(payload)
+            except Exception:
+                conn.alive = False
+
+        writer = asyncio.create_task(_writer())
+        try:
+            while True:
+                msg = await ws.receive_json()
+                await _handle_ws_frame(conn, msg)
+        except WebSocketDisconnect:
+            pass
+        except Exception as e:
+            print("[livechat.ws] loop error:", e)
+        finally:
+            conn.alive = False
+            realtime.manager.unregister(conn)
+            writer.cancel()
+            _publish(None, realtime.presence_payload(ctx["workspace_id"]))
+
+    async def _handle_ws_frame(conn, msg):
+        if not isinstance(msg, dict):
+            return
+        t = msg.get("type")
+        if t == "ping":
+            await conn.enqueue({"type": "pong", "t": msg.get("t")})
+        elif t == "presence":
+            realtime.manager.set_status(conn, msg.get("status") or "online")
+            _publish(None, realtime.presence_payload(conn.workspace_id))
+        elif t == "typing":
+            # ephemeral; broadcast to the workspace, clients filter by their open view
+            _publish(None, {"type": "typing", "scope": msg.get("scope"),
+                            "parent_id": msg.get("parent_id"),
+                            "user": {"id": conn.user_id, "name": conn.user.get("name")}})
+        elif t == "read":
+            scope, pid, seq = msg.get("scope"), msg.get("parent_id"), int(msg.get("last_seq") or 0)
+            if scope and pid:
+                await to_thread.run_sync(lambda: store.set_read(scope, pid, seq))
+                _publish([conn.user_id], {"type": "read", "scope": scope,
+                                          "parent_id": pid, "last_seq": seq})
+
+
+# ── link unfurl helper (SSRF-guarded) ────────────────────────────────────────────
+_OG_RX = {
+    "title": re.compile(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', re.I),
+    "image": re.compile(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', re.I),
+    "description": re.compile(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)', re.I),
+    "site": re.compile(r'<meta[^>]+property=["\']og:site_name["\'][^>]+content=["\']([^"\']+)', re.I),
+}
+_TITLE_RX = re.compile(r"<title[^>]*>([^<]+)</title>", re.I)
+
+
+def _is_public_host(host):
+    try:
+        for fam, _, _, _, sockaddr in socket.getaddrinfo(host, None):
+            ip = ipaddress.ip_address(sockaddr[0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+async def _unfurl(url):
+    try:
+        p = urlparse(url)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            return None
+        if not _is_public_host(p.hostname):
+            return None
+        async with httpx.AsyncClient(timeout=5, follow_redirects=True, max_redirects=3) as cli:
+            r = await cli.get(url, headers={"User-Agent": "Mozilla/5.0 atmos-unfurl"})
+        ctype = r.headers.get("content-type", "")
+        if "text/html" not in ctype:
+            if ctype.startswith("image/"):
+                return {"url": url, "image": url, "title": "", "description": "", "site": p.hostname}
+            return None
+        html = r.text[:200_000]
+        out = {"url": url, "site": p.hostname}
+        for k, rx in _OG_RX.items():
+            m = rx.search(html)
+            if m:
+                out[k] = m.group(1)[:400]
+        if not out.get("title"):
+            m = _TITLE_RX.search(html)
+            if m:
+                out["title"] = m.group(1).strip()[:200]
+        return out if (out.get("title") or out.get("image")) else None
+    except Exception:
+        return None

@@ -15,6 +15,7 @@ import ProductsPage from '@/components/products/ProductsPage';
 import InitiativesPage from '@/components/initiatives/InitiativesPage';
 import PagesPage from '@/components/pages/PagesPage';
 import CalendarPage from '@/components/calendar/CalendarPage';
+import LiveChatPage from '@/components/livechat/LiveChatPage';
 import NotifyHost from '@/components/NotifyHost';
 import MeetingHost from '@/components/calendar/MeetingHost';
 import InboxPage from '@/components/inbox/InboxPage';
@@ -323,6 +324,7 @@ export default function App() {
     else if (activeSection === 'initiatives') content = <InitiativesPage workspaceId={activeWorkspaceId} onNavigate={setActiveSection} />;
     else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
+    else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} />;
     else if (activeSection === 'inbox') content = <InboxPage key={activeWorkspaceId} />;
     else if (activeSection === 'data') content = <DataPage />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (

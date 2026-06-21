@@ -5,6 +5,7 @@ from .store import (  # noqa: F401
     create_page,
     ensure_transcript_folder,
     ensure_initiatives_folder,
+    ensure_date_folder,
     list_pages,
     get_page,
     update_page_meta,

@@ -36,12 +36,18 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
   const dateLabel = s ? `${WEEKDAYS_FULL[s.getDay()]}, ${MONTHS[s.getMonth()]} ${s.getDate()}` : '';
   const timeLabel = occ.all_day ? 'All day' : (s && e ? `${fmtTime(s)} – ${fmtTime(e)}` : '');
 
-  // JOIN gating: only the organizer, or a guest who said Yes/Maybe — and only when it's (about to be) time.
-  const inWindow = occ.meeting_state === 'live'
+  // JOIN gating. The ORGANIZER starts the meeting; an ATTENDEE may only join once it's actually started
+  // (meeting_state === 'live'). So even past the start time, an attendee waits for the organizer to join.
+  const started = occ.meeting_state === 'live';
+  const ended = occ.meeting_state === 'ended';
+  const inWindow = started
     || (s && tick >= s.getTime() - LEAD_MS && tick <= (e ? e.getTime() : s.getTime()) + GRACE_MS);
-  const mayJoin = occ.is_meeting && (amOrg || myStatus === 'accepted' || myStatus === 'maybe');
-  const canJoin = mayJoin && inWindow;
-  const joinWaiting = occ.is_meeting && mayJoin && !inWindow;          // accepted but not time yet
+  const mayJoin = occ.is_meeting && !ended && (amOrg || myStatus === 'accepted' || myStatus === 'maybe');
+  // organizer (or an open ad-hoc meeting where everyone is amOrg): join/start anytime in the window.
+  // attendee: only after the organizer has started it.
+  const canJoin = amOrg ? (mayJoin && inWindow) : (mayJoin && started);
+  const waitingForOrg = mayJoin && !amOrg && inWindow && !started;     // it's time, but the organizer isn't in yet
+  const joinWaiting = mayJoin && !inWindow && !started;                // accepted but not time yet
   const mustRespond = occ.is_meeting && amGuest && !amOrg && (myStatus === 'pending');
 
   const byId = useMemo(() => new Map((members || []).map((m) => [String(m.id), m])), [members]);
@@ -97,8 +103,12 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
           {canJoin ? (
             <button type="button" className="cal-meet-join" onClick={() => { openMeeting(occ.id); onClose(); }}>
               <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="9.5" height="8" rx="1.6" /><path d="M12.5 9l4-2.2v6.4l-4-2.2Z" /></svg>
-              {occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}
+              {started ? 'Join now' : (amOrg ? 'Start meeting' : 'Join meeting')}
             </button>
+          ) : ended ? (
+            <div className="cal-evpop-hint">This meeting has ended.</div>
+          ) : waitingForOrg ? (
+            <div className="cal-evpop-hint">The meeting time has started, but the organizer hasn’t joined yet — <b>Join</b> appears the moment they start.</div>
           ) : joinWaiting ? (
             <div className="cal-evpop-hint">You’re in — the <b>Join</b> button appears when it’s time to start.</div>
           ) : mustRespond ? (

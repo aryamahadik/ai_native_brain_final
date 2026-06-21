@@ -510,6 +510,18 @@ try:
 except Exception as _e:
     print("ingest API routes NOT registered:", _e)
 
+# Live chat — Discord-style real-time team chat (per-workspace channels/DMs/groups over WebSockets,
+# at-rest encrypted, opt-in E2EE for DMs). Workspace-scoped via the same auth contextvar; the WS
+# route authenticates its own handshake from the session cookie (the ASGI gate skips websockets).
+try:
+    from livechat import api_routes as _livechat_routes
+    _livechat_routes.register(app)
+    print("livechat API + WebSocket routes registered")
+except Exception as _e:
+    import traceback as _tb_lc
+    _tb_lc.print_exc()
+    print("livechat routes NOT registered:", _e)
+
 # Chat durability at boot: own the schema + reconstruct any threads orphaned by an out-of-band wipe
 # of the chat_conversations type (rows vanish while chat_messages survive). The list_threads drift
 # guard catches any wipe that happens while the server is already up.
@@ -1181,19 +1193,28 @@ def meeting_join_ep(eid: str):
     if ev.get("meeting_state") == "ended":
         return {"ok": False, "error": "This meeting has ended."}
     org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
-    is_org = str(org.get("id")) == uid
+    org_id = str(org.get("id") or "")
+    is_org = org_id == uid
     audience = meetings.store.meeting_audience(ev)
     member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
     # invited members + organizer may join; an ad-hoc meeting with no member guests is open to the workspace
     if member_guests and uid not in audience and not is_org:
         return {"ok": False, "error": "You’re not invited to this meeting."}
+    # The ORGANIZER starts the meeting (flips it live). Anyone may start an OPEN ad-hoc meeting (no organizer
+    # + no member guests). An attendee may only join AFTER it has been started — until then the meeting
+    # "hasn't started" even if it's past the start time, so they see a waiting state instead of a Join button.
+    can_start = is_org or (not org_id and not member_guests)
+    state = ev.get("meeting_state") or "scheduled"
+    if not can_start and state != "live":
+        return {"ok": False, "waiting": True,
+                "error": "The organizer hasn’t started the meeting yet — you’ll be able to join the moment they do."}
     room = _meeting_room(eid)
     me = _me()
     name = (me.get("name") or me.get("email") or "Guest")[:80]
     token = meetings.livekit.access_token(uid, room, name=name, metadata=json.dumps({"name": name, "uid": uid}))
     if not token:
         return {"ok": False, "error": "Could not mint a meeting token."}
-    if (ev.get("meeting_state") or "scheduled") != "live":   # first join flips it live
+    if can_start and state != "live":   # the organizer (or open-meeting starter) brings it live + invites the rest
         meetings.store.set_meeting_state(eid, "live")
         for g in audience:                                    # tell everyone else it's live → join
             if g != uid:
@@ -1201,7 +1222,11 @@ def meeting_join_ep(eid: str):
                                       title=f"“{ev.get('title') or 'Meeting'}” has started",
                                       body=f"{name} started the meeting — tap to join.")
     return {"ok": True, "url": meetings.livekit.public_url(), "token": token, "room": room,
-            "identity": uid, "name": name, "is_organizer": is_org, "title": ev.get("title") or "Meeting"}
+            "identity": uid, "name": name, "is_organizer": is_org, "title": ev.get("title") or "Meeting",
+            # recording = is this meeting's transcript being captured + saved; can_record = may I toggle it
+            # (organizer only); initiative_id = the linked initiative (drives the transcript routing).
+            "recording": bool(ev.get("transcript_recording")), "can_record": is_org,
+            "initiative_id": ev.get("initiative_id") or "", "initiative_name": ev.get("initiative_name") or ""}
 
 
 @app.post("/api/meetings/{eid}/end")
@@ -1213,9 +1238,85 @@ def meeting_end_ep(eid: str):
     org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
     if str(org.get("id")) != uid:
         return {"ok": False, "error": "Only the organizer can end the meeting for everyone."}
+    db = _auth_ctx.active_db() or ARCADE_DB
     meetings.livekit.delete_room(_meeting_room(eid))
     meetings.store.set_meeting_state(eid, "ended")
+    # if the meeting was being recorded, route its transcript now (idempotent; runs off the request path)
+    if ev.get("transcript_recording") and not (ev.get("transcript_ref") or {}).get("target_id"):
+        threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
     return {"ok": True}
+
+
+class RecordingIn(BaseModel):
+    on: bool = False
+
+
+@app.post("/api/meetings/{eid}/recording")
+def meeting_recording_ep(eid: str, req: RecordingIn):
+    """Organizer toggles transcript recording for the meeting (the in-room consent switch)."""
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Meeting not found."}
+    org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
+    if str(org.get("id")) != uid:
+        return {"ok": False, "error": "Only the organizer can change recording."}
+    meetings.store.set_recording(eid, bool(req.on))
+    return {"ok": True, "recording": bool(req.on)}
+
+
+class CaptionIn(BaseModel):
+    text: str = ""
+
+
+@app.post("/api/meetings/{eid}/captions")
+def meeting_caption_ep(eid: str, req: CaptionIn):
+    """A participant's browser POSTs one finalized speech utterance (its OWN speech). Buffered for the
+    transcript ONLY while recording is on, and only for people allowed in the meeting."""
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Meeting not found."}
+    if not ev.get("transcript_recording"):
+        return {"ok": False, "error": "recording-off"}          # tells the client to stop capturing
+    audience = meetings.store.meeting_audience(ev)
+    member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
+    if member_guests and uid not in audience:
+        return {"ok": False, "error": "not-invited"}
+    text = (req.text or "").strip()
+    if not text:
+        return {"ok": True}
+    me = _me()
+    speaker = (me.get("name") or me.get("email") or "Speaker")
+    meetings.store.append_caption(eid, uid, speaker, text)
+    return {"ok": True}
+
+
+@app.post("/api/meetings/{eid}/finalize")
+def meeting_finalize_ep(eid: str):
+    """End-of-meeting transcript routing trigger — called by any attendee's client on leave (and on tab
+    close via sendBeacon). Idempotent + off the request path. No-op unless the meeting was being recorded."""
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Meeting not found."}
+    audience = meetings.store.meeting_audience(ev)
+    member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
+    if member_guests and uid not in audience:
+        return {"ok": False, "error": "not-invited"}
+    if not ev.get("transcript_recording"):
+        return {"ok": True, "routed": "recording-off"}
+    if (ev.get("transcript_ref") or {}).get("target_id"):
+        return {"ok": True, "routed": "already"}
+    db = _auth_ctx.active_db() or ARCADE_DB
+    threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
+    return {"ok": True, "queued": True}
 
 
 @app.post("/api/meetings/{eid}/rsvp")
@@ -1394,7 +1495,10 @@ async def meeting_webhook_ep(request: Request):
     db, eid = _parse_meeting_room(room)
     if eid and _valid_workspace_db(db) and evt.get("event") == "room_finished":
         try:
+            ev2 = meetings.store.get_event_raw(eid, target=db)
             meetings.store.set_meeting_state(eid, "ended", target=db)
+            if ev2 and ev2.get("transcript_recording") and not (ev2.get("transcript_ref") or {}).get("target_id"):
+                threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
         except Exception as e:
             print("meeting webhook end failed:", e)
     return {"ok": True}
@@ -1458,6 +1562,195 @@ def inbox_read_ep(req: InboxReadIn):
 MEETING_AGENT_TOKEN = os.environ.get("MEETING_AGENT_TOKEN", "").strip()
 
 
+# ── The SINGLE source of truth for what happens to a finished meeting's transcript ───────────────────
+# Routes to a dated, ATTENDEE-RESTRICTED Pages page (Transcript / <date> / <title>) ALWAYS, and — when the
+# meeting is linked to an initiative — additionally to a RESTRICTED initiative file + a conservative AI
+# assess→apply (may UPDATE the initiative, which is then visible workspace-wide) + a RESTRICTED activity
+# event. Idempotent (guarded by the event's transcript_ref, re-checked under a per-meeting lock so two
+# triggers — organizer-end / leave-beacon / webhook — can't double-file). Pass target=db everywhere so it
+# runs correctly OUTSIDE a request context (daemon thread / webhook).
+_finalize_locks = {}
+_finalize_locks_guard = threading.Lock()
+
+
+def _finalize_lock_for(key):
+    with _finalize_locks_guard:
+        lk = _finalize_locks.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _finalize_locks[key] = lk
+        return lk
+
+
+def _meeting_transcript_date(ev):
+    """The meeting's calendar date (YYYY-MM-DD) → the date-folder name; falls back to today (UTC)."""
+    s = (ev.get("starts_at") or "").strip()
+    if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+        return s[:10]
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _transcript_summary_blocks(title, text):
+    """Best-effort AI summary + decisions + action items header for the transcript page. Returns a list of
+    Notion-like blocks (empty list on ANY failure — never raises, never invents)."""
+    try:
+        sys = ("Summarize this meeting transcript for a product team. Return ONLY JSON: "
+               "{\"summary\":\"2-4 sentence recap\",\"decisions\":[\"...\"],\"actions\":[\"...\"]}. Be faithful "
+               "to the transcript — never invent. Empty arrays if none. Keep each list <=6 short items.")
+        out = _nvidia_complete([{"role": "system", "content": sys},
+                                {"role": "user", "content": (text or "")[:12000]}],
+                               max_tokens=900, reasoning_effort="low", seed=7)
+        obj = _parse_json_obj(out) or {}
+    except Exception as e:                                        # noqa: BLE001
+        print("transcript summary failed:", e)
+        obj = {}
+    blocks, summ = [], str(obj.get("summary") or "").strip()
+    if summ:
+        blocks.append({"type": "heading_3", "text": "Summary"})
+        blocks.append({"type": "paragraph", "text": summ[:2000]})
+    decisions = [str(d).strip() for d in (obj.get("decisions") or []) if str(d).strip()][:6]
+    if decisions:
+        blocks.append({"type": "heading_3", "text": "Decisions"})
+        blocks += [{"type": "bulleted_list_item", "text": d[:600]} for d in decisions]
+    actions = [str(a).strip() for a in (obj.get("actions") or []) if str(a).strip()][:6]
+    if actions:
+        blocks.append({"type": "heading_3", "text": "Action items"})
+        blocks += [{"type": "to_do", "text": a[:600], "checked": False} for a in actions]
+    return blocks
+
+
+def _apply_transcript_to_initiative(it, iid, title, text, db):
+    """Run the SAME conservative assess→apply the file-upload path uses, on a meeting transcript. Returns
+    (applied_dict, freshness_dict, out_initiative). On a fresh+relevant verdict the initiative is updated
+    (bounded confidence delta + problem refine + insight) — that update is visible workspace-wide."""
+    assess = _assess_initiative_file(it, title, text)
+    applied = {"updated": False, "changes": [], "summary": assess.get("summary", ""),
+               "confidence_reason": assess.get("confidence_reason", "")}
+    out_it = it
+    if assess.get("relevant") and assess.get("fresh"):
+        changes = {}
+        delta = _si(assess.get("confidence_delta"))
+        if delta:
+            changes["confidence_pct"] = max(0, min(100, _si(it.get("confidence_pct")) + max(-25, min(25, delta))))
+        pr = (assess.get("problem_refinement") or "").strip()
+        if pr:
+            changes["problem_statement"] = {"what": pr[:280]}
+        ins = (assess.get("insight") or "").strip()
+        if ins:
+            changes["insight"] = {"text": ins[:280], "file": (title or "Meeting")[:120], "at": initiatives.store._now()}
+        if changes:
+            try:
+                new_it, diff = initiatives.apply_file_update(iid, changes, target=db)
+                if diff:
+                    applied = {"updated": True, "changes": diff, "summary": assess.get("summary", ""),
+                               "confidence_reason": assess.get("confidence_reason", "")}
+                    out_it = new_it or it
+            except Exception as e:                                # noqa: BLE001
+                print("transcript apply_file_update failed:", e)
+    freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
+                 "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
+    return applied, freshness, out_it
+
+
+def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
+    """See the block comment above. Best-effort; never raises. Returns a dict describing what was routed."""
+    lk = _finalize_lock_for(f"{db}:{eid}")
+    with lk:
+        try:
+            ev = meetings.store.get_event_raw(eid, target=db)
+            if not ev:
+                return {"ok": False, "error": "meeting not found"}
+            if (ev.get("transcript_ref") or {}).get("target_id"):       # idempotent (re-checked under the lock)
+                return {"ok": True, "routed": "already", "ref": ev.get("transcript_ref")}
+            # assemble the transcript text + the captured utterances (for speaker-labelled blocks)
+            if not text and isinstance(segments, list):
+                text = "\n\n".join(f"{(s.get('speaker') or 'Speaker')}: {(s.get('text') or '').strip()}"
+                                   for s in segments if isinstance(s, dict) and (s.get('text') or '').strip())
+            buf = meetings.store.transcript_buffer(eid, target=db)
+            if not text:
+                text = "\n\n".join(f"{u['speaker_name']}: {u['text']}" for u in buf)
+            text = (text or "").strip()
+            if not text:
+                return {"ok": True, "routed": "empty"}     # recording on but nobody spoke → nothing to file
+            title = (title or ev.get("title") or "Meeting").strip()[:200]
+            # audience = invited (organizer + member guests) ∪ anyone who actually spoke (open-meeting joiners)
+            audience = set(meetings.store.meeting_audience(ev))
+            audience |= {str(u.get("speaker_id")) for u in buf if u.get("speaker_id")}
+            audience = sorted(x for x in audience if x)
+            org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
+            iid = (ev.get("initiative_id") or "").strip()
+
+            # speaker-labelled transcript blocks (from the buffer) or markdown parse (external-agent text)
+            body_blocks = ([{"type": "paragraph", "text": f"{u['speaker_name']}: {u['text']}"} for u in buf]
+                           if buf else initiatives.files.markdown_to_blocks(text))
+            summary_blocks = _transcript_summary_blocks(title, text)
+
+            applied = None
+            # 1) INITIATIVE side first (assess→apply + restricted file + restricted activity), so the page's
+            #    live initiative_view reflects the just-applied update.
+            if iid:
+                it = initiatives.get_initiative(iid, target=db, detail=True)
+                if it:
+                    applied, freshness, _out = _apply_transcript_to_initiative(it, iid, title, text, db)
+                    try:
+                        initiatives.files.create_file(iid, {
+                            "name": f"Transcript — {title}", "ext": "txt", "mime": "text/plain",
+                            "engine": "meeting", "kind": "transcript", "blocks": body_blocks,
+                            "chars": len(text), "size_bytes": len(text.encode("utf-8")),
+                            "excerpt": initiatives.files.blocks_excerpt(body_blocks),
+                            "freshness": freshness, "applied": applied,
+                            "visibility": "restricted", "audience": audience,
+                        }, target=db)
+                    except Exception as e:                        # noqa: BLE001
+                        print("transcript initiative file failed:", e)
+                    try:
+                        detail = ("Transcript attached to this initiative (visible to attendees)."
+                                  + (" The initiative was updated from this meeting."
+                                     if (applied or {}).get("updated") else ""))
+                        activity.record_for(db, "initiative.meeting_transcript",
+                                            title=f"Meeting transcript added — {title}", detail=detail,
+                                            category="initiative", actor=(org or None),
+                                            target_type="initiative", target_id=iid,
+                                            target_label=it.get("name") or "",
+                                            meta={"updated": bool((applied or {}).get("updated"))},
+                                            visibility="restricted", audience=audience)
+                    except Exception as e:                        # noqa: BLE001
+                        print("transcript activity failed:", e)
+
+            # 2) PAGES — Transcript / <date> / "<title> — <date>" (ALWAYS; restricted to the attendees).
+            pid = None
+            try:
+                date_str = _meeting_transcript_date(ev)
+                folder = pages_store.ensure_date_folder(date_str, target=db)
+                page_blocks = []
+                if iid:                                            # live dashboard of the linked initiative (auto-updates)
+                    page_blocks.append({"type": "initiative_view", "ref_id": iid,
+                                        "label": (ev.get("initiative_name") or title)})
+                page_blocks += summary_blocks
+                page_blocks.append({"type": "heading_3", "text": "Transcript"})
+                page_blocks += body_blocks
+                pg = pages_store.create_page(title=f"{title} — {date_str}", icon="🎙️",
+                                             parent_id=(folder or {}).get("id"),
+                                             visibility="restricted", audience=audience,
+                                             owner=(org if isinstance(org, dict) and org.get("id") else None),
+                                             target=db)
+                pid = (pg or {}).get("id")
+                if pid:
+                    pages_store.save_blocks(pid, page_blocks, target=db)
+            except Exception as e:                                # noqa: BLE001
+                print("transcript page failed:", e)
+
+            # 3) stamp the receipt (idempotency) — initiative ref if linked, else the page
+            ref_kind = "initiative" if iid else "page"
+            ref_id = iid if iid else (pid or "")
+            meetings.store.record_transcript(eid, ref_kind, ref_id, target=db)
+            return {"ok": True, "routed": ref_kind, "initiative_id": iid, "page_id": pid,
+                    "applied": bool((applied or {}).get("updated"))}
+        except Exception as e:                                    # noqa: BLE001
+            print("route meeting transcript failed:", e)
+            return {"ok": False, "error": str(e)}
+
+
 @app.post("/api/meetings/transcript")
 async def meeting_transcript_ep(request: Request):
     import hmac
@@ -1473,61 +1766,10 @@ async def meeting_transcript_ep(request: Request):
     db, eid = _parse_meeting_room((payload.get("room") or "").strip())
     if not (db and eid and _valid_workspace_db(db)):
         return {"ok": False, "error": "invalid room"}
-    ev = meetings.store.get_event_raw(eid, target=db)
-    if not ev:
-        return {"ok": False, "error": "meeting not found"}
-    if (ev.get("transcript_ref") or {}).get("target_id"):     # idempotent — already routed
-        return {"ok": True, "routed": "already", "ref": ev.get("transcript_ref")}
-    text = (payload.get("transcript") or "").strip()
-    if not text and isinstance(payload.get("segments"), list):
-        text = "\n\n".join(f"**{(s.get('speaker') or 'Speaker')}:** {(s.get('text') or '')}"
-                           for s in payload["segments"] if isinstance(s, dict) and s.get("text"))
-    if not text:
-        return {"ok": False, "error": "empty transcript"}
-    title = (payload.get("title") or ev.get("title") or "Meeting").strip()[:200]
-    blocks = initiatives.files.markdown_to_blocks(text)
-    audience = meetings.store.meeting_audience(ev)
-    iid = (ev.get("initiative_id") or "").strip()
-    # An ATTENDEE-RESTRICTED transcript (initiative linked) must NOT be copied to a workspace-wide Pages
-    # page — Pages have no per-user audience, so that page would be visible to every member. For those,
-    # the restricted initiative file below is the private, attendees-only copy. A non-initiative meeting
-    # has nothing to restrict to, so it gets a Pages › Transcript page (workspace-visible by nature).
-    restricted = bool(iid and audience)
-    try:
-        pid = None
-        if not restricted:
-            try:
-                folder = pages_store.ensure_transcript_folder(target=db)
-                pg = pages_store.create_page(title=f"Transcript — {title}", icon="🎙️",
-                                             parent_id=(folder or {}).get("id"), target=db)
-                pid = (pg or {}).get("id")
-                if pid:
-                    pages_store.save_blocks(pid, blocks, target=db)
-            except Exception as _pe:                              # noqa: BLE001
-                print("transcript page failed:", _pe)
-        if iid:
-            # → ALSO attach to the linked INITIATIVE, RESTRICTED to the meeting's attendees, + log to its
-            #    activity feed (which is itself only visible to people in that workspace/initiative).
-            f = initiatives.files.create_file(iid, {
-                "name": f"Transcript — {title}", "ext": "txt", "engine": "livekit", "kind": "transcript",
-                "blocks": blocks, "chars": len(text), "size_bytes": len(text.encode("utf-8")),
-                "excerpt": initiatives.files.blocks_excerpt(blocks),
-                "visibility": "restricted", "audience": audience,
-            }, target=db)
-            try:
-                import activity as _activity
-                _activity.record_for(db, "meeting.transcript", title=f"Meeting transcript added — {title}",
-                                     detail="Transcript attached to this initiative (visible to meeting attendees).",
-                                     category="initiative", actor=None, target_type="initiative", target_id=iid)
-            except Exception as _ae:                              # noqa: BLE001
-                print("transcript activity log failed:", _ae)
-            meetings.store.record_transcript(eid, "initiative", iid, target=db)
-            return {"ok": True, "routed": "initiative", "initiative_id": iid, "file_id": (f or {}).get("id"), "page_id": pid}
-        meetings.store.record_transcript(eid, "page", pid or "", target=db)
-        return {"ok": True, "routed": "page", "page_id": pid}
-    except Exception as e:
-        print("transcript route failed:", e)
-        return {"ok": False, "error": str(e)}
+    segs = payload.get("segments") if isinstance(payload.get("segments"), list) else None
+    return await run_in_threadpool(_route_meeting_transcript, eid, db,
+                                   text=(payload.get("transcript") or ""), title=payload.get("title"),
+                                   segments=segs)
 
 
 # ── Initiatives — created from a completed investigation, bound to a product ─────

@@ -118,7 +118,8 @@ def _insert(target, row):
         cols = ("id=:id, ts=:ts, seq=:seq, actor_id=:actor_id, actor_name=:actor_name, "
                 "actor_email=:actor_email, category=:category, action=:action, title=:title, "
                 "detail=:detail, target_type=:target_type, target_id=:target_id, "
-                "target_label=:target_label, meta=:meta, workspace_id=:workspace_id")
+                "target_label=:target_label, meta=:meta, workspace_id=:workspace_id, "
+                "visibility=:visibility, audience=:audience")
         _arcade(f"INSERT INTO {_TYPE} SET {cols}", row, target, kind="command")
     except Exception as e:
         print("[activity] insert failed:", e)
@@ -126,10 +127,13 @@ def _insert(target, row):
 
 def record(action, *, title=None, detail=None, category=None, actor=None,
            target_type=None, target_id=None, target_label=None, meta=None, db=None,
-           workspace_id=None):
+           workspace_id=None, visibility=None, audience=None):
     """Record one activity event. FIRE-AND-FORGET — resolves actor + target DB in the caller's
     request context (so contextvars are read while set), then inserts on a daemon thread. Never
-    raises into the request path."""
+    raises into the request path.
+
+    visibility ∈ {workspace (default, everyone in the workspace), restricted (only the `audience`
+    user-ids — e.g. a meeting-transcript event, visible only to the meeting's attendees)}."""
     if not ACTIVITY_ENABLED:
         return
     try:
@@ -147,6 +151,8 @@ def record(action, *, title=None, detail=None, category=None, actor=None,
             "target_label": (target_label or "")[:200],
             "meta": json.dumps(meta or {}),
             "workspace_id": workspace_id or (_ws_context.active_workspace_id() if _ws_context else "") or "",
+            "visibility": visibility if visibility in ("workspace", "restricted") else "workspace",
+            "audience": [str(x) for x in audience][:300] if isinstance(audience, list) else [],
         }
         row.update(_actor_fields(actor))
         threading.Thread(target=_insert, args=(target, row), daemon=True).start()
@@ -169,6 +175,20 @@ def recent(*, limit=50, offset=0, category=None, q=None, target=None):
     limit = max(1, min(int(limit or 50), _READ_CAP))
     offset = max(0, int(offset or 0))
 
+    # who is asking → restricted events (meeting transcripts) are visible ONLY to their audience
+    try:
+        u = _active_user() or {}
+        uid = str(u.get("id") or u.get("user_id") or "")
+    except Exception:
+        uid = ""
+
+    def _can_see(r):
+        if (r.get("visibility") or "workspace") != "restricted":
+            return True
+        if not uid:                                  # auth off / can't identify → fail open (single-user dev)
+            return True
+        return uid in [str(x) for x in (r.get("audience") or [])]
+
     where, params = [], {}
     if category and category != "all":
         where.append("category = :cat")
@@ -181,19 +201,28 @@ def recent(*, limit=50, offset=0, category=None, q=None, target=None):
 
     events, counts = [], {}
     try:
-        # fetch limit+1 to know if there's another page
+        # fetch a wider window then filter restricted-not-visible in Python (restricted events are rare —
+        # only meeting transcripts — and the per-workspace log is small + capped); +1 signals another page
+        fetch = min(_READ_CAP, (limit + 1) * 2 + 10)
         rows = _arcade(
             f"SELECT FROM {_TYPE}{clause} ORDER BY seq DESC SKIP :skip LIMIT :lim",
-            {**params, "skip": offset, "lim": limit + 1}, target)
-        has_more = len(rows) > limit
-        events = [_shape(r) for r in rows[:limit]]
+            {**params, "skip": offset, "lim": fetch}, target)
+        vis = [r for r in rows if _can_see(r)]
+        has_more = len(rows) >= fetch or len(vis) > limit
+        events = [_shape(r) for r in vis[:limit]]
     except Exception as e:
         print("[activity] recent failed:", e)
         has_more = False
     try:
-        for r in _arcade(f"SELECT category, count(*) as c FROM {_TYPE} GROUP BY category", None, target):
-            if r.get("category"):
-                counts[r["category"]] = int(r.get("c") or 0)
+        # counts must respect the SAME per-user visibility as the events list — otherwise a non-attendee's
+        # rail badge / total would leak the EXISTENCE of a restricted meeting-transcript event. Restricted
+        # rows are rare + the per-workspace log is small (capped), so count the visible rows in Python.
+        for r in _arcade(f"SELECT category, visibility, audience FROM {_TYPE} LIMIT 200000", None, target):
+            if not _can_see(r):
+                continue
+            cat = r.get("category")
+            if cat:
+                counts[cat] = counts.get(cat, 0) + 1
     except Exception:
         pass
     return {"events": events, "has_more": has_more, "counts": counts, "total": sum(counts.values())}

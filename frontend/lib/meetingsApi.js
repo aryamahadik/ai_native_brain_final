@@ -64,6 +64,38 @@ export async function declineProposal(eid, pid) {
   return d.event;
 }
 
+// Organizer toggles whether this meeting's transcript is recorded + saved → returns the new state.
+export async function setRecording(eid, on) {
+  const d = await call(`/api/meetings/${encodeURIComponent(eid)}/recording`, { method: 'POST', body: { on: !!on } });
+  if (!d?.ok) throw new Error(d?.error || 'Could not change recording');
+  return !!d.recording;
+}
+
+// A participant POSTs one finalized utterance of its OWN speech (only buffered while recording is on).
+// Best-effort + fire-and-forget; a 'recording-off' error tells the caller to stop capturing.
+export async function postCaption(eid, text) {
+  const t = (text || '').trim();
+  if (!t) return { ok: true };
+  try {
+    const res = await fetch(`${API_BASE}/api/meetings/${encodeURIComponent(eid)}/captions`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t }),
+    });
+    return await res.json().catch(() => ({ ok: false }));
+  } catch { return { ok: false }; }
+}
+
+// End-of-meeting transcript routing trigger. Idempotent server-side. Uses sendBeacon so it survives a tab
+// close (cookie is sent for the same-site API origin); falls back to a normal POST otherwise.
+export function finalizeMeeting(eid, { beacon = false } = {}) {
+  if (!eid) return;
+  const url = `${API_BASE}/api/meetings/${encodeURIComponent(eid)}/finalize`;
+  if (beacon && typeof navigator !== 'undefined' && navigator.sendBeacon) {
+    try { navigator.sendBeacon(url, new Blob([], { type: 'text/plain' })); return; } catch { /* fall through */ }
+  }
+  try { fetch(url, { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {}); } catch { /* ignore */ }
+}
+
 // Workspace members for the guest picker → [{id,name,email,role,is_me}].
 export async function listWorkspaceMembers() {
   try { const d = await call('/api/workspace/members'); return (d && d.members) || []; }
@@ -92,5 +124,6 @@ export function openMeeting(eid) {
 
 export default {
   meetingsConfigured, joinMeeting, endMeeting, rsvpMeeting, proposeTime, acceptProposal, declineProposal,
+  setRecording, postCaption, finalizeMeeting,
   listWorkspaceMembers, listInbox, inboxUnread, markInboxRead, openMeeting,
 };

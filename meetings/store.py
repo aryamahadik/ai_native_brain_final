@@ -38,6 +38,7 @@ except Exception:   # pragma: no cover
 
 _EVT = "calendar_events"
 _INBOX = "meeting_inbox"
+_BUFFER = "meeting_transcript_buffer"   # live caption utterances accumulated during a recorded meeting
 _STATES = ("scheduled", "live", "ended")
 
 
@@ -83,6 +84,7 @@ def ensure_schema(target=None):
         try:
             _arcade(f"CREATE DOCUMENT TYPE {_EVT} IF NOT EXISTS", None, target, kind="command")
             _arcade(f"CREATE DOCUMENT TYPE {_INBOX} IF NOT EXISTS", None, target, kind="command")
+            _arcade(f"CREATE DOCUMENT TYPE {_BUFFER} IF NOT EXISTS", None, target, kind="command")
             _ready.add(target)
         except Exception as e:
             print("[meetings] ensure_schema failed:", e)
@@ -134,6 +136,51 @@ def set_meeting_state(eid, state, target=None):
     except Exception as e:
         print("[meetings] set_meeting_state failed:", e)
         return False
+
+
+def set_recording(eid, on, target=None):
+    """Organizer toggles whether this meeting's transcript is RECORDED + saved. Stored on the event so
+    every participant's client can reflect the consent state (the 'Recording' pill)."""
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_EVT} SET transcript_recording=:r, updated_at=:u WHERE id=:id",
+                {"r": bool(on), "u": _now(), "id": eid}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] set_recording failed:", e)
+        return False
+
+
+# ── transcript capture buffer (live caption utterances; assembled into the transcript on finalize) ──
+def append_caption(eid, speaker_id, speaker_name, text, target=None):
+    """Append one finalized utterance to the meeting's transcript buffer (one row per utterance, ordered by
+    a microsecond seq). Each participant's browser transcribes its OWN speech → real speaker attribution."""
+    text = (text or "").strip()
+    if not text:
+        return False
+    target = ensure_schema(target)
+    doc = {"id": f"cap_{uuid.uuid4().hex[:12]}", "event_id": eid, "workspace_id": _active_workspace_id(),
+           "speaker_id": str(speaker_id or ""), "speaker_name": (speaker_name or "Speaker")[:120],
+           "text": text[:2000], "seq": int(time.time() * 1_000_000), "created_at": _now()}
+    try:
+        _arcade(f"INSERT INTO {_BUFFER} CONTENT :doc", {"doc": doc}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] append_caption failed:", e)
+        return False
+
+
+def transcript_buffer(eid, target=None):
+    """The ordered list of captured utterances for a meeting → [{speaker_id, speaker_name, text, seq}]."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_BUFFER} WHERE event_id=:e ORDER BY seq ASC LIMIT 20000",
+                       {"e": eid}, target)
+        return [{"speaker_id": r.get("speaker_id") or "", "speaker_name": r.get("speaker_name") or "Speaker",
+                 "text": r.get("text") or "", "seq": r.get("seq")} for r in rows if (r.get("text") or "").strip()]
+    except Exception as e:
+        print("[meetings] transcript_buffer failed:", e)
+        return []
 
 
 def set_rsvp(eid, user_id, status, target=None):

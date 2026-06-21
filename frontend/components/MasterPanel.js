@@ -6,6 +6,7 @@ import { AtmosphorLogo, AtmosphorMark } from './AtmosphorLogo';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Avatar } from '@/lib/avatars';
 import { confirmDialog } from '@/lib/notify';
+import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS } from '@/lib/presence';
 
 // Render the generated art inside a fixed avatar box: the container clips to the app's radius,
 // so the square SVG fills it edge-to-edge with no colored fallback peeking at the corners.
@@ -73,6 +74,18 @@ export default function MasterPanel({
   const [collapsed, setCollapsed] = useState(false);
   const [wsOpen, setWsOpen] = useState(false);
   const wsRef = useRef(null);
+  const [presence, setPresenceState] = useState('online');
+  const [statusOpen, setStatusOpen] = useState(false);
+  const statusRef = useRef(null);
+
+  // presence (online/idle/dnd/invisible) is set from here and read by the Live Chat section
+  useEffect(() => { setPresenceState(getPresence()); return onPresence(setPresenceState); }, []);
+  useEffect(() => {
+    if (!statusOpen) return undefined;
+    const h = (e) => { if (statusRef.current && !statusRef.current.contains(e.target)) setStatusOpen(false); };
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, [statusOpen]);
 
   // restore the last choice (client-only, so SSR stays expanded)
   useEffect(() => {
@@ -257,6 +270,27 @@ export default function MasterPanel({
         >
           <span className="master-account-avatar" aria-hidden="true" style={ART_BOX}>
             <Avatar id={user?.avatar} seed={user?.email || user?.name} size={32} rounded={false} />
+            <span
+              ref={statusRef}
+              className={`master-status-dot master-status--${presence}`}
+              role="button"
+              tabIndex={0}
+              title={`Status: ${(PRESENCE_OPTIONS.find((o) => o.id === presence) || {}).label || 'Online'}`}
+              onClick={(e) => { e.stopPropagation(); setStatusOpen((s) => !s); }}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); setStatusOpen((s) => !s); } }}
+            >
+              {statusOpen && (
+                <span className="master-status-menu" onClick={(e) => e.stopPropagation()}>
+                  {PRESENCE_OPTIONS.map((o) => (
+                    <span key={o.id} className={`master-status-item ${presence === o.id ? 'sel' : ''}`}
+                      onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
+                      <span className={`master-status-swatch master-status--${o.id}`} />
+                      {o.label}
+                    </span>
+                  ))}
+                </span>
+              )}
+            </span>
           </span>
           <span className="master-account-meta">
             <span className="master-account-name">{user?.name || user?.email || 'Account'}</span>
