@@ -21,8 +21,41 @@ import time
 from webtool import providers
 from . import registry
 
-MAX_TURNS = int(os.environ.get("AGENTLOOP_MAX_TURNS", "8"))      # max tool-call rounds before forced synth
+MAX_TURNS = int(os.environ.get("AGENTLOOP_MAX_TURNS", "14"))     # max tool-call rounds before forced synth
 BURST_SLEEP = float(os.environ.get("AGENTLOOP_BURST_SLEEP", "0"))  # gap between back-to-back tool calls
+MAX_SEC = float(os.environ.get("AGENTLOOP_MAX_SEC", "300"))      # wall-clock budget for the whole loop
+STUCK_LIMIT = int(os.environ.get("AGENTLOOP_STUCK_LIMIT", "3"))  # identical tool-call repeats before a loop-guard
+CONTEXT_BUDGET = int(os.environ.get("AGENTLOOP_CONTEXT_CHARS", "90000"))  # compress old tool results past this
+KEEP_RECENT_TOOLS = int(os.environ.get("AGENTLOOP_KEEP_RECENT_TOOLS", "5"))
+
+
+def _ctx_chars(messages):
+    return sum(len(m.get("content") or "") + len(str(m.get("tool_calls") or "")) for m in messages)
+
+
+def _compress_tool_results(messages):
+    """Phase-F context compression: a long code/data investigation accumulates many big tool results and
+    can blow the model's context window. When over budget, replace the CONTENT of the OLDER tool-role
+    messages with a short stub (keeping the most recent KEEP_RECENT_TOOLS full + the tool_call_id intact,
+    so the assistant/tool pairing the provider requires is never broken). Recent evidence stays verbatim."""
+    if _ctx_chars(messages) <= CONTEXT_BUDGET:
+        return
+    tool_idx = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+    for i in tool_idx[:-KEEP_RECENT_TOOLS] if len(tool_idx) > KEEP_RECENT_TOOLS else []:
+        c = messages[i].get("content") or ""
+        if len(c) > 200:
+            messages[i]["content"] = c[:160].rstrip() + " … [earlier tool result trimmed to fit context]"
+        if _ctx_chars(messages) <= CONTEXT_BUDGET:
+            break
+
+
+def _call_sig(name, raw_args):
+    """A stable signature for a tool call (name + normalized args) → detect a model looping on it."""
+    try:
+        a = raw_args if isinstance(raw_args, dict) else json.loads(raw_args or "{}")
+        return name + "|" + json.dumps(a, sort_keys=True, default=str)[:240]
+    except Exception:                                           # noqa: BLE001
+        return name + "|" + str(raw_args)[:240]
 
 
 # ── small local helpers (copied from webtool/agent.py so this package is self-contained) ──────
@@ -182,13 +215,20 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
                  "function": {"name": c["name"], "arguments": c["arguments"]}} for c in calls]})
             for c, r in zip(calls, results):
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": r})
+            _compress_tool_results(messages)        # Phase-F: trim older results if over the context budget
 
         def nudge(text):
             messages.append({"role": "user", "content": text})
 
+    t_start = time.time()
+    seen_calls = {}                                            # call signature -> times executed (stuck-detector)
     for _turn in range(MAX_TURNS):
         if _stop():
             return
+        # WALL-CLOCK GUARD (reliability): a runaway/slow loop can't spin forever — once over budget, stop
+        # taking tool calls and go straight to the synthesis nudge below with what we already have.
+        if time.time() - t_start > MAX_SEC:
+            break
         calls, live, buf, first, suspect = None, [], [], None, False
         for kind, data in stream("auto"):
             if _stop():
@@ -212,6 +252,17 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
         if calls:
             results = []
             for c in calls:
+                # STUCK-DETECTOR (reliability): if the model has already made this EXACT call STUCK_LIMIT
+                # times, don't run it again (the result won't change) — return a loop-guard nudge so it
+                # changes approach or synthesizes, instead of burning the whole turn re-calling one tool.
+                sig = _call_sig(c["name"], c["arguments"])
+                seen_calls[sig] = seen_calls.get(sig, 0) + 1
+                if seen_calls[sig] > STUCK_LIMIT:
+                    results.append(f"[LOOP GUARD] You have already called {c['name']} with these exact "
+                                   "arguments several times — the result is the same. Do NOT call it again. "
+                                   "Use what the earlier results gave you, try a DIFFERENT tool or query, "
+                                   "or write your final answer now.")
+                    continue
                 res = ""
                 for ev in _exec(c["name"], _parse_args(c["arguments"]), trace):
                     if isinstance(ev, tuple) and ev[0] == "__result__":

@@ -314,6 +314,10 @@ const STEP_ICONS = {
   list: <><path d="M5.5 4.5h7.5M5.5 8h7.5M5.5 11.5h7.5" /><path d="M2.8 4.5h.01M2.8 8h.01M2.8 11.5h.01" /></>,
   sparkle: <path d="M8 2.4 9.2 6 12.6 7 9.2 8 8 11.6 6.8 8 3.4 7 6.8 6z" />,
   check: <path d="m3.5 8.4 3 3 6-6.3" />,
+  terminal: <><rect x="2.2" y="3" width="11.6" height="10" rx="1.3" /><path d="m4.8 6.5 2.2 1.8-2.2 1.8M8.4 10.3h2.8" /></>,
+  download: <><path d="M8 2.5v7.5M5 7l3 3 3-3" /><path d="M3 12.5h10" /></>,
+  folder: <path d="M2.5 4.5h3.4l1.1 1.4h5.5v6a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5z" />,
+  code: <path d="m5.5 5-3 3 3 3M10.5 5l3 3-3 3M9 3.5 7 12.5" />,
   dot: <circle cx="8" cy="8" r="2.3" />,
 };
 function stepIconKey(s) {
@@ -325,6 +329,15 @@ function stepIconKey(s) {
   if (k === 'deep_round') return 'search';   // a new gap-filling research wave
   if (k === 'deep_reflect') return 'check';  // lead review (sufficiency / gap detection)
   if (k === 'web_factcheck') return 'check';
+  // CODEBASE-ANALYSIS steps (Claude-Code-style): show search / file / folder / terminal / graph icons
+  if (k === 'code_clone') return 'download';     // cloning an external GitHub repo
+  if (k === 'code_search' || k === 'code_find') return 'search';
+  if (k === 'code_semantic') return 'sparkle';   // meaning-based (embedding) code search
+  if (k === 'code_trace') return 'graph';        // call graph (definitions / callers / callees)
+  if (k === 'code_read') return 'doc';
+  if (k === 'code_list') return 'folder';
+  if (k === 'code_outline') return 'code';
+  if (k === 'code_bash') return 'terminal';
   const t = (s.title || '').toLowerCase();
   if (/read|reading|page|source/.test(t)) return 'doc';
   if (/graph|connect|loading|knowledge/.test(t)) return 'graph';
@@ -355,10 +368,11 @@ function LookupTimeline({ steps, live }) {
         }
         const isWebRead = s.kind === 'web_read';
         const isDeepPlan = s.kind === 'deep_plan';
+        const isCode = typeof s.kind === 'string' && s.kind.startsWith('code_');
         const isWebish = isWebRead || isDeepPlan || s.kind === 'deep_finding'
           || s.kind === 'deep_round' || s.kind === 'deep_reflect' || s.kind === 'web_factcheck';
         return (
-          <li key={s.title || `${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}`}>
+          <li key={s.title || `${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}${isCode ? ' cw-step--code' : ''}`}>
             <span className="cw-step-ico-wrap" aria-hidden="true"><StepIcon s={s} running={running} /></span>
             <div className="cw-step-body">
               {isWebRead ? (
@@ -366,7 +380,10 @@ function LookupTimeline({ steps, live }) {
               ) : (
                 <>
                   <span className="cw-step-title">{s.title}</span>
-                  {isDeepPlan ? <DeepPlan s={s} />
+                  {/* Claude-Code-style: show the actual shell command in a monospace chip */}
+                  {s.kind === 'code_bash' && s.command
+                    ? <code className="cw-step-cmd">$ {s.command}</code>
+                    : isDeepPlan ? <DeepPlan s={s} />
                     : s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
                 </>
               )}
@@ -1479,6 +1496,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               const hasSteps = m.lookupSteps && m.lookupSteps.length > 0;
               const isDeepTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('deep'));
               const isWebTurn = isDeepTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web')));
+              const isCodeTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('code_'));
               // A "work" turn (the model routed a query to a tool/flow): show the ROUTER's reasoning so
               // the user SEES the model think. For the deterministic-popup turns (investigation
               // product-picker / scrape config wizard) the router thought is the ONLY reasoning there is,
@@ -1505,8 +1523,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                            timeline inside — each query is its own card, sources listed compactly.
                            (Investigation keeps its own RjrTimeline above, untouched.) */
                         <ToolDisclosure active={m.streaming && !m.text}
-                          label={isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup'}
-                          liveLabel={isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}
+                          label={isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup'}
+                          liveLabel={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}
                           count={m.lookupSteps.reduce((n, s) => n + ((s.sources && s.sources.length) || 0), 0)}>
                           <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
                         </ToolDisclosure>

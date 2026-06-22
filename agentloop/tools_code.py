@@ -1,0 +1,724 @@
+"""CODEBASE-ANALYSIS tools for the chat agent — a Claude-Code-style tool belt.
+
+Registers the file/search/terminal tools that let the agent INVESTIGATE a real codebase the way
+Claude Code does: grep the tree for a term ("the Apple Pay button"), read the matching files, list
+directories, glob for files, run read-only shell/git commands, and extract a file's symbol outline.
+Every tool follows the EXACT `webtool/agent.py::_exec_tool` generator contract (yield live `step`
+events, end with `("__result__", text)`), so the existing frontend timeline renders each code step —
+"Searched code for X", "Read file Y", "Ran: <command>" — with zero per-tool frontend changes.
+
+SCOPE: the agent analyzes the codebase rooted at CODE_AGENT_ROOT (default: this project). read_file /
+list_dir / find_files are path-confined to that root (no traversal out of the tree). run_bash runs
+INSIDE the root with a timeout + output cap + a destructive-command guard (read/analysis/git is
+allowed; rm -rf / mkfs / shutdown / sudo / pipe-to-shell etc. are refused) — power for analysis, never
+a way to wreck the machine. Nothing here writes to the codebase.
+"""
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import time
+
+from . import registry
+
+# ── configuration / knobs ───────────────────────────────────────────────────────────────────────
+# The DEFAULT codebase the agent analyzes (this project). A conversation can SWITCH to a cloned GitHub
+# repo via clone_repo — then that thread's tools operate on the clone (see _active_root below).
+_DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CODE_ROOT = os.path.abspath(os.environ.get("CODE_AGENT_ROOT", _DEFAULT_ROOT))
+BASH_ENABLED = os.environ.get("CODE_AGENT_BASH", "1") == "1"            # run_bash on (set 0 to harden multi-tenant)
+BASH_TIMEOUT = int(os.environ.get("CODE_AGENT_BASH_TIMEOUT", "30"))      # seconds per run_bash
+OUTPUT_CAP = int(os.environ.get("CODE_AGENT_OUTPUT_CAP", "16000"))       # chars per tool result
+SEARCH_MAX = int(os.environ.get("CODE_AGENT_SEARCH_MAX", "60"))          # max search matches returned
+READ_MAX_LINES = int(os.environ.get("CODE_AGENT_READ_MAX_LINES", "400")) # max lines per read_file
+# GitHub / git repo loading (Stage 1) — clone external codebases here, sandboxed + bounded.
+REPOS_DIR = os.path.expanduser(os.environ.get("CODE_AGENT_REPOS_DIR", "~/.cache/atmos_kg/repos"))
+CLONE_TIMEOUT = int(os.environ.get("CODE_AGENT_CLONE_TIMEOUT", "120"))   # seconds for a git clone
+CLONE_MAX_MB = int(os.environ.get("CODE_AGENT_CLONE_MAX_MB", "400"))     # refuse a checkout bigger than this
+CLONE_ENABLED = os.environ.get("CODE_AGENT_CLONE", "1") == "1"
+# only these hosts may be cloned (https only) — no arbitrary URLs, no file://, no ssh, no localhost
+_GIT_HOST_RX = re.compile(r"^https://(www\.)?(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|"
+                          r"git\.sr\.ht|gitea\.com)/[\w.\-]+/[\w.\-]+/?", re.I)
+
+# ── ACTIVE CODEBASE per conversation ──────────────────────────────────────────────────────────────
+# A thread can point the code tools at a cloned repo. _ACTIVE_REPOS maps thread_id -> abs repo root;
+# unset → the local project (CODE_ROOT). The thread id comes from a bound resolver (server injects it),
+# mirroring tools_kg/tools_knowledge.
+_ACTIVE_REPOS = {}                                                       # thread_id -> abs root
+_thread_id_fn = lambda: None                                            # noqa: E731 — set by bind()
+
+
+def bind(thread_id_fn):
+    """Inject the current-thread resolver so clone_repo can scope the active codebase per conversation."""
+    global _thread_id_fn
+    if callable(thread_id_fn):
+        _thread_id_fn = thread_id_fn
+
+
+def _tid():
+    try:
+        return _thread_id_fn()
+    except Exception:                                                   # noqa: BLE001
+        return None
+
+
+def _active_root():
+    """The codebase the current thread's tools operate on — a cloned repo if one is active, else the
+    local project."""
+    r = _ACTIVE_REPOS.get(_tid())
+    return r if (r and os.path.isdir(r)) else CODE_ROOT
+
+# Directories that are noise for code analysis — never searched/walked. Includes data/secret dirs
+# (.chat_backup, .cache) so the code agent can't read tenant chat backups or local caches.
+_SKIP_DIRS = {".git", "node_modules", ".next", "__pycache__", ".venv", "venv", "dist", "build",
+              ".cache", ".pytest_cache", ".mypy_cache", "coverage", ".turbo", "out", ".vercel",
+              "site-packages", ".idea", ".vscode", ".chat_backup", ".atmos-searxng", ".ppocr-venv"}
+
+# SECRETS / sensitive files the code agent must NOT read, search, list, or cat — even though they sit
+# inside the repo root. This is the load-bearing protection for a code-analysis tool that runs on the
+# SERVER: without it, `read_file('.env')` / `cat .env` would hand the model the API keys, DB creds, and
+# encryption keys. Matched on the basename (case-insensitive).
+_SENSITIVE_RX = re.compile(
+    r"(?i)(^\.env($|\.)|(^|\.)env\.(local|production|development|prod)$|^\.envrc$|"
+    r"\.(pem|key|p12|pfx|keystore|jks)$|(^|_)id_rsa|(^|_)id_ed25519|"
+    r"secret|credential|\.npmrc$|\.pypirc$|\.netrc$|\.htpasswd$|"
+    r"_enc_key$|\.enc_key$|service.?account.*\.json$|\.sqlite\d?$|\.db$)")
+
+
+def _is_sensitive(path):
+    return bool(_SENSITIVE_RX.search(os.path.basename(path or "")))
+
+
+def _cmd_touches_secret(cmd):
+    """True if ANY token of a shell command is a sensitive file (the regex is basename-anchored, so we
+    must split the command and check each argument — `cat .env` would otherwise slip past a raw search)."""
+    for tok in re.split(r"[\s|;&<>()'\"]+", cmd or ""):
+        if tok.strip() and _is_sensitive(os.path.basename(tok.strip())):  # basename keeps the leading dot of .env
+            return True
+    return False
+# Binary / non-code extensions skipped by the python search fallback.
+_SKIP_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".pdf", ".zip", ".gz", ".tar",
+             ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4", ".mov", ".mp3", ".lock", ".map",
+             ".pyc", ".so", ".dylib", ".bin", ".class", ".jar"}
+
+# Catastrophic / system-mutating shell patterns refused by run_bash (read & git analysis stay allowed).
+_BASH_DENY = re.compile(
+    r"(?i)(\brm\s+-[a-z]*[rf]|\brmdir\b|\bmkfs|\bdd\s+if=|:\(\)\s*\{|>\s*/dev/(?!null\b)|\bshutdown\b|\breboot\b|"
+    r"\bhalt\b|\bpoweroff\b|\bkillall\b|\bpkill\b|\bkill\s+-9\b|\bchmod\s+-R\b|\bchown\s+-R\b|\bsudo\b|"
+    r"\bsu\s|\bmv\s+~|\bmv\s+/|>\s*/etc/|\btruncate\b|\bgit\s+(push|reset\s+--hard|clean\s+-[a-z]*f|"
+    r"checkout\s+\.|stash\s+drop)|\bnpm\s+(install|i|ci|publish)|\byarn\s+(add|install)|\bpip\s+install|"
+    r"\bpip3\s+install|\bbrew\s+(install|uninstall)|\bapt(-get)?\s+(install|remove)|"
+    # pipe into ANY interpreter/shell (not just sh/bash) — `… | python`/`| node`/`| perl` is code execution
+    r"\|\s*(sh|bash|zsh|ksh|fish|python3?|ruby|node|deno|bun|perl|php|awk|gawk|tcl|lua|Rscript)\b|"
+    r"\bnc\s+-|\bmkfifo\b|\bcrontab\b|\beval\b|\bexec\b)")
+# Shell constructs that let a benign-looking command HIDE a denied one (`echo $(rm -rf /)`, backticks,
+# process substitution) or WRITE a file. run_bash is READ-ONLY inspection — it never needs command
+# substitution or output redirection — so these are refused, which closes the denylist-bypass the review
+# found. Safe stderr redirects (2>/dev/null, 2>&1) ARE allowed; a pipe (|) into head/grep/wc is fine.
+_BASH_SAFE_REDIR = ("2>/dev/null", "2>&1", "1>&2", "&>/dev/null", "2>&-", "2> /dev/null")
+
+
+def _bash_injection(cmd):
+    safe = cmd
+    for tok in _BASH_SAFE_REDIR:
+        safe = safe.replace(tok, " ")
+    # after removing the allowed stderr forms, any remaining substitution/process-sub/redirect is unsafe
+    return bool(re.search(r"\$\(|`|<\(|>\(|>>|>", safe))
+
+
+# ── path helpers (confine reads/listing to the ACTIVE codebase root) ──────────────────────────────
+def _resolve(rel, root=None):
+    """Resolve a user-supplied path against the active root; return abs path or None if it escapes the
+    root. Uses os.path.realpath (NOT abspath) so a SYMLINK inside the repo pointing OUTSIDE (e.g. a link
+    to /etc/passwd or another workspace) is resolved to its real target and then rejected — abspath would
+    pass the boundary check on the symlink's own in-root path and then open() would follow it out."""
+    root = root or _active_root()
+    real_root = os.path.realpath(root)
+    rel = (rel or "").strip().lstrip("/")
+    p = os.path.realpath(os.path.join(root, rel)) if rel else real_root
+    if (p == real_root or p.startswith(real_root + os.sep)) and not _is_sensitive(p):
+        return p
+    return None
+
+
+def _rel(p, root=None):
+    try:
+        return os.path.relpath(p, root or _active_root())
+    except Exception:                                            # noqa: BLE001
+        return p
+
+
+def _cap(text):
+    text = text or ""
+    if len(text) > OUTPUT_CAP:
+        return text[:OUTPUT_CAP] + f"\n… [truncated — {len(text) - OUTPUT_CAP} more chars]"
+    return text
+
+
+# ── code_search — grep the codebase (ripgrep if present, else a python walk) ──────────────────────
+def _rg_path():
+    return shutil.which("rg")
+
+
+def _py_search(query, root, regex, max_results, ftype="", word=False):
+    """Pure-python fallback grep when ripgrep isn't installed (smart-case, optional word-boundary +
+    file-type scope). This is the path that actually runs on the server (no rg on its PATH)."""
+    # smart-case: case-insensitive UNLESS the query has an uppercase letter (matches rg -S / Claude Code)
+    flags = 0 if any(c.isupper() for c in query) else re.IGNORECASE
+    body = query if regex else re.escape(query)
+    if word:
+        body = r"\b" + body + r"\b"
+    try:
+        pat = re.compile(body, flags)
+    except re.error:
+        pat = re.compile(re.escape(query), flags)
+    ftype = ("." + ftype) if ftype else ""
+    hits = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        for fn in filenames:
+            ext = os.path.splitext(fn)[1].lower()
+            if ext in _SKIP_EXT or _is_sensitive(fn) or (ftype and ext != ftype):
+                continue
+            fp = os.path.join(dirpath, fn)
+            try:
+                with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                    for i, line in enumerate(f, 1):
+                        if pat.search(line):
+                            hits.append((_rel(fp), i, line.rstrip()[:300]))
+                            if len(hits) >= max_results:
+                                return hits
+            except Exception:                                    # noqa: BLE001
+                continue
+    return hits
+
+
+def _code_search(args, trace):
+    query = (args.get("query") or "").strip()
+    sub = (args.get("path") or "").strip()
+    regex = bool(args.get("regex"))
+    word = bool(args.get("word"))                                       # whole-word match (kills substring noise)
+    ftype = (args.get("file_type") or "").strip().lstrip(".").lower()    # scope to one extension, e.g. 'py'
+    context = max(0, min(int(args.get("context") if args.get("context") is not None else 2), 6))
+    max_results = min(int(args.get("max_results") or SEARCH_MAX), SEARCH_MAX)
+    root = _resolve(sub) or _active_root()
+    yield {"type": "step", "step": {"kind": "code_search", "title": f"Searched code for “{query[:60]}”",
+                                    "detail": (f"in {_rel(root)}" if sub else "across the codebase"),
+                                    "query": query, "path": _rel(root)}}
+    if not query:
+        yield ("__result__", "code_search needs a non-empty `query`.")
+        return
+    matches = []
+    rg = _rg_path()
+    if rg:
+        cmd = [rg, "--line-number", "--no-heading", "--color", "never", "--max-count", "5",
+               "-S", "-m", str(max_results)]
+        if not regex:
+            cmd.append("--fixed-strings")
+        if word:
+            cmd.append("-w")
+        for d in _SKIP_DIRS:
+            cmd += ["-g", f"!{d}"]
+        if ftype:
+            cmd += ["-g", f"*.{ftype}"]
+        cmd += [query, root]
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=BASH_TIMEOUT, cwd=root)
+            for ln in (out.stdout or "").splitlines():
+                m = re.match(r"^(.*?):(\d+):(.*)$", ln)
+                if m and not _is_sensitive(m.group(1)):       # never surface secret-file hits
+                    matches.append((_rel(m.group(1)), int(m.group(2)), m.group(3).rstrip()[:300]))
+                if len(matches) >= max_results:
+                    break
+        except Exception:                                        # noqa: BLE001
+            matches = _py_search(query, root, regex, max_results, ftype, word)
+    else:
+        matches = _py_search(query, root, regex, max_results, ftype, word)
+    capped = len(matches) >= max_results                                 # hit the cap → tell the model there may be more
+    trace.append(("code_search", f"{query!r}->{len(matches)}"))
+    yield {"type": "step", "step": {"kind": "code_search", "title": f"Searched code for “{query[:60]}”",
+                                    "detail": f"{len(matches)} match{'es' if len(matches) != 1 else ''}",
+                                    "query": query, "matches": len(matches), "path": _rel(root)}}
+    if not matches:
+        yield ("__result__", f"No matches for {query!r} in {_rel(root)}. The term may be phrased "
+                             "differently in the code — try a synonym, a partial token, or a regex.")
+        return
+    # group by file + show each match WITH surrounding context (like Claude Code's grep -C), so the model
+    # understands the hit without a separate read_file. The match line is marked '>'.
+    by_file = {}
+    for f, ln, txt in matches:
+        by_file.setdefault(f, {})[ln] = txt
+    lines = [f"Found {len(matches)} match(es) for {query!r} in {len(by_file)} file(s):"]
+    for f, mlns in by_file.items():
+        lines.append(f"\n{f}:")
+        flines = []
+        if context:
+            ap = _resolve(f)                                  # re-read for context (confined + non-sensitive already)
+            if ap and os.path.isfile(ap):
+                try:
+                    with open(ap, "r", encoding="utf-8", errors="ignore") as fh:
+                        flines = fh.readlines()
+                except Exception:                             # noqa: BLE001
+                    flines = []
+        if not flines:                                        # no context available → just the match lines
+            for ln in sorted(mlns):
+                lines.append(f"  {ln}: {mlns[ln]}")
+            continue
+        shown, prev = set(), 0
+        for ml in sorted(mlns):
+            lo, hi = max(1, ml - context), min(len(flines), ml + context)
+            if prev and lo > prev + 1:
+                lines.append("  ⋯")                            # gap between match windows
+            for i in range(lo, hi + 1):
+                if i in shown:
+                    continue
+                shown.add(i)
+                mark = ">" if i in mlns else " "
+                lines.append(f" {mark}{i:>5}  {flines[i - 1].rstrip()[:200]}")
+            prev = hi
+    lines.append("\n(Lines marked '>' are the matches. Use read_file(path, start, end) for the full region.)")
+    if capped:
+        lines.append(f"⚠ Showing the first {len(matches)} matches (capped) — there are likely MORE. Narrow "
+                     "with a more specific query, a `path` scope, `word=true`, or a `file_type`.")
+    yield ("__result__", _cap("\n".join(lines)))
+
+
+# ── read_file — read a file (optionally a line range), numbered like an editor ────────────────────
+def _read_file(args, trace):
+    path = (args.get("path") or "").strip()
+    p = _resolve(path)
+    start = max(1, int(args.get("start") or 1))
+    end = args.get("end")
+    yield {"type": "step", "step": {"kind": "code_read", "title": f"Read {path}",
+                                    "detail": (f"lines {start}–{end}" if end else "full file"),
+                                    "path": path}}
+    if not p or not os.path.isfile(p):
+        yield ("__result__", f"read_file: {path!r} is not a file inside the codebase. "
+                             "Use find_files or list_dir to locate the right path.")
+        return
+    try:
+        with open(p, "r", encoding="utf-8", errors="ignore") as f:
+            all_lines = f.readlines()
+    except Exception as e:                                       # noqa: BLE001
+        yield ("__result__", f"read_file({path!r}) failed: {type(e).__name__}: {e}")
+        return
+    total = len(all_lines)
+    end = int(end) if end else min(start + READ_MAX_LINES - 1, total)
+    end = min(end, start + READ_MAX_LINES - 1, total)
+    chunk = all_lines[start - 1:end]
+    trace.append(("code_read", f"{path}:{start}-{end}/{total}"))
+    body = "".join(f"{i:>5}\t{ln.rstrip(chr(10))[:500]}\n" for i, ln in enumerate(chunk, start))  # cap runaway lines
+    header = f"{path} (lines {start}-{end} of {total}):\n"
+    footer = ""
+    if end < total:                                              # PARTIAL — tell the model how to continue
+        footer = f"\n… {total - end} more line(s). Call read_file('{path}', {end + 1}) to continue."
+    yield ("__result__", _cap(header + body) + footer)
+
+
+# ── list_dir — list a directory (dirs first), like `ls` ───────────────────────────────────────────
+def _list_dir(args, trace):
+    path = (args.get("path") or "").strip()
+    p = _resolve(path)
+    yield {"type": "step", "step": {"kind": "code_list", "title": f"Listed {path or '/'}",
+                                    "detail": "", "path": path}}
+    if not p or not os.path.isdir(p):
+        yield ("__result__", f"list_dir: {path!r} is not a directory inside the codebase.")
+        return
+    try:
+        entries = sorted(os.listdir(p))
+    except Exception as e:                                       # noqa: BLE001
+        yield ("__result__", f"list_dir({path!r}) failed: {type(e).__name__}: {e}")
+        return
+    dirs, files = [], []
+    for e in entries:
+        if e in _SKIP_DIRS or e.startswith(".DS") or _is_sensitive(e):
+            continue
+        (dirs if os.path.isdir(os.path.join(p, e)) else files).append(e)
+    trace.append(("code_list", f"{path or '/'}->{len(dirs)}d {len(files)}f"))
+    out = [f"{_rel(p)}/  ({len(dirs)} dirs, {len(files)} files):"]
+    out += [f"  {d}/" for d in dirs]
+    out += [f"  {f}" for f in files]
+    yield ("__result__", _cap("\n".join(out)))
+
+
+# ── find_files — glob/find files by name pattern ──────────────────────────────────────────────────
+def _find_files(args, trace):
+    pattern = (args.get("pattern") or "").strip()
+    sub = (args.get("path") or "").strip()
+    root = _resolve(sub) or _active_root()
+    yield {"type": "step", "step": {"kind": "code_find", "title": f"Found files matching “{pattern}”",
+                                    "detail": (f"in {_rel(root)}" if sub else ""), "pattern": pattern}}
+    if not pattern:
+        yield ("__result__", "find_files needs a `pattern` (e.g. '*.js', 'Checkout*', 'apple').")
+        return
+    try:
+        rx = re.compile(re.escape(pattern).replace(r"\*", ".*").replace(r"\?", "."), re.IGNORECASE)
+    except re.error:
+        rx = re.compile(re.escape(pattern), re.IGNORECASE)
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        for fn in filenames:
+            if rx.search(fn) and not _is_sensitive(fn):
+                found.append(_rel(os.path.join(dirpath, fn)))
+                if len(found) >= 200:
+                    break
+        if len(found) >= 200:
+            break
+    found.sort()
+    trace.append(("code_find", f"{pattern!r}->{len(found)}"))
+    if not found:
+        yield ("__result__", f"No files matching {pattern!r}.")
+        return
+    yield ("__result__", _cap(f"{len(found)} file(s) matching {pattern!r}:\n" + "\n".join(found)))
+
+
+# ── code_outline — cheap symbol map of a file (functions/classes/components) ──────────────────────
+_OUTLINE_RX = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?"
+    r"(?P<kind>def|class|function|const|let|var|interface|type|enum|struct|fn|func|public|private)\s+"
+    r"(?P<name>[A-Za-z_$][\w$]*)|"
+    r"^\s*(?P<comp>[A-Z][\w$]*)\s*[:=]\s*(?:React\.)?(?:memo|forwardRef|\()|"   # React components
+    r"^\s*(?P<arrow>[A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>")        # arrow fns
+
+
+def _code_outline(args, trace):
+    path = (args.get("path") or "").strip()
+    p = _resolve(path)
+    yield {"type": "step", "step": {"kind": "code_outline", "title": f"Outlined {path}", "path": path}}
+    if not p or not os.path.isfile(p):
+        yield ("__result__", f"code_outline: {path!r} is not a file inside the codebase.")
+        return
+    try:
+        with open(p, "r", encoding="utf-8", errors="ignore") as f:
+            lines = f.readlines()
+    except Exception as e:                                       # noqa: BLE001
+        yield ("__result__", f"code_outline({path!r}) failed: {type(e).__name__}: {e}")
+        return
+    syms = []
+    for i, ln in enumerate(lines, 1):
+        m = _OUTLINE_RX.match(ln)
+        if m:
+            name = m.group("name") or m.group("comp") or m.group("arrow")
+            kind = m.group("kind") or ("component" if m.group("comp") else "fn")
+            if name:
+                syms.append(f"  {i:>5}  {kind:<10} {name}")
+    trace.append(("code_outline", f"{path}->{len(syms)}"))
+    if not syms:
+        yield ("__result__", f"{path}: no top-level symbols detected ({len(lines)} lines). "
+                             "Read it with read_file to see its structure.")
+        return
+    yield ("__result__", _cap(f"{path} — {len(syms)} symbols ({len(lines)} lines):\n" + "\n".join(syms)))
+
+
+# ── run_bash — a real terminal, scoped + guarded (read/analysis/git allowed) ──────────────────────
+def _run_bash(args, trace):
+    cmd = (args.get("command") or "").strip()
+    yield {"type": "step", "step": {"kind": "code_bash", "title": "Ran command",
+                                    "detail": cmd[:160], "command": cmd}}
+    if not cmd:
+        yield ("__result__", "run_bash needs a `command`.")
+        return
+    if not BASH_ENABLED:
+        yield ("__result__", "The shell tool is disabled in this deployment. Use code_search / read_file / "
+                             "find_files / trace_calls to inspect the code instead.")
+        return
+    if _BASH_DENY.search(cmd) or _bash_injection(cmd) or _cmd_touches_secret(cmd):
+        trace.append(("code_bash", "DENIED"))
+        yield ("__result__", f"Refused to run {cmd!r}: it is destructive/system-mutating, references a "
+                             "SECRET file (.env, keys, credentials), or uses shell constructs that can hide "
+                             "a dangerous command (command substitution $()/``, output redirection, "
+                             "pipe-to-interpreter, sudo, installs). This is a READ-ONLY code-analysis "
+                             "terminal — use plain inspection: grep, find, cat a SOURCE file, git "
+                             "log/diff/blame, wc, head, tail, ls, tree (a pipe into head/grep/wc is fine).")
+        return
+    try:
+        out = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=BASH_TIMEOUT,
+                             cwd=_active_root(), env={**os.environ, "GIT_PAGER": "cat", "PAGER": "cat"})
+    except subprocess.TimeoutExpired:
+        trace.append(("code_bash", "timeout"))
+        yield ("__result__", f"Command timed out after {BASH_TIMEOUT}s: {cmd!r}. Narrow it (add a path, "
+                             "a head/tail, or a more specific grep).")
+        return
+    except Exception as e:                                       # noqa: BLE001
+        yield ("__result__", f"run_bash failed: {type(e).__name__}: {e}")
+        return
+    trace.append(("code_bash", f"{cmd[:40]}->exit {out.returncode}"))
+    parts = [f"$ {cmd}", f"(exit {out.returncode})"]
+    if out.stdout:
+        parts.append(out.stdout.rstrip())
+    if out.stderr:
+        parts.append("[stderr]\n" + out.stderr.rstrip())
+    if not out.stdout and not out.stderr:
+        parts.append("(no output)")
+    yield ("__result__", _cap("\n".join(parts)))
+
+
+# ── trace_calls / find_definition / find_references — the call graph (Phase C) ────────────────────
+def _trace_calls(args, trace):
+    sym = (args.get("symbol") or "").strip()
+    yield {"type": "step", "step": {"kind": "code_trace", "title": f"Traced calls · {sym}",
+                                    "detail": "definition · callers · callees", "symbol": sym}}
+    if not sym:
+        yield ("__result__", "trace_calls needs a `symbol` (a function/class/component name).")
+        return
+    from brain.code import navigate as _nav
+    g = _nav.trace_calls(sym, root=_active_root())
+    trace.append(("code_trace", f"{sym}->{len(g['callers'])}c"))
+    out = [f"Call graph for `{sym}`:"]
+    if g["definitions"]:
+        out.append("\nDEFINED:")
+        for d in g["definitions"][:8]:
+            out.append(f"  {d['file']}:{d['line']}  {d['text']}")
+    else:
+        out.append("\nDEFINED: (no definition found — it may be imported from a library or named differently)")
+    out.append(f"\nCALLED BY ({len(g['callers'])} reference{'s' if len(g['callers']) != 1 else ''}):")
+    for c in g["callers"][:30]:
+        out.append(f"  {c['file']}:{c['line']}  {c['text']}")
+    if g["callees"]:
+        out.append("\nIT CALLS: " + ", ".join(g["callees"]))
+    yield ("__result__", _cap("\n".join(out)))
+
+
+def _find_definition(args, trace):
+    sym = (args.get("symbol") or "").strip()
+    yield {"type": "step", "step": {"kind": "code_trace", "title": f"Found definition · {sym}", "symbol": sym}}
+    if not sym:
+        yield ("__result__", "find_definition needs a `symbol`.")
+        return
+    from brain.code import navigate as _nav
+    defs = _nav.find_definition(sym, root=_active_root())
+    trace.append(("code_def", f"{sym}->{len(defs)}"))
+    if not defs:
+        yield ("__result__", f"No definition found for {sym!r} (it may be imported, dynamic, or named differently).")
+        return
+    out = [f"{len(defs)} definition(s) of `{sym}`:"] + [f"  {d['file']}:{d['line']}  {d['text']}" for d in defs]
+    yield ("__result__", _cap("\n".join(out)))
+
+
+def _find_references(args, trace):
+    sym = (args.get("symbol") or "").strip()
+    yield {"type": "step", "step": {"kind": "code_trace", "title": f"Found references · {sym}", "symbol": sym}}
+    if not sym:
+        yield ("__result__", "find_references needs a `symbol`.")
+        return
+    from brain.code import navigate as _nav
+    refs = _nav.find_references(sym, root=_active_root())
+    trace.append(("code_ref", f"{sym}->{len(refs)}"))
+    if not refs:
+        yield ("__result__", f"No references found for {sym!r}.")
+        return
+    out = [f"{len(refs)} reference(s) to `{sym}`:"] + [f"  {r['file']}:{r['line']}  {r['text']}" for r in refs]
+    yield ("__result__", _cap("\n".join(out)))
+
+
+# ── clone_repo — load a GitHub (or GitLab/…) repo and make it the active codebase (Stage 1) ────────
+_LANG_BY_EXT = {".py": "Python", ".js": "JavaScript", ".jsx": "JavaScript", ".ts": "TypeScript",
+                ".tsx": "TypeScript", ".go": "Go", ".rb": "Ruby", ".java": "Java", ".rs": "Rust",
+                ".c": "C", ".h": "C", ".cpp": "C++", ".cc": "C++", ".cs": "C#", ".php": "PHP",
+                ".swift": "Swift", ".kt": "Kotlin", ".scala": "Scala", ".css": "CSS", ".html": "HTML",
+                ".sh": "Shell", ".sql": "SQL", ".md": "Markdown"}
+
+
+def _repo_meta(path):
+    """(file_count, size_mb, top-language string) for a cloned repo — bounded walk."""
+    n, size, langs = 0, 0, {}
+    for dp, dn, fn in os.walk(path):
+        dn[:] = [d for d in dn if d not in _SKIP_DIRS]
+        for f in fn:
+            n += 1
+            ext = os.path.splitext(f)[1].lower()
+            if ext in _LANG_BY_EXT:
+                langs[_LANG_BY_EXT[ext]] = langs.get(_LANG_BY_EXT[ext], 0) + 1
+            try:
+                size += os.path.getsize(os.path.join(dp, f))
+            except OSError:
+                pass
+    top = ", ".join(f"{k}" for k, _ in sorted(langs.items(), key=lambda kv: -kv[1])[:4]) or "mixed"
+    return n, size / (1024 * 1024), top
+
+
+def _clone_repo(args, trace):
+    url = (args.get("url") or "").strip()
+    yield {"type": "step", "step": {"kind": "code_clone", "title": f"Cloning {url[:70]}",
+                                    "detail": "git clone --depth 1", "url": url}}
+    if not CLONE_ENABLED:
+        yield ("__result__", "Cloning external repos is disabled in this deployment.")
+        return
+    if re.search(r"[^\w.\-/:]", url):                          # any shell/weird metachar → reject (defense in depth;
+        yield ("__result__", f"Refused to clone {url!r}: the URL contains unexpected characters. Give a "  # clone is list-form
+                             "plain repo URL like https://github.com/owner/name.")              # Popen, but stay strict
+        return
+    if not _GIT_HOST_RX.match(url):
+        yield ("__result__", f"Refused to clone {url!r}: only https repo URLs on github.com / gitlab.com / "
+                             "bitbucket.org / codeberg.org / git.sr.ht / gitea.com are allowed (no ssh, no "
+                             "file://, no arbitrary hosts). Give a public repo URL like "
+                             "https://github.com/owner/name.")
+        return
+    clean = url.rstrip("/")
+    clean_git = clean if clean.endswith(".git") else clean + ".git"
+    name = clean.split("/")[-1].replace(".git", "")
+    dest = os.path.join(REPOS_DIR, f"{name}_{hashlib.sha1(clean.encode()).hexdigest()[:16]}")
+    tid = _tid()
+    if os.path.isdir(os.path.join(dest, ".git")):              # reuse a recent clone (same URL)
+        _ACTIVE_REPOS[tid] = dest
+        n, mb, langs = _repo_meta(dest)
+        trace.append(("code_clone", f"reuse {name}"))
+        yield {"type": "step", "step": {"kind": "code_clone", "title": f"Loaded {name}",
+                                        "detail": f"{n} files · {langs}", "url": url}}
+        yield ("__result__", f"Loaded the already-cloned **{name}** ({n} files · {langs}). This "
+                             "conversation's code tools now analyze THIS repo — use code_search / read_file / "
+                             "trace_calls / list_dir. (Say 'analyze my own app' "
+                             "to switch back to the local project.)")
+        return
+    os.makedirs(REPOS_DIR, exist_ok=True)
+    if os.path.exists(dest):
+        shutil.rmtree(dest, ignore_errors=True)
+    try:
+        out = subprocess.run(
+            ["git", "clone", "--depth", "1", "--single-branch", clean_git, dest],
+            capture_output=True, text=True, timeout=CLONE_TIMEOUT,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo", "GCM_INTERACTIVE": "never"})
+    except subprocess.TimeoutExpired:
+        shutil.rmtree(dest, ignore_errors=True)
+        yield ("__result__", f"Clone timed out after {CLONE_TIMEOUT}s — the repo may be very large or the "
+                             "network is slow. Try a smaller repo.")
+        return
+    except Exception as e:                                      # noqa: BLE001
+        shutil.rmtree(dest, ignore_errors=True)
+        yield ("__result__", f"Clone failed: {type(e).__name__}: {str(e)[:140]}")
+        return
+    if out.returncode != 0:
+        shutil.rmtree(dest, ignore_errors=True)
+        err = (out.stderr or "").strip().splitlines()[-1][:200] if out.stderr else "unknown error"
+        yield ("__result__", f"Clone failed: {err}. Only PUBLIC repos are supported (this tool does not "
+                             "authenticate, so private repos can't be cloned).")
+        return
+    n, mb, langs = _repo_meta(dest)
+    if mb > CLONE_MAX_MB:
+        shutil.rmtree(dest, ignore_errors=True)
+        yield ("__result__", f"The repo is too large ({mb:.0f} MB > {CLONE_MAX_MB} MB cap). Pick a smaller "
+                             "repo, or raise CODE_AGENT_CLONE_MAX_MB.")
+        return
+    _ACTIVE_REPOS[tid] = dest
+    trace.append(("code_clone", f"{name}->{n}f"))
+    yield {"type": "step", "step": {"kind": "code_clone", "title": f"Cloned {name}",
+                                    "detail": f"{n} files · {mb:.0f} MB · {langs}", "url": url}}
+    yield ("__result__", f"Cloned **{name}** from {clean} ({n} files · {mb:.0f} MB · {langs}). This "
+                         "conversation's code tools now analyze THIS repo. Start with "
+                         "list_dir or code_search to get oriented, then read_file / code_search "
+                         "/ trace_calls. (Say 'analyze my own app' to switch back to the local project.)")
+
+
+def _use_local_codebase(args, trace):
+    _ACTIVE_REPOS.pop(_tid(), None)
+    yield {"type": "step", "step": {"kind": "code_clone", "title": "Switched to the local project",
+                                    "detail": os.path.basename(CODE_ROOT)}}
+    yield ("__result__", "Now analyzing the LOCAL project codebase again (this app's own source).")
+
+
+# ── registration ──────────────────────────────────────────────────────────────────────────────────
+def register_all():
+    if CLONE_ENABLED:
+        registry.register(
+            "clone_repo",
+            description=("Load an EXTERNAL code repository (a public GitHub / GitLab / Bitbucket repo) by "
+                         "URL so you can analyze IT like Claude Code analyzes a checked-out repo. Call this "
+                         "FIRST when the user gives a repo URL or asks about a specific external/open-source "
+                         "project. After it succeeds, ALL the other code tools (code_search, "
+                         "code_search, read_file, list_dir, trace_calls, run_bash) operate on the "
+                         "cloned repo for the rest of the conversation. Only PUBLIC repos (no auth)."),
+            parameters={"type": "object", "properties": {
+                "url": {"type": "string", "description": "The https repo URL, e.g. https://github.com/owner/name."}},
+                "required": ["url"]},
+            handler=_clone_repo)
+        registry.register(
+            "use_local_codebase",
+            description=("Switch the code tools back to analyzing the LOCAL project (this app's own source) "
+                         "after you've been working on a cloned external repo."),
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=_use_local_codebase)
+    registry.register(
+        "code_search",
+        description=("Search the CODEBASE for a term, symbol, or pattern (like grep / Claude Code). Use "
+                     "this FIRST to LOCATE something in the code — a UI element ('Apple Pay button'), a "
+                     "function, a variable, an error string, an API call. Returns matching files with line "
+                     "numbers AND the surrounding code (a few context lines, the match marked '>'), so you "
+                     "often don't need a separate read. Set regex=true for a regular expression."),
+        parameters={"type": "object", "properties": {
+            "query": {"type": "string", "description": "The text/symbol/pattern to find in the code."},
+            "path": {"type": "string", "description": "Optional subdirectory to scope the search (e.g. 'frontend/components')."},
+            "regex": {"type": "boolean", "description": "Treat `query` as a regular expression."},
+            "word": {"type": "boolean", "description": "Whole-word match only (e.g. 'auth' won't match 'authorize') — cuts substring noise."},
+            "file_type": {"type": "string", "description": "Scope to one extension, e.g. 'py', 'js', 'tsx'."},
+            "context": {"type": "integer", "description": "Lines of surrounding code to show around each match (default 2, max 6; 0 = just the line)."},
+            "max_results": {"type": "integer", "description": f"Max matches (default {SEARCH_MAX})."}},
+            "required": ["query"]},
+        handler=_code_search)
+    registry.register(
+        "read_file",
+        description=("Read a file from the codebase, with line numbers, to inspect the actual code. "
+                     "Optionally pass start/end line numbers (from code_search) to read just that region."),
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "description": "Repo-relative file path (e.g. 'frontend/components/Checkout.js')."},
+            "start": {"type": "integer", "description": "First line to read (1-based)."},
+            "end": {"type": "integer", "description": "Last line to read."}},
+            "required": ["path"]},
+        handler=_read_file)
+    registry.register(
+        "list_dir",
+        description="List the contents of a directory in the codebase (folders first), to explore structure.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "description": "Repo-relative directory (empty = repo root)."}},
+            "required": []},
+        handler=_list_dir)
+    registry.register(
+        "find_files",
+        description=("Find files in the codebase by name/glob pattern (e.g. '*.tsx', 'Checkout*', "
+                     "'apple'). Use to locate a file when you know part of its name."),
+        parameters={"type": "object", "properties": {
+            "pattern": {"type": "string", "description": "Filename pattern (supports * and ?)."},
+            "path": {"type": "string", "description": "Optional subdirectory to scope the find."}},
+            "required": ["pattern"]},
+        handler=_find_files)
+    registry.register(
+        "code_outline",
+        description=("List the functions, classes, and components defined in a file (with line numbers) — "
+                     "a fast structural map before reading the whole thing."),
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "description": "Repo-relative file path."}},
+            "required": ["path"]},
+        handler=_code_outline)
+    registry.register(
+        "run_bash",
+        description=("Run a READ-ONLY shell command inside the codebase (a real terminal, like Claude "
+                     "Code). Use for inspection the other tools don't cover: `git log`/`git diff`/`git "
+                     "blame`, `grep`/`rg`, `find`, `wc -l`, `head`/`tail`, `tree`, `cat`. Destructive or "
+                     "system-changing commands (rm, mkfs, shutdown, sudo, installs, pipe-to-shell) are "
+                     "refused. Output is capped; commands time out."),
+        parameters={"type": "object", "properties": {
+            "command": {"type": "string", "description": "The shell command to run (runs at the repo root)."}},
+            "required": ["command"]},
+        handler=_run_bash)
+    registry.register(
+        "trace_calls",
+        description=("Build a 1-hop CALL GRAPH for a function/class/component: where it's DEFINED, who "
+                     "CALLS it (callers), and what IT calls (callees). Use to understand how code connects "
+                     "— 'trace the checkout handler', 'what calls authMiddleware', 'follow this function'."),
+        parameters={"type": "object", "properties": {
+            "symbol": {"type": "string", "description": "The function/class/component name to trace."}},
+            "required": ["symbol"]},
+        handler=_trace_calls)
+    registry.register(
+        "find_definition",
+        description="Find where a symbol (function, class, component, constant) is DEFINED in the codebase.",
+        parameters={"type": "object", "properties": {
+            "symbol": {"type": "string", "description": "The symbol name."}}, "required": ["symbol"]},
+        handler=_find_definition)
+    registry.register(
+        "find_references",
+        description="Find every place a symbol is USED / called / imported across the codebase.",
+        parameters={"type": "object", "properties": {
+            "symbol": {"type": "string", "description": "The symbol name."}}, "required": ["symbol"]},
+        handler=_find_references)

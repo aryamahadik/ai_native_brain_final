@@ -965,6 +965,17 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-step-detail b { color: var(--accent); font-weight: 600; }
 @keyframes cwStepIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 
+/* ── Codebase-analysis timeline (Claude-Code-style): a monospace command/term chip ── */
+.cw-step--code .cw-step-title { color: var(--ink-3); }
+.cw-step-cmd {
+  display: inline-block; margin-top: 3px; max-width: 100%;
+  padding: 3px 8px; border-radius: 6px;
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  border: 1px solid color-mix(in oklab, var(--ink) 10%, transparent);
+  font-family: var(--font-mono); font-size: var(--t-xs); line-height: 1.45;
+  color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
 /* ── Web search timeline (Claude-style): query · sources w/ favicons · site read ── */
 .cw-step--web .cw-step-title { color: var(--ink-3); }
 .cw-web-err { font-size: var(--t-xs); color: var(--danger); margin-top: 4px; }

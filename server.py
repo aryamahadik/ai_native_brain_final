@@ -3561,6 +3561,9 @@ try:
 except Exception as _e:                                          # noqa: BLE001
     print("initiative embedder warm skipped:", _e)
 
+# CODE AGENT — no startup work. The code analysis is pure grep + read + AST (like Claude Code) — NO
+# embeddings, NO ML model, NO index build. Nothing loads at boot; the code tools are lazy and lightweight.
+
 
 def _cosine_categorize(text, problem, hyps):
     """DETERMINISTIC: embed the ONE signal + the problem + each hypothesis statement → (overall_cosine 0..1,
@@ -4934,10 +4937,11 @@ CHAT_SYSTEM_PROMPT = (
 )
 
 # ── Agent lane (Phase 1) ───────────────────────────────────────────────────────────────────────
-# A flag-gated, multi-tool agentic chat lane (the agentloop package + a persistent KG worker). With
-# CHAT_AGENT_LANE off (default) the router can't emit 'agent', the gen() dispatcher never branches
-# into it, and no worker spawns — chat is byte-identical to before. Flip CHAT_AGENT_LANE=1 to enable.
-CHAT_AGENT_LANE = os.environ.get("CHAT_AGENT_LANE", "0") == "1"
+# The multi-tool agentic chat lane (the agentloop package + a persistent KG worker + the Claude-Code-
+# style codebase tools). ON by default — it is the chat's primary "do-anything" lane (data tools, web,
+# scrape, visualize, deep_investigate, AND code analysis). Set CHAT_AGENT_LANE=0 to fall back to the
+# legacy 4-lane chat (router can't emit 'agent'/'scrape', no worker spawns).
+CHAT_AGENT_LANE = os.environ.get("CHAT_AGENT_LANE", "1") == "1"
 # in-chat deep_investigate tool: ON when the agent lane is on (so the agent has the FULL toolset —
 # it can chain a root-cause investigation with data/web tools in one turn). Set AGENT_DEEP_INVESTIGATE=0
 # to disable (each call spawns the heavyweight investigate_all subprocess alongside the KG worker).
@@ -5804,6 +5808,23 @@ def _route_chat_turn(msgs, last_user, thread_id):
             "sentry errors to our jira bugs' = agent; 'list jira checkout tickets' = lookup | 'what is "
             "Emma Wilson working on' = agent (resolve her entity, reason over her work) | 'who is some "
             "external founder' = web. "
+            "ALSO pick `agent` for any question about THE CODEBASE / THE CODE / THE APP'S SOURCE — the "
+            "agent is a Claude-Code-style code analyst that can grep the repo, read files, and run a "
+            "read-only terminal. Route to `agent` when the user asks to FIND, EXPLAIN, or DEBUG something "
+            "IN THE CODE: a UI element ('what's the issue with the Apple Pay button', 'find the checkout "
+            "button'), a function/file/module ('where is X implemented', 'what does the auth middleware "
+            "do', 'show me the file that handles Y'), a bug in the code ('why is Z broken in the code', "
+            "'trace this error to its source'), or 'search the codebase for X'. This is CODE (the app's "
+            "own source files) — NOT the user's connected SaaS event/record data (that's lookup) and NOT "
+            "an external web fact (that's web). CONTRAST: 'how many checkout events failed' = lookup (their "
+            "data) | 'find the bug in the checkout BUTTON / where is checkout handled in the code' = agent "
+            "(their source code); 'why are checkouts dropping' = investigation (causal over data) | 'what's "
+            "wrong with the checkout code' = agent (read the source). ALSO `agent` when the user gives a "
+            "GITHUB / GitLab repo URL or asks you to analyze a SPECIFIC EXTERNAL / open-source PROJECT's "
+            "code ('analyze github.com/owner/repo', 'how does <open-source project> implement X in its "
+            "code', 'clone and explain this repo', 'review the code in <repo url>') — the agent CLONES that "
+            "repo and analyzes it like Claude Code. Reading an external repo's actual SOURCE is `agent`, "
+            "NOT a web search for facts ABOUT the project (that would be web). "
             "AI WEB SCRAPING = the dedicated `scrape` lane. When the user WANTS TO SCRAPE / CRAWL / COLLECT / "
             "GATHER many pages from the LIVE WEB into a stored corpus — understand this by MEANING, not by "
             "spotting a verb ('scrape reviews of X', 'collect what people say about X online', 'research the "
@@ -6002,6 +6023,11 @@ def _ensure_agent_bound():
             _tkn.bind(lambda: _AGENT_TURN.get("thread_id"))  # memory_write provenance
         except Exception as e:
             print("knowledge bind failed:", e)
+        try:
+            import agentloop.tools_code as _tc
+            _tc.bind(lambda: _AGENT_TURN.get("thread_id"))   # per-thread active codebase (cloned repo)
+        except Exception as e:
+            print("code-tools bind failed:", e)
         # Phase 2/3 server-side tools (need a thread + the DB): artifacts, integration registry, skills, memory
         agentloop.registry.register(
             "write_artifact",
@@ -6232,6 +6258,11 @@ def _agent_tool_names():
     names += ["conversation_search", "recent_chats",
               "show_widget", "ask_user_input", "write_artifact", "read_artifact",
               "search_integration_registry", "read_skill", "memory_search", "memory_write",
+              # CODEBASE ANALYSIS (Claude-Code-style, NO embeddings): clone a GitHub repo, grep/read/list/
+              # find/outline + a read-only terminal + a regex call graph (definitions/refs/trace)
+              "clone_repo", "use_local_codebase",
+              "code_search", "read_file", "list_dir", "find_files", "code_outline", "run_bash",
+              "trace_calls", "find_definition", "find_references",
               # AI WEB SCRAPING (chat-driven): search→classify, start, status, stop, query the scraped corpus
               "web_scrape_search", "web_scrape_start", "web_scrape_status", "web_scrape_stop",
               "external_scrape_search"]
