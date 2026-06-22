@@ -356,6 +356,53 @@ function StepIcon({ s, running }) {
   );
 }
 
+// a small colored dot per file extension — the IDE/Claude-Code touch (premium, theme-consistent)
+const _FILE_DOT = { js: '#f0db4f', mjs: '#f0db4f', cjs: '#f0db4f', jsx: '#61dafb', ts: '#3178c6',
+  tsx: '#3178c6', py: '#3776ab', css: '#2965f1', scss: '#c69', json: '#9aa', md: '#9aa', go: '#00add8',
+  rb: '#cc342d', java: '#e76f00', rs: '#dea584', html: '#e34c26', sh: '#89e051', sql: '#dad' };
+function fileDot(path) {
+  const ext = String(path || '').split('.').pop().toLowerCase();
+  return _FILE_DOT[ext] || 'var(--ink-4)';
+}
+
+// Premium code-step body (Claude-Code style): an action verb, the TARGET (query/file/command) as a
+// themed chip with a file-type dot, and a RESULT badge (matches · files · lines · callers). Tells the
+// user exactly what's being searched / read / run.
+function CodeBody({ s }) {
+  const k = s.kind || '';
+  let action = s.title || 'Working', target = '', badge = s.detail || '', mono = false, dot = null;
+  if (k === 'code_search') {
+    action = 'Searched'; target = s.query || '';
+    badge = s.matches != null
+      ? `${s.matches} match${s.matches === 1 ? '' : 'es'}${s.match_files ? ` · ${s.match_files} file${s.match_files === 1 ? '' : 's'}` : ''}${s.capped ? ' · capped' : ''}`
+      : (s.detail || '');
+  } else if (k === 'code_find') { action = 'Found files'; target = s.pattern || ''; }
+  else if (k === 'code_read') {
+    action = 'Read'; target = s.path || ''; dot = fileDot(s.path);
+    badge = s.total_lines ? `lines ${s.start_line}–${s.end_line} of ${s.total_lines}` : (s.detail || '');
+  } else if (k === 'code_outline') { action = 'Outlined'; target = s.path || ''; dot = fileDot(s.path); }
+  else if (k === 'code_list') { action = 'Listed'; target = s.path || '/'; }
+  else if (k === 'code_bash') { action = 'Ran command'; target = s.command || ''; mono = true; badge = ''; }
+  else if (k === 'code_clone') { action = 'Cloned repo'; target = s.url || ''; }
+  else if (k === 'code_trace') { action = 'Traced calls'; target = s.symbol || ''; }
+  return (
+    <>
+      <span className="cw-step-title">{action}</span>
+      {(target || badge) ? (
+        <div className="cw-cstep-row">
+          {target ? (
+            <code className={`cw-cstep-tgt${mono ? ' cw-cstep-tgt--cmd' : ''}`} title={target}>
+              {dot ? <i className="cw-cstep-dot" style={{ background: dot }} aria-hidden="true" /> : null}
+              {mono ? '$ ' : ''}{target}
+            </code>
+          ) : null}
+          {badge ? <span className="cw-cstep-badge">{badge}</span> : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function LookupTimeline({ steps, live }) {
   return (
     <ol className="cw-steps">
@@ -372,21 +419,63 @@ function LookupTimeline({ steps, live }) {
         const isWebish = isWebRead || isDeepPlan || s.kind === 'deep_finding'
           || s.kind === 'deep_round' || s.kind === 'deep_reflect' || s.kind === 'web_factcheck';
         return (
-          <li key={s.title || `${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}${isCode ? ' cw-step--code' : ''}`}>
+          <li key={`${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}${isCode ? ' cw-step--code' : ''}`}>
             <span className="cw-step-ico-wrap" aria-hidden="true"><StepIcon s={s} running={running} /></span>
             <div className="cw-step-body">
               {isWebRead ? (
                 <WebRead s={s} />
+              ) : isCode ? (
+                <CodeBody s={s} />
               ) : (
                 <>
                   <span className="cw-step-title">{s.title}</span>
-                  {/* Claude-Code-style: show the actual shell command in a monospace chip */}
-                  {s.kind === 'code_bash' && s.command
-                    ? <code className="cw-step-cmd">$ {s.command}</code>
-                    : isDeepPlan ? <DeepPlan s={s} />
+                  {isDeepPlan ? <DeepPlan s={s} />
                     : s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
                 </>
               )}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+// TURN FLOW (the "alive" Claude-Code timeline for EVERY lane except investigation): renders the model's
+// reasoning INTERLEAVED with the tool steps in the exact order they streamed — think → search → think →
+// read → think → answer. A 'think' segment is muted reasoning; a 'step' renders per its kind: web search
+// → source card, web read → WebRead, code_* → the premium CodeBody (file/command/term chips), deep → its
+// plan, anything else → title + detail. This is what makes the whole pipeline feel alive (vs. all
+// reasoning lumped after a static list).
+function TurnFlow({ flow, live }) {
+  return (
+    <ol className="cw-flow">
+      {flow.map((it, i) => {
+        const running = live && i === flow.length - 1;
+        if (it.kind === 'think') {
+          const t = (it.text || '').trim();
+          return t ? <li key={`t${i}`} className="cw-flow-think">{t}</li> : null;
+        }
+        const s = it.step || {};
+        const k = s.kind || '';
+        if (k === 'web_sources' || k === 'web_query') {   // a web search renders as its own source card
+          return <li key={`s${i}`} className="cw-qstep"><WebSources s={s} running={running} /></li>;
+        }
+        const isWebRead = k === 'web_read';
+        const isDeepPlan = k === 'deep_plan';
+        const isCode = k.startsWith('code_');
+        const isWebish = isWebRead || k.startsWith('deep') || k.startsWith('web');
+        return (
+          <li key={`s${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}${isCode ? ' cw-step--code' : ''}`}>
+            <span className="cw-step-ico-wrap" aria-hidden="true"><StepIcon s={s} running={running} /></span>
+            <div className="cw-step-body">
+              {isWebRead ? <WebRead s={s} />
+                : isCode ? <CodeBody s={s} />
+                : (<>
+                    <span className="cw-step-title">{s.title}</span>
+                    {isDeepPlan ? <DeepPlan s={s} />
+                      : s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
+                  </>)}
             </div>
           </li>
         );
@@ -399,7 +488,7 @@ function LookupTimeline({ steps, live }) {
 // (expanded, live), then auto-collapses to "Thought for …" with a chevron. Used for BOTH the
 // plain-chat reasoning (`text`) AND the investigation timeline (`children`) so the thinking
 // UI + animation are identical everywhere in the chat.
-function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 'Thinking…', doneText = 'Thought for', keepOpen = false }) {
+function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 'Thinking…', doneText = 'Thought for', tag = '', keepOpen = false }) {
   const [open, setOpen] = useState(active || keepOpen);
   const wasActive = useRef(active);
   const bodyRef = useRef(null);
@@ -428,6 +517,7 @@ function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 
         </svg>
         <span className={`cw-think-label${active ? ' cw-think-label--live' : ''}`}>
           {active ? liveText : `${doneText} ${fmtThought(ms)}`}
+          {!active && tag ? <span className="cw-think-tag">{tag}</span> : null}
         </span>
       </button>
       {open && body ? <div ref={bodyRef} className={`cw-think-body${bodyClass ? ' ' + bodyClass : ''}`}>{body}</div> : null}
@@ -1512,24 +1602,26 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       reasoning, kept OPEN (keepOpen) above the docked prompt so it's actually visible. A
                       plain chat turn with thinking OFF still renders NO block. (Investigation has its own
                       block above — untouched.) */}
+                  {/* ── REDESIGNED THINKING BOX (Claude-Code style, ALL lanes except investigation) ──
+                      ONE clean collapsible: header "Thinking…" → "Thought for Xs · <lane>"; body reads
+                      top→bottom as an ALIVE interleaved FLOW — router decision → reasoning ↔ tool steps
+                      in stream order (TurnFlow). The flat one-level structure replaces the old nested
+                      ThinkingBlock▸ToolDisclosure. Investigation keeps its own RjrTimeline (untouched). */}
                   {(showRouteThought || m.reasoning || hasSteps || (m.streaming && !m.text)) ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
-                      liveText="Thinking…" doneText="Thought for" keepOpen={!!m.elicit}>
-                      {showRouteThought ? <div className="cw-think-reason">{m.routeThought}</div> : null}
-                      {/* the TOOL (web search / lookup / deep research) as its OWN collapsible box with
-                          the timeline inside, then the model's reasoning over the results. */}
+                      liveText={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : hasSteps ? 'Looking it up…' : 'Thinking…'}
+                      doneText="Thought for" keepOpen={!!m.elicit}
+                      tag={hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup') : ''}>
+                      {showRouteThought ? <div className="cw-think-reason cw-think-route">{m.routeThought}</div> : null}
                       {hasSteps ? (
-                        /* Claude-style web/deep search: a collapsible DROPDOWN BOX with the search
-                           timeline inside — each query is its own card, sources listed compactly.
-                           (Investigation keeps its own RjrTimeline above, untouched.) */
-                        <ToolDisclosure active={m.streaming && !m.text}
-                          label={isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup'}
-                          liveLabel={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : 'Looking it up…'}
-                          count={m.lookupSteps.reduce((n, s) => n + ((s.sources && s.sources.length) || 0), 0)}>
-                          <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
-                        </ToolDisclosure>
+                        m.flow && m.flow.length
+                          ? <TurnFlow flow={m.flow} live={m.streaming && !m.text} />
+                          : <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
                       ) : null}
-                      {m.reasoning ? <div className={`cw-think-reason${hasSteps ? ' cw-think-reason--after' : ''}`}>{m.reasoning}</div> : null}
+                      {/* the flow already carries the reasoning interleaved → only show a separate
+                          reasoning block when there's NO flow (old messages / a pure-reasoning turn). */}
+                      {m.reasoning && !(m.flow && m.flow.length)
+                        ? <div className={`cw-think-reason${hasSteps ? ' cw-think-reason--after' : ''}`}>{m.reasoning}</div> : null}
                     </ThinkingBlock>
                   ) : null}
                   {m.text ? (

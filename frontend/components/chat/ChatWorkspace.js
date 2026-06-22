@@ -181,6 +181,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.widgets || inv.elicit)) {
         return { ...base, reasoning: inv.reasoning || '', routeThought: inv.routeThought || '',
                  lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs,
+                 flow: inv.flow || undefined,                        // restore the interleaved think/step flow
                  widgets: inv.widgets || undefined, elicit: inv.elicit || undefined };
       }
       return base;
@@ -400,6 +401,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     let accReasoning = '';     // mirror the streamed thinking so we can persist it on done
     let accRouteThought = '';  // the router's decision (shown before the timeline, separate from reasoning)
     let accSteps = [];         // mirror the lookup timeline (upsert by title)
+    let accFlow = [];          // ORDERED interleave of reasoning + steps (Claude-Code feel: think → read →
     let thinkStart = 0;
     let thinkMs = 0;
     let routedTo = null;       // set if the router escalated (e.g. → investigation)
@@ -423,7 +425,12 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       onReasoning: (d) => {
         if (!thinkStart) thinkStart = Date.now();
         accReasoning += d;
-        patchMsg(tid, aMsg.id, (m) => ({ ...m, reasoning: (m.reasoning || '') + d }));
+        // FLOW: coalesce consecutive reasoning into the current 'think' segment; a step between two
+        // reasoning bursts opens a NEW segment → reasoning ends up INTERLEAVED with the tool steps.
+        const last = accFlow[accFlow.length - 1];
+        if (last && last.kind === 'think') last.text += d;
+        else accFlow.push({ kind: 'think', text: d });
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, reasoning: (m.reasoning || '') + d, flow: accFlow.map((x) => ({ ...x })) }));
       },
       // data-lookup operation timeline: upsert each step by title (so a step's detail fills in
       // when it completes), keeping the live "what's it doing now" feel like the investigation.
@@ -434,8 +441,12 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         // merge the WHOLE step (web steps carry kind/query/sources/url/favicon, not just detail)
         if (i >= 0) accSteps[i] = { ...accSteps[i], ...step };
         else accSteps.push({ ...step });
+        // FLOW: upsert the step IN PLACE (a re-emitted step fills its detail) so the think/step order holds
+        const fi = accFlow.findIndex((x) => x.kind === 'step' && x.step.title === step.title);
+        if (fi >= 0) accFlow[fi] = { kind: 'step', step: { ...accFlow[fi].step, ...step } };
+        else accFlow.push({ kind: 'step', step: { ...step } });
         const snapshot = accSteps.map((s) => ({ ...s }));
-        patchMsg(tid, aMsg.id, (m) => ({ ...m, lookupSteps: snapshot }));
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, lookupSteps: snapshot, flow: accFlow.map((x) => ({ ...x })) }));
       },
       // model-authored dashboard — full payload, upsert by id (NOT a thinking event → don't touch thinkMs)
       onWidget: (w) => {
@@ -499,6 +510,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit)
           ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
               lookupSteps: accSteps.length ? accSteps : undefined, thinkMs,
+              flow: accFlow.length ? accFlow : undefined,            // interleaved think/step order (code turns)
               widgets: accWidgets.length ? accWidgets : undefined, elicit: accElicit || undefined }
           : null;
         const ares = await addMessage(tid, 'assistant', acc, render);

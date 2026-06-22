@@ -975,6 +975,50 @@ html[data-theme="dark"] .cw-rec-badge {
   font-family: var(--font-mono); font-size: var(--t-xs); line-height: 1.45;
   color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* ── Premium code-analysis step (Claude-Code style): action · target chip · result badge ── */
+.cw-cstep-row {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 3px; min-width: 0;
+}
+/* the TARGET chip — the search query / file path / repo, in a subtle accent-tinted pill */
+.cw-cstep-tgt {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0;
+  padding: 2px 8px; border-radius: 6px;
+  background: color-mix(in oklab, var(--accent) 7%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 16%, transparent);
+  font-family: var(--font-mono); font-size: var(--t-xs); line-height: 1.45;
+  color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* a shell command target reads neutral (not accent) */
+.cw-cstep-tgt--cmd {
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  border-color: color-mix(in oklab, var(--ink) 11%, transparent);
+}
+.cw-cstep-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.04); }
+/* the RESULT badge — matches · files · lines · callers, muted + tabular */
+.cw-cstep-badge {
+  font-size: var(--t-2xs); color: var(--ink-4); white-space: nowrap;
+  font-variant-numeric: tabular-nums; flex: none;
+}
+/* ── ALIVE TURN FLOW: reasoning INTERLEAVED with tool steps (think → step → think), every lane ── */
+.cw-flow { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.cw-flow > li { animation: cwStepIn 0.18s ease both; }
+/* a 'think' segment — the model reasoning between tool calls (its thinking voice: muted, accent rail) */
+.cw-flow-think {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: var(--t-xs); line-height: 1.62; color: var(--ink-3);
+  padding: 1px 0 1px 12px; margin-left: 6px;
+  border-left: 1.5px solid color-mix(in oklab, var(--accent) 30%, transparent);
+}
+/* the ROUTER decision — the first line of thinking, slightly set apart */
+.cw-think-route {
+  margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--hairline);
+}
+/* the lane label on a finished thinking box: "Thought for 12s · Code analysis" */
+.cw-think-tag {
+  margin-left: 7px; padding-left: 8px;
+  border-left: 1px solid var(--hairline);
+  color: var(--accent); font-weight: 500;
+}
 
 /* ── Web search timeline (Claude-style): query · sources w/ favicons · site read ── */
 .cw-step--web .cw-step-title { color: var(--ink-3); }

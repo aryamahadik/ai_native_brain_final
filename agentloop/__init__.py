@@ -11,6 +11,7 @@ Public surface:
         ...
 """
 from . import registry, prompts          # noqa: F401
+from . import code_verify                  # noqa: F401 — citation verifier (code grounding gate)
 from .loop import run                      # noqa: F401
 
 _REGISTERED = False

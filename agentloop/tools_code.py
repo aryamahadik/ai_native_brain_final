@@ -30,12 +30,15 @@ CODE_ROOT = os.path.abspath(os.environ.get("CODE_AGENT_ROOT", _DEFAULT_ROOT))
 BASH_ENABLED = os.environ.get("CODE_AGENT_BASH", "1") == "1"            # run_bash on (set 0 to harden multi-tenant)
 BASH_TIMEOUT = int(os.environ.get("CODE_AGENT_BASH_TIMEOUT", "30"))      # seconds per run_bash
 OUTPUT_CAP = int(os.environ.get("CODE_AGENT_OUTPUT_CAP", "16000"))       # chars per tool result
-SEARCH_MAX = int(os.environ.get("CODE_AGENT_SEARCH_MAX", "60"))          # max search matches returned
-READ_MAX_LINES = int(os.environ.get("CODE_AGENT_READ_MAX_LINES", "400")) # max lines per read_file
+SEARCH_MAX = int(os.environ.get("CODE_AGENT_SEARCH_MAX", "200"))         # ceiling on matches a search returns
+SEARCH_DEFAULT = int(os.environ.get("CODE_AGENT_SEARCH_DEFAULT", "60"))  # default when the model doesn't ask for more
+PER_FILE_MAX = int(os.environ.get("CODE_AGENT_PER_FILE_MAX", "12"))      # matches shown per file (was 5 — too few)
+READ_MAX_LINES = int(os.environ.get("CODE_AGENT_READ_MAX_LINES", "600")) # max lines per read_file
 # GitHub / git repo loading (Stage 1) — clone external codebases here, sandboxed + bounded.
 REPOS_DIR = os.path.expanduser(os.environ.get("CODE_AGENT_REPOS_DIR", "~/.cache/atmos_kg/repos"))
-CLONE_TIMEOUT = int(os.environ.get("CODE_AGENT_CLONE_TIMEOUT", "120"))   # seconds for a git clone
+CLONE_TIMEOUT = int(os.environ.get("CODE_AGENT_CLONE_TIMEOUT", "180"))   # seconds for a git clone
 CLONE_MAX_MB = int(os.environ.get("CODE_AGENT_CLONE_MAX_MB", "400"))     # refuse a checkout bigger than this
+CLONE_DEPTH_MAX = int(os.environ.get("CODE_AGENT_CLONE_DEPTH_MAX", "500"))  # cap on a model-requested depth
 CLONE_ENABLED = os.environ.get("CODE_AGENT_CLONE", "1") == "1"
 # only these hosts may be cloned (https only) — no arbitrary URLs, no file://, no ssh, no localhost
 _GIT_HOST_RX = re.compile(r"^https://(www\.)?(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|"
@@ -168,11 +171,12 @@ def _py_search(query, root, regex, max_results, ftype="", word=False):
     flags = 0 if any(c.isupper() for c in query) else re.IGNORECASE
     body = query if regex else re.escape(query)
     if word:
-        body = r"\b" + body + r"\b"
+        body = r"\b(?:" + body + r")\b"               # group so \b binds the WHOLE pattern (not just one |-branch)
     try:
         pat = re.compile(body, flags)
-    except re.error:
-        pat = re.compile(re.escape(query), flags)
+    except re.error:                                  # invalid regex (e.g. a literal '[config]') → search literally
+        lit = re.escape(query)
+        pat = re.compile((r"\b(?:" + lit + r")\b") if word else lit, flags)
     ftype = ("." + ftype) if ftype else ""
     hits = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -197,11 +201,15 @@ def _py_search(query, root, regex, max_results, ftype="", word=False):
 def _code_search(args, trace):
     query = (args.get("query") or "").strip()
     sub = (args.get("path") or "").strip()
-    regex = bool(args.get("regex"))
+    # REGEX BY DEFAULT, exactly like Claude Code's Grep (ripgrep). So `contact|Contact`, `log.*error`,
+    # `def \w+` all work as the model expects. `literal=true` (or regex=false) searches a special-char
+    # string literally; an INVALID regex falls back to a literal search automatically (never errors out).
+    literal = bool(args.get("literal") or args.get("fixed")) or args.get("regex") is False
+    use_regex = not literal
     word = bool(args.get("word"))                                       # whole-word match (kills substring noise)
     ftype = (args.get("file_type") or "").strip().lstrip(".").lower()    # scope to one extension, e.g. 'py'
     context = max(0, min(int(args.get("context") if args.get("context") is not None else 2), 6))
-    max_results = min(int(args.get("max_results") or SEARCH_MAX), SEARCH_MAX)
+    max_results = min(int(args.get("max_results") or SEARCH_DEFAULT), SEARCH_MAX)  # default 60, raise up to 200
     root = _resolve(sub) or _active_root()
     yield {"type": "step", "step": {"kind": "code_search", "title": f"Searched code for “{query[:60]}”",
                                     "detail": (f"in {_rel(root)}" if sub else "across the codebase"),
@@ -212,9 +220,9 @@ def _code_search(args, trace):
     matches = []
     rg = _rg_path()
     if rg:
-        cmd = [rg, "--line-number", "--no-heading", "--color", "never", "--max-count", "5",
+        cmd = [rg, "--line-number", "--no-heading", "--color", "never", "--max-count", str(PER_FILE_MAX),
                "-S", "-m", str(max_results)]
-        if not regex:
+        if literal:                                   # regex is the DEFAULT (like ripgrep); -F only on request
             cmd.append("--fixed-strings")
         if word:
             cmd.append("-w")
@@ -232,14 +240,22 @@ def _code_search(args, trace):
                 if len(matches) >= max_results:
                     break
         except Exception:                                        # noqa: BLE001
-            matches = _py_search(query, root, regex, max_results, ftype, word)
+            matches = _py_search(query, root, use_regex, max_results, ftype, word)
     else:
-        matches = _py_search(query, root, regex, max_results, ftype, word)
+        matches = _py_search(query, root, use_regex, max_results, ftype, word)
     capped = len(matches) >= max_results                                 # hit the cap → tell the model there may be more
-    trace.append(("code_search", f"{query!r}->{len(matches)}"))
+    n_files = len({m[0] for m in matches})
+    # 3-tuple trace (Phase 3): the files this search touched, so a cite of a searched file isn't "unread"
+    trace.append(("code_search", f"{query!r}->{len(matches)}", {"files": sorted({m[0] for m in matches})}))
+    # RICH step (Phase 1): "N matches in M files" — Claude-Code-style
+    _md = f"{len(matches)} match{'es' if len(matches) != 1 else ''}"
+    if n_files:
+        _md += f" in {n_files} file{'s' if n_files != 1 else ''}"
+    if capped:
+        _md += " (capped)"
     yield {"type": "step", "step": {"kind": "code_search", "title": f"Searched code for “{query[:60]}”",
-                                    "detail": f"{len(matches)} match{'es' if len(matches) != 1 else ''}",
-                                    "query": query, "matches": len(matches), "path": _rel(root)}}
+                                    "detail": _md, "query": query, "matches": len(matches),
+                                    "match_files": n_files, "capped": capped, "path": _rel(root)}}
     if not matches:
         yield ("__result__", f"No matches for {query!r} in {_rel(root)}. The term may be phrased "
                              "differently in the code — try a synonym, a partial token, or a regex.")
@@ -279,8 +295,10 @@ def _code_search(args, trace):
             prev = hi
     lines.append("\n(Lines marked '>' are the matches. Use read_file(path, start, end) for the full region.)")
     if capped:
-        lines.append(f"⚠ Showing the first {len(matches)} matches (capped) — there are likely MORE. Narrow "
-                     "with a more specific query, a `path` scope, `word=true`, or a `file_type`.")
+        lines.append(f"⚠ Capped at {len(matches)} matches — there are MORE. YOU decide: if you need them "
+                     f"all, re-run with a higher `max_results` (up to {SEARCH_MAX}); if you just need to "
+                     "locate the code, narrow with a more specific query, a `path` scope, `word=true`, or a "
+                     "`file_type`. Don't conclude from a capped result.")
     yield ("__result__", _cap("\n".join(lines)))
 
 
@@ -290,10 +308,9 @@ def _read_file(args, trace):
     p = _resolve(path)
     start = max(1, int(args.get("start") or 1))
     end = args.get("end")
-    yield {"type": "step", "step": {"kind": "code_read", "title": f"Read {path}",
-                                    "detail": (f"lines {start}–{end}" if end else "full file"),
-                                    "path": path}}
     if not p or not os.path.isfile(p):
+        yield {"type": "step", "step": {"kind": "code_read", "title": f"Read {os.path.basename(path)}",
+                                        "detail": "not found", "path": path}}
         yield ("__result__", f"read_file: {path!r} is not a file inside the codebase. "
                              "Use find_files or list_dir to locate the right path.")
         return
@@ -301,13 +318,21 @@ def _read_file(args, trace):
         with open(p, "r", encoding="utf-8", errors="ignore") as f:
             all_lines = f.readlines()
     except Exception as e:                                       # noqa: BLE001
+        yield {"type": "step", "step": {"kind": "code_read", "title": f"Read {os.path.basename(path)}",
+                                        "detail": "read failed", "path": path}}
         yield ("__result__", f"read_file({path!r}) failed: {type(e).__name__}: {e}")
         return
     total = len(all_lines)
     end = int(end) if end else min(start + READ_MAX_LINES - 1, total)
     end = min(end, start + READ_MAX_LINES - 1, total)
     chunk = all_lines[start - 1:end]
-    trace.append(("code_read", f"{path}:{start}-{end}/{total}"))
+    # RICH step (Phase 1 live detail): file · "lines X–Y of TOTAL" — Claude-Code-style
+    yield {"type": "step", "step": {"kind": "code_read", "title": f"Read {os.path.basename(path)}",
+                                    "detail": f"lines {start}–{end} of {total}", "path": path,
+                                    "start_line": start, "end_line": end, "total_lines": total}}
+    # 3-tuple trace (Phase 3): structured metadata for the citation verifier (line-range validation)
+    trace.append(("code_read", f"{path}:{start}-{end}/{total}",
+                  {"path": _rel(p), "start": start, "end": end, "total": total}))
     body = "".join(f"{i:>5}\t{ln.rstrip(chr(10))[:500]}\n" for i, ln in enumerate(chunk, start))  # cap runaway lines
     header = f"{path} (lines {start}-{end} of {total}):\n"
     footer = ""
@@ -458,13 +483,17 @@ def _run_bash(args, trace):
 # ── trace_calls / find_definition / find_references — the call graph (Phase C) ────────────────────
 def _trace_calls(args, trace):
     sym = (args.get("symbol") or "").strip()
-    yield {"type": "step", "step": {"kind": "code_trace", "title": f"Traced calls · {sym}",
-                                    "detail": "definition · callers · callees", "symbol": sym}}
     if not sym:
+        yield {"type": "step", "step": {"kind": "code_trace", "title": "Traced calls", "symbol": sym}}
         yield ("__result__", "trace_calls needs a `symbol` (a function/class/component name).")
         return
     from brain.code import navigate as _nav
     g = _nav.trace_calls(sym, root=_active_root())
+    # RICH step (Phase 1): "1 def · 7 callers · 4 callees"
+    nd, nc, ne = len(g["definitions"]), len(g["callers"]), len(g["callees"])
+    yield {"type": "step", "step": {"kind": "code_trace", "title": f"Traced calls · {sym}",
+                                    "detail": f"{nd} def · {nc} caller{'s' if nc != 1 else ''} · {ne} callee{'s' if ne != 1 else ''}",
+                                    "symbol": sym, "callers_n": nc, "callees_n": ne, "defs_n": nd}}
     trace.append(("code_trace", f"{sym}->{len(g['callers'])}c"))
     out = [f"Call graph for `{sym}`:"]
     if g["definitions"]:
@@ -541,8 +570,22 @@ def _repo_meta(path):
 
 def _clone_repo(args, trace):
     url = (args.get("url") or "").strip()
+    # DEPTH (model-controlled): default shallow (1 commit, fast — enough for code analysis). The model can
+    # request more history (an int, capped at CLONE_DEPTH_MAX) or 'full' when it needs git log/blame over
+    # time. _depth_args is the git flag list.
+    _d = args.get("depth")
+    if str(_d).lower() in ("full", "all", "0", "-1"):
+        _depth_args, _depth_label = ["--no-single-branch"], "full history"
+    elif _d:
+        try:
+            _n = max(1, min(int(_d), CLONE_DEPTH_MAX))
+        except (TypeError, ValueError):
+            _n = 1
+        _depth_args, _depth_label = (["--depth", str(_n), "--single-branch"], f"depth {_n}")
+    else:
+        _depth_args, _depth_label = (["--depth", "1", "--single-branch"], "shallow")
     yield {"type": "step", "step": {"kind": "code_clone", "title": f"Cloning {url[:70]}",
-                                    "detail": "git clone --depth 1", "url": url}}
+                                    "detail": f"git clone ({_depth_label})", "url": url}}
     if not CLONE_ENABLED:
         yield ("__result__", "Cloning external repos is disabled in this deployment.")
         return
@@ -564,7 +607,7 @@ def _clone_repo(args, trace):
     if os.path.isdir(os.path.join(dest, ".git")):              # reuse a recent clone (same URL)
         _ACTIVE_REPOS[tid] = dest
         n, mb, langs = _repo_meta(dest)
-        trace.append(("code_clone", f"reuse {name}"))
+        trace.append(("code_clone", f"reuse {name}", {"root": dest}))
         yield {"type": "step", "step": {"kind": "code_clone", "title": f"Loaded {name}",
                                         "detail": f"{n} files · {langs}", "url": url}}
         yield ("__result__", f"Loaded the already-cloned **{name}** ({n} files · {langs}). This "
@@ -577,7 +620,7 @@ def _clone_repo(args, trace):
         shutil.rmtree(dest, ignore_errors=True)
     try:
         out = subprocess.run(
-            ["git", "clone", "--depth", "1", "--single-branch", clean_git, dest],
+            ["git", "clone"] + _depth_args + [clean_git, dest],
             capture_output=True, text=True, timeout=CLONE_TIMEOUT,
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo", "GCM_INTERACTIVE": "never"})
     except subprocess.TimeoutExpired:
@@ -602,7 +645,7 @@ def _clone_repo(args, trace):
                              "repo, or raise CODE_AGENT_CLONE_MAX_MB.")
         return
     _ACTIVE_REPOS[tid] = dest
-    trace.append(("code_clone", f"{name}->{n}f"))
+    trace.append(("code_clone", f"{name}->{n}f", {"root": dest}))
     yield {"type": "step", "step": {"kind": "code_clone", "title": f"Cloned {name}",
                                     "detail": f"{n} files · {mb:.0f} MB · {langs}", "url": url}}
     yield ("__result__", f"Cloned **{name}** from {clean} ({n} files · {mb:.0f} MB · {langs}). This "
@@ -626,11 +669,14 @@ def register_all():
             description=("Load an EXTERNAL code repository (a public GitHub / GitLab / Bitbucket repo) by "
                          "URL so you can analyze IT like Claude Code analyzes a checked-out repo. Call this "
                          "FIRST when the user gives a repo URL or asks about a specific external/open-source "
-                         "project. After it succeeds, ALL the other code tools (code_search, "
-                         "code_search, read_file, list_dir, trace_calls, run_bash) operate on the "
-                         "cloned repo for the rest of the conversation. Only PUBLIC repos (no auth)."),
+                         "project. After it succeeds, ALL the other code tools (code_search, read_file, "
+                         "list_dir, trace_calls, run_bash) operate on the cloned repo for the rest of the "
+                         "conversation. Only PUBLIC repos (no auth). By default it does a fast shallow clone "
+                         "(latest commit) — enough to analyze the current code. Pass `depth` only if you need "
+                         "git HISTORY (git log/blame over time): an integer (e.g. 50) or 'full'."),
             parameters={"type": "object", "properties": {
-                "url": {"type": "string", "description": "The https repo URL, e.g. https://github.com/owner/name."}},
+                "url": {"type": "string", "description": "The https repo URL, e.g. https://github.com/owner/name."},
+                "depth": {"type": "string", "description": "Optional. History depth: omit for fast shallow (current code only); a number like '50' for that many commits; 'full' for the entire history (needed only for git log/blame analysis — slower/bigger)."}},
                 "required": ["url"]},
             handler=_clone_repo)
         registry.register(
@@ -641,19 +687,23 @@ def register_all():
             handler=_use_local_codebase)
     registry.register(
         "code_search",
-        description=("Search the CODEBASE for a term, symbol, or pattern (like grep / Claude Code). Use "
-                     "this FIRST to LOCATE something in the code — a UI element ('Apple Pay button'), a "
-                     "function, a variable, an error string, an API call. Returns matching files with line "
-                     "numbers AND the surrounding code (a few context lines, the match marked '>'), so you "
-                     "often don't need a separate read. Set regex=true for a regular expression."),
+        description=("Search the CODEBASE with a REGEX, exactly like Claude Code's grep (ripgrep). Use this "
+                     "FIRST to LOCATE code — a UI element ('Apple Pay button'), a function, variable, error "
+                     "string, or API call. The `query` is a REGULAR EXPRESSION by default: `foo|bar` = OR "
+                     "(e.g. `contact|Contact`, though smart-case already matches both casings), `.` `.*` "
+                     "`\\b` `\\w+` `^` `$` all work. Smart-case: case-insensitive unless the query has an "
+                     "uppercase letter. Returns matching files with line numbers AND surrounding code (match "
+                     "marked '>'). To search a string with regex metacharacters LITERALLY (e.g. `arr[0]`, "
+                     "`a.b.c`, `foo(bar)`), set literal=true. An invalid regex auto-falls-back to literal — a "
+                     "search never errors."),
         parameters={"type": "object", "properties": {
-            "query": {"type": "string", "description": "The text/symbol/pattern to find in the code."},
+            "query": {"type": "string", "description": "A REGEX to find (ripgrep/Python syntax). `a|b`=OR, `.`=any char, `\\b`=word boundary."},
             "path": {"type": "string", "description": "Optional subdirectory to scope the search (e.g. 'frontend/components')."},
-            "regex": {"type": "boolean", "description": "Treat `query` as a regular expression."},
+            "literal": {"type": "boolean", "description": "Search `query` as a LITERAL string (escape regex metacharacters) — use for code like `arr[0]` or `a.b.c`."},
             "word": {"type": "boolean", "description": "Whole-word match only (e.g. 'auth' won't match 'authorize') — cuts substring noise."},
             "file_type": {"type": "string", "description": "Scope to one extension, e.g. 'py', 'js', 'tsx'."},
             "context": {"type": "integer", "description": "Lines of surrounding code to show around each match (default 2, max 6; 0 = just the line)."},
-            "max_results": {"type": "integer", "description": f"Max matches (default {SEARCH_MAX})."}},
+            "max_results": {"type": "integer", "description": f"Max matches to return (default {SEARCH_DEFAULT}, raise up to {SEARCH_MAX} if a result is capped and you need them all)."}},
             "required": ["query"]},
         handler=_code_search)
     registry.register(

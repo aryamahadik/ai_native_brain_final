@@ -3554,12 +3554,14 @@ INITIATIVE_FIT_COSINE = float(os.environ.get("INITIATIVE_FIT_COSINE", "0.55"))  
 # AI (the user's hard constraint) — excess calls queue behind the semaphore instead of firing in parallel.
 _CORRELATE_SEM = threading.BoundedSemaphore(int(os.environ.get("INITIATIVE_CORRELATE_MAX_CONCURRENT", "4")))
 # warm the EmbeddingGemma embedder at startup so the FIRST signal's deterministic categorization is instant
-# (cosine is the decision-maker now — it must be ready before any ingest).
-try:
-    from memory import embed as _init_embed
-    _init_embed.warm_async()
-except Exception as _e:                                          # noqa: BLE001
-    print("initiative embedder warm skipped:", _e)
+# (cosine is the decision-maker now). Gate CHAT_EMBED_WARM=0 to start a LIGHTER server (no ~1-2GB model at
+# boot) — the initiative-scoring feature then loads it lazily on first use instead. Useful on low-RAM boxes.
+if os.environ.get("CHAT_EMBED_WARM", "1") == "1":
+    try:
+        from memory import embed as _init_embed
+        _init_embed.warm_async()
+    except Exception as _e:                                      # noqa: BLE001
+        print("initiative embedder warm skipped:", _e)
 
 # CODE AGENT — no startup work. The code analysis is pure grep + read + AST (like Claude Code) — NO
 # embeddings, NO ML model, NO index build. Nothing loads at boot; the code tools are lazy and lightweight.
@@ -4942,6 +4944,13 @@ CHAT_SYSTEM_PROMPT = (
 # scrape, visualize, deep_investigate, AND code analysis). Set CHAT_AGENT_LANE=0 to fall back to the
 # legacy 4-lane chat (router can't emit 'agent'/'scrape', no worker spawns).
 CHAT_AGENT_LANE = os.environ.get("CHAT_AGENT_LANE", "1") == "1"
+# CODE GROUNDING GATE (Phase 5/6): after a CODE turn, verify every cited path:line against what the tools
+# actually read (agentloop/code_verify). SERVER-LEVEL + code-turn-only (the trace must contain code_*
+# tools) → loop.py is untouched, so web/lookup/investigation/scrape/chat are byte-identical. Default ON in
+# LOG_ONLY mode (verify + log, never block). Flip CODE_VERIFY_LOG_ONLY=0 to append a correction footer when
+# a citation is INVALID. CODE_VERIFY_CITATIONS=0 disables it entirely.
+CODE_VERIFY_CITATIONS = os.environ.get("CODE_VERIFY_CITATIONS", "1") == "1"
+CODE_VERIFY_LOG_ONLY = os.environ.get("CODE_VERIFY_LOG_ONLY", "0") == "1"   # ENFORCE by default (was shadow)
 # in-chat deep_investigate tool: ON when the agent lane is on (so the agent has the FULL toolset —
 # it can chain a root-cause investigation with data/web tools in one turn). Set AGENT_DEEP_INVESTIGATE=0
 # to disable (each call spawns the heavyweight investigate_all subprocess alongside the KG worker).
@@ -5590,8 +5599,12 @@ def _route_parse(out, t):
              else "fresh")
     conf = str(d.get("confidence") or "").lower().strip()
     conf = conf if conf in ("high", "medium", "low") else "medium"
+    # is_code_turn (Phase 2): advisory only — set when an `agent` turn is specifically a CODEBASE question.
+    # Drives the frontend "Code analysis" label + the cache key; NEVER overrides intent. Defaults False.
+    is_code = bool(d.get("is_code_turn")) and iv == "agent"
     return {"intent": iv, "query": (str(d.get("query") or "").strip() or t), "scope": scope,
-            "reason": bool(d.get("reason")), "thought": str(d.get("thought") or "")[:400], "confidence": conf}
+            "reason": bool(d.get("reason")), "thought": str(d.get("thought") or "")[:400], "confidence": conf,
+            "is_code_turn": is_code}
 
 
 def _route_once(sysp, userp, t, seed):
@@ -5788,7 +5801,25 @@ def _route_chat_turn(msgs, last_user, thread_id):
     if CHAT_AGENT_LANE:
         sys = sys.replace('"intent":"chat"|"lookup"|"investigation"|"web"',
                           '"intent":"chat"|"lookup"|"investigation"|"web"|"agent"|"scrape"')
+        # add the advisory is_code_turn flag to the JSON (agent-lane only → flag-off path unchanged)
+        sys = sys.replace('"confidence":"high"|"medium"|"low"}',
+                          '"confidence":"high"|"medium"|"low","is_code_turn":true|false}')
         sys += (
+            "\n\nCODE vs DATA vs WEB — the BOUNDARY that must be exact (the LLM picks the lane):\n"
+            "  • THE CODEBASE / SOURCE CODE (the app's own source files, or an external GitHub repo) → "
+            "`agent` AND set is_code_turn=true. This is: 'where is X in the code', 'what's wrong with the "
+            "<UI element>/function/file', 'how does <flow> work in the code', 'explain this function', "
+            "'analyze github.com/owner/repo', 'read the source of Y', 'trace where Z is called'. The agent "
+            "greps + reads the actual SOURCE FILES. Principle: a codebase question asks about FILES IN THE "
+            "REPO.\n"
+            "  • THEIR CONNECTED DATA (events/records in the 18 integrations) → `lookup` (a count/slice) or "
+            "`investigation` (a causal why). Principle: a data question asks about RECORDS IN AN "
+            "INTEGRATION. A Jira TICKET is data (lookup); the repo FILE that handles Jira is code (agent, "
+            "is_code_turn). 'how many checkout events failed' = lookup; 'why are checkouts dropping' = "
+            "investigation; 'what's wrong with the checkout BUTTON code' = agent+is_code_turn.\n"
+            "  • AN EXTERNAL FACT about the world / a library / a product → `web`. 'is there a known bug in "
+            "react-force-graph' = web (external knowledge); 'find the bug in OUR checkout code' = "
+            "agent+is_code_turn (read our source). NEVER set is_code_turn for a non-`agent` lane.\n"
             "\n\nEXTRA LANE — agent (a multi-step data WORKSPACE that can also VISUALIZE): pick `agent` "
             "when answering needs SEVERAL data tools or steps chained together (comparing two or more "
             "slices/integrations, combining the user's OWN data with a web fact, an open-ended "
@@ -7149,6 +7180,27 @@ def chat_complete(req: CompleteReq):
                             yield sse({"type": "content", "delta": "Here's the dashboard from your data."})
                 except Exception as _e:
                     print("dashboard fallback failed:", _e)
+            # ── CODE GROUNDING GATE (Phase 5/6) — code-turn-only, server-level, loop UNTOUCHED ──────────
+            # Only runs when CODE tools were actually used this turn (a_trace has code_* entries) → web /
+            # lookup / investigation / scrape / chat never reach this. Verifies every cited path:line; in
+            # LOG_ONLY it just logs, else it appends a correction footer naming INVALID (hallucinated) cites.
+            if (CODE_VERIFY_CITATIONS and not stopped and got
+                    and any(isinstance(e, (tuple, list)) and e and isinstance(e[0], str) and e[0].startswith("code_")
+                            for e in a_trace)):
+                try:
+                    import agentloop
+                    _root = agentloop.tools_code._active_root()
+                    _ok, _broken, _manifest = agentloop.code_verify.verify_citations("".join(a_acc), a_trace, _root)
+                    print(f"[code-verify] ok={_ok} valid={len(_manifest.get('valid', []))} "
+                          f"suspect={len(_manifest.get('suspect', []))} invalid={_manifest.get('invalid', [])}")
+                    if not _ok and not CODE_VERIFY_LOG_ONLY:
+                        _foot = "\n\n---\n⚠️ **Citation check:** I couldn't confirm these against the files I "
+                        _foot += "actually read — treat them with caution (they may be inaccurate): "
+                        _foot += "; ".join(f"`{b['citation']}` ({b['reason']})" for b in _broken[:6])
+                        yield sse({"type": "content", "delta": _foot})
+                        a_acc.append(_foot)
+                except Exception as _ve:                       # noqa: BLE001 — never let verify break a turn
+                    print("code-verify skipped:", _ve)
             yield sse({"type": "done"})
             if req.thread_id and "".join(a_acc).strip():
                 threading.Thread(target=memory.remember_turn,
