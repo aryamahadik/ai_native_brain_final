@@ -61,6 +61,15 @@ export async function getClusterRecords(iid, idx, { page = 1, size = 50 } = {}) 
   return call(`/api/initiatives/${encodeURIComponent(iid)}/cluster/${idx}/records${qs}`);
 }
 
+// OWNER-ONLY: delete one signal's data from the initiative. `sid` = a chat/transcript file id ('if_…',
+// deletes the evidence file) or an investigation KG signal id (pruned from the lists + graph). Returns the
+// fresh initiative (so the table + graph refresh). Throws on a non-owner / failure.
+export async function deleteInitiativeSignal(iid, sid) {
+  const d = await call(`/api/initiatives/${encodeURIComponent(iid)}/signals/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+  if (!d?.ok || !d.initiative) throw new Error(d?.error || 'Could not delete the signal');
+  return d.initiative;
+}
+
 // Metric-level correlations for the Validate → Correlations sub-tab: cross-related KG metrics whose
 // daily activity moves together (Pearson r + lag), grounded by shared entities, LLM-explained. Returns
 // { ok, correlations:[...], intro:{method,window_days,timed_coverage,metrics,pairs}, note }.
@@ -79,6 +88,21 @@ export async function getHypotheses(iid) {
 export async function anchorHypothesis(iid, hid, anchored) {
   return call(`/api/initiatives/${encodeURIComponent(iid)}/hypotheses/${encodeURIComponent(hid)}/anchor`,
     { method: 'POST', body: { anchored } });
+}
+
+// Validate → Evidence: chat/transcript signals mapped to this initiative by GLM. Returns { ok,
+// correlated:{...cluster}, uncorrelated:{...cluster}, intro:{total,correlated,uncorrelated,marked,avg_score},
+// note }. Each signal carries { id, source, label, summary, time, relation_score, why, hypothesis_impact,
+// fits_hypothesis, correlated, correlation_done, marked, marked_by, by }.
+export async function getEvidence(iid) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/evidence`);
+}
+
+// Mark/unmark an uncorrelated signal AS evidence — the FIRST mark routes it into the hypotheses (PM = ground
+// truth) and stamps the open wire the Decide stage reads later. Returns the fresh evidence envelope.
+export async function markEvidence(iid, fid, marked = true) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/evidence/${encodeURIComponent(fid)}/mark`,
+    { method: 'POST', body: { marked } });
 }
 
 // ── Initiative FILES (attached → stored as Notion-like pages; may UPDATE the initiative) ──
@@ -146,6 +170,7 @@ export async function deleteInitiative(id) {
 
 export default {
   listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
+  getEvidence, markEvidence,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,
 };

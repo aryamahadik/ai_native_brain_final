@@ -490,7 +490,13 @@ def create_message(data, target=None):
         "e2ee": e2ee,
         "mentions": list(dict.fromkeys(data.get("mentions") or [])),
         "mention_everyone": bool(data.get("mention_everyone")),
-        "tagged_initiatives": [str(x) for x in (data.get("tagged_initiatives") or []) if x][:8],
+        # {id, name} objects (name denormalized so the message shows the tag to everyone, even if their
+        # initiatives list isn't loaded / the initiative is later renamed). Accepts legacy id-strings too.
+        "tagged_initiatives": [
+            ({"id": str(x.get("id") or ""), "name": str(x.get("name") or "")} if isinstance(x, dict)
+             else {"id": str(x), "name": ""})
+            for x in (data.get("tagged_initiatives") or []) if x
+        ][:8],
         "reply_to": data.get("reply_to") or "",
         "attachments": _norm_attachments(data.get("attachments")),
         "gif": _norm_media(data.get("gif")),

@@ -1808,8 +1808,9 @@ def _organize_chat_message(text, initiative_name=""):
            "product initiative as evidence. Keep ONLY the substantive content — decisions, findings, data, "
            "asks, context. STRIP greetings, filler, emoji-only lines, and noise. Use short headings/bullets "
            "where they help readability. Do NOT invent anything that is not in the message. If the message "
-           "has little substance, return it lightly cleaned. Return ONLY the Markdown note, no preamble.")
-    usr = (f"Initiative: {initiative_name}\n\n" if initiative_name else "") + f"Chat message:\n{raw[:6000]}"
+           "has little substance, return it lightly cleaned. Return ONLY the cleaned message content — do NOT "
+           "add, repeat, or reference the initiative name/title/problem; output ONLY the user's own words.")
+    usr = f"Chat message:\n{raw[:6000]}"
     try:
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
                                max_tokens=900, reasoning_effort="low", seed=7)
@@ -1863,8 +1864,9 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
                         print("chat tag apply_file_update failed:", e)
             freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
                          "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
+            file_rec = None
             try:
-                initiatives.files.create_file(iid, {
+                file_rec = initiatives.files.create_file(iid, {
                     "name": f"Chat — {label}", "ext": "md", "mime": "text/markdown",
                     "engine": "chat", "kind": "chat", "blocks": blocks,
                     "chars": len(md), "size_bytes": len(md.encode("utf-8")),
@@ -1874,6 +1876,14 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
                 }, target=db)
             except Exception as e:                            # noqa: BLE001
                 print("chat tag initiative file failed:", e)
+            # Validate → Evidence: correlate this NEW signal vs the initiative + its hypotheses (one bounded
+            # GLM call), route it into the hypothesis ledger, and persist the verdict on the signal.
+            try:
+                fid = (file_rec or {}).get("id")
+                if fid:   # score + route + persist + append graph node — ALL at ingest (read is pure)
+                    _persist_signal_correlation(it, iid, fid, md, "chat", freshness, db, label=label)
+            except Exception as e:                            # noqa: BLE001
+                print("chat tag correlate failed:", e)
             try:
                 state = ("related — initiative updated." if applied.get("updated")
                          else ("related." if freshness["relevant"] else "filed as unrelated."))
@@ -1945,8 +1955,9 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                 it = initiatives.get_initiative(iid, target=db, detail=True)
                 if it:
                     applied, freshness, _out = _apply_transcript_to_initiative(it, iid, title, text, db)
+                    t_file_rec = None
                     try:
-                        initiatives.files.create_file(iid, {
+                        t_file_rec = initiatives.files.create_file(iid, {
                             "name": f"Transcript — {title}", "ext": "txt", "mime": "text/plain",
                             "engine": "meeting", "kind": "transcript", "blocks": body_blocks,
                             "chars": len(text), "size_bytes": len(text.encode("utf-8")),
@@ -1956,6 +1967,15 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                         }, target=db)
                     except Exception as e:                        # noqa: BLE001
                         print("transcript initiative file failed:", e)
+                    # Validate → Evidence: correlate this transcript signal vs the initiative + its hypotheses,
+                    # route it into the hypothesis ledger, persist the verdict (one bounded GLM call).
+                    try:
+                        tfid = (t_file_rec or {}).get("id")
+                        if tfid:   # score + route + persist + append (restricted) graph node — ALL at ingest
+                            _persist_signal_correlation(it, iid, tfid, text, "transcript", freshness, db,
+                                                        label=f"Transcript — {title}", restricted=True, audience=audience)
+                    except Exception as e:                        # noqa: BLE001
+                        print("transcript correlate failed:", e)
                     try:
                         detail = ("Transcript attached to this initiative (visible to attendees)."
                                   + (" The initiative was updated from this meeting."
@@ -2094,6 +2114,10 @@ class HypothesisAnchor(BaseModel):
     anchored: bool = True           # Validate → Hypotheses: pin/unpin a hypothesis as a leading explanation
 
 
+class EvidenceMark(BaseModel):
+    marked: bool = True             # Validate → Evidence: force-mark an uncorrelated signal AS evidence (or undo)
+
+
 # ── Pages (Notion-like) ──
 class PageCreate(BaseModel):
     title: str | None = ""
@@ -2130,6 +2154,41 @@ def list_initiatives_ep(product_id: str | None = None):
         return {"items": [], "counts": {"total": 0, "stale": 0, "archived": 0}}
 
 
+def _is_initiative_owner(it):
+    """True iff the signed-in user owns this initiative (the only one allowed to delete its data)."""
+    me = _my_id()
+    return bool(me) and me == str(((it or {}).get("owner") or {}).get("id") or "")
+
+
+def _serve_graph_filter(it, viewer_id):
+    """A CHEAP read-time security/consistency filter on the stored Validate-graph (no LLM, no rebuild): drop
+    (a) owner-pruned nodes still lingering, and (b) restricted (attendee-only) transcript nodes the viewer is
+    NOT in the audience of — so a meeting transcript's node never leaks to a non-attendee. The graph itself is
+    persisted at ingest; this only hides nodes per viewer."""
+    val = it.get("validate") if isinstance(it.get("validate"), dict) else None
+    g = val.get("graph") if isinstance(val, dict) and isinstance(val.get("graph"), dict) else None
+    if not g:
+        return
+    removed = set(str(x) for x in (it.get("removed_signal_ids") or []))
+    vid = str(viewer_id or "")
+
+    def _visible(n):
+        if str(n.get("id")) in removed:
+            return False
+        if n.get("restricted"):
+            return vid in [str(x) for x in (n.get("audience") or [])]
+        return True
+    nodes = [n for n in (g.get("nodes") or []) if _visible(n)]
+    dropped = len(g.get("nodes") or []) - len(nodes)
+    if not dropped:
+        return
+    kept = {str(n.get("id")) for n in nodes}
+    g["nodes"] = nodes
+    g["edges"] = [e for e in (g.get("edges") or []) if str(e.get("source")) in kept and str(e.get("target")) in kept]
+    g["shown_signals"] = max(0, int(g.get("shown_signals") or 0) - dropped)
+    g["total_signals"] = max(0, int(g.get("total_signals") or 0) - dropped)
+
+
 @app.get("/api/initiatives/{iid}")
 def get_initiative_ep(iid: str):
     """The full initiative incl. the heavy Identify fields (problem_statement / clusters / signals) —
@@ -2141,15 +2200,42 @@ def get_initiative_ep(iid: str):
         return {"ok": False, "error": str(e)}
     if not it:
         return {"ok": False, "error": "not found"}
-    # Meeting transcripts + live-chat initiative-tags attached to this initiative → two evidence-signal
-    # clusters (Related / Unrelated), 1 transcript = 1 signal, 1 chat tag = 1 signal, split by the AI's
-    # relevance judgement. Built from initiative_files at read time.
+    it["is_owner"] = _is_initiative_owner(it)   # gate the per-row delete in the cluster table (owner-only)
+    _serve_graph_filter(it, _my_id())           # cheap read filter: drop owner-pruned + restricted-not-mine nodes
+    # PURE READ: the Related/Unrelated clusters + the live graph nodes were ALL computed and persisted at
+    # INGEST. We just read them. The ONLY exception is a guarded ONE-TIME backfill for LEGACY signals that
+    # predate the feature (kicked in the background, never re-runs, never blocks this response).
     try:
         it["signal_clusters"] = initiatives.files.signal_clusters(iid, viewer_id=_my_id())
-    except Exception as e:
+    except Exception as e:                       # noqa: BLE001
         print("signal_clusters failed:", e)
         it["signal_clusters"] = []
+    try:
+        _maybe_backfill_legacy_signals(iid, it)
+    except Exception:                            # noqa: BLE001
+        pass
     return {"ok": True, "initiative": it}
+
+
+def _maybe_backfill_legacy_signals(iid, it):
+    """ONE-TIME (per initiative) background scoring of signals that predate the correlation feature OR whose
+    ingest scoring failed. Guarded by a stored `corr_backfill_v` flag so it NEVER re-runs and never blocks a
+    read. New initiatives are stamped at creation, so this only ever fires for legacy data."""
+    if _si(it.get("corr_backfill_v")) >= _CORR_BACKFILL_V:
+        return
+    try:
+        db = _auth_ctx.active_db()
+    except Exception:                            # noqa: BLE001
+        db = None
+    viewer = _my_id()
+    if _unscored_signal_files(iid, db, viewer):
+        _score_signals_async(iid, db, viewer, stamp_done=True)   # one-time; stamps the flag when complete
+    else:
+        try:                                     # nothing to backfill → stamp now so we never check again
+            initiatives.store._arcade(f"UPDATE {initiatives.store._TYPE} SET corr_backfill_v=:v WHERE id=:id",
+                                      {"v": _CORR_BACKFILL_V, "id": iid}, db or initiatives.store.ARCADE_DB, kind="command")
+        except Exception:                        # noqa: BLE001
+            pass
 
 
 # ── cluster → full signal records (paginated, on-demand; the LLM/doc never hold payloads) ──
@@ -2292,6 +2378,36 @@ def initiative_cluster_records_ep(iid: str, idx: int, page: int = 1, size: int =
     return {"rows": rows, "total": total, "page": page, "page_size": size, "total_pages": total_pages,
             "has_more": page < total_pages, "ids_capped": bool(cl.get("ids_capped")),
             "cluster_title": cl.get("title"), "ids_total": cl.get("ids_total") or total}
+
+
+@app.delete("/api/initiatives/{iid}/signals/{sid}")
+def initiative_delete_signal_ep(iid: str, sid: str):
+    """OWNER-ONLY: delete ONE signal's data from the initiative. A chat/transcript EVIDENCE signal (id
+    'if_…') deletes its initiative_file; an investigation KG signal is pruned from the initiative's
+    signals_list/clusters + the Validate graph. Returns the fresh initiative envelope (table + graph refresh)."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    if not _is_initiative_owner(it):
+        return {"ok": False, "error": "Only the initiative owner can delete its data."}
+    sid = (sid or "").strip()
+    try:
+        if sid.startswith("if_"):                               # a chat/transcript evidence signal (a file)
+            initiatives.files.delete_file(iid, sid)
+            initiatives.remove_validate_graph_signal(iid, f"sig_{sid}")   # drop its persisted graph node + edge
+            initiatives.remove_signal_from_hypotheses(iid, sid)          # un-contribute it from the hypotheses
+        else:
+            _new_it, ok = initiatives.remove_signal(iid, sid)    # an investigation KG signal
+            if not ok:
+                return {"ok": False, "error": "signal not found"}
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    activity.record("initiative.signal_deleted", title="Deleted a signal from an initiative",
+                    detail=sid[:120], target_type="initiative", target_id=iid, target_label=it.get("name") or "")
+    return get_initiative_ep(iid)
 
 
 def _short_title(s, maxlen=80):
@@ -2894,6 +3010,10 @@ def _normalize_raw_hyps(raw, cap=8):
             "rationale": (h.get("rationale") or "").strip()[:600],
             "evidence_for_n": ef_n,
             "evidence_against_n": ea_n,
+            # provenance: 'investigation' (the R8 ledger) vs 'signal' (added by a chat/transcript signal in
+            # Validate → Evidence); signal_count = how many signals have backed it (drives the UI badge).
+            "origin": (h.get("origin") if h.get("origin") in ("investigation", "signal") else "investigation"),
+            "signal_count": (len(h.get("contributors")) if isinstance(h.get("contributors"), list) else 0),
         })
         if len(out) >= cap:
             break
@@ -2958,6 +3078,27 @@ def _ai_touch_hypotheses(norm, ctx):
         return {}
 
 
+def _ai_touch_hypotheses_cached(norm, ctx, cache):
+    """INCREMENTAL AI-touch: reuse the cached polish for any hypothesis whose RAW statement is unchanged, and
+    only call the LLM for new/changed ones. So when a new signal adds ONE hypothesis (or a bump/confidence
+    change rebuilds the cards), we DON'T re-polish every hypothesis again — only the genuinely new one. cache =
+    {id: {raw, polished}}. Returns (polished {id: statement}, new_cache)."""
+    cache = cache if isinstance(cache, dict) else {}
+    polished, to_touch = {}, []
+    for h in norm:
+        c = cache.get(h["id"])
+        if isinstance(c, dict) and c.get("raw") == h["statement"] and c.get("polished"):
+            polished[h["id"]] = c["polished"]
+        else:
+            to_touch.append(h)
+    if to_touch:
+        polished.update(_ai_touch_hypotheses(to_touch, ctx))   # ONLY the new/changed hypotheses hit the LLM
+    ids = {h["id"] for h in norm}
+    new_cache = {h["id"]: {"raw": h["statement"], "polished": polished[h["id"]]}
+                 for h in norm if h["id"] in polished and h["id"] in ids}
+    return polished, new_cache
+
+
 def _hyp_rel_strength(assess, ef, ea):
     """A hypothesis's RELATIVE strength within the investigation (0.15–1.0) from its assessment + cited
     evidence balance. The primary is pinned to 1.0 by the caller (it IS the verdict)."""
@@ -2965,7 +3106,7 @@ def _hyp_rel_strength(assess, ef, ea):
     return max(0.15, min(1.0, base + min(0.12, 0.04 * ef) - min(0.22, 0.08 * ea)))
 
 
-def _build_initiative_hypotheses(norm, overall_pct, threshold, ctx, primary_id=""):
+def _build_initiative_hypotheses(norm, overall_pct, threshold, ctx, primary_id="", polish_cache=None):
     """Raw investigation hypotheses → the Validate cards: an AI-touched statement + a GROUNDED confidence
     + a band/status. Nothing fabricated. Returns the cards leading-first (no anchor state). primary_id =
     the LLM-chosen primary hypothesis ID (falls back to the first hypothesis if absent).
@@ -2976,10 +3117,10 @@ def _build_initiative_hypotheses(norm, overall_pct, threshold, ctx, primary_id="
     can't surface a falsely-confident hypothesis). STATUS reflects the investigation's own RELATIVE ranking
     (its `assessment`), independent of the absolute level — the gauge carries the (overall-anchored) number."""
     if not norm:
-        return []
+        return [], {}
     if primary_id and primary_id not in {h["id"] for h in norm}:
         primary_id = ""   # stale/unmatched id → fall back to the first hypothesis
-    polished = _ai_touch_hypotheses(norm, ctx)
+    polished, new_polish_cache = _ai_touch_hypotheses_cached(norm, ctx, polish_cache)
     ov = max(1, int(overall_pct or 0))   # the verdict's measured confidence anchors every card
     hi = max(int(threshold or 60), 70)
     cards = []
@@ -2997,10 +3138,11 @@ def _build_initiative_hypotheses(norm, overall_pct, threshold, ctx, primary_id="
             "id": hid, "statement": polished.get(hid) or h["statement"], "statement_raw": h["statement"],
             "assessment": assess, "rationale": h["rationale"], "evidence_count": ef, "counter_count": ea,
             "confidence_pct": pct, "band": band, "status": status, "primary": is_primary, "anchored": False,
+            "origin": h.get("origin", "investigation"), "signal_count": h.get("signal_count", 0),
         })
     # the investigation's leading hypothesis first, then by confidence — never bury the chosen root cause.
     cards.sort(key=lambda c: (not c["primary"], -c["confidence_pct"], c["id"]))
-    return cards
+    return cards, new_polish_cache
 
 
 def _hyp_overall(it):
@@ -3016,11 +3158,12 @@ def _hyp_overall(it):
 def _hyp_envelope(cards, overall, threshold):
     return {"ok": True, "hypotheses": cards,
             "intro": {"overall": int(overall or 0), "threshold": int(threshold or 60),
-                      "count": len(cards), "anchored": sum(1 for c in cards if c.get("anchored"))},
-            "note": ("The investigation's own hypotheses, lightly refined for readability. Every confidence is "
-                     "anchored to the investigation's measured verdict confidence and scaled by each "
-                     "hypothesis's strength — so a low number means the investigation itself found weak or "
-                     "split evidence, not that a hypothesis is wrong. Nothing is invented.")}
+                      "count": len(cards), "anchored": sum(1 for c in cards if c.get("anchored")),
+                      "from_signals": sum(1 for c in cards if c.get("origin") == "signal")},
+            "note": ("Hypotheses from the investigation, plus any AI-suggested from new chat/meeting signals "
+                     "(badged). Every confidence is anchored to the investigation's measured verdict confidence "
+                     "and scaled by each hypothesis's evidence — so a low number means weak or split evidence, "
+                     "not that a hypothesis is wrong. Nothing is invented.")}
 
 
 def _hyp_ctx(it):
@@ -3029,20 +3172,22 @@ def _hyp_ctx(it):
 
 
 def _current_hypothesis_cards(it, overall, threshold):
-    """The initiative's hypothesis cards as (cards, fresh). Serves the cache only when it exists AND was
-    built by the CURRENT model version — otherwise rebuilds (a model change must not serve stale numbers),
-    carrying the user's prior anchor flags across the rebuild."""
+    """The initiative's hypothesis cards as (cards, fresh, polish_cache). Serves the cache when it exists AND
+    was built by the CURRENT model version — otherwise rebuilds (a model change must not serve stale numbers),
+    carrying the user's prior anchor flags across the rebuild. The rebuild REUSES the per-hypothesis AI-polish
+    cache so a new signal only re-polishes the NEW hypothesis, not every one."""
     cached = it.get("hypotheses")
     if isinstance(cached, list) and cached and _si(it.get("hypotheses_v")) == _HYP_BUILD_VERSION:
-        return cached, True
+        return cached, True, None   # served from cache → no polish change to persist
     raw, pid = _recover_hypotheses(it)
-    built = _build_initiative_hypotheses(raw, overall, threshold, _hyp_ctx(it), primary_id=pid)
+    built, new_polish = _build_initiative_hypotheses(raw, overall, threshold, _hyp_ctx(it), primary_id=pid,
+                                                     polish_cache=it.get("hyp_polish"))
     if isinstance(cached, list) and built:   # keep anchors when a stale cache is rebuilt
         keep = {c.get("id") for c in cached if isinstance(c, dict) and c.get("anchored")}
         for c in built:
             if c["id"] in keep:
                 c["anchored"] = True
-    return built, False
+    return built, False, new_polish
 
 
 @app.get("/api/initiatives/{iid}/hypotheses")
@@ -3058,10 +3203,10 @@ def initiative_hypotheses_ep(iid: str):
     if not it:
         return {"ok": False, "error": "not found"}
     overall, threshold = _hyp_overall(it)
-    cards, fresh = _current_hypothesis_cards(it, overall, threshold)
+    cards, fresh, polish = _current_hypothesis_cards(it, overall, threshold)
     if not fresh and cards:
         try:
-            initiatives.set_hypotheses(iid, cards, version=_HYP_BUILD_VERSION)   # cache (no stale-clock bump)
+            initiatives.set_hypotheses(iid, cards, version=_HYP_BUILD_VERSION, polish=polish)   # cache (no stale-clock bump)
         except Exception as e:
             print("cache hypotheses failed:", e)
     return _hyp_envelope(cards, overall, threshold)
@@ -3077,7 +3222,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
     if not it:
         return {"ok": False, "error": "not found"}
     overall, threshold = _hyp_overall(it)
-    cards, _fresh = _current_hypothesis_cards(it, overall, threshold)   # rebuilds a stale-model cache first
+    cards, _fresh, polish = _current_hypothesis_cards(it, overall, threshold)   # rebuilds a stale-model cache first
     found = False
     for c in cards:
         if c.get("id") == hid:
@@ -3087,7 +3232,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
     if not found:
         return {"ok": False, "error": "hypothesis not found"}
     try:
-        initiatives.set_hypotheses(iid, cards, touch=True, version=_HYP_BUILD_VERSION)
+        initiatives.set_hypotheses(iid, cards, touch=True, version=_HYP_BUILD_VERSION, polish=polish)
     except Exception as e:
         print("anchor hypothesis failed:", e)
         return {"ok": False, "error": str(e)}
@@ -3097,6 +3242,245 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
                     target_type="initiative", target_id=iid, target_label=it.get("name") or "",
                     meta={"hypothesis": hid})
     return _hyp_envelope(cards, overall, threshold)
+
+
+# ── Validate → Evidence: correlated / no-correlation signal map + the PM mark-as-evidence override ──
+def _me_min():
+    """The active user as a compact {id,name,email,initials} (the `by` on a mark-as-evidence)."""
+    u = _me() or {}
+    name = (u.get("name") or "").strip() or ((u.get("email") or "").split("@")[0] if u.get("email") else "Someone")
+    parts = name.split()
+    initials = ((parts[0][:1] if parts else "") + (parts[1][:1] if len(parts) > 1 else "")).upper() or "?"
+    return {"id": str(u.get("id") or u.get("user_id") or ""), "name": name,
+            "email": u.get("email") or "", "initials": initials}
+
+
+def _blocks_text(blocks, cap=4000):
+    """Flatten a signal file's Notion-like blocks back to plain text (for re-correlating a marked signal)."""
+    out = []
+    for b in (blocks or []):
+        if not isinstance(b, dict):
+            continue
+        t = b.get("text") or (" ".join(b.get("header") or []) if b.get("type") == "table" else "")
+        if t:
+            out.append(str(t))
+        if sum(len(x) for x in out) > cap:
+            break
+    return (" ".join(out))[:cap].strip()
+
+
+# ── lazy background scoring: signals attached BEFORE the correlation pass existed (or whose ingest GLM
+# call failed) carry no verdict — score them in the BACKGROUND on first view (concurrent, capped, idempotent,
+# one scorer per initiative) so the Correlations tab fills in without blocking the request or flooding the AI.
+# Per-initiative signal counts are small (transcripts + chat tags), so a capped concurrent backfill is cheap.
+_SIG_SCORING = set()
+_SIG_SCORING_LOCK = threading.Lock()
+INITIATIVE_BACKFILL_CAP = int(os.environ.get("INITIATIVE_BACKFILL_CAP", "16"))
+INITIATIVE_BACKFILL_CONC = int(os.environ.get("INITIATIVE_BACKFILL_CONC", "4"))
+_CORR_BACKFILL_V = 1   # bump to force a one-time re-backfill of legacy signals (stored on `corr_backfill_v`)
+
+
+def _unscored_signal_files(iid, db, viewer_id):
+    """The chat/transcript signal files for this initiative with NO correlation verdict yet (respecting the
+    restricted-transcript audience). Sorted newest-first so the most recent show a score soonest."""
+    try:
+        files = initiatives.files.list_files(iid, target=db)
+    except Exception:
+        return []
+    out = []
+    for f in files:
+        if (f.get("kind") or "") not in ("chat", "transcript", "file"):
+            continue
+        if f.get("visibility") == "restricted" and str(viewer_id or "") not in [str(x) for x in (f.get("audience") or [])]:
+            continue
+        cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+        if "correlated" not in cor:
+            out.append(f)
+    return out
+
+
+def _score_one_signal(iid, f, it, db):
+    """One-time backfill of ONE legacy signal (predates the feature / ingest scoring failed). Uses the SAME
+    ingest path — score + route + persist verdict + append graph node, freshness-grounded so it never stalls."""
+    fid = f.get("id")
+    try:
+        full = initiatives.files.get_file(iid, fid, target=db) or f
+        text = _blocks_text(full.get("blocks")) or full.get("excerpt") or full.get("name") or ""
+        _persist_signal_correlation(it, iid, fid, text, (f.get("kind") or "chat"), full.get("freshness"), db,
+                                    label=full.get("name") or "", restricted=(full.get("visibility") == "restricted"),
+                                    audience=full.get("audience"))
+    except Exception as e:                                        # noqa: BLE001
+        print("score one signal failed:", e)
+
+
+def _score_signals_async(iid, db, viewer_id, stamp_done=False):
+    """ONE-TIME background backfill of legacy signals (guarded against double-spawn). Scores up to CAP unscored
+    signals with a small concurrency pool, re-reading the initiative between groups so each new hypothesis is
+    visible to the next group. With `stamp_done`, stamps `corr_backfill_v` when the pass completes so it never
+    re-runs. Freshness-grounded scoring (in _persist_signal_correlation) means every signal finishes."""
+    key = f"{db}:{iid}"
+    with _SIG_SCORING_LOCK:
+        if key in _SIG_SCORING:
+            return
+        _SIG_SCORING.add(key)
+
+    def _run():
+        try:
+            pending = _unscored_signal_files(iid, db, viewer_id)[:INITIATIVE_BACKFILL_CAP]
+            from concurrent.futures import ThreadPoolExecutor
+            for i in range(0, len(pending), INITIATIVE_BACKFILL_CONC):
+                group = pending[i:i + INITIATIVE_BACKFILL_CONC]
+                it = initiatives.get_initiative(iid, target=db, detail=True)
+                if not it:
+                    break
+                with ThreadPoolExecutor(max_workers=INITIATIVE_BACKFILL_CONC) as ex:
+                    list(ex.map(lambda ff: _score_one_signal(iid, ff, it, db), group))
+            if stamp_done and not _unscored_signal_files(iid, db, viewer_id):   # all done → never check again
+                initiatives.store._arcade(f"UPDATE {initiatives.store._TYPE} SET corr_backfill_v=:v WHERE id=:id",
+                                          {"v": _CORR_BACKFILL_V, "id": iid}, db or initiatives.store.ARCADE_DB, kind="command")
+        except Exception as e:                                    # noqa: BLE001
+            print("score signals async failed:", e)
+        finally:
+            with _SIG_SCORING_LOCK:
+                _SIG_SCORING.discard(key)
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _signal_hyp_label_map(it):
+    """{hypothesis_id: statement} for the current initiative — to label the card's correlation TARGET."""
+    out = {}
+    for h in _normalize_raw_hyps(it.get("hypotheses_src") or []):
+        out[h["id"]] = h["statement"]
+    return out
+
+
+def _enrich_signal_targets(it, clusters):
+    """Attach `target_hid` + `target_label` (the hypothesis the signal relates to) to every signal, so the
+    correlation card can render a real pair (signal ↔ the hypothesis it moved)."""
+    hmap = _signal_hyp_label_map(it)
+    for c in (clusters or []):
+        for s in (c.get("signals") or []):
+            fits = s.get("fits_hypothesis")
+            hid = fits
+            if not hid:
+                m = re.search(r"\bH\d+\b", s.get("hypothesis_impact") or "")   # "new hypothesis H5" / "strengthened H2"
+                hid = m.group(0) if m else None
+            s["target_hid"] = hid
+            s["target_label"] = hmap.get(hid) if hid else None
+    return clusters
+
+
+def _augment_validate_graph(it, clusters):
+    """Read-only: append the CORRELATED chat/transcript signal nodes to the served Validate graph (live
+    evidence that arrived after the investigation), each linked to the problem center and sized/weighted by
+    its relation score. The stored snapshot is untouched. Best-effort."""
+    val = it.get("validate") if isinstance(it.get("validate"), dict) else None
+    g = val.get("graph") if isinstance(val, dict) and isinstance(val.get("graph"), dict) else None
+    if not g:
+        return
+    cor = next((c for c in (clusters or []) if c.get("related")), None)
+    sigs = (cor or {}).get("signals") or []
+    if not sigs:
+        return
+    nodes = g.get("nodes") if isinstance(g.get("nodes"), list) else []
+    edges = g.get("edges") if isinstance(g.get("edges"), list) else []
+    have = {str(n.get("id")) for n in nodes if isinstance(n, dict)}
+    added = 0
+    for s in sigs:
+        nid = f"sig_{s.get('id')}"
+        if nid in have:
+            continue
+        score = s.get("relation_score")
+        sc = float(score) if isinstance(score, (int, float)) else None
+        nodes.append({"id": nid, "kind": "signal", "label": (s.get("label") or "Signal")[:80],
+                      "integration": ("meeting" if s.get("source") == "transcript" else "chat"),
+                      "source": s.get("source") or "chat", "live": True, "outcome": "",
+                      "relation_score": score, "why": (s.get("why") or s.get("summary") or "")[:240],
+                      "val": round(4 + (sc / 2.5 if sc is not None else 0), 2)})   # bigger than KG signals so they read
+        edges.append({"source": nid, "target": "__problem__", "kind": "live_signal",
+                      "weight": round((sc / 10 if sc is not None else 0.5), 3)})
+        have.add(nid)
+        added += 1
+    if added:
+        g["nodes"], g["edges"] = nodes, edges
+        g["shown_signals"] = int(g.get("shown_signals") or 0) + added
+        g["total_signals"] = int(g.get("total_signals") or 0) + added   # keep "X of Y" consistent (was "26 of 22")
+        g["live_signals"] = added
+        g["correlations"] = int(g.get("correlations") or 0) + added
+
+
+@app.get("/api/initiatives/{iid}/evidence")
+def initiative_evidence_ep(iid: str):
+    """Validate → Correlations (signals): the chat/transcript signals mapped to this initiative — a
+    CORRELATED bucket (each with a 0-10 relation score + why + its hypothesis impact + the hypothesis it
+    relates to) and a NO-CORRELATION bucket (which the PM can still mark as evidence). PURE DB READ — every
+    verdict was scored + persisted at INGEST; this never scores, never calls an LLM. (Legacy signals that
+    predate the feature are scored by a guarded ONE-TIME backfill kicked from get_initiative_ep, not here.)"""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                        # noqa: BLE001
+        print("get evidence failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    try:
+        clusters = initiatives.files.signal_clusters(iid, viewer_id=_my_id())   # pure read; targets precomputed at ingest
+    except Exception as e:                                        # noqa: BLE001
+        print("evidence clusters failed:", e)
+        clusters = []
+    correlated = next((c for c in clusters if c.get("related")), None)
+    uncorrelated = next((c for c in clusters if not c.get("related")), None)
+    pending = sum(1 for c in clusters for s in (c.get("signals") or []) if not s.get("correlation_done"))
+    return {"ok": True, "correlated": correlated, "uncorrelated": uncorrelated,
+            "intro": {"total": sum(c.get("count", 0) for c in clusters),
+                      "correlated": (correlated or {}).get("count", 0),
+                      "uncorrelated": (uncorrelated or {}).get("count", 0),
+                      "marked": sum(c.get("marked", 0) for c in clusters),
+                      "pending": pending,
+                      "avg_score": (correlated or {}).get("avg_score")},
+            "note": ("Signals from live chat and meetings, mapped to this initiative by GLM. Each correlated "
+                     "signal carries a relation score (0-10) and how it moved a hypothesis. An uncorrelated "
+                     "signal can still be marked as evidence — that routes it into the hypotheses and keeps it "
+                     "for the Decide stage.")}
+
+
+@app.post("/api/initiatives/{iid}/evidence/{fid}/mark")
+def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
+    """PM override on an UNcorrelated signal: mark it AS evidence (or undo). The FIRST mark routes the signal
+    into the hypothesis ledger (PM = ground truth → bump/create a hypothesis) and stamps the open wire the
+    Decide stage reads later; re-marking is idempotent. Unmark only removes the wire (the hypothesis evidence
+    it already contributed stands). Returns the fresh evidence envelope."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    try:
+        f = initiatives.files.get_file(iid, fid)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not f or not _file_visible(f):
+        return {"ok": False, "error": "signal not found"}
+    if req.marked:
+        if not f.get("marked_evidence"):                         # first mark only — set the wire + route once
+            initiatives.files.mark_evidence(iid, fid, by=_me_min())
+            cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+            if not cor.get("pm_routed"):                          # route into hypotheses ONCE (idempotent across re-mark)
+                try:   # force-route through the SAME ingest path (correlate + route + persist + graph node)
+                    text = _blocks_text(f.get("blocks")) or f.get("excerpt") or f.get("name") or ""
+                    _persist_signal_correlation(it, iid, fid, text, (f.get("kind") or "chat"), f.get("freshness"), None,
+                                                label=f.get("name") or "", restricted=(f.get("visibility") == "restricted"),
+                                                audience=f.get("audience"), forced=True)
+                except Exception as e:                            # noqa: BLE001
+                    print("mark evidence routing failed:", e)
+            activity.record("initiative.evidence_marked", title="Marked a signal as evidence",
+                            detail=(f.get("name") or "")[:160], target_type="initiative", target_id=iid,
+                            target_label=it.get("name") or "")
+    else:
+        initiatives.files.unmark_evidence(iid, fid)
+    return initiative_evidence_ep(iid)
 
 
 # ── Initiative FILES → attach a file, store it as a NOTION-LIKE PAGE, let it UPDATE the initiative ──
@@ -3145,6 +3529,251 @@ def _assess_initiative_file(it, filename, text):
     except Exception as e:                                    # noqa: BLE001
         print("assess initiative file failed:", e)
         return fb
+
+
+# ── Validate → Evidence: correlate a NEW signal to the initiative + route it into the hypothesis ledger ──
+# Runs ONCE per NEW signal (incrementally, at ingest) and NEVER over the backlog. GLM sees only the compact
+# initiative state + the (small, capped) hypothesis list + the ONE new signal — its input is flat regardless
+# of how many signals exist, so thousands of signals never flood the AI (the §11 cost principle). A cheap
+# EmbeddingGemma cosine GROUNDS the relation score (fail-open: skipped + warmed if the embedder is cold).
+INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "z-ai/glm-5.1")
+# when GLM fails (e.g. a 429), fall back to a SECOND reasoning model (Step-3.7-flash, always-thinking) before
+# the cosine/heuristic — so a transient GLM outage still yields a real AI verdict.
+INITIATIVE_CORRELATE_FALLBACK_MODEL = os.environ.get("INITIATIVE_CORRELATE_FALLBACK_MODEL", "stepfun-ai/step-3.7-flash")
+INITIATIVE_CORRELATE_ENABLED = os.environ.get("INITIATIVE_CORRELATE", "1") == "1"
+INITIATIVE_CORRELATE_COSINE = os.environ.get("INITIATIVE_CORRELATE_COSINE", "1") == "1"
+INITIATIVE_CORRELATE_FLOOR = float(os.environ.get("INITIATIVE_CORRELATE_FLOOR", "0.45"))   # cosine "related" line
+INITIATIVE_ROUTE_MIN_SCORE = int(os.environ.get("INITIATIVE_ROUTE_MIN_SCORE", "5"))   # R below this is shown but doesn't move hypotheses
+# DETERMINISTIC categorization: the related/unrelated decision is made by EmbeddingGemma cosine (reproducible —
+# same text ALWAYS gives the same answer), NOT by the hosted GLM (non-deterministic even at temp=0, §0l). GLM
+# is demoted to writing the human 'why' prose only. Calibrated on real data: a vague-but-on-topic DTF chat
+# scores ~0.80 (related); an off-topic "login code" chat ~0.38 (unrelated) → 0.50 cleanly separates them.
+INITIATIVE_RELATED_COSINE = float(os.environ.get("INITIATIVE_RELATED_COSINE", "0.50"))   # ≥ this = RELATED (the bucket gate)
+INITIATIVE_FIT_COSINE = float(os.environ.get("INITIATIVE_FIT_COSINE", "0.55"))            # ≥ this vs a hypothesis = BUMP it (else novel → create one)
+# bound concurrent correlation GLM calls so a BURST of tagged signals (or a backfill) can NEVER flood the
+# AI (the user's hard constraint) — excess calls queue behind the semaphore instead of firing in parallel.
+_CORRELATE_SEM = threading.BoundedSemaphore(int(os.environ.get("INITIATIVE_CORRELATE_MAX_CONCURRENT", "4")))
+# warm the EmbeddingGemma embedder at startup so the FIRST signal's deterministic categorization is instant
+# (cosine is the decision-maker now — it must be ready before any ingest).
+try:
+    from memory import embed as _init_embed
+    _init_embed.warm_async()
+except Exception as _e:                                          # noqa: BLE001
+    print("initiative embedder warm skipped:", _e)
+
+
+def _cosine_categorize(text, problem, hyps):
+    """DETERMINISTIC: embed the ONE signal + the problem + each hypothesis statement → (overall_cosine 0..1,
+    {hid:cosine}, best_hid). The embedder is LOADED SYNCHRONOUSLY (once, ~9s; instant after) so this NEVER
+    falls back to a non-deterministic path — same text always yields the same cosine. Empty/failure → (0.0,{},'')
+    which is conservatively UNRELATED (still deterministic)."""
+    text = (text or "").strip()
+    if not text:
+        return 0.0, {}, ""
+    try:
+        from memory import embed as _embed
+        if not _embed.ready():
+            _embed.ensure_model()                                # BLOCK (we're on a daemon ingest thread) → always grounded
+        texts = [text[:2000], (problem or "")[:2000]] + [(h.get("statement") or "")[:400] for h in hyps]
+        vecs = _embed.embed_many(texts)
+        sv, pv = vecs[0], vecs[1]
+        per, best_hid, best = {}, "", -1.0
+        for i, h in enumerate(hyps):
+            c = float(_embed.cosine(sv, vecs[2 + i]))
+            per[h["id"]] = round(c, 4)
+            if c > best:
+                best, best_hid = c, h["id"]
+        overall = max(float(_embed.cosine(sv, pv)), best if best > -1 else 0.0)
+        return round(float(overall), 4), per, best_hid
+    except Exception as e:                                        # noqa: BLE001
+        print("cosine categorize failed:", e)
+        return 0.0, {}, ""
+
+
+def _correlation_prose(it, text, source, problem, hyps, related, score, fits, cosine):
+    """GLM writes the human 'why' + (for a NOVEL related signal) a one-line hypothesis statement — PROSE ONLY,
+    it NEVER changes the related/R/fit DECISION (that is the deterministic cosine). Content-hash cached so
+    identical signal text yields identical prose; a deterministic template is the fallback if GLM is down."""
+    import hashlib
+    band = ("directly about" if cosine >= 0.70 else "related to" if related else "not related to")
+    why = f"This signal is {band} the initiative’s problem (similarity {cosine:.2f})."
+    new_hyp = {"statement": (_short_title(text, 160) or "Signal-derived hypothesis"), "assessment": "possible"} if (related and not fits) else None
+    key = hashlib.sha256(f"{text[:1500]}||{problem[:400]}||{related}||{fits}".encode("utf-8")).hexdigest()[:24]
+    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"corrprose_{key}.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            c = json.load(fh)
+            return (c.get("why") or why), (c.get("new_hypothesis") if (related and not fits) else None)
+    except Exception:
+        pass
+    if INITIATIVE_CORRELATE_ENABLED and text.strip():
+        hyp_lines = "\n".join(f'{h["id"]}: {h["statement"]}' for h in hyps) or "(none)"
+        decision = (f"DECISION (already made — do NOT change it): related={related}, score={score}/10"
+                    + (f", fits hypothesis {fits}" if fits else (", novel → needs a new hypothesis" if related else "")) + ".")
+        sys = ("A signal has ALREADY been categorized for a product initiative by a deterministic similarity model. "
+               "You ONLY write the explanation prose — you do NOT change the decision. Return ONLY JSON: "
+               "{\"why\":\"one grounded sentence on how the signal relates (or doesn't) to the initiative's problem\""
+               + (",\"new_hypothesis\":{\"statement\":\"one-line hypothesis grounded in the signal\"}" if (related and not fits) else "")
+               + "}. Never invent facts not in the signal.")
+        usr = (f"INITIATIVE problem: {problem}\nEXISTING HYPOTHESES:\n{hyp_lines}\n\n{decision}\n\nSIGNAL (from {source}):\n{text[:4000]}")
+        try:
+            with _CORRELATE_SEM:                                  # bounded — a burst can't flood the AI
+                out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
+                                       max_tokens=2200, model=INITIATIVE_CORRELATE_MODEL, reasoning_effort=None,
+                                       extra={"chat_template_kwargs": {"enable_thinking": True}}, seed=7)
+            obj = _parse_json_obj(out)
+            if isinstance(obj, dict):
+                if (obj.get("why") or "").strip():
+                    why = str(obj["why"]).strip()[:300]
+                nh = obj.get("new_hypothesis")
+                if related and not fits and isinstance(nh, dict) and (nh.get("statement") or "").strip():
+                    new_hyp = {"statement": str(nh["statement"]).strip()[:600], "assessment": "possible"}
+        except Exception as e:                                    # noqa: BLE001
+            print("correlation prose failed:", e)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"why": why, "new_hypothesis": new_hyp}, fh)
+    except Exception:                                             # noqa: BLE001
+        pass
+    return why, new_hyp
+
+
+def _correlate_signal_to_initiative(it, signal_text, source="chat", fid="", db=None, freshness=None):
+    """DETERMINISTIC categorization of ONE signal vs the initiative. EmbeddingGemma COSINE (reproducible) is the
+    sole decider of RELATED/UNRELATED, the R-score, and which hypothesis it fits — so the SAME text ALWAYS gets
+    the SAME bucket. GLM is used ONLY to write the human 'why' + a novel hypothesis statement (cosmetic prose,
+    content-hash cached). `freshness` is unused for the decision now (kept for signature compat). Never raises."""
+    snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
+    ps = it.get("problem_statement") if isinstance(it.get("problem_statement"), dict) else {}
+    problem = (ps.get("what") or snap.get("root_cause") or it.get("name") or "").strip()
+    hyps = _normalize_raw_hyps(it.get("hypotheses_src") or [])
+    text = (signal_text or "").strip()
+    # strip any ECHOED initiative context — the chat organizer prepends "Initiative: <name>", which would make
+    # cosine measure an echo of the problem instead of the SIGNAL's real content (an off-topic "login code" note
+    # would falsely read as related). Drop "Initiative:" lines + the literal initiative name.
+    name = (it.get("name") or "").strip()
+    if name and text:
+        text = text.replace(name, " ")                                  # remove the echoed initiative title
+        text = re.sub(r"(?i)\*{0,2}\b(initiative|problem|context|note)\b\*{0,2}\s*[:\-]", " ", text)  # drop labels, KEEP the note
+        text = re.sub(r"\s+", " ", text).strip()
+
+    # 1) DETERMINISTIC decision — cosine is the single source of truth.
+    cos_overall, cos_per, cos_best = _cosine_categorize(text, problem, hyps)
+    related = cos_overall >= INITIATIVE_RELATED_COSINE
+    score = max(0, min(10, int(round(cos_overall * 10))))
+    fits = cos_best if (related and cos_best and cos_per.get(cos_best, 0.0) >= INITIATIVE_FIT_COSINE) else ""
+
+    # 2) GLM writes PROSE ONLY (why + novel-hypothesis statement) — never the decision.
+    why, new_hyp = _correlation_prose(it, text, source, problem, hyps, related, score, fits, cos_overall)
+
+    return {
+        "correlated": bool(related),
+        "score": score,
+        "why": (why or "")[:300],
+        "cosine": cos_overall,
+        "decided_by": "cosine",                                  # the DECISION is deterministic; model below is prose-only
+        "model": INITIATIVE_CORRELATE_MODEL,
+        "fits_hypothesis": fits or None,
+        "evidence_direction": "for",
+        "new_hypothesis": (new_hyp if (related and not fits) else None),
+        "hypothesis_impact": "",
+        "target_hid": fits or None,
+        "target_label": (next((h["statement"] for h in hyps if h["id"] == fits), None) if fits
+                         else (new_hyp.get("statement") if (related and not fits and new_hyp) else None)),
+        "from_fallback": False,
+        "cosine_available": True,
+        "applied": False,
+        "at": initiatives.store._now(),
+    }
+
+
+def _apply_correlation_to_hypotheses(iid, verdict, fid="", db=None, forced=False):
+    """Route a correlation verdict into the hypothesis ledger: bump an existing hypothesis's evidence OR add a
+    signal-born one. `forced`=True (a PM mark-as-evidence) routes even when correlated=False. Idempotent
+    (the verdict.applied flag + the per-signal contributor guard in the store). Returns an impact string."""
+    if verdict.get("applied"):
+        return verdict.get("hypothesis_impact") or ""
+    if not (bool(verdict.get("correlated")) or forced):
+        return ""
+    # NOVELTY gates new hypotheses, not strength: EVERY related signal routes — it BUMPS the hypothesis it fits
+    # (fits_hypothesis, decided by cosine), else it CREATES exactly one new hypothesis (novel + related).
+    fits = verdict.get("fits_hypothesis")
+    direction = "against" if verdict.get("evidence_direction") == "against" else "for"
+    try:
+        if fits:
+            if initiatives.bump_hypothesis_evidence(iid, fits, direction, signal_id=fid, target=db) is not None:
+                return f"{'weakened' if direction == 'against' else 'strengthened'} {fits}"
+        elif verdict.get("new_hypothesis"):
+            nh = verdict["new_hypothesis"]
+            _new_it, hid = initiatives.add_signal_hypothesis(iid, {
+                "statement": nh.get("statement"), "assessment": nh.get("assessment"),
+                "evidence_for_n": 1, "from_signal_id": fid}, target=db)
+            if hid:
+                return f"new hypothesis {hid}"
+    except Exception as e:                                        # noqa: BLE001
+        print("apply correlation to hypotheses failed:", e)
+    return ""
+
+
+def _live_graph_node(fid, source, label, verdict, restricted=False, audience=None):
+    """The Validate-graph node for a live chat/meeting signal, built from its verdict (persisted at ingest)."""
+    sc = verdict.get("score")
+    scf = float(sc) if isinstance(sc, (int, float)) else None
+    node = {"id": f"sig_{fid}", "kind": "signal", "label": (label or "Signal")[:80],
+            "integration": ("meeting" if source == "transcript" else "file" if source == "file" else "chat"),
+            "source": source or "chat",
+            "live": True, "outcome": "", "relation_score": sc, "why": (verdict.get("why") or "")[:240],
+            "val": round(4 + (scf / 2.5 if scf is not None else 0), 2)}
+    if restricted:
+        node["restricted"] = True
+        node["audience"] = [str(x) for x in (audience or [])]
+    return node
+
+
+def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
+                                label="", restricted=False, audience=None, forced=False):
+    """ALL correlation work for ONE signal, done ONCE at INGEST and fully PERSISTED so the read path is a pure
+    DB fetch: deterministically categorize it (cosine), route into the hypothesis ledger (bump the one it fits /
+    create one if novel), stamp the target hypothesis, persist the verdict, and APPEND its node to the STORED
+    Validate graph. IDEMPOTENT — a signal already scored (applied) is NOT re-run unless `forced` (a PM
+    mark-as-evidence). Returns the verdict. Never raises."""
+    if not forced:                                              # skip re-work if this signal already has a verdict
+        try:
+            existing = (initiatives.files.get_file(iid, fid, target=db) or {}).get("correlation") or {}
+            if existing.get("applied"):
+                return existing
+        except Exception:                                       # noqa: BLE001
+            pass
+    verdict = _correlate_signal_to_initiative(it, text, source=source, fid=fid, db=db, freshness=freshness)
+    if forced:
+        verdict["correlated"] = True
+        if not (verdict.get("fits_hypothesis") or verdict.get("new_hypothesis")):
+            seed = (verdict.get("why") or label or (text or "")[:200]).strip()
+            if seed:
+                verdict["new_hypothesis"] = {"statement": seed[:600], "assessment": "possible"}
+                verdict["target_label"] = seed[:600]
+    impact = _apply_correlation_to_hypotheses(iid, verdict, fid, db, forced=forced)
+    verdict["hypothesis_impact"] = impact
+    m = re.search(r"\bH\d+\b", impact or "")           # finalize target hid (a new hypothesis just got its id)
+    if m:
+        verdict["target_hid"] = m.group(0)
+    verdict["applied"] = True
+    if forced:
+        verdict["pm_marked"] = verdict["pm_routed"] = True
+    try:
+        initiatives.files.set_correlation(iid, fid, verdict, target=db)
+    except Exception as e:                                            # noqa: BLE001
+        print("persist signal correlation failed:", e)
+    try:
+        if verdict.get("correlated"):                                # related → append/update the live node
+            node = _live_graph_node(fid, source, label or verdict.get("why") or "Signal", verdict, restricted, audience)
+            initiatives.append_validate_graph_signal(iid, node, target=db)
+        else:                                                        # not related → ensure NO node (handles a re-score flip)
+            initiatives.remove_validate_graph_signal(iid, f"sig_{fid}", target=db)
+    except Exception as e:                                           # noqa: BLE001
+        print("graph node update failed:", e)
+    return verdict
 
 
 def _process_initiative_file(iid, filename, data, pre_extracted=None):
@@ -3210,6 +3839,15 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None):
         })
     except Exception as e:                                    # noqa: BLE001
         return {"ok": False, "error": f"could not store the file: {e}"}
+
+    # an uploaded file is an APPENDED SIGNAL too — run the SAME deterministic pipeline (categorize → graph node
+    # → correlation → hypothesis), once, at ingest, alongside its Files-tab page + the confidence nudge above.
+    try:
+        fid = (file_rec or {}).get("id")
+        if fid:
+            _persist_signal_correlation(out_it, iid, fid, text, "file", freshness, None, label=res.get("name") or filename)
+    except Exception as e:                                    # noqa: BLE001
+        print("file correlate failed:", e)
 
     activity.record("initiative.file_attached", title="Attached a file to an initiative",
                     detail=(res.get("name") or filename), target_type="initiative", target_id=iid,
@@ -4804,12 +5442,17 @@ def _chat_fresh_lookup_stream(query, thread_id):
     yield ("answer", answer)
 
 
-def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reasoning_effort="low", seed=None):
+def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reasoning_effort="low", seed=None, extra=None):
     """One non-streaming NVIDIA completion. temp=0; reasoning_effort tunable ('low' for a fast rewrite,
-    'high' for the router's max-thinking decision); optional fixed `seed` (best-effort determinism on a
-    hosted model). Returns the final message content ('' on miss)."""
+    'high' for the router's max-thinking decision) — pass None to OMIT it (models like GLM-5.1 don't take
+    reasoning_effort and instead reason via `extra={'chat_template_kwargs':{'enable_thinking':True}}`).
+    `extra` merges raw body params. Optional fixed `seed` (best-effort determinism). Returns content ('' miss)."""
     body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1.0,
-            "max_tokens": max_tokens, "stream": False, "reasoning_effort": reasoning_effort}
+            "max_tokens": max_tokens, "stream": False}
+    if reasoning_effort is not None:
+        body["reasoning_effort"] = reasoning_effort
+    if isinstance(extra, dict):
+        body.update(extra)
     if seed is not None:
         body["seed"] = int(seed)
     headers = {"Authorization": f"Bearer {NVIDIA_API_KEY}", "Content-Type": "application/json"}

@@ -678,3 +678,56 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-fz-table th, .iv-fz-table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--hairline); }
 .iv-fz-table th { font-family: var(--font-mono); font-size: var(--t-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-4); background: var(--pearl); }
 .iv-fz-table tr:last-child td { border-bottom: 0; }
+
+/* AI-suggested (signal-born) hypothesis badge + signal-count chip (HypothesesView) */
+.iv-hyp-badges { display: flex; flex-wrap: wrap; gap: 6px; align-self: flex-start; }
+.iv-hyp-badge--ai { color: #5b54c9; background: color-mix(in srgb, #5b54c9 10%, var(--canvas)); box-shadow: inset 0 0 0 1px color-mix(in srgb, #5b54c9 32%, transparent); }
+.iv-hyp-mi--signal { color: #5b54c9; }
+
+/* ── Validate → Correlations: SIGNAL correlation cards (reuse iv-cor-card; add R-bar state, source pill,
+      mark-as-evidence, and the section grouping for Correlated / No correlation / Metric) ───────────── */
+.iv-cor-sigsec { margin-bottom: 24px; }
+.iv-cor-sigsec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.iv-cor-sigsec-title { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 15px; font-weight: 500; letter-spacing: -0.01em; color: var(--ink); }
+.iv-cor-sigbullet { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.iv-cor-sigbullet.rel { background: #2f9e6b; box-shadow: 0 0 0 3px color-mix(in srgb, #2f9e6b 16%, transparent); }
+.iv-cor-sigbullet.un { background: var(--ink-4); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink-4) 16%, transparent); }
+.iv-cor-sigbullet.metric { background: #3b7dd8; box-shadow: 0 0 0 3px color-mix(in srgb, #3b7dd8 16%, transparent); }
+.iv-cor-sigsec-meta { font-family: var(--font-mono); font-size: var(--t-xs); color: var(--ink-4); white-space: nowrap; }
+.iv-cor-sigsec-sub { font-size: var(--t-sm); color: var(--ink-3); line-height: 1.55; margin: 0 0 11px; max-width: 880px; }
+
+/* pending ("scoring…") state in place of the R bar */
+.iv-cor-pending { font-family: var(--font-mono); font-size: var(--t-xs); color: var(--ink-4); font-style: italic; padding: 2px 4px; }
+
+/* source pill (chat / meeting) next to the R bar */
+.iv-cor-src-pill { font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-4); border: 1px solid var(--hairline); border-radius: var(--r-xs); padding: 2px 6px; }
+
+/* mark-as-evidence action + the marked state in a no-correlation card foot */
+.iv-cor-mark { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); background: var(--accent-weak); border: 1px solid var(--accent-weak-line); border-radius: var(--r-xs); padding: 5px 11px; cursor: pointer; transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
+.iv-cor-mark:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, var(--canvas)); border-color: var(--accent); }
+.iv-cor-mark:disabled { opacity: 0.55; cursor: default; }
+.iv-cor-marked { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: #2f9e6b; }
+
+/* the source-icon "logo" fallback box reuses iv-cor-logo--init; ensure the emoji centers cleanly */
+.iv-cor-logo--init { display: grid; place-items: center; font-size: 12px; background: var(--pearl); border: 1px solid var(--hairline); border-radius: var(--r-xs); color: var(--ink-3); }
+
+/* live (chat/meeting) signal node — detail panel bits (teal accent matches the graph halo) */
+.iv-vlive-ic { display: inline-grid; place-items: center; width: 22px; height: 22px; font-size: 14px; flex: none; border-radius: var(--r-xs); background: color-mix(in srgb, #0d9488 12%, var(--canvas)); border: 1px solid color-mix(in srgb, #0d9488 30%, transparent); }
+.iv-vlive-why { font-size: var(--t-sm); color: var(--ink-3); line-height: 1.5; margin-top: 10px; padding: 9px 11px; background: var(--pearl); border-radius: var(--r-sm); border-left: 2px solid #0d9488; }
+
+/* cluster records table — signal-cluster columns (Signal/Source/Relation/When) + owner delete column */
+.iv-rectable--sig .iv-rec-tr { grid-template-columns: minmax(260px, 1fr) 96px 110px 96px; }
+.iv-rectable--del .iv-rec-tr { grid-template-columns: minmax(280px, 1fr) 90px 200px 48px 40px; }
+.iv-rectable--sig.iv-rectable--del .iv-rec-tr { grid-template-columns: minmax(240px, 1fr) 96px 110px 96px 40px; }
+.iv-rectable--sig .iv-rec-tr--row { cursor: default; }
+.iv-rc-rel { font-family: var(--font-mono); font-size: var(--t-xs); color: var(--ink-3); }
+.iv-rc-when { font-family: var(--font-mono); font-size: var(--t-xs); color: var(--ink-4); }
+.iv-rc-del { display: flex; justify-content: center; }
+.iv-rec-del { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-xs); border: 1px solid transparent; background: transparent; color: var(--ink-4); cursor: pointer; transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
+.iv-rec-del:hover:not(:disabled) { color: #c0492b; background: color-mix(in srgb, #c0492b 10%, var(--canvas)); border-color: color-mix(in srgb, #c0492b 30%, transparent); }
+.iv-rec-del:disabled { opacity: 0.5; cursor: default; }
+
+/* always-visible Mark-as-evidence on a no-correlation card summary row */
+.iv-cor-sum { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.iv-cor-sum > span { min-width: 0; }
+.iv-cor-mark--inline, .iv-cor-marked--inline { flex-shrink: 0; }

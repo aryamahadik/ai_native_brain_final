@@ -11,8 +11,8 @@
   doesn't touch the shared graph code.
 */
 
-import { useState, useEffect, useCallback } from 'react';
-import { getCorrelations } from '@/lib/initiativesApi';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { getEvidence, markEvidence } from '@/lib/initiativesApi';
 
 // ── brand logos (same Iconify `logos:` map the rest of Initiatives uses) ──
 const BRAND_ICON = {
@@ -219,24 +219,189 @@ function Card({ p, days, open, onToggle }) {
   );
 }
 
-export default function CorrelationsView({ iid }) {
-  const [data, setData] = useState(null);   // null = loading
-  const [err, setErr] = useState(null);
-  const [openIdx, setOpenIdx] = useState(0);
+// ── signal correlations (chat / meeting signals mapped to the initiative by GLM) — rendered with the SAME
+//    card UI as the metric correlations; the strength bar shows the relationship score R (0-10). ──────────
+const scoreBand = (s) => (s >= 8 ? 'high' : s >= 5 ? 'medium' : 'low');
+const scoreVerdict = (s) => (s >= 8 ? 'strong' : s >= 5 ? 'moderate' : 'weak');
 
-  const load = useCallback(() => {
-    let live = true;
-    setData(null); setErr(null);
-    getCorrelations(iid)
-      .then((d) => { if (live) { setData(d || {}); setOpenIdx(0); } })
-      .catch((e) => { if (live) setErr(e.message || 'Could not compute correlations'); });
-    return () => { live = false; };
+function relTimeShort(ts) {
+  if (!ts) return '';
+  const d = new Date((ts || '').replace(' ', 'T'));
+  if (isNaN(d)) return '';
+  const s = Math.max(1, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (s < 60) return 'just now';
+  const m = Math.floor(s / 60); if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`;
+  const dd = Math.floor(h / 24); if (dd < 30) return `${dd}d ago`;
+  return d.toLocaleDateString();
+}
+
+// impact string contract from the backend: "strengthened H2" | "weakened H1" | "new hypothesis H5" | ""
+function impactText(impact, label) {
+  if (!impact) return '';
+  const cap = impact.charAt(0).toUpperCase() + impact.slice(1);
+  return label ? `${cap} — ${label}` : cap;
+}
+
+function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
+  const score = typeof sig.relation_score === 'number' ? sig.relation_score : null;
+  const pending = !sig.correlation_done;
+  const band = BAND_COLOR[scoreBand(score ?? 0)];
+  const verdict = VERDICT[scoreVerdict(score ?? 0)] || VERDICT.weak;
+  const srcIcon = sig.source === 'file' ? '📄' : sig.source === 'transcript' ? '🎙️' : '💬';
+  const srcLabel = sig.source === 'file' ? 'File' : sig.source === 'transcript' ? 'Meeting' : 'Chat';
+  const target = sig.target_label || (sig.target_hid ? `Hypothesis ${sig.target_hid}` : 'This initiative’s problem');
+  const strength = score != null ? Math.min(1, score / 10) : 0;
+
+  return (
+    <section className={`iv-cor-card${open ? ' open' : ''}`}>
+      <button type="button" className="iv-cor-head" onClick={onToggle} aria-expanded={open}>
+        <span className="iv-cor-pair">
+          <span className="iv-cor-metric">
+            <span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{srcIcon}</span>
+            <span className="iv-cor-metric-lbl">{sig.label}</span>
+          </span>
+          <span className="iv-cor-link"><Ic k="link" size={14} /></span>
+          <span className="iv-cor-metric"><span className="iv-cor-metric-lbl">{target}</span></span>
+        </span>
+        <span className="iv-cor-head-r">
+          {pending ? (
+            <span className="iv-cor-pending">scoring…</span>
+          ) : (
+            <span className="iv-cor-strength" title={`Relationship score ${score}/10`}>
+              <span className="iv-cor-strength-lbl">R</span>
+              <span className="iv-cor-strength-val" style={{ color: band }}>{score}</span>
+              <span className="iv-cor-strength-track"><span className="iv-cor-strength-fill" style={{ width: `${strength * 100}%`, background: band }} /></span>
+            </span>
+          )}
+          <span className="iv-cor-src-pill">{srcLabel.toLowerCase()}</span>
+          {!pending && <span className="iv-cor-band" style={{ color: band, borderColor: `${band}55`, background: `${band}14` }}>{BAND_LABEL[scoreBand(score)]}</span>}
+          <span className="iv-cor-chev"><Ic k="chev" size={15} /></span>
+        </span>
+      </button>
+
+      <div className="iv-cor-sum">
+        <span>{sig.why || sig.summary || (pending ? 'Scoring this signal against the initiative…' : 'No correlation detail.')}</span>
+        {uncorrelated && !pending && (sig.marked
+          ? <span className="iv-cor-marked iv-cor-marked--inline"><Ic k="check" size={12} /> Evidence</span>
+          : <button className="iv-cor-mark iv-cor-mark--inline" onClick={(e) => { e.stopPropagation(); onMark(); }} disabled={marking}>{marking ? 'Marking…' : <><Ic k="check" size={12} /> Mark as evidence</>}</button>)}
+      </div>
+
+      {open && (
+        <div className="iv-cor-body">
+          <div className="iv-cor-grid">
+            <Section label={uncorrelated ? 'Why it does not correlate' : 'How they relate'}>{sig.why || sig.summary || '—'}</Section>
+            {sig.hypothesis_impact ? <Section label="Mechanism">{impactText(sig.hypothesis_impact, sig.target_label)}</Section> : null}
+            <Section label="Signal detail">
+              <div className="iv-cor-detail">
+                <div className="iv-cor-detail-row"><Ic k="dot" size={13} fill /> {sig.source === 'file' ? 'Uploaded file' : sig.source === 'transcript' ? 'Meeting transcript' : 'Live-chat message'}{sig.by?.name ? ` · ${sig.by.name}` : ''}</div>
+                {sig.time && <div className="iv-cor-detail-row"><Ic k="spark" size={13} /> Captured {relTimeShort(sig.time)}</div>}
+                {sig.marked && <div className="iv-cor-detail-row"><Ic k="check" size={13} /> Marked as evidence by the PM</div>}
+              </div>
+            </Section>
+            <Section label="Coverage">
+              <div className="iv-cor-cov">{score != null
+                ? `GLM relationship score ${score}/10 — grounded in the signal text vs the initiative’s problem and hypotheses.`
+                : 'Scoring in progress — refreshes automatically.'}</div>
+            </Section>
+            <Section label="Confounders / caveats">{uncorrelated
+              ? 'GLM judged this signal off-topic for the initiative. You can still mark it as evidence to fold it into the hypotheses.'
+              : 'None — grounded directly in the signal text.'}</Section>
+          </div>
+
+          <div className="iv-cor-foot">
+            <div className="iv-cor-tools">
+              <span className="iv-cor-tools-lbl">Source</span>
+              <span className="iv-cor-tool"><span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{srcIcon}</span> {sig.source === 'file' ? 'File upload' : sig.source === 'transcript' ? 'Meeting' : 'Live chat'}</span>
+            </div>
+            <div className="iv-cor-foot-r">
+              {uncorrelated && !sig.marked && (
+                <button className="iv-cor-mark" onClick={onMark} disabled={marking}>{marking ? 'Marking…' : <><Ic k="check" size={13} /> Mark as evidence</>}</button>
+              )}
+              {sig.marked && <span className="iv-cor-marked"><Ic k="check" size={13} /> Evidence</span>}
+            </div>
+          </div>
+
+          {!pending && (
+            <div className="iv-cor-verdict" style={{ color: verdict.color, borderColor: `${verdict.color}40`, background: `${verdict.color}10` }}>
+              <Ic k="check" size={14} /> {verdict.text}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SignalSection({ title, sub, cluster, open, onToggle, onMark, marking, uncorrelated }) {
+  const sigs = (cluster && (cluster.signals || cluster.sample)) || [];
+  if (sigs.length === 0) return null;
+  const total = (cluster && cluster.count != null) ? cluster.count : sigs.length;
+  const capped = cluster && cluster.ids_capped;
+  return (
+    <section className="iv-cor-sigsec" role="region" aria-label={title}>
+      <div className="iv-cor-sigsec-head">
+        <span className="iv-cor-sigsec-title"><i className={`iv-cor-sigbullet ${uncorrelated ? 'un' : 'rel'}`} /> {title}</span>
+        <span className="iv-cor-sigsec-meta">
+          {capped ? `showing ${sigs.length} of ${total}` : `${total} signal${total !== 1 ? 's' : ''}`}
+          {!uncorrelated && cluster.avg_score != null ? ` · avg R ${cluster.avg_score}/10` : ''}
+        </span>
+      </div>
+      {sub && <p className="iv-cor-sigsec-sub">{sub}</p>}
+      <div className="iv-cor-list">
+        {sigs.map((s) => (
+          <SignalCard key={s.id} sig={s} uncorrelated={uncorrelated}
+            open={open === s.id} onToggle={() => onToggle(open === s.id ? null : s.id)}
+            onMark={() => onMark(s)} marking={marking === s.id} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export default function CorrelationsView({ iid }) {
+  // FAST, READ-ONLY: shows how the chat/meeting SIGNALS relate to this initiative, straight from the
+  // already-computed verdicts (each signal is scored ONCE at ingest — never a full recompute here). The
+  // only async work is the background backfill of any genuinely-unscored signal (intro.pending → poll).
+  const [ev, setEv] = useState(null);       // { correlated, uncorrelated, intro }
+  const [openSig, setOpenSig] = useState(null);
+  const [marking, setMarking] = useState(null);
+  const mounted = useRef(true);
+  const pollRef = useRef(null);
+  const pollCount = useRef(0);
+  // Set mounted=true in the effect SETUP (not just useRef init): React Strict Mode (Next dev) mounts→unmounts
+  // →re-mounts, and the first cleanup sets mounted=false. Without re-setting it true here, the re-mount's fetch
+  // sees mounted=false and never calls setEv → the page is stuck on the skeleton ("not loading"). This was the bug.
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; if (pollRef.current) clearTimeout(pollRef.current); };
+  }, []);
+
+  const loadEvidence = useCallback((reset) => {
+    if (reset) { setEv(null); pollCount.current = 0; }
+    getEvidence(iid).then((d) => {
+      if (!mounted.current) return;
+      setEv(d || {});
+      if (pollRef.current) clearTimeout(pollRef.current);
+      // a just-tagged signal may be mid-ingest-scoring (~seconds) → poll a BOUNDED number of times, never forever.
+      if ((d?.intro?.pending || 0) > 0 && pollCount.current < 8) {
+        pollCount.current += 1;
+        pollRef.current = setTimeout(() => loadEvidence(false), 5000);
+      }
+    }).catch(() => { /* non-blocking */ });
   }, [iid]);
 
-  useEffect(() => load(), [load]);
+  useEffect(() => { loadEvidence(true); }, [loadEvidence]);
 
-  if (err) return <div className="iv-cor"><div className="iv-cor-error" role="alert">{err}</div></div>;
-  if (!data) {
+  const mark = async (sig) => {
+    if (marking) return;
+    setMarking(sig.id);
+    try { const res = await markEvidence(iid, sig.id, true); if (mounted.current && res?.ok) setEv(res); }
+    catch { /* non-blocking */ }
+    finally { if (mounted.current) setMarking(null); }
+  };
+
+  if (ev === null) {
     return (
       <div className="iv-cor">
         <div className="iv-cor-intro iv-cor-intro--skel" />
@@ -245,32 +410,37 @@ export default function CorrelationsView({ iid }) {
     );
   }
 
-  const intro = data.intro || {};
-  const corrs = data.correlations || [];
-  const NOUN = { entity: 'knowledge-graph nodes', cluster: 'issue clusters', signal: 'cross-linked signals', stream: 'streams', outcome: 'outcomes' };
-  const noun = NOUN[intro.dimension] || 'metrics';
+  const evi = ev.intro || {};
+  const cor = ev.correlated;
+  const un = ev.uncorrelated;
+  const corSigs = (cor && (cor.signals || cor.sample)) || [];
+  const unSigs = (un && (un.signals || un.sample)) || [];
 
   return (
     <div className="iv-cor">
       <p className="iv-cor-intro">
-        Pairs of {noun} that move together — {intro.method || 'measured over the investigation window'}
-        {intro.window_days ? ` on ${intro.window_days}-day windows` : ''}. Each pair is grounded in the cross-relation
-        the two sides share in the knowledge graph — a shared entity, or signals that involve both. <b>Click a row to see how they relate.</b>
-        {intro.pairs != null && <span className="iv-cor-intro-meta"> · {intro.pairs} of {intro.metrics} {noun} paired</span>}
+        How the <b>live-chat tags</b> &amp; <b>meeting transcripts</b> on this initiative relate to it. Each signal is
+        scored once against the initiative’s problem &amp; hypotheses — a relationship score <b>R</b> (0-10). <b>Click a row
+        to see how it relates.</b>
+        {evi.pending > 0 && <span className="iv-cor-intro-meta"> · scoring {evi.pending} new signal{evi.pending !== 1 ? 's' : ''}…</span>}
       </p>
 
-      {corrs.length === 0 ? (
+      {(corSigs.length === 0 && unSigs.length === 0) ? (
         <div className="iv-cor-empty">
           <div className="iv-cor-empty-ic"><Ic k="link" size={20} /></div>
-          <div className="iv-cor-empty-title">No correlations to show</div>
-          <p>{data.note || 'This investigation’s signals don’t form metric pairs that move together or share knowledge-graph entities.'}</p>
+          <div className="iv-cor-empty-title">No signals yet</div>
+          <p>Tag this initiative in a live-chat message or link it to a meeting — each new signal is scored here and routed into the hypotheses.</p>
         </div>
       ) : (
-        <div className="iv-cor-list">
-          {corrs.map((p, i) => (
-            <Card key={i} p={p} days={intro.days} open={openIdx === i} onToggle={() => setOpenIdx(openIdx === i ? -1 : i)} />
-          ))}
-        </div>
+        <>
+          <SignalSection title="Correlated signals" cluster={cor}
+            sub="Chat &amp; meeting signals tied to this initiative — each scored R/10 with how it moved a hypothesis."
+            open={openSig} onToggle={setOpenSig} onMark={mark} marking={marking} uncorrelated={false} />
+
+          <SignalSection title="No correlation" cluster={un}
+            sub="Signals judged off-topic — with why they don’t fit. You can still mark one as evidence to use in Decide later."
+            open={openSig} onToggle={setOpenSig} onMark={mark} marking={marking} uncorrelated={true} />
+        </>
       )}
     </div>
   );

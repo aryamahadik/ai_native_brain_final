@@ -14,6 +14,12 @@ from .store import (  # noqa: F401
     update_initiative,
     set_hypotheses,
     apply_file_update,
+    add_signal_hypothesis,
+    bump_hypothesis_evidence,
+    remove_signal,
+    remove_signal_from_hypotheses,
+    append_validate_graph_signal,
+    remove_validate_graph_signal,
     delete_initiative,
 )
 from . import files  # noqa: F401 — per-initiative attached files stored as Notion-like pages

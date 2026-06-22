@@ -340,6 +340,9 @@ def _shape(r, detail=False):
         out["hypotheses_src"] = r.get("hypotheses_src") if isinstance(r.get("hypotheses_src"), list) else []
         out["primary_hyp_id"] = r.get("primary_hyp_id") or ""
         out["hypotheses_v"] = _int(r.get("hypotheses_v"))
+        out["hyp_polish"] = r.get("hyp_polish") if isinstance(r.get("hyp_polish"), dict) else {}
+        out["removed_signal_ids"] = r.get("removed_signal_ids") if isinstance(r.get("removed_signal_ids"), list) else []
+        out["corr_backfill_v"] = _int(r.get("corr_backfill_v"))
         out["file_insights"] = r.get("file_insights") if isinstance(r.get("file_insights"), list) else []
     return out
 
@@ -394,6 +397,9 @@ def create_from_investigation(payload, target=None):
         "hypotheses_src": payload.get("hypotheses_src") if isinstance(payload.get("hypotheses_src"), list) else [],
         "primary_hyp_id": (payload.get("primary_hyp_id") or "")[:16],
         "hypotheses": [],
+        "hypotheses_v": 0,   # cards-cache version (0 = not built → first view builds)
+        "hyp_polish": {},    # per-hypothesis AI-polish cache {id:{raw,polished}} (rebuild touches only new ones)
+        "corr_backfill_v": 1,   # new initiatives have NO legacy signals → the one-time correlation backfill is "done"
         "signals_list": ident.get("signals_list") or [],
         "source_mix": ident.get("source_mix") or [],
         "signals_total": ident.get("signals_total") or 0,
@@ -512,12 +518,13 @@ def update_initiative(iid, patch, target=None):
     return get_initiative(iid, target)
 
 
-def set_hypotheses(iid, hyps, target=None, touch=False, version=None):
+def set_hypotheses(iid, hyps, target=None, touch=False, version=None, polish=None):
     """Persist the BUILT Validate→Hypotheses cards (AI-touched statement + confidence + per-card anchor
     flag). Used for both the lazy first-view cache (touch=False — don't disturb the stale clock) and a
     user anchor toggle (touch=True — a real edit). `version` stamps the build model so a cache built by an
-    older model is rebuilt, not served stale. Single-field SET with neutral params; ArcadeDB stores the
-    list-of-objects natively (verified). Returns the fresh detail row."""
+    older model is rebuilt, not served stale. `polish` = the per-hypothesis AI-polish cache ({id:{raw,polished}})
+    so a rebuild only re-touches NEW hypotheses (not all of them every time). Single-field SET with neutral
+    params; ArcadeDB stores the list/map natively. Returns the fresh detail row."""
     target = ensure_schema(target)
     if not isinstance(hyps, list):
         return None
@@ -525,6 +532,9 @@ def set_hypotheses(iid, hyps, target=None, touch=False, version=None):
     if version is not None:
         sets.append("hypotheses_v=:phver")
         params["phver"] = int(version)
+    if isinstance(polish, dict):
+        sets.append("hyp_polish=:phpol")
+        params["phpol"] = polish
     if touch:
         sets.append("updated_at=:pup")
         params["pup"] = _now()
@@ -578,6 +588,7 @@ def _apply_file_update_locked(iid, changes, target):
                 val = {**val, "confidence": vconf}
                 sets.append("validate=:pcval"); params["pcval"] = val
             sets.append("hypotheses=:pchyp"); params["pchyp"] = []   # rebuild anchored to the new confidence
+            sets.append("hypotheses_v=:pchv"); params["pchv"] = 0     # explicit cache invalidation (force rebuild)
     if isinstance(changes.get("problem_statement"), dict) and changes["problem_statement"]:
         ps = {**(existing.get("problem_statement") or {}), **{k: v for k, v in changes["problem_statement"].items() if v}}
         if ps != (existing.get("problem_statement") or {}):
@@ -597,6 +608,257 @@ def _apply_file_update_locked(iid, changes, target):
         print("[initiatives] apply_file_update failed:", e)
         return existing, []
     return get_initiative(iid, target, detail=True), diff
+
+
+# ── writable hypothesis ledger (Validate → Evidence: signals grow the hypotheses) ─────────────────────
+# hypotheses_src is the SOURCE OF TRUTH (the cards in `hypotheses` are a derived, cached projection). A new
+# related signal either BUMPS an existing hypothesis's evidence count or ADDS a signal-born hypothesis; both
+# clear the cards cache so the GET rebuild re-derives confidence through the same grounded math. Serialized
+# under _update_lock (read-modify-write on the list) so concurrent ingests can't lose an increment.
+_HYP_MAX = int(os.environ.get("INITIATIVE_HYP_MAX", "24"))   # cap total hypotheses per initiative
+
+
+def _next_hyp_id(src):
+    ids = {h.get("id") for h in src if isinstance(h, dict)}
+    n = len(src) + 1
+    hid = f"H{n}"
+    while hid in ids:
+        n += 1
+        hid = f"H{n}"
+    return hid
+
+
+def add_signal_hypothesis(iid, hyp, target=None):
+    """Append a NEW signal-born hypothesis to hypotheses_src (origin='signal', badged in the UI). `hyp` =
+    {statement, assessment?, rationale?, evidence_for_n?, from_signal_id?}. Clears the cards cache so the
+    next view re-derives. Returns (fresh_detail_row, new_hid) — ('', '') on failure / empty statement."""
+    target = ensure_schema(target)
+    stmt = (hyp.get("statement") or "").strip()[:600]
+    if not stmt:
+        return None, ""
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None, ""
+        src = existing.get("hypotheses_src") if isinstance(existing.get("hypotheses_src"), list) else []
+        sid = (hyp.get("from_signal_id") or "")[:40]
+        # IDEMPOTENCY: a signal that already spawned a hypothesis must NOT spawn a second on re-mark / retry /
+        # concurrent ingest (no from_signal_id guard here = duplicate hypotheses). Return the existing one.
+        if sid:
+            for h in src:
+                if isinstance(h, dict) and h.get("origin") == "signal" and h.get("from_signal_id") == sid:
+                    return existing, h.get("id")
+        if len(src) >= _HYP_MAX:
+            return existing, ""   # ledger full — don't unbounded-grow
+        assess = hyp.get("assessment") if hyp.get("assessment") in ("likely", "possible", "ruled_out") else "possible"
+        hid = _next_hyp_id(src)
+        entry = {
+            "id": hid, "statement": stmt, "assessment": assess,
+            "rationale": (hyp.get("rationale") or "").strip()[:600],
+            "evidence_for_n": max(1, min(3, _int(hyp.get("evidence_for_n"), 1))),
+            "evidence_against_n": 0,
+            "origin": "signal",                 # vs 'investigation' — drives the "AI-suggested" badge
+            "from_signal_id": sid,
+            "contributors": [sid] if sid else [],
+            "created_at": _now(),
+        }
+        new_src = src + [entry]
+        try:
+            # clear the cards cache AND reset its version so the GET unconditionally rebuilds (explicit
+            # invalidation — not relying on the empty-list short-circuit).
+            _arcade(f"UPDATE {_TYPE} SET hypotheses_src=:psrc, hypotheses=:phyps, hypotheses_v=:phver, updated_at=:pup WHERE id=:id",
+                    {"psrc": new_src, "phyps": [], "phver": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] add_signal_hypothesis failed:", e)
+            return existing, ""
+        return get_initiative(iid, target, detail=True), hid
+
+
+def bump_hypothesis_evidence(iid, hid, direction="for", signal_id=None, target=None):
+    """Increment a hypothesis's evidence (for|against) count from a new signal — confidence re-derives on the
+    next view (more support → higher relative strength → higher confidence). IDEMPOTENT per signal_id (a
+    signal already credited to this hypothesis is a no-op). Clears the cards cache. Returns the fresh row
+    (unchanged on miss / duplicate)."""
+    target = ensure_schema(target)
+    sid = (signal_id or "")[:40]
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("hypotheses_src") if isinstance(existing.get("hypotheses_src"), list) else []
+        hit = None
+        for h in src:
+            if isinstance(h, dict) and h.get("id") == hid:
+                hit = h
+                break
+        if hit is None:
+            return existing
+        contribs = hit.get("contributors") if isinstance(hit.get("contributors"), list) else []
+        if sid and sid in contribs:
+            return existing                      # this signal already counted — idempotent
+        if direction == "against":
+            hit["evidence_against_n"] = _int(hit.get("evidence_against_n")) + 1
+        else:
+            hit["evidence_for_n"] = _int(hit.get("evidence_for_n")) + 1
+        if sid:
+            hit["contributors"] = (contribs + [sid])[:500]
+        try:
+            _arcade(f"UPDATE {_TYPE} SET hypotheses_src=:psrc, hypotheses=:phyps, hypotheses_v=:phver, updated_at=:pup WHERE id=:id",
+                    {"psrc": src, "phyps": [], "phver": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] bump_hypothesis_evidence failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
+
+
+def append_validate_graph_signal(iid, node, target=None):
+    """Append (or UPDATE in place) ONE live chat/meeting signal node + its edge-to-problem in the STORED
+    validate.graph and PERSIST it — idempotent by node id (re-scoring refreshes the node, never duplicates).
+    Called at INGEST so the Validate-graph read is a pure DB fetch. Under _update_lock. Returns fresh row."""
+    target = ensure_schema(target)
+    nid = str((node or {}).get("id") or "")
+    if not nid:
+        return None
+    with _update_lock:
+        it = get_initiative(iid, target, detail=True)
+        if not it:
+            return None
+        val = it.get("validate") if isinstance(it.get("validate"), dict) else {}
+        g = val.get("graph") if isinstance(val.get("graph"), dict) else None
+        if not g:
+            return it   # no graph snapshot (legacy / manual initiative) → nothing to append to
+        nodes = g.get("nodes") if isinstance(g.get("nodes"), list) else []
+        edges = g.get("edges") if isinstance(g.get("edges"), list) else []
+        existing = next((n for n in nodes if str(n.get("id")) == nid), None)
+        sc = node.get("relation_score")
+        w = round((float(sc) / 10 if isinstance(sc, (int, float)) else 0.5), 3)
+        if existing:
+            existing.update(node)                                  # idempotent refresh of score/why/val
+            for e in edges:
+                if str(e.get("source")) == nid or str(e.get("target")) == nid:
+                    e["weight"] = w
+        else:
+            nodes.append(node)
+            edges.append({"source": nid, "target": "__problem__", "kind": "live_signal", "weight": w})
+            g["shown_signals"] = int(g.get("shown_signals") or 0) + 1
+            g["total_signals"] = int(g.get("total_signals") or 0) + 1
+            g["correlations"] = int(g.get("correlations") or 0) + 1
+            g["live_signals"] = int(g.get("live_signals") or 0) + 1
+        g["nodes"], g["edges"] = nodes, edges
+        try:
+            _arcade(f"UPDATE {_TYPE} SET validate=:pval WHERE id=:id", {"pval": {**val, "graph": g}, "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] append_validate_graph_signal failed:", e)
+        return get_initiative(iid, target, detail=True)
+
+
+def remove_validate_graph_signal(iid, nid, target=None):
+    """Remove a signal node + its touching edges from the STORED validate.graph and persist (idempotent —
+    no-op if absent). Called when a chat/transcript signal is deleted. Under _update_lock."""
+    target = ensure_schema(target)
+    nid = str(nid or "")
+    if not nid:
+        return None
+    with _update_lock:
+        it = get_initiative(iid, target, detail=True)
+        if not it:
+            return None
+        val = it.get("validate") if isinstance(it.get("validate"), dict) else {}
+        g = val.get("graph") if isinstance(val.get("graph"), dict) else None
+        if not g:
+            return it
+        nodes = [n for n in (g.get("nodes") or []) if str(n.get("id")) != nid]
+        if len(nodes) == len(g.get("nodes") or []):
+            return it   # not present → no-op
+        kept = {str(n.get("id")) for n in nodes}
+        edges = [e for e in (g.get("edges") or []) if str(e.get("source")) in kept and str(e.get("target")) in kept]
+        g["nodes"], g["edges"] = nodes, edges
+        for k in ("shown_signals", "total_signals", "live_signals", "correlations"):
+            g[k] = max(0, int(g.get(k) or 0) - 1)
+        try:
+            _arcade(f"UPDATE {_TYPE} SET validate=:pval WHERE id=:id", {"pval": {**val, "graph": g}, "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] remove_validate_graph_signal failed:", e)
+        return get_initiative(iid, target, detail=True)
+
+
+def remove_signal_from_hypotheses(iid, sid, target=None):
+    """When a chat/transcript signal is deleted, remove it from every hypothesis's contributors (decrementing
+    that hypothesis's evidence by 1) and DROP a signal-born hypothesis whose only creator was this signal and
+    now has zero contributors. Clears the cards cache so confidence re-derives. Under _update_lock."""
+    target = ensure_schema(target)
+    sid = str(sid or "")
+    if not sid:
+        return None
+    with _update_lock:
+        it = get_initiative(iid, target, detail=True)
+        if not it:
+            return None
+        src = it.get("hypotheses_src") if isinstance(it.get("hypotheses_src"), list) else []
+        changed, new_src = False, []
+        for h in src:
+            if not isinstance(h, dict):
+                new_src.append(h)
+                continue
+            contribs = [c for c in (h.get("contributors") or []) if str(c) != sid]
+            if len(contribs) != len(h.get("contributors") or []):
+                changed = True
+                h = {**h, "contributors": contribs, "evidence_for_n": max(0, _int(h.get("evidence_for_n")) - 1)}
+            if h.get("origin") == "signal" and str(h.get("from_signal_id")) == sid and not (h.get("contributors") or []):
+                changed = True   # this signal created the hypothesis and is its last backer → drop it
+                continue
+            new_src.append(h)
+        if not changed:
+            return it
+        try:
+            _arcade(f"UPDATE {_TYPE} SET hypotheses_src=:s, hypotheses=:e, hypotheses_v=:v, updated_at=:pup WHERE id=:id",
+                    {"s": new_src, "e": [], "v": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] remove_signal_from_hypotheses failed:", e)
+            return it
+        return get_initiative(iid, target, detail=True)
+
+
+def remove_signal(iid, sid, target=None):
+    """Owner prunes ONE investigation signal from the initiative: drop it from signals_list + every cluster's
+    signal_ids/sample, decrement the counts, and record it in `removed_signal_ids` so the stored Validate-graph
+    snapshot drops its node at serve time. Returns (fresh_detail_row, removed_bool). Serialized under
+    _update_lock. (Chat/transcript evidence signals are files — deleted via initiatives.files.delete_file.)"""
+    target = ensure_schema(target)
+    sid = str(sid or "")
+    if not sid:
+        return None, False
+    with _update_lock:
+        it = get_initiative(iid, target, detail=True)
+        if not it:
+            return None, False
+        sl = it.get("signals_list") if isinstance(it.get("signals_list"), list) else []
+        new_sl = [s for s in sl if str(s.get("id")) != sid]
+        removed_from_list = len(new_sl) != len(sl)
+        clusters = it.get("clusters") if isinstance(it.get("clusters"), list) else []
+        new_clusters = []
+        for c in clusters:
+            had = sid in [str(x) for x in (c.get("signal_ids") or [])]
+            ids = [x for x in (c.get("signal_ids") or []) if str(x) != sid]
+            sample = [s for s in (c.get("sample") or []) if str(s.get("id")) != sid]
+            dec = 1 if had else 0
+            new_clusters.append({**c, "signal_ids": ids, "sample": sample,
+                                 "ids_total": max(0, _int(c.get("ids_total"), len(ids)) - dec),
+                                 "count": max(0, _int(c.get("count"), len(ids)) - dec)})
+        removed = it.get("removed_signal_ids") if isinstance(it.get("removed_signal_ids"), list) else []
+        if sid not in removed:
+            removed = (removed + [sid])[:20000]
+        dec = 1 if removed_from_list else 0
+        params = {"psl": new_sl, "pcl": new_clusters, "prem": removed,
+                  "psig": max(0, _int(it.get("signals")) - dec), "pst": max(0, _int(it.get("signals_total")) - dec),
+                  "pup": _now(), "id": iid}
+        try:
+            _arcade(f"UPDATE {_TYPE} SET signals_list=:psl, clusters=:pcl, removed_signal_ids=:prem, "
+                    f"signals=:psig, signals_total=:pst, updated_at=:pup WHERE id=:id", params, target, kind="command")
+        except Exception as e:
+            print("[initiatives] remove_signal failed:", e)
+            return it, False
+        return get_initiative(iid, target, detail=True), True
 
 
 def delete_initiative(iid, target=None):

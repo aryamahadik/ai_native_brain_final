@@ -67,7 +67,10 @@ function Card({ h, open, onToggle, onAnchor, busy }) {
     <section className={`iv-hyp-card${open ? ' open' : ''}${h.anchored ? ' anchored' : ''}`}>
       <div className="iv-hyp-main">
         <div className="iv-hyp-l">
-          {h.anchored && <span className="iv-hyp-badge"><Ic k="anchor" size={12} /> ANCHORED</span>}
+          <div className="iv-hyp-badges">
+            {h.anchored && <span className="iv-hyp-badge"><Ic k="anchor" size={12} /> ANCHORED</span>}
+            {h.origin === 'signal' && <span className="iv-hyp-badge iv-hyp-badge--ai" title="Suggested from a chat/meeting signal in Evidence"><Ic k="spark" size={11} /> AI-SUGGESTED</span>}
+          </div>
           <div className="iv-hyp-headline">
             <span className="iv-hyp-id">{h.id}</span>
             <p className="iv-hyp-stmt">{h.statement}</p>
@@ -76,6 +79,7 @@ function Card({ h, open, onToggle, onAnchor, busy }) {
             <span className="iv-hyp-status" style={{ color: band }}><i style={{ background: band }} /> {h.status}</span>
             {h.evidence_count > 0 && <span className="iv-hyp-mi">{h.evidence_count} evidence</span>}
             {h.counter_count > 0 && <span className="iv-hyp-mi iv-hyp-mi--counter">{h.counter_count} counter</span>}
+            {h.signal_count > 0 && <span className="iv-hyp-mi iv-hyp-mi--signal">{h.signal_count} signal{h.signal_count !== 1 ? 's' : ''}</span>}
             <span className="iv-hyp-mi iv-hyp-mi--assess">{h.assessment.replace('_', ' ')}</span>
             {h.primary && <span className="iv-hyp-mi iv-hyp-mi--primary">primary</span>}
           </div>
@@ -131,7 +135,9 @@ export default function HypothesesView({ iid }) {
   const [openId, setOpenId] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  // set true in setup (not just useRef init) — React Strict Mode's mount→unmount→remount otherwise leaves it
+  // false after the first cleanup, which would silently drop the anchor-toggle's setData on the re-mount.
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const load = useCallback(() => {
     let live = true;

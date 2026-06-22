@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import { listInitiatives, getInitiative, getClusterRecords, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
+import { listInitiatives, getInitiative, getClusterRecords, deleteInitiativeSignal, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
 import { listProducts } from '@/lib/productsApi';
 import teamApi from '@/lib/teamApi';
 import { Avatar as RealAvatar } from '@/lib/avatars';
@@ -14,7 +14,7 @@ import HypothesesView from './HypothesesView';
 import FilesView from './FilesView';
 import Dropdown from '@/components/ui/Dropdown';
 import './initiatives.css';
-import { confirmDialog } from '@/lib/notify';
+import { confirmDialog, toast } from '@/lib/notify';
 
 // react-force-graph is client-only (canvas/window) — load with SSR off, like the Graph section.
 const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
@@ -33,26 +33,28 @@ const FG_ENTITY_COLORS = {
 const fgHashHue = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; };
 const fgSignalColor = (ig) => (ig ? (FG_INTEGRATION_COLORS[ig] || `hsl(${fgHashHue(ig)} 47% 62%)`) : '#8a8680');
 const FG_THEME = {
-  light: { bg: '#ffffff', problem: '#1863dc', cluster: '#5c6b8c', label: '#212121', sub: '#8a8a93',
+  light: { bg: '#ffffff', problem: '#1863dc', cluster: '#5c6b8c', label: '#212121', sub: '#8a8a93', live: '#0d9488',
     dim: 'rgba(120,120,130,0.16)', eMembership: 'rgba(120,120,130,0.26)', eSimilar: 'rgba(29,138,78,0.42)',
-    eShared: 'rgba(24,99,220,0.40)', eRef: 'rgba(184,134,47,0.62)', eFade: 'rgba(120,120,130,0.07)', eFocus: 'rgba(24,99,220,0.92)' },
-  dark: { bg: '#22211e', problem: '#7ba0f0', cluster: '#9099b3', label: '#e7e4dd', sub: '#95918a',
+    eShared: 'rgba(24,99,220,0.40)', eRef: 'rgba(184,134,47,0.62)', eLive: 'rgba(13,148,136,0.6)', eFade: 'rgba(120,120,130,0.07)', eFocus: 'rgba(24,99,220,0.92)' },
+  dark: { bg: '#22211e', problem: '#7ba0f0', cluster: '#9099b3', label: '#e7e4dd', sub: '#95918a', live: '#2dd4bf',
     dim: 'rgba(140,142,150,0.16)', eMembership: 'rgba(140,142,150,0.18)', eSimilar: 'rgba(86,184,110,0.36)',
-    eShared: 'rgba(111,147,238,0.34)', eRef: 'rgba(214,180,120,0.55)', eFade: 'rgba(140,142,150,0.05)', eFocus: 'rgba(111,147,238,0.95)' },
+    eShared: 'rgba(111,147,238,0.34)', eRef: 'rgba(214,180,120,0.55)', eLive: 'rgba(45,212,191,0.55)', eFade: 'rgba(140,142,150,0.05)', eFocus: 'rgba(111,147,238,0.95)' },
 };
 const fgNodeColor = (n, t) => (
-  n.kind === 'problem' ? t.problem : n.kind === 'cluster' ? t.cluster
+  n.live ? t.live
+    : n.kind === 'problem' ? t.problem : n.kind === 'cluster' ? t.cluster
     : n.kind === 'entity' ? (FG_ENTITY_COLORS[n.entity_type] || '#9d7fd6') : fgSignalColor(n.integration));
 const fgLinkColor = (e, t) => {
   const k = e.kind || '';
   if (k === 'similar') return t.eSimilar;
   if (k === 'shared_entity') return t.eShared;
   if (k === 'references') return t.eRef;
+  if (k === 'live_signal') return t.eLive;
   return t.eMembership;
 };
 const fgClean = (s) => (s || '').replace(/\*\*/g, '').replace(/`/g, '');
 const fgShort = (s, n = 28) => { s = fgClean(s); if (s.length <= n) return s; const cut = s.slice(0, n); const sp = cut.lastIndexOf(' '); return (sp > 12 ? cut.slice(0, sp) : cut).trimEnd() + '…'; };
-const EDGE_KIND_LABEL = { similar: 'Similar (measured)', shared_entity: 'Shared entity', references: 'References', in_cluster: 'In cluster', cluster_of: 'Cluster', relates: 'Relates to' };
+const EDGE_KIND_LABEL = { similar: 'Similar (measured)', shared_entity: 'Shared entity', references: 'References', in_cluster: 'In cluster', cluster_of: 'Cluster', relates: 'Relates to', live_signal: 'Live signal' };
 
 // ── real brand logos (Iconify `logos:` set — the verified map the rest of the app uses) ──
 const BRAND_ICON = {
@@ -732,7 +734,16 @@ function InitiativeDetail({ id, onBack, onNavigate, members }) {
       ) : openCluster ? (
         <>
           <DetailHeader it={data} members={members} />
-          <ClusterRecordsView iid={id} cluster={openCluster} onClose={() => setOpenCluster(null)} />
+          <ClusterRecordsView iid={id} cluster={openCluster} isOwner={!!data.is_owner} onClose={() => setOpenCluster(null)}
+            onDeleted={(fresh) => {
+              setData(fresh);
+              setOpenCluster((oc) => {
+                if (!oc) return oc;
+                if (oc.kind === 'signal') return (fresh.signal_clusters || []).find((c) => c.related === oc.related) || null;
+                const cl = (fresh.clusters || [])[oc.idx];
+                return cl ? { ...cl, idx: oc.idx } : null;
+              });
+            }} />
         </>
       ) : (
         <>
@@ -830,16 +841,18 @@ function IdentifyTab({ data, onOpenCluster }) {
         const tot = sc.reduce((a, c) => a + (c.count || 0), 0);
         const tT = sc.reduce((a, c) => a + (c.transcripts || 0), 0);
         const cT = sc.reduce((a, c) => a + (c.chats || 0), 0);
+        const fT = sc.reduce((a, c) => a + (c.files || 0), 0);
         const parts = [];
         if (tT) parts.push(`${tT} from meetings`);
         if (cT) parts.push(`${cT} from chat`);
+        if (fT) parts.push(`${fT} from files`);
         return (
           <>
             <div className="iv-clusters-head iv-tsx-head">
               <h3 className="iv-clusters-title"><span className="iv-tsx-emoji" aria-hidden="true">🎯</span> Captured signals</h3>
               <span className="iv-clusters-sub">{tot} signal{tot !== 1 ? 's' : ''}{parts.length ? ` · ${parts.join(' · ')}` : ''} · AI-sorted by relevance</span>
             </div>
-            <div className="iv-clusters">{sc.map((c, i) => <SignalEvidenceCluster key={i} cluster={c} />)}</div>
+            <div className="iv-clusters">{sc.map((c, i) => <SignalEvidenceCluster key={i} cluster={c} onOpen={onOpenCluster} />)}</div>
           </>
         );
       })()}
@@ -848,36 +861,58 @@ function IdentifyTab({ data, onOpenCluster }) {
 }
 
 // Meeting transcripts + live-chat initiative-tags, AI-split into two buckets (Related / Unrelated).
-function SignalEvidenceCluster({ cluster }) {
+// Related / Unrelated chat+transcript signals — SAME card chrome as the investigation ClusterCard
+// (breakdown bar + sample rows + "View all" → the paginated records table), so the layout matches.
+function SignalEvidenceCluster({ cluster, onOpen }) {
   const sigs = cluster.sample || cluster.signals || [];
   const n = cluster.count || sigs.length;
-  const sub = [];
-  if (cluster.transcripts) sub.push(`${cluster.transcripts} meeting${cluster.transcripts !== 1 ? 's' : ''}`);
-  if (cluster.chats) sub.push(`${cluster.chats} chat${cluster.chats !== 1 ? 's' : ''}`);
+  const tT = cluster.transcripts || 0, cT = cluster.chats || 0, fT = cluster.files || 0;
+  const tot = tT + cT + fT || 1;
+  const mix = [
+    cT ? { k: 'chat', label: 'Chat', count: cT, color: '#3b7dd8', glyph: '💬' } : null,
+    tT ? { k: 'meeting', label: 'Meeting', count: tT, color: '#0d9488', glyph: '🎙️' } : null,
+    (cluster.files || 0) ? { k: 'file', label: 'File', count: cluster.files, color: '#b8862f', glyph: '📄' } : null,
+  ].filter(Boolean);
+  const canOpen = !!onOpen && n > 0;
   return (
     <section className={`iv-cluster iv-cluster--tsx${cluster.related ? ' iv-cluster--rel' : ' iv-cluster--un'}`}>
-      <div className="iv-cluster-head iv-tsx-cardhead">
+      <button type="button" className="iv-cluster-head iv-tsx-cardhead" onClick={() => canOpen && onOpen(cluster)} disabled={!canOpen} title={canOpen ? 'Open all signals' : undefined}>
         <span className="iv-cluster-name">
           <span className={`iv-tsx-bullet ${cluster.related ? 'rel' : 'un'}`} aria-hidden="true" />
           {cluster.title}
         </span>
-        <span className="iv-cluster-n">{n.toLocaleString()} signal{n !== 1 ? 's' : ''}</span>
-      </div>
-      {sub.length > 0 && <div className="iv-tsx-breakdown">{sub.join(' · ')}</div>}
+        <span className="iv-cluster-n">{n.toLocaleString()} signal{n !== 1 ? 's' : ''}{canOpen && <Ic k="chev" size={13} />}</span>
+      </button>
+      {mix.length > 0 && (
+        <div className="iv-srcmix">
+          <div className="iv-srcmix-bar">
+            {mix.map((m, i) => <span key={i} style={{ width: `${(m.count / tot) * 100}%`, background: m.color }} title={`${m.label} ${m.count}`} />)}
+          </div>
+          <div className="iv-srcmix-leg">
+            {mix.map((m, i) => <span className="iv-srcmix-item" key={i}><span aria-hidden="true">{m.glyph}</span> {m.label} <b>{m.count}</b></span>)}
+          </div>
+        </div>
+      )}
       <div className="iv-tsx-list">
-        {sigs.map((s, i) => <EvidenceSignalRow key={s.id || i} sig={s} />)}
+        {sigs.slice(0, 5).map((s, i) => <EvidenceSignalRow key={s.id || i} sig={s} />)}
       </div>
+      {canOpen && (
+        <button type="button" className="iv-cluster-viewall" onClick={() => onOpen(cluster)}>
+          View all {n.toLocaleString()} signals <Ic k="chev" size={13} />
+        </button>
+      )}
     </section>
   );
 }
 
 function EvidenceSignalRow({ sig }) {
   const chat = sig.source === 'chat';
+  const glyph = sig.source === 'file' ? '📄' : sig.source === 'transcript' ? '🎙️' : '💬';
   const by = chat && sig.by && sig.by.name ? sig.by : null;
   const openBy = (e) => { e.stopPropagation(); if (by && by.id) openUserProfile(by); };
   return (
     <div className="iv-tsx-row">
-      <span className="iv-tsx-ic" aria-hidden="true">{chat ? '💬' : '🎙️'}</span>
+      <span className="iv-tsx-ic" aria-hidden="true">{glyph}</span>
       <span className="iv-tsx-meat">
         <span className="iv-tsx-title">{sig.label || (chat ? 'Chat message' : 'Meeting transcript')}{sig.updated ? <span className="iv-tsx-upd" title="This signal updated the initiative">updated</span> : null}</span>
         {sig.summary ? <span className="iv-tsx-sum">{sig.summary}</span> : null}
@@ -955,24 +990,49 @@ function ComingSoon({ label }) {
 }
 
 // ── Cluster → full signal records (paginated table + detail drawer + source-record links) ──
-function ClusterRecordsView({ iid, cluster, onClose }) {
-  const [data, setData] = useState(null);
+function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
+  const isSignal = cluster.kind === 'signal';   // a Related/Unrelated chat/transcript cluster (client-paginated)
+  const SIZE = 50;
+  const [data, setData] = useState(null);       // investigation-mode fetched page
   const [page, setPage] = useState(1);
   const [err, setErr] = useState(null);
   const [openRow, setOpenRow] = useState(null);
-  const SIZE = 50;
+  const [busyDel, setBusyDel] = useState(null);
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
+    if (isSignal) return undefined;             // signal mode reads from cluster.signals — no fetch
     let live = true; setData(null); setErr(null);
     getClusterRecords(iid, cluster.idx, { page, size: SIZE })
       .then((d) => { if (live) setData(d); })
       .catch((e) => { if (live) setErr(e.message || 'Could not load signals'); });
     return () => { live = false; };
-  }, [iid, cluster.idx, page]);
+  }, [iid, cluster.idx, page, refresh, isSignal]);
 
-  const rows = data?.rows || [];
-  const total = data?.total ?? cluster.ids_total ?? cluster.count ?? 0;
-  const totalPages = data?.total_pages || 1;
+  // signal-mode rows (the cluster carries up to 40 signals; paginate them client-side)
+  const sigAll = isSignal ? (cluster.signals || cluster.sample || []) : [];
+  const rows = isSignal ? sigAll.slice((page - 1) * SIZE, page * SIZE) : (data?.rows || []);
+  const total = isSignal ? (cluster.count ?? sigAll.length) : (data?.total ?? cluster.ids_total ?? cluster.count ?? 0);
+  const totalPages = isSignal ? Math.max(1, Math.ceil(sigAll.length / SIZE)) : (data?.total_pages || 1);
+  const capped = isSignal ? cluster.ids_capped : data?.ids_capped;
+  const loading = !isSignal && !data && !err;
+
+  useEffect(() => { if (page > totalPages) setPage(Math.max(1, totalPages)); }, [totalPages, page]);
+
+  const del = async (rowId, label) => {
+    if (busyDel) return;
+    const ok = await confirmDialog(`Remove “${(label || 'this signal').slice(0, 60)}” from this initiative? This can’t be undone.`,
+      { title: 'Delete signal?', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
+    setBusyDel(rowId);
+    try {
+      const fresh = await deleteInitiativeSignal(iid, rowId);
+      if (onDeleted) onDeleted(fresh);
+      if (!isSignal) setRefresh((r) => r + 1);   // re-fetch the investigation page
+      toast('Signal removed from the initiative.');
+    } catch (e) { toast(e.message || 'Could not delete', { tone: 'error' }); }
+    finally { setBusyDel(null); }
+  };
 
   return (
     <div className="iv-records">
@@ -980,44 +1040,68 @@ function ClusterRecordsView({ iid, cluster, onClose }) {
         <button className="iv-back" onClick={onClose}><Ic k="back" size={15} /> All clusters</button>
         <div className="iv-records-title">
           <h2>{cluster.title}</h2>
-          <span className="iv-records-sub">{total.toLocaleString()} signals{data?.ids_capped ? ' · capped' : ''}</span>
+          <span className="iv-records-sub">{total.toLocaleString()} signals{capped ? ' · capped at 40' : ''}{isOwner ? ' · you own this — rows can be deleted' : ''}</span>
         </div>
       </div>
-      {err ? <div className="iv-error" role="alert">{err}</div> : !data ? (
+      {err ? <div className="iv-error" role="alert">{err}</div> : loading ? (
         <div>{[...Array(8)].map((_, i) => <div key={i} className="iv-skel" style={{ height: 46, marginBottom: 6 }} />)}</div>
       ) : rows.length === 0 ? (
         <div className="iv-empty" style={{ padding: '50px 20px' }}>
           <div className="iv-empty-ic"><Ic k="flag" size={20} /></div>
-          <div className="iv-empty-title">No signal detail</div>
-          <p>The full records for this cluster aren’t available (it may predate the data-capture build — regenerate the initiative).</p>
+          <div className="iv-empty-title">No signals</div>
+          <p>{isSignal ? 'No signals remain in this group.' : 'The full records for this cluster aren’t available (it may predate the data-capture build — regenerate the initiative).'}</p>
         </div>
       ) : (
         <>
-          <div className="iv-rectable">
+          <div className={`iv-rectable${isSignal ? ' iv-rectable--sig' : ''}${isOwner ? ' iv-rectable--del' : ''}`}>
             <div className="iv-rec-tr iv-rec-tr--head">
               <div className="iv-rec-th iv-rc-sig">Signal</div>
-              <div className="iv-rec-th iv-rc-route">Route</div>
-              <div className="iv-rec-th iv-rc-ext">Reference</div>
-              <div className="iv-rec-th iv-rc-src" aria-label="Source" />
+              {isSignal ? <>
+                <div className="iv-rec-th iv-rc-route">Source</div>
+                <div className="iv-rec-th iv-rc-rel">Relation</div>
+                <div className="iv-rec-th iv-rc-when">When</div>
+              </> : <>
+                <div className="iv-rec-th iv-rc-route">Route</div>
+                <div className="iv-rec-th iv-rc-ext">Reference</div>
+                <div className="iv-rec-th iv-rc-src" aria-label="Source" />
+              </>}
+              {isOwner && <div className="iv-rec-th iv-rc-del" aria-label="Delete" />}
             </div>
             {rows.map((r) => (
-              <div key={r.id} className="iv-rec-tr iv-rec-tr--row" onClick={() => setOpenRow(r)} role="button" tabIndex={0}
-                   onKeyDown={(e) => { if (e.key === 'Enter') setOpenRow(r); }}>
-                <div className="iv-rec-td iv-rc-sig">
-                  <Logo slug={r.integration} name={r.integration} size={24} />
-                  <div className="iv-rc-sigmain">
-                    <div className="iv-rc-label">{r.label}</div>
-                    <div className="iv-rc-sub">{INT_LABEL(r.integration)} · {r.stream}</div>
+              <div key={r.id} className="iv-rec-tr iv-rec-tr--row">
+                {isSignal ? <>
+                  <div className="iv-rec-td iv-rc-sig">
+                    <span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{r.source === 'file' ? '📄' : r.source === 'transcript' ? '🎙️' : '💬'}</span>
+                    <div className="iv-rc-sigmain">
+                      <div className="iv-rc-label">{r.label}</div>
+                      <div className="iv-rc-sub">{r.summary || (r.source === 'file' ? 'Uploaded file' : r.source === 'transcript' ? 'Meeting transcript' : 'Live-chat message')}{r.by?.name ? ` · ${r.by.name}` : ''}</div>
+                    </div>
                   </div>
-                </div>
-                <div className="iv-rec-td iv-rc-route"><span className={`iv-route iv-route--${(r.route || 'x').toLowerCase()}`}>{r.route || ''}</span></div>
-                <div className="iv-rec-td iv-rc-ext"><span className="iv-recmono">{r.external_id || ''}</span></div>
-                <div className="iv-rec-td iv-rc-src">
-                  {r.source_url ? (
-                    <a href={r.source_url} target="_blank" rel="noopener noreferrer" className="iv-rc-link" title="Open source record"
-                       onClick={(e) => e.stopPropagation()}><Ic k="external" size={15} /></a>
-                  ) : <span className="iv-rc-link iv-rc-link--off" title="No source link for this integration"><Ic k="external" size={15} /></span>}
-                </div>
+                  <div className="iv-rec-td iv-rc-route">{r.source === 'transcript' ? 'Meeting' : 'Chat'}</div>
+                  <div className="iv-rec-td iv-rc-rel">{typeof r.relation_score === 'number' ? `R ${r.relation_score}/10` : (r.correlation_done === false ? 'scoring…' : '—')}</div>
+                  <div className="iv-rec-td iv-rc-when">{r.time ? relTime(r.time) : ''}</div>
+                </> : <>
+                  <div className="iv-rec-td iv-rc-sig" onClick={() => setOpenRow(r)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setOpenRow(r); }}>
+                    <Logo slug={r.integration} name={r.integration} size={24} />
+                    <div className="iv-rc-sigmain">
+                      <div className="iv-rc-label">{r.label}</div>
+                      <div className="iv-rc-sub">{INT_LABEL(r.integration)} · {r.stream}</div>
+                    </div>
+                  </div>
+                  <div className="iv-rec-td iv-rc-route"><span className={`iv-route iv-route--${(r.route || 'x').toLowerCase()}`}>{r.route || ''}</span></div>
+                  <div className="iv-rec-td iv-rc-ext"><span className="iv-recmono">{r.external_id || ''}</span></div>
+                  <div className="iv-rec-td iv-rc-src">
+                    {r.source_url ? (
+                      <a href={r.source_url} target="_blank" rel="noopener noreferrer" className="iv-rc-link" title="Open source record" onClick={(e) => e.stopPropagation()}><Ic k="external" size={15} /></a>
+                    ) : <span className="iv-rc-link iv-rc-link--off" title="No source link for this integration"><Ic k="external" size={15} /></span>}
+                  </div>
+                </>}
+                {isOwner && (
+                  <div className="iv-rec-td iv-rc-del">
+                    <button className="iv-rec-del" disabled={busyDel === r.id} title="Delete from initiative"
+                      onClick={(e) => { e.stopPropagation(); del(r.id, r.label); }}><Ic k="trash" size={15} /></button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -1202,7 +1286,7 @@ function ValidateGraph({ graph, selectedId, onSelect }) {
         backgroundColor={t.bg}
         nodeRelSize={4}
         nodeVal={(n) => n.val || 3}
-        nodeLabel={(n) => `${fgClean(n.label)}${n.kind === 'signal' && n.integration ? '  ·  ' + n.integration : n.kind === 'entity' ? '  ·  ' + (n.entity_type || 'entity') : ''}`}
+        nodeLabel={(n) => `${fgClean(n.label)}${n.live ? `  ·  live ${n.source === 'transcript' ? 'meeting' : 'chat'} signal${typeof n.relation_score === 'number' ? ` · R ${n.relation_score}/10` : ''}` : n.kind === 'signal' && n.integration ? '  ·  ' + n.integration : n.kind === 'entity' ? '  ·  ' + (n.entity_type || 'entity') : ''}`}
         nodeColor={(n) => (neighbors && !neighbors.has(n.id) ? t.dim : fgNodeColor(n, t))}
         linkColor={(l) => {
           if (neighbors) {
@@ -1230,11 +1314,15 @@ function ValidateGraph({ graph, selectedId, onSelect }) {
         nodeCanvasObjectMode={() => 'after'}
         nodeCanvasObject={(n, ctx, scale) => {
           const inFocus = !neighbors || neighbors.has(n.id);
-          const important = n.kind === 'problem' || n.kind === 'cluster' || n.kind === 'entity';
+          const important = n.kind === 'problem' || n.kind === 'cluster' || n.kind === 'entity' || n.live;
           const rad = Math.sqrt(n.val || 3) * 4;
           if (n.kind === 'problem') {
             ctx.beginPath(); ctx.arc(n.x, n.y, rad + 3, 0, 2 * Math.PI);
             ctx.strokeStyle = t.problem; ctx.globalAlpha = 0.28; ctx.lineWidth = 1.4 / scale; ctx.stroke(); ctx.globalAlpha = 1;
+          }
+          if (n.live && inFocus) {   // a live chat/meeting signal — a teal halo so it stands out from KG signals
+            ctx.beginPath(); ctx.arc(n.x, n.y, rad + 2.5, 0, 2 * Math.PI);
+            ctx.strokeStyle = t.live; ctx.globalAlpha = 0.85; ctx.lineWidth = 1.6 / scale; ctx.stroke(); ctx.globalAlpha = 1;
           }
           if (neighbors && !inFocus) return;
           if (!important && !neighbors && scale < 2) return;
@@ -1267,20 +1355,31 @@ function ValidateNodePanel({ node, graph, onClear }) {
   return (
     <section className="iv-card iv-vpanel">
       <div className="iv-vpanel-head">
-        <span className="iv-eyebrow" style={{ margin: 0 }}>Selected · {VKIND_META[node.kind] || node.kind}</span>
+        <span className="iv-eyebrow" style={{ margin: 0 }}>Selected · {node.live ? 'Live signal' : (VKIND_META[node.kind] || node.kind)}</span>
         <button className="iv-iconbtn" onClick={onClear} aria-label="Clear selection"><Ic k="x" size={15} /></button>
       </div>
       <div className="iv-vpanel-name">
-        {node.kind === 'signal' && <Logo slug={node.integration} name={node.integration} size={22} />}
+        {node.live ? <span className="iv-vlive-ic" aria-hidden="true">{node.source === 'file' ? '📄' : node.source === 'transcript' ? '🎙️' : '💬'}</span>
+          : node.kind === 'signal' && <Logo slug={node.integration} name={node.integration} size={22} />}
         <span>{node.label}</span>
       </div>
       <div className="iv-vmeta">
-        {node.kind === 'signal' && <div className="iv-vmeta-row"><span>Source</span><b>{INT_LABEL(node.integration)}{node.stream ? ` · ${node.stream}` : ''}</b></div>}
-        {node.kind === 'signal' && node.outcome && <div className="iv-vmeta-row"><span>Outcome</span><b>{node.outcome}</b></div>}
+        {node.live ? (
+          <>
+            <div className="iv-vmeta-row"><span>Source</span><b>{node.source === 'file' ? 'Uploaded file' : node.source === 'transcript' ? 'Meeting transcript' : 'Live chat'}</b></div>
+            {typeof node.relation_score === 'number' && <div className="iv-vmeta-row"><span>Relation</span><b>{node.relation_score}/10</b></div>}
+          </>
+        ) : (
+          <>
+            {node.kind === 'signal' && <div className="iv-vmeta-row"><span>Source</span><b>{INT_LABEL(node.integration)}{node.stream ? ` · ${node.stream}` : ''}</b></div>}
+            {node.kind === 'signal' && node.outcome && <div className="iv-vmeta-row"><span>Outcome</span><b>{node.outcome}</b></div>}
+          </>
+        )}
         {node.kind === 'cluster' && <div className="iv-vmeta-row"><span>Signals</span><b>{(node.count || 0).toLocaleString()}</b></div>}
         {node.kind === 'entity' && <div className="iv-vmeta-row"><span>Type</span><b>{node.entity_type || ''}</b></div>}
         <div className="iv-vmeta-row"><span>Connections</span><b>{rel.length}</b></div>
       </div>
+      {node.live && node.why && <div className="iv-vlive-why">{node.why}</div>}
       {rel.length > 0 && (
         <div className="iv-vrel">
           <div className="iv-vrel-lbl">Correlated with</div>
@@ -1361,6 +1460,7 @@ function ValidateTab({ data }) {
                 <span className="iv-leg"><i style={{ background: '#5c6b8c' }} /> Cluster</span>
                 <span className="iv-leg"><i style={{ background: '#9d7fd6' }} /> Shared entity</span>
                 <span className="iv-leg"><i style={{ background: 'conic-gradient(hsl(0 47% 62%), hsl(120 47% 62%), hsl(240 47% 62%), hsl(0 47% 62%))' }} /> Signal · by source</span>
+                <span className="iv-leg"><i style={{ background: '#0d9488', boxShadow: '0 0 0 2px rgba(13,148,136,0.3)' }} /> Live signal · chat / meeting</span>
                 <span className="iv-leg iv-leg--edge"><i style={{ background: '#2f9e6b' }} /> Similarity</span>
                 <span className="iv-leg iv-leg--edge"><i style={{ background: '#3b7dd8' }} /> Shared entity</span>
               </div>

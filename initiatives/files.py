@@ -174,6 +174,13 @@ def _shape(r, full=False):
         "kind": r.get("kind") or "file",
         # who attached this — set for live-chat initiative tags (the tagger); None for uploads / meeting transcripts
         "by": r.get("tagged_by") if isinstance(r.get("tagged_by"), dict) else None,
+        # the GLM correlation verdict for this signal vs the initiative + its hypotheses (Validate → Evidence):
+        # {correlated, score(0-10), why, cosine, model, fits_hypothesis, evidence_direction, new_hypothesis_id,
+        #  hypothesis_impact, applied}. {} until the correlation pass runs (uploads/old signals stay {}).
+        "correlation": r.get("correlation") if isinstance(r.get("correlation"), dict) else {},
+        # PM override: an UNcorrelated signal force-marked as evidence ({by:{...}, at, undo?}). None = not marked.
+        # Kept as the OPEN WIRE the Decide section consumes later (a hand-asserted piece of evidence).
+        "marked_evidence": r.get("marked_evidence") if isinstance(r.get("marked_evidence"), dict) else None,
         "created_at": r.get("created_at"),
     }
     if full:
@@ -209,6 +216,10 @@ def create_file(initiative_id, payload, target=None):
         # the tagger (live-chat initiative tag): {id,name,email,initials}. Stored as `tagged_by` (NOT `by`,
         # which is a SQL reserved word that misparses in a column projection). None for uploads/transcripts.
         "tagged_by": (payload.get("by") or payload.get("tagged_by")) if isinstance(payload.get("by") or payload.get("tagged_by"), dict) else None,
+        # the GLM correlation verdict (set by the ingest correlation pass; {} = not yet correlated) + the
+        # PM mark-as-evidence override (None = not marked). Both are mutated later via set_correlation/mark_evidence.
+        "correlation": payload.get("correlation") if isinstance(payload.get("correlation"), dict) else {},
+        "marked_evidence": payload.get("marked_evidence") if isinstance(payload.get("marked_evidence"), dict) else None,
         "created_at": _now(),
     }
     _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
@@ -218,7 +229,7 @@ def create_file(initiative_id, payload, target=None):
 # project only the lean-shape columns (NOT the multi-MB `blocks` payload) + cap — list_files runs on every
 # initiative-detail load; the full page bytes are fetched on demand via get_file.
 _LIST_COLS = ("id, initiative_id, name, ext, mime, engine, size_bytes, chars, block_count, excerpt, "
-              "freshness, applied, visibility, audience, kind, tagged_by, created_at")
+              "freshness, applied, visibility, audience, kind, tagged_by, correlation, marked_evidence, created_at")
 
 
 def list_files(initiative_id, target=None):
@@ -248,6 +259,8 @@ def _signal_source(f):
         return "chat"
     if k == "transcript" or e == "meeting":
         return "transcript"
+    if k == "file":                                  # uploaded files are appended signals too (📄)
+        return "file"
     return ""
 
 
@@ -261,12 +274,21 @@ def _clean_signal_title(name, source):
 
 
 def _signal_cluster(title, sigs, related):
-    sigs = sorted(sigs, key=lambda s: s.get("time") or "", reverse=True)
+    # related → highest relation-score first (then newest); unrelated → newest first.
+    if related:
+        sigs = sorted(sigs, key=lambda s: (s.get("relation_score") if isinstance(s.get("relation_score"), (int, float)) else -1,
+                                           s.get("time") or ""), reverse=True)
+    else:
+        sigs = sorted(sigs, key=lambda s: s.get("time") or "", reverse=True)
+    scored = [s.get("relation_score") for s in sigs if isinstance(s.get("relation_score"), (int, float))]
     return {
         "title": title, "kind": "signal", "related": bool(related),
-        "count": len(sigs), "ids_total": len(sigs), "ids_capped": False,
+        "count": len(sigs), "ids_total": len(sigs), "ids_capped": len(sigs) > 40,
         "transcripts": sum(1 for s in sigs if s.get("source") == "transcript"),
         "chats": sum(1 for s in sigs if s.get("source") == "chat"),
+        "files": sum(1 for s in sigs if s.get("source") == "file"),
+        "marked": sum(1 for s in sigs if s.get("marked")),
+        "avg_score": round(sum(scored) / len(scored), 1) if scored else None,
         "source_mix": [], "sample": sigs[:40], "signals": sigs[:40],
     }
 
@@ -289,19 +311,38 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
                 continue
         fr = f.get("freshness") if isinstance(f.get("freshness"), dict) else {}
         ap = f.get("applied") if isinstance(f.get("applied"), dict) else {}
-        if "relevant" in fr:
-            is_rel = bool(fr.get("relevant")) or bool(ap.get("updated"))
+        cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+        marked = f.get("marked_evidence") if isinstance(f.get("marked_evidence"), dict) else None
+        # SINGLE SOURCE OF TRUTH: a PM mark-as-evidence forces RELATED; else the stored DETERMINISTIC cosine
+        # verdict (correlation.correlated) decides — same text always gives the same bucket. Freshness no
+        # longer decides the bucket (it only nudges initiative confidence). An un-scored signal (legacy /
+        # mid-ingest) is assumed related until the one-time backfill scores it deterministically.
+        if marked:
+            is_rel = True
+        elif "correlated" in cor:
+            is_rel = bool(cor.get("correlated"))
         else:
-            is_rel = True                                # not yet judged → assume related to THIS initiative
+            is_rel = True
         sig = {
             "id": f.get("id"),
             "source": source,                            # 'transcript' | 'chat'
             "label": _clean_signal_title(f.get("name"), source),
             "time": f.get("created_at") or "",
-            "summary": (fr.get("summary") or f.get("excerpt") or "")[:200],
+            "summary": (cor.get("why") or fr.get("summary") or f.get("excerpt") or "")[:240],
             "updated": bool(ap.get("updated")),
             "chars": int(f.get("chars") or 0),
             "by": f.get("by") if isinstance(f.get("by"), dict) else None,
+            # Validate → Evidence enrichment (the Identify "Captured signals" view ignores these harmlessly):
+            "relation_score": cor.get("score") if isinstance(cor.get("score"), (int, float)) else None,
+            "why": (cor.get("why") or "")[:300],
+            "hypothesis_impact": (cor.get("hypothesis_impact") or "")[:160],
+            "fits_hypothesis": cor.get("fits_hypothesis") or None,
+            "target_hid": cor.get("target_hid") or None,         # precomputed at ingest (no read-time enrichment)
+            "target_label": cor.get("target_label") or None,
+            "correlated": (bool(cor.get("correlated")) if "correlated" in cor else None),
+            "correlation_done": ("correlated" in cor),
+            "marked": bool(marked),
+            "marked_by": (marked or {}).get("by") if isinstance((marked or {}).get("by"), dict) else None,
         }
         (related if is_rel else unrelated).append(sig)
     out = []
@@ -341,3 +382,45 @@ def count_files(initiative_id, target=None):
         return int((rows[0] or {}).get("c") or 0) if rows else 0
     except Exception:
         return 0
+
+
+# ── correlation verdict + PM mark-as-evidence (Validate → Evidence) ───────────────────────────────────
+def set_correlation(initiative_id, fid, correlation, target=None):
+    """Persist the GLM correlation verdict on a signal file. `correlation` = a dict (see _shape). Stored
+    natively as a MAP via a single-field SET with a neutral param. Returns the fresh file shape or None."""
+    target = ensure_schema(target)
+    if not isinstance(correlation, dict):
+        return None
+    try:
+        _arcade(f"UPDATE {_TYPE} SET correlation=:pcor WHERE id=:fid AND initiative_id=:iid",
+                {"pcor": correlation, "fid": fid, "iid": initiative_id}, target, kind="command")
+    except Exception as e:
+        print("[initiative_files] set_correlation failed:", e)
+        return None
+    return get_file(initiative_id, fid, target=target)
+
+
+def mark_evidence(initiative_id, fid, by=None, target=None):
+    """PM override: force-mark an (un)correlated signal AS evidence. Writes `marked_evidence`={by,at} — the
+    OPEN WIRE the Decide section reads later. Returns the fresh file shape or None."""
+    target = ensure_schema(target)
+    payload = {"by": by if isinstance(by, dict) else None, "at": _now()}
+    try:
+        _arcade(f"UPDATE {_TYPE} SET marked_evidence=:pme WHERE id=:fid AND initiative_id=:iid",
+                {"pme": payload, "fid": fid, "iid": initiative_id}, target, kind="command")
+    except Exception as e:
+        print("[initiative_files] mark_evidence failed:", e)
+        return None
+    return get_file(initiative_id, fid, target=target)
+
+
+def unmark_evidence(initiative_id, fid, target=None):
+    """Undo a PM mark-as-evidence (sets marked_evidence=null). Returns the fresh file shape or None."""
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_TYPE} SET marked_evidence=:pme WHERE id=:fid AND initiative_id=:iid",
+                {"pme": None, "fid": fid, "iid": initiative_id}, target, kind="command")
+    except Exception as e:
+        print("[initiative_files] unmark_evidence failed:", e)
+        return None
+    return get_file(initiative_id, fid, target=target)
