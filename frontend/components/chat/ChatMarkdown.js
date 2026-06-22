@@ -197,9 +197,22 @@ function buildComponents(theme, highlight) {
   };
 }
 
+// Render-time safety net: strip any leaked tool-call markup a model emitted as TEXT (MiniMax's
+// `]<]minimax[>[` separators + `<tool_call>…</tool_call>` blocks). These are NEVER legitimate prose, so
+// removing them is safe; it mirrors the backend's _strip_tool_markup for the rare fragment that slips
+// through live streaming before the loop's mid-stream detector catches it.
+function stripLeak(t) {
+  if (!t || (!t.includes(']<]') && !/<tool_call>/i.test(t))) return t || '';
+  return t
+    .replace(/\]<\]\w+\[>\[/g, '')                      // ]<]minimax[>[ separator artifact
+    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')  // a complete leaked tool-call block
+    .replace(/<tool_call>[\s\S]*$/i, '')                // an unclosed (still-streaming) leaked block
+    .trimEnd();
+}
+
 function ChatMarkdown({ text, theme, streaming }) {
   const components = useMemo(() => buildComponents(theme, !streaming), [theme, streaming]);
-  const md = useMemo(() => normalize(text || ''), [text]);
+  const md = useMemo(() => normalize(stripLeak(text || '')), [text]);
   return (
     <div className="cw-md">
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={components}>

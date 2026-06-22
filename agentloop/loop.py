@@ -124,6 +124,10 @@ def _salvage_leaked(text):
 #   with `]<]minimax[>[` separator artifacts; others use `<function=name>{json}</function>`). We PARSE these
 #   so the tool still executes, and STRIP any residual markup so it NEVER pollutes the answer. ──────────────
 _LEAK_HEAD_RX = re.compile(r"<\s*tool_call|<\s*invoke\b|<\s*function\s*=|\]<\]\w+\[>\[|<\|tool", re.I)
+# MID-STREAM (after prose) uses ONLY the unambiguous leak markers — a bare `<invoke>` mid-text can be a
+# code answer EXPLAINING tool syntax, but the `]<]minimax[>[` separator / `<tool_call>` wrapper / `<|tool`
+# never appear in real prose. Keeps the post-prose detector from eating a legitimate explanation.
+_LEAK_MID_RX = re.compile(r"\]<\]\w+\[>\[|<\s*tool_call|<\s*function\s*=|<\|tool", re.I)
 _XML_INVOKE_RX = re.compile(r'<invoke\s+name=["\']?([\w.\-]+)["\']?\s*>(.*?)</invoke>', re.I | re.S)
 _XML_PARAM_RX = re.compile(r'<([\w.\-]+)\s*>(.*?)</\1>', re.S)
 _FUNC_RX = re.compile(r'<function\s*=\s*["\']?([\w.\-]+)["\']?\s*>(.*?)</function>', re.I | re.S)
@@ -366,6 +370,24 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
                     # leaked tool call '{', leaked dashboard HTML '<', OR a leaked TEXT tool call
                     # (MiniMax `<invoke …>`/`]<]minimax[>[`, `<function=…>`, `<tool_call>`) → buffer it
                     suspect = (first in "{<") or bool(_LEAK_HEAD_RX.search(head[:48]))
+                # MID-STREAM leak: some models (MiniMax M2) emit PROSE first, then leak a tool call as text.
+                # Head-only detection misses it → the markup streams straight to the user. Catch it the moment
+                # a leak signature appears: stream the clean prose BEFORE it, then BUFFER from the leak onward
+                # (the buffered block is salvaged into a real tool call + stripped below → it EXECUTES instead
+                # of polluting the answer).
+                if not suspect and not code_mode:
+                    _mm = _LEAK_MID_RX.search(data)
+                    if _mm:                                  # leak starts inside THIS delta
+                        if _mm.start() > 0:
+                            live.append(data[:_mm.start()])
+                            yield {"type": "content", "delta": data[:_mm.start()]}
+                        buf.append(data[_mm.start():])
+                        suspect = True
+                        continue
+                    if _LEAK_MID_RX.search(("".join(live))[-16:] + data):   # leak split across the boundary
+                        buf.append(data)
+                        suspect = True
+                        continue
                 if suspect or code_mode:
                     buf.append(data)             # BUFFER — suspect JSON/HTML, OR a code DRAFT pending self-check
                 else:
@@ -374,7 +396,9 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             elif kind == "tool_calls":
                 calls = data
         buffered, streamed = "".join(buf).strip(), "".join(live).strip()
-        if not calls and suspect and buffered:
+        # salvage a leaked TEXT tool call into a real one when the buffer is suspect OR plainly contains
+        # leak markup (the latter also covers a code-mode draft that leaked a tool call mid-text)
+        if not calls and buffered and (suspect or _LEAK_HEAD_RX.search(buffered)):
             calls = _salvage_leaked(buffered)
         if calls:
             results = []
