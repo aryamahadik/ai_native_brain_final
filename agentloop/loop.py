@@ -86,19 +86,19 @@ def _salvage_leaked(text):
     or None."""
     t = (text or "").strip()
     if not (t.startswith("{") and t.endswith("}")):
-        return None
+        return _parse_xml_calls(t)               # not JSON → try XML/<function=> tool-call formats
     try:
         obj = json.loads(t)
     except Exception:                                            # noqa: BLE001
         m = re.search(r"\{.*\}", t, re.S)
         if not m:
-            return None
+            return _parse_xml_calls(t)
         try:
             obj = json.loads(m.group(0))
         except Exception:                                        # noqa: BLE001
-            return None
+            return _parse_xml_calls(t)
     if not isinstance(obj, dict):
-        return None
+        return _parse_xml_calls(t)
     name = obj.get("name") or obj.get("tool") or obj.get("function")
     if name and registry.has(name):
         a = obj.get("arguments") or obj.get("args") or obj.get("input") or obj.get("parameters") or {}
@@ -117,6 +117,80 @@ def _salvage_leaked(text):
             args["time_range"] = obj["time_range"]
         return [{"id": "salv_s", "name": "web_search", "arguments": json.dumps(args)}]
     return None
+
+
+# ── model-agnostic leaked-tool-call handling (some models emit a tool call as TEXT, not the structured
+#   `tool_calls` field — MiniMax M3 intermittently prints `<invoke name="read_file"><path>…</path></invoke>`
+#   with `]<]minimax[>[` separator artifacts; others use `<function=name>{json}</function>`). We PARSE these
+#   so the tool still executes, and STRIP any residual markup so it NEVER pollutes the answer. ──────────────
+_LEAK_HEAD_RX = re.compile(r"<\s*tool_call|<\s*invoke\b|<\s*function\s*=|\]<\]\w+\[>\[|<\|tool", re.I)
+_XML_INVOKE_RX = re.compile(r'<invoke\s+name=["\']?([\w.\-]+)["\']?\s*>(.*?)</invoke>', re.I | re.S)
+_XML_PARAM_RX = re.compile(r'<([\w.\-]+)\s*>(.*?)</\1>', re.S)
+_FUNC_RX = re.compile(r'<function\s*=\s*["\']?([\w.\-]+)["\']?\s*>(.*?)</function>', re.I | re.S)
+
+
+def _strip_special(text):
+    """Remove leaked special-token / separator artifacts some models emit between tags."""
+    if not text:
+        return text or ""
+    text = re.sub(r"\]<\]\w+\[>\[", "", text)              # ]<]minimax[>[  (MiniMax separator)
+    text = re.sub(r"<\|[^|>]{0,40}\|>", "", text)          # <|...|>  special tokens
+    text = text.replace("▁", "_")                     # ▁ (sentencepiece underscore) in tool▁call
+    return text
+
+
+def _coerce_val(v):
+    s = (v or "").strip()
+    if re.fullmatch(r"-?\d+", s):
+        return int(s)
+    if re.fullmatch(r"-?\d*\.\d+", s):
+        return float(s)
+    if s.lower() in ("true", "false"):
+        return s.lower() == "true"
+    return s
+
+
+def _parse_xml_calls(text):
+    """Parse leaked NON-JSON tool calls emitted as TEXT. Returns [call,...] (only KNOWN tools) or None."""
+    t = _strip_special(text or "")
+    calls = []
+    for m in _XML_INVOKE_RX.finditer(t):                   # <invoke name="tool"><p>v</p>…</invoke>
+        name = m.group(1)
+        if not registry.has(name):
+            continue
+        body = (m.group(2) or "").strip()
+        args = None
+        if body.startswith("{"):                            # some emit a JSON body inside <invoke>
+            try:
+                args = json.loads(body)
+            except Exception:                              # noqa: BLE001
+                args = None
+        if args is None:
+            args = {pm.group(1): _coerce_val(pm.group(2)) for pm in _XML_PARAM_RX.finditer(body)}
+        calls.append({"id": f"xml_{len(calls)}", "name": name, "arguments": json.dumps(args)})
+    if not calls:
+        for m in _FUNC_RX.finditer(t):                      # <function=name>{json}</function>
+            name = m.group(1)
+            if not registry.has(name):
+                continue
+            jb = (m.group(2) or "").strip()
+            try:
+                args = json.loads(jb) if jb.startswith("{") else {}
+            except Exception:                              # noqa: BLE001
+                args = {}
+            calls.append({"id": f"fn_{len(calls)}", "name": name, "arguments": json.dumps(args)})
+    return calls or None
+
+
+def _strip_tool_markup(text):
+    """Final safety net: remove any leaked tool-call markup from a displayed answer so no model's tool-call
+    syntax ever reaches the user. Only touches genuine tool-call blocks/tags + the separator artifacts."""
+    t = _strip_special(text or "")
+    t = re.sub(r"<tool_call>.*?</tool_call>", "", t, flags=re.S | re.I)
+    t = re.sub(r"<invoke\s+name=.*?</invoke>", "", t, flags=re.S | re.I)
+    t = re.sub(r"<function\s*=.*?</function>", "", t, flags=re.S | re.I)
+    t = re.sub(r"</?tool_call>|</?invoke>", "", t, flags=re.I)   # stray unmatched wrappers
+    return t.strip()
 
 
 def _emit_answer(text):
@@ -151,6 +225,39 @@ _SYNTH_NUDGE = (
     "'[TOOL ERROR]' or no data, treat it as a FAILURE — say the lookup failed and do NOT invent a "
     "number, a source, or a chart to fill the gap (never show a dashboard built on missing data). Do "
     "NOT output JSON and do NOT describe tool calls — just the answer.")
+
+# CODE SELF-VERIFICATION (Reflexion / SWE-agent pattern): before a CODE answer is committed, force the
+# model to critically review it — did it confirm THE thing (traced from the entry point), or stop at the
+# first plausible hit? This is the single biggest lever to close the gap to a top-tier model: it triggers
+# the "wait, did I actually confirm this?" check that strong models do natively and weak ones skip. The
+# model then EITHER keeps investigating with the tools (loops deeper) OR re-states a verified answer.
+CODE_SELFCHECK = os.environ.get("CODE_SELFCHECK", "1") == "1"
+CODE_SELFCHECK_MAX = int(os.environ.get("CODE_SELFCHECK_MAX", "1"))   # verification rounds per code turn
+
+
+def _has_code(trace):
+    return any(isinstance(t, (tuple, list)) and t and isinstance(t[0], str) and t[0].startswith("code_")
+               for t in (trace or []))
+
+
+# IMPORTANT: this is an INSTRUCTION, never a query. It must NOT contain a quotable noun-phrase a literal
+# tool-using model would copy verbatim into a search (the old "find where it's actually invoked" made Kimi
+# grep that exact sentence, repeat it, and trip the loop guard). Phrase every step as an ACTION on
+# CODEBASE tokens, and tell the model explicitly not to search this text.
+_SELFCHECK_NUDGE = (
+    "--- REVIEW INSTRUCTIONS (follow these; do NOT pass any of this text as a tool argument) ---\n"
+    "Before your draft is shown, verify it like a senior engineer. Search only for CONCRETE code tokens "
+    "(symbol names, file paths, identifiers) that appear in THIS codebase — NEVER for a sentence from these "
+    "instructions, and do NOT repeat a search that already returned the same result:\n"
+    "1. THE RIGHT ONE: is the file/symbol you landed on the one actually CONNECTED to what was asked, or just "
+    "the first name match? Codebases have several similarly-named things (e.g. several router files, many "
+    "route/handle functions). Confirm by searching for that symbol's own call sites and imports.\n"
+    "2. CONFIRMED vs ASSUMED: for each key claim, did a tool result actually show it? Re-check the unconfirmed "
+    "ones with code_search / read_file / trace_calls / find_definition.\n"
+    "3. CHASE WHAT YOU SKIPPED: a search that returned 0, or a file/symbol you named but never opened — open "
+    "it now.\n"
+    "If everything checks out, write your final corrected answer. If not, investigate further first, then "
+    "answer. Keep it to a few targeted checks — don't loop.")
 
 
 def _exec(name, args, trace):
@@ -193,14 +300,23 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
                                                 mode=("NONE" if tc == "none" else "AUTO"))
 
         def record(calls, results):
-            st["contents"].append({"role": "model", "parts": [
-                {"functionCall": {"name": c["name"], "args": _parse_args(c["arguments"])}} for c in calls]})
+            _parts = []
+            for c in calls:
+                _p = {"functionCall": {"name": c["name"], "args": _parse_args(c["arguments"])}}
+                _sig = c.get("thought_signature")    # Gemini 3.x REQUIRES the thoughtSignature echoed back
+                if _sig:
+                    _p["thoughtSignature"] = _sig
+                _parts.append(_p)
+            st["contents"].append({"role": "model", "parts": _parts})
             st["contents"].append({"role": "user", "parts": [
                 {"functionResponse": {"name": c["name"], "response": {"result": r}}}
                 for c, r in zip(calls, results)]})
 
         def nudge(text):
             st["contents"].append({"role": "user", "parts": [{"text": text}]})
+
+        def draft_turn(text):                          # record the buffered draft as a MODEL turn (so the
+            st["contents"].append({"role": "model", "parts": [{"text": text}]})  # next user-nudge alternates
     else:
         messages = list(msgs)
         ntools = registry.nvidia_tools(tool_names)
@@ -220,8 +336,12 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
         def nudge(text):
             messages.append({"role": "user", "content": text})
 
+        def draft_turn(text):                          # record the buffered draft as an ASSISTANT turn
+            messages.append({"role": "assistant", "content": text})
+
     t_start = time.time()
     seen_calls = {}                                            # call signature -> times executed (stuck-detector)
+    _selfchecks = 0                                            # CODE self-verification rounds done this turn
     for _turn in range(MAX_TURNS):
         if _stop():
             return
@@ -229,6 +349,10 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
         # taking tool calls and go straight to the synthesis nudge below with what we already have.
         if time.time() - t_start > MAX_SEC:
             break
+        # CODE-turn self-verification: when code tools were used and we still have a verification round
+        # left, BUFFER the draft answer (don't stream it) so we can force a critical review first. Scoped
+        # to code turns (trace has code_*) → web/lookup/investigation/scrape/chat are byte-identical.
+        code_mode = CODE_SELFCHECK and _has_code(trace) and _selfchecks < CODE_SELFCHECK_MAX
         calls, live, buf, first, suspect = None, [], [], None, False
         for kind, data in stream("auto"):
             if _stop():
@@ -237,10 +361,13 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
                 yield {"type": "reasoning", "delta": data}
             elif kind == "content":
                 if first is None and data.strip():
-                    first = data.lstrip()[0]
-                    suspect = (first in "{<")     # leaked tool call '{' OR leaked dashboard HTML '<'
-                if suspect:
-                    buf.append(data)             # BUFFER — don't show suspect JSON/HTML live
+                    head = data.lstrip()
+                    first = head[0]
+                    # leaked tool call '{', leaked dashboard HTML '<', OR a leaked TEXT tool call
+                    # (MiniMax `<invoke …>`/`]<]minimax[>[`, `<function=…>`, `<tool_call>`) → buffer it
+                    suspect = (first in "{<") or bool(_LEAK_HEAD_RX.search(head[:48]))
+                if suspect or code_mode:
+                    buf.append(data)             # BUFFER — suspect JSON/HTML, OR a code DRAFT pending self-check
                 else:
                     live.append(data)
                     yield {"type": "content", "delta": data}
@@ -251,23 +378,35 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             calls = _salvage_leaked(buffered)
         if calls:
             results = []
-            for c in calls:
+            for _ci, c in enumerate(calls):
+                _sid = f"{_turn}_{_ci}"                 # stable per-CALL id → its start+complete steps pair,
+                #                                          and DISTINCT calls never collapse onto one timeline row
+                _args = _parse_args(c["arguments"])
                 # STUCK-DETECTOR (reliability): if the model has already made this EXACT call STUCK_LIMIT
-                # times, don't run it again (the result won't change) — return a loop-guard nudge so it
-                # changes approach or synthesizes, instead of burning the whole turn re-calling one tool.
+                # times, don't run it again (the result won't change). But ALWAYS emit a visible step so the
+                # attempt isn't INVISIBLE in the UI (the old silent `continue` is why later repeated searches
+                # 'vanished' from the timeline).
                 sig = _call_sig(c["name"], c["arguments"])
                 seen_calls[sig] = seen_calls.get(sig, 0) + 1
                 if seen_calls[sig] > STUCK_LIMIT:
+                    yield {"type": "step", "step": {
+                        "kind": c["name"] if str(c["name"]).startswith("code_") else "tool",
+                        "title": f"Skipped repeat · {c['name']}",
+                        "detail": "same call already run — loop guard",
+                        "query": str(_args.get("query") or _args.get("pattern") or "")[:60],
+                        "guarded": True, "sid": _sid}}
                     results.append(f"[LOOP GUARD] You have already called {c['name']} with these exact "
                                    "arguments several times — the result is the same. Do NOT call it again. "
                                    "Use what the earlier results gave you, try a DIFFERENT tool or query, "
                                    "or write your final answer now.")
                     continue
                 res = ""
-                for ev in _exec(c["name"], _parse_args(c["arguments"]), trace):
+                for ev in _exec(c["name"], _args, trace):
                     if isinstance(ev, tuple) and ev[0] == "__result__":
                         res = ev[1]
                     else:
+                        if isinstance(ev, dict) and ev.get("type") == "step" and isinstance(ev.get("step"), dict):
+                            ev["step"].setdefault("sid", _sid)   # tag the step with its call id
                         yield ev
                 results.append(res)
                 if BURST_SLEEP:
@@ -276,13 +415,31 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             continue
         final = streamed or buffered
         if final and not _is_jsonish(final):
+            # CODE SELF-VERIFICATION: before committing a code answer, force ONE critical review round.
+            # The model then either keeps investigating (loops deeper) or re-states a verified answer.
+            # The draft was buffered (never shown), so the user only ever sees the verified final answer.
+            if code_mode:
+                _selfchecks += 1
+                # Record the draft as the model's OWN turn (so the conversation alternates model→user for
+                # the nudge — REQUIRED by Gemini, which rejects two consecutive user turns) then add the
+                # short review instruction. Capped so a giant draft can't be echoed back as prose.
+                draft_turn(final[:2000])
+                nudge(_SELFCHECK_NUDGE)
+                seen_calls.clear()                     # don't pre-poison the verification pass's re-searches
+                continue
             if suspect:                          # buffered content was never streamed → emit now
                 if _looks_like_html(final):      # the model wrote a dashboard as text → render it
                     yield _html_widget_event(final)
                     yield from _emit_answer("Here's the dashboard above — built from the data I pulled.")
-                else:
-                    yield from _emit_answer(final)
-            return
+                    return
+                # strip any leaked tool-call markup (MiniMax XML etc.); if NOTHING real is left it was a
+                # pure unparseable leaked call → fall through to the synthesis nudge for a real answer
+                cleaned = _strip_tool_markup(final)
+                if not cleaned:
+                    break
+                yield from _emit_answer(cleaned)
+                return
+            return                               # non-suspect: already streamed live → just finish
         break                                    # empty / leaked-JSON → guaranteed synthesis below
 
     # GUARANTEE a clean prose answer (RETRY once if the model returns EMPTY — reasoning ate the budget).
@@ -316,10 +473,13 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             if _looks_like_html(buffered):       # leaked dashboard HTML → render as a widget
                 yield _html_widget_event(buffered)
                 yield from _emit_answer("Here's the dashboard above — built from the data I pulled.")
-            else:
-                yield from _emit_answer(buffered)
-            answered = True
-            break
+                answered = True
+                break
+            cleaned = _strip_tool_markup(buffered)   # strip any leaked tool-call markup (safety net)
+            if cleaned:
+                yield from _emit_answer(cleaned)
+                answered = True
+                break
         nudge("Write the answer now in plain prose — be direct and use the data you already gathered. No JSON.")
     if not answered:
         # Don't imply the tool results were good — they may have errored/been empty. Stay honest so a

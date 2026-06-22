@@ -68,16 +68,33 @@ function intHue(s) {
 // Make bare record lines into list items so list AND plain-line listings render uniformly as
 // rows (without disturbing code fences, tables, headings, or existing lists).
 function normalize(md) {
-  if (!md || (!md.includes('/') )) return md || '';
+  if (!md) return '';
+  const hasSlash = md.includes('/');
+  const lines = md.split('\n');
   const out = [];
   let inFence = false;
-  for (const ln of md.split('\n')) {
-    if (/^\s*```/.test(ln)) inFence = !inFence;
+  const lastNonEmpty = () => { for (let k = out.length - 1; k >= 0; k--) { if (out[k] !== undefined) return out[k]; } return ''; };
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (/^\s*```/.test(ln)) { inFence = !inFence; out.push(ln); continue; }
+    if (inFence) { out.push(ln); continue; }          // never touch the inside of a code block
     const t = ln.trim();
-    if (!inFence && t && !/^[-*+>#|]/.test(t) && !t.includes('|') && REC_HEAD.test(t) && parseRecord(t)) {
+    const isHeading = /^#{1,6}\s/.test(t);
+    const isHr = /^(-{3,}|\*{3,}|_{3,})$/.test(t);     // a standalone divider line (not a table row)
+    // BLOCK HYGIENE — the #1 cause of "messed up / run-together" output: a heading or divider with no
+    // blank line before it. Without it, `text\n---` becomes a SETEXT heading (the text turns into a
+    // header, the divider vanishes) and `text\n## H` can run on. Force a blank line before both.
+    if ((isHeading || isHr) && out.length && (lastNonEmpty() || '').trim() !== '') out.push('');
+    // record-row → list item (only when a path-like '/' exists, e.g. a data-lookup listing)
+    if (hasSlash && t && !/^[-*+>#|]/.test(t) && !t.includes('|') && REC_HEAD.test(t) && parseRecord(t)) {
       out.push(ln.replace(/^(\s*)/, '$1- '));
     } else {
       out.push(ln);
+    }
+    // and a blank line AFTER a heading so the next block doesn't get absorbed into it
+    if (isHeading) {
+      const nxt = i + 1 < lines.length ? lines[i + 1] : '';
+      if (nxt.trim() !== '' && !/^\s*```/.test(nxt)) out.push('');
     }
   }
   return out.join('\n');

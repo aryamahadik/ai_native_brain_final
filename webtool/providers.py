@@ -297,6 +297,15 @@ def stream_turn_gemini(spec, contents, system, tools=None, mode="AUTO"):
     headers = {"x-goog-api-key": config.GEMINI_API_KEY, "Content-Type": "application/json"}
     timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
     calls = []
+    last_sig = None                                  # Gemini 3.x THINKING models return an opaque
+    #   `thoughtSignature` on the part carrying a functionCall; it MUST be echoed back in the next request
+    #   or the API 400s ("Function call is missing a thought_signature"). Capture it per call.
+    text_buf = []                                    # Gemini flash-lite returns NO thought-summary parts
+    #   (verified) — its plan narration arrives as ordinary text BEFORE a functionCall. Buffer text and
+    #   classify at round-end: if this round ends in a tool call, that text was the model THINKING about
+    #   its plan → surface it as `reasoning` (so the timeline shows think→search→think); if there's no tool
+    #   call, it's the final answer → `content`. (An explicit thought-summary part, if ever returned, is
+    #   emitted as reasoning immediately.)
     with httpx.Client(timeout=timeout) as c:
         stream, r = _open_with_backoff(c, "POST", url, headers=headers, json=body)
         try:
@@ -305,22 +314,37 @@ def stream_turn_gemini(spec, contents, system, tools=None, mode="AUTO"):
                     raise RuntimeError(f"Gemini error: {json.dumps(d['error'])[:200]}")
                 parts = (((d.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
                 for part in parts:
+                    _sig = part.get("thoughtSignature")
+                    if _sig:
+                        last_sig = _sig
                     if "functionCall" in part and part["functionCall"]:
                         fc = part["functionCall"]
-                        calls.append({"name": fc.get("name", ""), "args": fc.get("args") or {}})
+                        # use this part's own signature, else the most recent thought signature seen
+                        calls.append({"name": fc.get("name", ""), "args": fc.get("args") or {},
+                                      "thought_signature": _sig or last_sig})
                         continue
                     text = part.get("text")
                     if text:
-                        yield ("reasoning" if part.get("thought") else "content", text)
+                        if part.get("thought"):
+                            yield ("reasoning", text)      # an explicit thought summary (rare on lite)
+                        else:
+                            text_buf.append(text)
         finally:
             stream.__exit__(None, None, None)
+    buffered = "".join(text_buf)
     if calls:
-        # normalize to the same shape as NVIDIA (arguments as a json string; synthesize ids)
-        norm = [{"id": f"gem_{i}", "name": c["name"], "arguments": json.dumps(c["args"])}
+        # normalize to the same shape as NVIDIA (arguments as a json string; synthesize ids) — carry the
+        # thought_signature so the loop can replay it on the model turn it rebuilds.
+        norm = [{"id": f"gem_{i}", "name": c["name"], "arguments": json.dumps(c["args"]),
+                 "thought_signature": c.get("thought_signature")}
                 for i, c in enumerate(calls) if c.get("name")]
         if norm:
+            if buffered.strip():
+                yield ("reasoning", buffered)              # text before the tool call = the plan/thinking
             yield ("tool_calls", norm)
             return
+    if buffered:
+        yield ("content", buffered)                        # no tool call → this was the final answer
     yield ("stop", None)
 
 

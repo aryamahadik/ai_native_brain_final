@@ -437,12 +437,16 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       onStep: (step) => {
         if (!step || !step.title) return;
         if (!thinkStart) thinkStart = Date.now();
-        const i = accSteps.findIndex((s) => s.title === step.title);
+        // Match a step's start+complete emits by the backend's per-CALL `sid` (falls back to title). Keying
+        // on sid is what stops DISTINCT calls that happen to share a title (two bash 'Ran command's, or a
+        // repeated/broad re-search) from collapsing onto one timeline row — they now each append.
+        const sameStep = (a, b) => (a.sid && b.sid ? a.sid === b.sid : a.title === b.title);
+        const i = accSteps.findIndex((s) => sameStep(s, step));
         // merge the WHOLE step (web steps carry kind/query/sources/url/favicon, not just detail)
         if (i >= 0) accSteps[i] = { ...accSteps[i], ...step };
         else accSteps.push({ ...step });
         // FLOW: upsert the step IN PLACE (a re-emitted step fills its detail) so the think/step order holds
-        const fi = accFlow.findIndex((x) => x.kind === 'step' && x.step.title === step.title);
+        const fi = accFlow.findIndex((x) => x.kind === 'step' && sameStep(x.step, step));
         if (fi >= 0) accFlow[fi] = { kind: 'step', step: { ...accFlow[fi].step, ...step } };
         else accFlow.push({ kind: 'step', step: { ...step } });
         const snapshot = accSteps.map((s) => ({ ...s }));
