@@ -372,11 +372,11 @@ function CodeBody({ s }) {
   const k = s.kind || '';
   let action = s.title || 'Working', target = '', badge = s.detail || '', mono = false, dot = null;
   if (k === 'code_search') {
-    action = 'Searched'; target = s.query || '';
+    action = 'Grep'; target = s.query || '';            // Claude Code's tool name (ripgrep), not "Searched"
     badge = s.matches != null
       ? `${s.matches} match${s.matches === 1 ? '' : 'es'}${s.match_files ? ` · ${s.match_files} file${s.match_files === 1 ? '' : 's'}` : ''}${s.capped ? ' · capped' : ''}`
       : (s.detail || '');
-  } else if (k === 'code_find') { action = 'Found files'; target = s.pattern || ''; }
+  } else if (k === 'code_find') { action = 'Glob'; target = s.pattern || ''; }
   else if (k === 'code_read') {
     action = 'Read'; target = s.path || ''; dot = fileDot(s.path);
     badge = s.total_lines ? `lines ${s.start_line}–${s.end_line} of ${s.total_lines}` : (s.detail || '');

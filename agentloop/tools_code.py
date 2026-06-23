@@ -94,6 +94,16 @@ def _is_sensitive(path):
     return bool(_SENSITIVE_RX.search(os.path.basename(path or "")))
 
 
+_DOC_EXTS = (".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc")
+
+
+def _is_doc(rel):
+    """A documentation/markdown file (may describe STALE/renamed code) — surfaced AFTER real source so the
+    model answers 'where is X in the code' from actual source, not a stale doc (the blue-border MISS)."""
+    low = (rel or "").lower().replace("\\", "/")
+    return low.endswith(_DOC_EXTS) or low.startswith("docs/") or "/docs/" in low
+
+
 def _cmd_touches_secret(cmd):
     """True if ANY token of a shell command is a sensitive file (the regex is basename-anchored, so we
     must split the command and check each argument — `cat .env` would otherwise slip past a raw search)."""
@@ -204,8 +214,10 @@ def _code_search(args, trace):
         return
 
     def _run_rg(fixed):
-        c = [rg, "--line-number", "--no-heading", "--color", "never", "--max-count", str(PER_FILE_MAX),
-             "-S", "-m", str(max_results)]                 # -S = smart-case (like Claude Code)
+        # `--max-count` = the PER-FILE cap (12). The GLOBAL cap (max_results) is enforced in python below —
+        # NOT a 2nd `-m` here (`-m` IS `--max-count`, so passing both made one file flood max_results matches
+        # and starve the rest). -S = smart-case (like Claude Code).
+        c = [rg, "--line-number", "--no-heading", "--color", "never", "--max-count", str(PER_FILE_MAX), "-S"]
         if fixed:                                          # regex is the DEFAULT (like ripgrep); -F only on request
             c.append("--fixed-strings")
         if word:
@@ -233,7 +245,13 @@ def _code_search(args, trace):
     n_files = len({m[0] for m in matches})
     # 3-tuple trace (Phase 3): the files this search touched, so a cite of a searched file isn't "unread"
     trace.append(("code_search", f"{query!r}->{len(matches)}", {"files": sorted({m[0] for m in matches})}))
-    # RICH step (Phase 1): "N matches in M files" — Claude-Code-style
+    # SOURCE-FIRST: real code is ground truth; docs/.md may describe stale/renamed code. List source matches
+    # before doc matches, and warn when matches are doc-heavy — so the model never answers from a stale doc.
+    src_m = [m for m in matches if not _is_doc(m[0])]
+    doc_m = [m for m in matches if _is_doc(m[0])]
+    ordered = src_m + doc_m                               # source first
+    # RICH step (Phase 1): "N matches in M files" + the actual HITS (file:line: text) so the FRONTEND shows
+    # the matched lines + which files matched, exactly like Claude Code's grep.
     _md = f"{len(matches)} match{'es' if len(matches) != 1 else ''}"
     if n_files:
         _md += f" in {n_files} file{'s' if n_files != 1 else ''}"
@@ -246,12 +264,17 @@ def _code_search(args, trace):
         yield ("__result__", f"No matches for {query!r} in {_rel(root)}. The term may be phrased "
                              "differently in the code — try a synonym, a partial token, or a regex.")
         return
-    # group by file + show each match WITH surrounding context (like Claude Code's grep -C), so the model
-    # understands the hit without a separate read_file. The match line is marked '>'.
     by_file = {}
-    for f, ln, txt in matches:
+    for f, ln, txt in ordered:
         by_file.setdefault(f, {})[ln] = txt
     lines = [f"Found {len(matches)} match(es) for {query!r} in {len(by_file)} file(s):"]
+    if doc_m and not src_m:
+        lines.append("⚠ ALL matches are in DOCS/.md files (which may be STALE or describe renamed/deleted "
+                     "code). For the REAL code, search SOURCE: re-run with a `file_type` (js/py/css/ts) or a "
+                     "`path` like 'frontend/' — do NOT answer 'where is X in the code' from a doc.")
+    elif doc_m and src_m:
+        lines.append(f"(Showing {len(src_m)} SOURCE match(es) first; {len(doc_m)} doc/.md match(es) follow — "
+                     "docs may be stale, prefer the source files for code answers.)")
     for f, mlns in by_file.items():
         lines.append(f"\n{f}:")
         flines = []
@@ -312,19 +335,31 @@ def _read_file(args, trace):
     end = int(end) if end else min(start + READ_MAX_LINES - 1, total)
     end = min(end, start + READ_MAX_LINES - 1, total)
     chunk = all_lines[start - 1:end]
-    # RICH step (Phase 1 live detail): file · "lines X–Y of TOTAL" — Claude-Code-style
+    # Build the numbered body line-by-line UNDER the output cap, so the SHOWN content's last line MATCHES the
+    # footer's continue-point. (The old `_cap(header+body)` truncated MID-body but the footer still said
+    # 'continue from end+1' → the model skipped the silently-dropped lines. eff_end = the last line shown.)
+    _hdr0 = f"{path} (lines {start}-{end} of {total}):\n"
+    budget = max(400, OUTPUT_CAP - len(_hdr0) - 120)            # leave room for header + the continue footer
+    out_lines, eff_end, used = [], start - 1, 0
+    for i, ln in enumerate(chunk, start):
+        row = f"{i:>5}\t{ln.rstrip(chr(10))[:500]}\n"
+        if used + len(row) > budget and out_lines:             # next line would overflow → stop cleanly here
+            break
+        out_lines.append(row)
+        used += len(row)
+        eff_end = i
+    body = "".join(out_lines)
+    # RICH step + trace use the EFFECTIVE end (what was actually shown), so a cite/continue is never off.
     yield {"type": "step", "step": {"kind": "code_read", "title": f"Read {os.path.basename(path)}",
-                                    "detail": f"lines {start}–{end} of {total}", "path": path,
-                                    "start_line": start, "end_line": end, "total_lines": total}}
-    # 3-tuple trace (Phase 3): structured metadata for the citation verifier (line-range validation)
-    trace.append(("code_read", f"{path}:{start}-{end}/{total}",
-                  {"path": _rel(p), "start": start, "end": end, "total": total}))
-    body = "".join(f"{i:>5}\t{ln.rstrip(chr(10))[:500]}\n" for i, ln in enumerate(chunk, start))  # cap runaway lines
-    header = f"{path} (lines {start}-{end} of {total}):\n"
+                                    "detail": f"lines {start}–{eff_end} of {total}", "path": path,
+                                    "start_line": start, "end_line": eff_end, "total_lines": total}}
+    trace.append(("code_read", f"{path}:{start}-{eff_end}/{total}",
+                  {"path": _rel(p), "start": start, "end": eff_end, "total": total}))
+    header = f"{path} (lines {start}-{eff_end} of {total}):\n"
     footer = ""
-    if end < total:                                              # PARTIAL — tell the model how to continue
-        footer = f"\n… {total - end} more line(s). Call read_file('{path}', {end + 1}) to continue."
-    yield ("__result__", _cap(header + body) + footer)
+    if eff_end < total:                                         # PARTIAL — continue from the REAL last shown line
+        footer = f"\n… {total - eff_end} more line(s). Call read_file('{path}', {eff_end + 1}) to continue."
+    yield ("__result__", header + body + footer)
 
 
 # ── list_dir — list a directory (dirs first), like `ls` ───────────────────────────────────────────
@@ -389,6 +424,10 @@ def _find_files(args, trace):
     found.sort(key=lambda p: -os.path.getmtime(p))       # most-recently-modified first, like Claude Code's Glob
     rels = [_rel(p) for p in found]
     trace.append(("code_find", f"{pattern!r}->{len(rels)}"))
+    # COMPLETION step — shows the result COUNT next to the Glob command (was emitting no completion at all).
+    yield {"type": "step", "step": {"kind": "code_find", "title": f"Glob {pattern}",
+                                    "detail": (f"{len(rels)} file{'s' if len(rels) != 1 else ''}" if rels else "no files"),
+                                    "pattern": pattern, "count": len(rels)}}
     if not rels:
         yield ("__result__", f"No files matching glob {pattern!r} in {_rel(root)}.")
         return

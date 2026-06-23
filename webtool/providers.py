@@ -140,7 +140,7 @@ def _parse_openai_stream(r):
 
 
 # ── NVIDIA (OpenAI-compatible) ─────────────────────────────────────────────────────────────
-def stream_turn_nvidia(spec, messages, tools=None, tool_choice="auto", effort=None):
+def stream_turn_nvidia(spec, messages, tools=None, tool_choice="auto", effort=None, light=False):
     body = {
         "model": spec["id"], "messages": messages,
         "temperature": config.TEMPERATURE, "top_p": 1.0,
@@ -150,6 +150,23 @@ def stream_turn_nvidia(spec, messages, tools=None, tool_choice="auto", effort=No
     if "reasoning_effort" in body:                # HONOR the spec's reasoning_effort (gpt-oss=medium for the
         #   agent/code lane); an explicit `effort` arg overrides; only a spec WITHOUT one falls to the default.
         body["reasoning_effort"] = effort or body.get("reasoning_effort") or config.REASONING_EFFORT
+    if light:
+        # FINAL-SYNTHESIS mode: STOP the model thinking so it actually WRITES the answer. Reasoning-heavy
+        # models (GLM enable_thinking, Kimi thinking, MiniMax thinking_mode) otherwise spend the entire token
+        # budget on reasoning_content and emit NO content → "thinking stops, answer never drafts". This makes
+        # the final answer MODEL-AGNOSTIC: every model drafts a reply on the synthesis call.
+        if "reasoning_effort" in body:
+            body["reasoning_effort"] = "low"
+        _ctk = body.get("chat_template_kwargs")
+        if isinstance(_ctk, dict):
+            _ctk = dict(_ctk)                     # copy — never mutate the shared spec.extra
+            if "enable_thinking" in _ctk:
+                _ctk["enable_thinking"] = False   # GLM-5.1
+            if "thinking" in _ctk:
+                _ctk["thinking"] = False          # Kimi
+            if "thinking_mode" in _ctk:
+                _ctk["thinking_mode"] = "disabled"  # MiniMax
+            body["chat_template_kwargs"] = _ctk
     if tools and tool_choice != "none":
         body["tools"] = tools
         body["tool_choice"] = tool_choice
@@ -214,7 +231,7 @@ def _mpool():
     return _MPOOL
 
 
-def stream_turn_mistral(spec, messages, tools=None, tool_choice="auto", effort=None):
+def stream_turn_mistral(spec, messages, tools=None, tool_choice="auto", effort=None, light=False):
     body = {
         "model": spec["id"], "messages": messages,
         "temperature": config.WORKER_TEMPERATURE, "top_p": 1.0,
@@ -278,13 +295,14 @@ def _gemini_objects(r):
             buf = buf[end:]
 
 
-def stream_turn_gemini(spec, contents, system, tools=None, mode="AUTO"):
+def stream_turn_gemini(spec, contents, system, tools=None, mode="AUTO", light=False):
     body = {
         "contents": contents,
         "generationConfig": {
             "temperature": config.TEMPERATURE,
             "maxOutputTokens": min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT),
-            "thinkingConfig": {"thinkingLevel": "high", "includeThoughts": True},
+            # light = the FINAL synthesis call: minimize thinking so it WRITES the answer (model-agnostic).
+            "thinkingConfig": {"thinkingLevel": ("low" if light else "high"), "includeThoughts": not light},
         },
     }
     if (system or "").strip():

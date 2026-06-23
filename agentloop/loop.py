@@ -49,6 +49,28 @@ def _compress_tool_results(messages):
             break
 
 
+def _compress_gemini(contents):
+    """Gemini-path context compression (the mirror of _compress_tool_results — without it the GEMINI agent
+    had ZERO compression and a long investigation could blow its window, breaking model-agnosticism). Trims
+    the CONTENT of OLDER functionResponse parts when over budget; keeps the recent KEEP_RECENT_TOOLS full and
+    the functionCall/functionResponse structure intact (Gemini requires that pairing)."""
+    def _chars():
+        return sum(len(str(c)) for c in contents)
+    if _chars() <= CONTEXT_BUDGET:
+        return
+    fr_idx = [i for i, c in enumerate(contents)
+              if c.get("role") == "user" and any("functionResponse" in (p or {}) for p in (c.get("parts") or []))]
+    for i in fr_idx[:-KEEP_RECENT_TOOLS] if len(fr_idx) > KEEP_RECENT_TOOLS else []:
+        for p in contents[i].get("parts") or []:
+            fr = p.get("functionResponse")
+            if fr and isinstance(fr.get("response"), dict):
+                res = fr["response"].get("result")
+                if isinstance(res, str) and len(res) > 200:
+                    fr["response"]["result"] = res[:160].rstrip() + " … [earlier tool result trimmed to fit context]"
+        if _chars() <= CONTEXT_BUDGET:
+            break
+
+
 def _call_sig(name, raw_args):
     """A stable signature for a tool call (name + normalized args) → detect a model looping on it."""
     try:
@@ -285,7 +307,8 @@ _SELFCHECK_NUDGE = (
     "the first name match? Codebases have several similarly-named things (e.g. several router files, many "
     "route/handle functions). Confirm by searching for that symbol's own call sites and imports.\n"
     "2. CONFIRMED vs ASSUMED: for each key claim, did a tool result actually show it? Re-check the unconfirmed "
-    "ones with code_search / read_file / trace_calls / find_definition.\n"
+    "ones with code_search (grep) / find_files (glob) / read_file (search for the symbol's definition + call "
+    "sites with grep).\n"
     "3. CHASE WHAT YOU SKIPPED: a search that returned 0, or a file/symbol you named but never opened — open "
     "it now.\n"
     "If everything checks out, write your final corrected answer. If not, investigate further first, then "
@@ -327,9 +350,9 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
         st = {"contents": contents, "system": system}
         gtools = registry.gemini_tools(tool_names)
 
-        def stream(tc):
+        def stream(tc, light=False):
             return providers.stream_turn_gemini(spec, st["contents"], st["system"], tools=gtools,
-                                                mode=("NONE" if tc == "none" else "AUTO"))
+                                                mode=("NONE" if tc == "none" else "AUTO"), light=light)
 
         def record(calls, results):
             _parts = []
@@ -343,6 +366,7 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             st["contents"].append({"role": "user", "parts": [
                 {"functionResponse": {"name": c["name"], "response": {"result": r}}}
                 for c, r in zip(calls, results)]})
+            _compress_gemini(st["contents"])       # Phase-F: keep gemini in budget too (model-agnostic)
 
         def nudge(text):
             st["contents"].append({"role": "user", "parts": [{"text": text}]})
@@ -354,8 +378,8 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
         ntools = registry.nvidia_tools(tool_names)
         _turn_fn = providers.stream_turn_mistral if provider == "mistral" else providers.stream_turn_nvidia
 
-        def stream(tc):
-            return _turn_fn(spec, messages, tools=ntools, tool_choice=tc)
+        def stream(tc, light=False):
+            return _turn_fn(spec, messages, tools=ntools, tool_choice=tc, light=light)
 
         def record(calls, results):
             messages.append({"role": "assistant", "content": "", "tool_calls": [
@@ -503,7 +527,7 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
         if _stop():
             return
         guard, slive = _LeakGuard(), []
-        for kind, data in stream("none"):
+        for kind, data in stream("none", light=True):     # light = no thinking → model WRITES the answer
             if _stop():
                 return
             if kind == "reasoning":
