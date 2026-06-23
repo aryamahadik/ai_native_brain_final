@@ -180,3 +180,44 @@ signal-first model — the old `solutions_src`-only approach returned empty for 
   same-meaning · Y duplicates" (related = member_count−1, duplicates = count−member_count), plus inter-correlation
   pills ("relates to: same/aligns/contradicts · <other cluster>"). Verified live envelope for in_227f9982a2fa:
   1 correlated cluster "Replace the machine…" ×2 (1 duplicate), 0 no-correlation, inter empty (single cluster).
+
+### Solution-cluster → HYPOTHESIS flow (Validate→Hypotheses, solutions only) — BUILT + verified 2026-06-23
+The signal→hypothesis routing ALREADY runs at ingest (`_correlate_signal_to_initiative` → `_apply_correlation_to_hypotheses`:
+cosine-fit ≥ INITIATIVE_FIT_COSINE → `bump_hypothesis_evidence` (attach + confidence ↑), else novel → `add_signal_hypothesis`).
+So a correlated SOLUTION signal already lands on a hypothesis. NEW work = surface it on the Hypotheses tab for SOLUTIONS ONLY,
+read-only from the ledger (no re-routing, no LLM, no GET mutation):
+- `_map_solution_clusters_to_hypotheses(it)` — for each CORRELATED solution-cluster, find its hypothesis from
+  `hypotheses_src`: member ∈ `from_signal_id` → CREATED (is_new); member ∈ `contributors` → ATTACHED. `_cluster_cosine_fit`
+  is a DISPLAY-only fallback if a cluster isn't in the ledger. Returns `{flow, by_hyp}`.
+- `_attach_solution_flow(it, cards)` annotates each hypothesis card with `solution_clusters` (backing) + `solution_signal_count`;
+  wired into BOTH the GET hypotheses endpoint and the anchor endpoint (AFTER caching → cache stays clean).
+- OPEN SEAM (the "second lane") `_route_solution_hypothesis_to_decide(iid, cluster, hid, is_new)` — light no-op invoked per
+  cluster, mirrors `_route_solution_cluster_to_decide`; the Decide consumption is left to wire later.
+- Frontend `HypothesesView.js`: each card shows a "N solutions" meta chip + an expand section "Solution clusters that landed
+  here" (ATTACHED·confidence↑ / created-this tag + statement + ×count); intro shows "N solution clusters routed here".
+- Verified live (in_227f9982a2fa): the "Replace the machine" cluster ×2 → FIT H2 (read from ledger, routed=True), H2 card
+  backed by 1 cluster / 2 signals, intro.solution_clusters=1. Frontend compiles (HTTP 200), backend reloaded.
+
+### Hypotheses tab — premium "Solution alignment" flow board (UI, 2026-06-23)
+Per user ("make it more visible/premium, show that this solution comes in and aligns to this hypothesis"): added a
+prominent SolutionFlow board at the TOP of the Hypotheses tab (HypothesesView.js `SolutionFlow` + `.iv-hyp-flow*` CSS).
+Column-aligned grid (1fr·auto·1fr): LEFT = incoming solution cluster (source icon + statement + N signals + ×count,
+green left-accent), MIDDLE = a connector line with an "aligns to" / "creates new" pill + arrow, RIGHT = the hypothesis
+it lands on (H-id + confidence% + ↑, band-colored border). Header summary ("N clusters · M signals · K aligned").
+Reads from `env.solution_flow` (already returned). Responsive (stacks <760px). Per-card detail (the "Solution clusters
+that landed here" section) kept on expand. Frontend compiles (HTTP 200). Live on reload of the Hypotheses tab.
+
+### Confidence rises with aligned solution clusters (grounded + bounded, 2026-06-23)
+User: more aligned solutions → higher confidence (per-hypothesis AND whole-initiative). The old model capped every
+hypothesis at the investigation's STATIC overall verdict, so aligned solutions couldn't push past it and the
+initiative-wide number never moved. Added a CORROBORATION boost (server.py):
+- `_sol_conf_boost(n_clusters, n_signals, max, scale)` — bounded, DIMINISHING (1−e^-eff/scale): distinct aligned
+  clusters drive it, extra signals add a small log nudge; asymptotes to `max`, capped at INITIATIVE_CONF_CEIL=95.
+- Per-HYPOTHESIS (`_attach_solution_flow`, read-time, cache stays clean): each card's confidence += boost from ITS
+  aligned solution clusters (HYP_SOL_BOOST_MAX=22, scale 2.5) → can now rise ABOVE the base verdict; band recomputed.
+- Whole-INITIATIVE (`_initiative_overall_eff`): base verdict + boost from total aligned clusters (INIT_SOL_BOOST_MAX=15,
+  scale 3.0). Applied to intro.overall (Hypotheses) AND it.confidence_pct + validate.confidence.overall in the detail
+  endpoint (response-only — recomputed each read, never persisted/compounded). overall_base/overall_boost exposed.
+- Frontend: hypothesis card shows "+N from solutions" chip; intro explains "X% = base Y% + Z from aligned solutions".
+- Verified live (in_227f9982a2fa, 1 aligned cluster ×3): initiative 22%→27% (+5); H2 17%→26% (+9). Diminishing + capped.
+  Knobs: INITIATIVE_CONF_CEIL / HYP_SOL_BOOST_MAX / HYP_SOL_SCALE / INIT_SOL_BOOST_MAX / INIT_SOL_SCALE.

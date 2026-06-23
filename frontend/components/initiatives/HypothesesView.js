@@ -62,7 +62,8 @@ function HypGauge({ pct, color }) {
 
 function Card({ h, open, onToggle, onAnchor, busy }) {
   const band = BAND_COLOR[h.band] || BAND_COLOR.low;
-  const hasMore = !!(h.rationale || h.evidence_count || h.counter_count || (h.statement_raw && h.statement_raw !== h.statement));
+  const sols = h.solution_clusters || [];
+  const hasMore = !!(h.rationale || h.evidence_count || h.counter_count || (h.statement_raw && h.statement_raw !== h.statement) || sols.length);
   return (
     <section className={`iv-hyp-card${open ? ' open' : ''}${h.anchored ? ' anchored' : ''}`}>
       <div className="iv-hyp-main">
@@ -80,6 +81,7 @@ function Card({ h, open, onToggle, onAnchor, busy }) {
             {h.evidence_count > 0 && <span className="iv-hyp-mi">{h.evidence_count} evidence</span>}
             {h.counter_count > 0 && <span className="iv-hyp-mi iv-hyp-mi--counter">{h.counter_count} counter</span>}
             {h.signal_count > 0 && <span className="iv-hyp-mi iv-hyp-mi--signal">{h.signal_count} signal{h.signal_count !== 1 ? 's' : ''}</span>}
+            {sols.length > 0 && <span className="iv-hyp-mi iv-hyp-mi--sol" title="Solution clusters from Correlations that landed on this hypothesis"><Ic k="spark" size={11} /> {sols.length} solution{sols.length !== 1 ? 's' : ''}</span>}
             <span className="iv-hyp-mi iv-hyp-mi--assess">{h.assessment.replace('_', ' ')}</span>
             {h.primary && <span className="iv-hyp-mi iv-hyp-mi--primary">primary</span>}
           </div>
@@ -92,6 +94,11 @@ function Card({ h, open, onToggle, onAnchor, busy }) {
 
         <div className="iv-hyp-r">
           <HypGauge pct={h.confidence_pct} color={band} />
+          {h.confidence_boost > 0 && (
+            <span className="iv-hyp-boost" title={`Base ${h.confidence_base_pct}% from the investigation + ${h.confidence_boost} from ${sols.length} aligned solution cluster${sols.length !== 1 ? 's' : ''}`}>
+              <Ic k="spark" size={11} /> +{h.confidence_boost} from solutions
+            </span>
+          )}
           <button type="button" className={`iv-hyp-anchor${h.anchored ? ' on' : ''}`} onClick={onAnchor} disabled={busy}>
             <Ic k="anchor" size={13} /> {busy ? '…' : h.anchored ? 'Un-anchor' : 'Anchor'}
           </button>
@@ -114,6 +121,21 @@ function Card({ h, open, onToggle, onAnchor, busy }) {
               <span className="iv-hyp-ev-note">from the investigation’s cited evidence</span>
             </div>
           </div>
+          {sols.length > 0 && (
+            <div className="iv-hyp-sec">
+              <div className="iv-hyp-sec-lbl">Solution clusters that landed here</div>
+              <div className="iv-hyp-sol-list">
+                {sols.map((sc) => (
+                  <div key={sc.cluster_id} className="iv-hyp-sol-row">
+                    <span className={`iv-hyp-sol-tag${sc.is_new ? ' is-new' : ''}`}>{sc.is_new ? 'created this' : 'attached · confidence ↑'}</span>
+                    <span className="iv-hyp-sol-stmt">{sc.statement}</span>
+                    {sc.count > 1 && <span className="iv-hyp-sol-count">×{sc.count}</span>}
+                  </div>
+                ))}
+              </div>
+              <div className="iv-hyp-ev-note">Correlated solution clusters from Validate → Correlations. A fit attached to this hypothesis (raising its confidence); a novel one would create its own.</div>
+            </div>
+          )}
           {h.statement_raw && h.statement_raw !== h.statement && (
             <div className="iv-hyp-sec">
               <div className="iv-hyp-sec-lbl">As the investigation stated it</div>
@@ -126,6 +148,67 @@ function Card({ h, open, onToggle, onAnchor, busy }) {
         </div>
       )}
     </section>
+  );
+}
+
+// ── Solution alignment flow board: shows, at a glance, each incoming SOLUTION cluster (from Correlations)
+//    visually connected to the hypothesis it landed on — aligned (confidence ↑) or created new. Premium,
+//    column-aligned, the answer to "did this solution come in and align to a hypothesis?". ──
+const SRC_ICON = { chat: '💬', transcript: '🎙️', file: '📄' };
+
+function SolutionFlow({ flow, hyps }) {
+  if (!flow || !flow.length) return null;
+  const byId = Object.fromEntries((hyps || []).map((h) => [h.id, h]));
+  const aligned = flow.filter((f) => f.fit_hid && !f.is_new).length;
+  const created = flow.filter((f) => f.is_new).length;
+  const totalSig = flow.reduce((a, f) => a + (f.count || 0), 0);
+  return (
+    <div className="iv-hyp-flow">
+      <div className="iv-hyp-flow-head">
+        <span className="iv-hyp-flow-title"><Ic k="spark" size={15} /> Solution alignment</span>
+        <span className="iv-hyp-flow-sub">
+          {flow.length} solution cluster{flow.length !== 1 ? 's' : ''} · {totalSig} signal{totalSig !== 1 ? 's' : ''}
+          {aligned ? ` · ${aligned} aligned to a hypothesis` : ''}{created ? ` · ${created} created new` : ''}
+        </span>
+      </div>
+      <div className="iv-hyp-flow-cols">
+        <span className="iv-hyp-flow-coltag">Incoming solutions</span>
+        <span className="iv-hyp-flow-coltag iv-hyp-flow-coltag--r">Hypothesis it lands on</span>
+      </div>
+      <div className="iv-hyp-flow-rows">
+        {flow.map((f) => {
+          const h = byId[f.fit_hid];
+          const band = h ? (BAND_COLOR[h.band] || BAND_COLOR.low) : (f.is_new ? '#5b54c9' : BAND_COLOR.low);
+          return (
+            <div key={f.cluster_id} className="iv-hyp-flow-row">
+              <div className="iv-hyp-flow-sol">
+                <span className="iv-hyp-flow-sol-ic" aria-hidden="true">{SRC_ICON[f.source] || '💬'}</span>
+                <span className="iv-hyp-flow-sol-txt">
+                  <span className="iv-hyp-flow-sol-stmt">{f.statement}</span>
+                  <span className="iv-hyp-flow-sol-meta">{f.count} signal{f.count !== 1 ? 's' : ''}{f.member_count > 1 ? ` · ${f.member_count} merged` : ''}</span>
+                </span>
+                <span className="iv-hyp-flow-sol-x">×{f.count}</span>
+              </div>
+              <div className="iv-hyp-flow-conn">
+                <span className={`iv-hyp-flow-rel${f.is_new ? ' is-new' : ''}`}>{f.is_new ? 'creates new' : 'aligns to'}</span>
+                <span className="iv-hyp-flow-arrow" aria-hidden="true">→</span>
+              </div>
+              <div className="iv-hyp-flow-hyp" style={{ borderColor: `${band}66`, background: `${band}0d` }}>
+                <span className="iv-hyp-flow-hyp-top">
+                  <span className="iv-hyp-flow-hyp-id">{f.fit_hid || 'NEW'}</span>
+                  {h && (
+                    <span className="iv-hyp-flow-hyp-conf" style={{ color: band }} title={`${h.status} · confidence raised by this solution`}>
+                      {h.confidence_pct}% <span className="iv-hyp-flow-up" aria-hidden="true">↑</span>
+                    </span>
+                  )}
+                </span>
+                <span className="iv-hyp-flow-hyp-stmt">{h ? h.statement : (f.fit_statement || (f.is_new ? 'A new hypothesis will be created' : 'a hypothesis'))}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -198,9 +281,14 @@ export default function HypothesesView({ iid }) {
         and scaled by each hypothesis’s strength — a low number means the investigation found <b>weak or split
         evidence</b>, not that a hypothesis is wrong. <b>Anchor</b> one to pin it as a leading explanation.
         {intro.count != null && (
-          <span className="iv-hyp-intro-meta"> · {intro.count} hypothes{intro.count === 1 ? 'is' : 'es'}{intro.anchored ? ` · ${intro.anchored} anchored` : ''}</span>
+          <span className="iv-hyp-intro-meta"> · {intro.count} hypothes{intro.count === 1 ? 'is' : 'es'}{intro.anchored ? ` · ${intro.anchored} anchored` : ''}{intro.solution_clusters ? ` · ${intro.solution_clusters} solution cluster${intro.solution_clusters !== 1 ? 's' : ''} routed here` : ''}</span>
+        )}
+        {intro.overall_boost > 0 && (
+          <span className="iv-hyp-intro-boost"> Confidence is now <b>{intro.overall}%</b> — the investigation’s {intro.overall_base}% verdict <b>+{intro.overall_boost}</b> from aligned solution clusters (more aligned solutions raise it, with diminishing returns, capped at {/* ceil */}95%).</span>
         )}
       </p>
+
+      <SolutionFlow flow={data.solution_flow} hyps={hyps} />
 
       {hyps.length === 0 ? (
         <div className="iv-hyp-empty">

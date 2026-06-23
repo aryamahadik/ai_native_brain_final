@@ -2246,6 +2246,18 @@ def get_initiative_ep(iid: str):
         _maybe_label_signals(iid, it)            # one-time Decide dedup+classify so the records "Solution?" column fills in
     except Exception:                            # noqa: BLE001
         pass
+    try:                                         # WHOLE-INITIATIVE confidence rises with aligned solution clusters
+        _cbase, _ceff, _cboost = _initiative_overall_eff(it)   # computed fresh (response-only — never persisted/compounded)
+        if _cboost > 0:
+            it["confidence_base_pct"] = _cbase
+            it["confidence_solution_boost"] = _cboost
+            it["confidence_pct"] = _ceff
+            _v = it.get("validate") if isinstance(it.get("validate"), dict) else None
+            if isinstance(_v, dict) and isinstance(_v.get("confidence"), dict):
+                _v["confidence"]["overall_base"] = _v["confidence"].get("overall")
+                _v["confidence"]["overall"] = _ceff
+    except Exception as e:                       # noqa: BLE001
+        print("initiative confidence boost failed:", e)
     return {"ok": True, "initiative": it}
 
 
@@ -3227,6 +3239,158 @@ def _current_hypothesis_cards(it, overall, threshold):
     return built, False, new_polish
 
 
+# ── SOLUTION-CLUSTER → HYPOTHESIS flow (Validate→Hypotheses, solutions only) ──────────────────────────────
+# A correlated SOLUTION-cluster either FITS an existing hypothesis (→ it's attached + that hypothesis's
+# confidence rises) or it's NOVEL (→ a new hypothesis is created). That routing already happens per signal at
+# INGEST (_correlate_signal_to_initiative → _apply_correlation_to_hypotheses: cosine-fit → bump_hypothesis_evidence,
+# else → add_signal_hypothesis). Here we READ that back from the ledger (the ground truth) and surface it on the
+# Hypotheses tab for SOLUTION clusters only — no re-routing, no LLM, no mutation on a GET.
+def _route_solution_hypothesis_to_decide(iid, cluster, hid, is_new, db=None):
+    """OPEN SEAM — the 'second lane' (intentional light no-op for now): a SOLUTION-cluster that has landed on a
+    hypothesis (FIT → attached + confidence ↑, or NOVEL → new hypothesis) and is ready to carry into the DECIDE
+    phase. Mirrors _route_solution_cluster_to_decide; kept tiny + explicit so wiring Decide later is trivial."""
+    try:
+        return {"routed": True, "lane": "hypothesis", "cluster_id": (cluster or {}).get("anchor_signal_id"),
+                "hypothesis_id": hid, "is_new": bool(is_new)}
+    except Exception:                                                # noqa: BLE001
+        return {"routed": False}
+
+
+def _cluster_cosine_fit(cluster, ledger):
+    """DISPLAY-ONLY fallback for a correlated solution-cluster that isn't in the ledger yet (legacy/edge): cosine
+    its statement vs each hypothesis. Returns (hid, is_new): a fit (≥ INITIATIVE_FIT_COSINE) → (hid, False); no
+    fit → (None, True) = would create a new hypothesis. Never mutates. Fail-open → (None, True)."""
+    stmt = (cluster.get("statement") or "").strip()
+    hyps = [h for h in ledger if isinstance(h, dict) and h.get("statement")]
+    if not stmt or not hyps:
+        return None, True
+    vecs = _dec_embed([stmt] + [h["statement"] for h in hyps])
+    if vecs is None or len(vecs) != len(hyps) + 1:
+        return None, True
+    best, best_cos = None, 0.0
+    for i, h in enumerate(hyps):
+        cos = _dec_cos(vecs[0], vecs[i + 1])
+        if cos > best_cos:
+            best, best_cos = h.get("id"), cos
+    return (best, False) if (best and best_cos >= INITIATIVE_FIT_COSINE) else (None, True)
+
+
+def _map_solution_clusters_to_hypotheses(it, db=None):
+    """For each CORRELATED solution-cluster, which hypothesis did it land on (read from the ledger — the routing
+    already ran at ingest)? Returns {flow:[per-cluster {cluster_id, statement, count, member_count, fit_hid,
+    fit_statement, is_new, routed}], by_hyp:{hid:[{cluster_id, statement, count, is_new}]}}. Invokes the Decide
+    second-lane seam per cluster. Pure read; never raises."""
+    iid = it.get("id")
+    try:
+        clusters = (_build_solution_clusters(it, db) or {}).get("correlated", [])
+    except Exception as e:                                           # noqa: BLE001
+        print("solution→hyp: build clusters failed:", e)
+        clusters = []
+    if not clusters:
+        return {"flow": [], "by_hyp": {}}
+    ledger = it.get("hypotheses_src") if isinstance(it.get("hypotheses_src"), list) else []
+    created_by, attached_by, hstmt = {}, {}, {}
+    for h in ledger:
+        if not isinstance(h, dict):
+            continue
+        hid = h.get("id")
+        hstmt[hid] = h.get("statement") or ""
+        if h.get("from_signal_id"):
+            created_by[h["from_signal_id"]] = hid          # this signal CREATED this (signal-origin) hypothesis
+        for sid in (h.get("contributors") or []):
+            attached_by.setdefault(sid, hid)               # this signal BUMPED this hypothesis
+    flow, by_hyp = [], {}
+    for c in clusters:
+        members = c.get("member_signal_ids") or []
+        hid, is_new, routed = None, False, True
+        for sid in members:                                # 1) created a new hypothesis?
+            if sid in created_by:
+                hid, is_new = created_by[sid], True
+                break
+        if not hid:                                        # 2) attached to (bumped) an existing hypothesis?
+            for sid in members:
+                if sid in attached_by:
+                    hid, is_new = attached_by[sid], False
+                    break
+        if not hid:                                        # 3) not in the ledger → cosine fit for DISPLAY only
+            routed = False
+            hid, is_new = _cluster_cosine_fit(c, ledger)
+        flow.append({"cluster_id": c.get("anchor_signal_id"), "statement": c.get("statement"),
+                     "count": c.get("count"), "member_count": c.get("member_count"),
+                     "fit_hid": hid, "fit_statement": (hstmt.get(hid) or "")[:160] if hid else "",
+                     "is_new": bool(is_new), "routed": routed})
+        if hid:
+            by_hyp.setdefault(hid, []).append({"cluster_id": c.get("anchor_signal_id"), "statement": c.get("statement"),
+                                               "count": c.get("count"), "is_new": bool(is_new)})
+        _route_solution_hypothesis_to_decide(iid, c, hid, is_new, db)   # OPEN SEAM — second lane → Decide
+    return {"flow": flow, "by_hyp": by_hyp}
+
+
+# ── Confidence: aligned SOLUTION clusters raise confidence (grounded + bounded, diminishing returns) ──────────
+# More DISTINCT solution clusters aligning to a hypothesis = more independent corroboration that the direction is
+# real → higher confidence. Bounded by a ceiling (never claims certainty) with diminishing returns (the 5th
+# cluster adds far less than the 1st). Distinct clusters drive it; extra signal volume adds a small nudge.
+INITIATIVE_CONF_CEIL = int(os.environ.get("INITIATIVE_CONF_CEIL", "95"))      # confidence never exceeds this
+HYP_SOL_BOOST_MAX = float(os.environ.get("HYP_SOL_BOOST_MAX", "22"))         # max pts a HYPOTHESIS gains from its aligned solution clusters
+HYP_SOL_SCALE = float(os.environ.get("HYP_SOL_SCALE", "2.5"))               # diminishing-returns scale (in clusters)
+INIT_SOL_BOOST_MAX = float(os.environ.get("INIT_SOL_BOOST_MAX", "15"))       # max pts the INITIATIVE overall gains
+INIT_SOL_SCALE = float(os.environ.get("INIT_SOL_SCALE", "3.0"))
+
+
+def _sol_conf_boost(n_clusters, n_signals, max_boost, scale):
+    """Bounded, diminishing corroboration boost (confidence points) from aligned solution clusters. Distinct
+    clusters are the primary driver; extra signals beyond one-per-cluster add a small log nudge. Asymptotes to
+    max_boost, so confidence rises with each new aligned solution but never runs away."""
+    if n_clusters <= 0:
+        return 0
+    import math
+    eff = float(n_clusters) + 0.25 * math.log1p(max(0, int(n_signals or 0) - int(n_clusters)))
+    return int(round(max_boost * (1.0 - math.exp(-eff / max(0.5, scale)))))
+
+
+def _initiative_overall_eff(it):
+    """The initiative's EFFECTIVE confidence = the investigation's measured verdict + a bounded corroboration
+    boost from the total aligned solution clusters (so the WHOLE initiative's confidence rises as solutions
+    accumulate). Returns (base, effective, boost). Pure read; never raises."""
+    base, _threshold = _hyp_overall(it)
+    try:
+        flow = _map_solution_clusters_to_hypotheses(it).get("flow", [])
+    except Exception:                                                # noqa: BLE001
+        flow = []
+    fitted = [f for f in flow if f.get("fit_hid")]   # only clusters that actually landed on a hypothesis count
+    tot_k = len(fitted)
+    tot_n = sum(int(f.get("count") or 1) for f in fitted)
+    boost = _sol_conf_boost(tot_k, tot_n, INIT_SOL_BOOST_MAX, INIT_SOL_SCALE)
+    return int(base or 0), min(INITIATIVE_CONF_CEIL, int(base or 0) + boost), boost
+
+
+def _attach_solution_flow(it, cards, threshold=60):
+    """Annotate each hypothesis card with the SOLUTION-clusters backing it AND raise its confidence by a bounded,
+    diminishing CORROBORATION boost (more distinct aligned solution clusters → higher confidence, capped at the
+    ceiling — can now rise ABOVE the investigation's base verdict). Returns (flow, overall_eff, overall_boost).
+    Read-only + computed fresh each view (the cards cache keeps the BASE confidence; the boost is layered here)."""
+    sol_map = _map_solution_clusters_to_hypotheses(it)
+    by_hyp = sol_map.get("by_hyp", {})
+    flow = sol_map.get("flow", [])
+    hi = max(int(threshold or 60), 70)
+    for c in cards:
+        backing = by_hyp.get(c.get("id")) or []
+        c["solution_clusters"] = backing
+        sc_k = len(backing)
+        sc_n = sum(int(b.get("count") or 1) for b in backing)
+        c["solution_signal_count"] = sc_n
+        if sc_k:
+            base = int(c.get("confidence_pct") or 0)
+            boost = _sol_conf_boost(sc_k, sc_n, HYP_SOL_BOOST_MAX, HYP_SOL_SCALE)
+            newpct = min(INITIATIVE_CONF_CEIL, base + boost)
+            c["confidence_base_pct"] = base
+            c["confidence_boost"] = newpct - base
+            c["confidence_pct"] = newpct
+            c["band"] = "high" if newpct >= hi else "medium" if newpct >= 50 else "low"
+    base_overall, eff_overall, overall_boost = _initiative_overall_eff(it)
+    return flow, eff_overall, overall_boost
+
+
 @app.get("/api/initiatives/{iid}/hypotheses")
 def initiative_hypotheses_ep(iid: str):
     """Validate → Hypotheses: grab the investigation's hypotheses, lightly AI-touched, each with a grounded
@@ -3246,7 +3410,13 @@ def initiative_hypotheses_ep(iid: str):
             initiatives.set_hypotheses(iid, cards, version=_HYP_BUILD_VERSION, polish=polish)   # cache (no stale-clock bump)
         except Exception as e:
             print("cache hypotheses failed:", e)
-    return _hyp_envelope(cards, overall, threshold)
+    flow, overall_eff, overall_boost = _attach_solution_flow(it, cards, threshold)   # boost confidence by aligned solutions (cache stays clean)
+    env = _hyp_envelope(cards, overall_eff, threshold)   # overall = investigation verdict + solution corroboration
+    env["solution_flow"] = flow
+    env["intro"]["solution_clusters"] = len(flow)
+    env["intro"]["overall_base"] = overall          # the investigation's verdict before solution corroboration
+    env["intro"]["overall_boost"] = overall_boost   # points added by aligned solution clusters
+    return env
 
 
 @app.post("/api/initiatives/{iid}/hypotheses/{hid}/anchor")
@@ -3278,7 +3448,13 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
                     detail=(next((c.get("statement") for c in cards if c.get("id") == hid), "") or "")[:160],
                     target_type="initiative", target_id=iid, target_label=it.get("name") or "",
                     meta={"hypothesis": hid})
-    return _hyp_envelope(cards, overall, threshold)
+    flow, overall_eff, overall_boost = _attach_solution_flow(it, cards, threshold)   # keep backing + confidence boost on the cards
+    env = _hyp_envelope(cards, overall_eff, threshold)
+    env["solution_flow"] = flow
+    env["intro"]["solution_clusters"] = len(flow)
+    env["intro"]["overall_base"] = overall
+    env["intro"]["overall_boost"] = overall_boost
+    return env
 
 
 # ── Decide → Solutions (the decision stage; mirrors the hypotheses lifecycle) ─────────────────────────
@@ -3561,20 +3737,36 @@ def _decide_ctx(it):
     return "\n".join(parts)[:1400]
 
 
-def _decide_classify(text, ctx=""):
+def _decide_ctx_key(it):
+    """STABLE per-initiative cache key for classification — name + problem + root + query ONLY (NOT the evolving
+    hypotheses). So the SAME signal in the SAME initiative always caches to the SAME label, even as the
+    initiative's hypotheses grow (which is what was silently re-flipping a signal's Solution/Statement label)."""
+    if not isinstance(it, dict):
+        return ""
+    ps = it.get("problem_statement") if isinstance(it.get("problem_statement"), dict) else {}
+    snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
+    parts = [(it.get("name") or "").strip(), (ps.get("what") or "").strip(),
+             (snap.get("root_cause") or "").strip(), ((it.get("source") or {}).get("query") or "").strip()]
+    return " | ".join(p for p in parts if p)[:800]
+
+
+def _decide_classify(text, ctx="", ctx_key=None):
     """Cheap LLM, CONTEXT-AWARE: relative to a SPECIFIC initiative, is this signal a SOLUTION (proposes a fix/
     action for the problem), a STATEMENT (an observation/finding about it, no fix), or YAPPING (noise/unrelated)?
     If a solution, extract a crisp normalized statement. `ctx` = the initiative's investigation context (see
-    _decide_ctx). Returns {is_solution, statement, kind}. Fallback-safe."""
+    _decide_ctx) — fed to the PROMPT for accuracy. `ctx_key` = a STABLE subset of that context used ONLY for the
+    cache key (so an evolving initiative doesn't re-flip an already-judged signal). Returns {is_solution, statement,
+    kind}. Fallback-safe."""
     t = (text or "").strip()
     if len(t) < 4:
         return {"is_solution": False, "statement": "", "kind": "yapping"}
     # DETERMINISM (the fix for 'same text classified Statement here, Solution there'): hosted models (GLM /
     # gpt-oss) are NOT byte-reproducible even at temp=0, so the SAME signal could classify differently per call.
-    # Cache the verdict by content-hash of the NORMALISED text + initiative context → the same signal ALWAYS
-    # gets the same label (and a cache hit skips the slow model call entirely).
+    # Cache by content-hash of NORMALISED text + a STABLE per-initiative key (name/problem/root — NOT the evolving
+    # hypotheses, which used to change the key and silently re-classify the same text to a different label).
     import hashlib
-    _ck = hashlib.sha1((" ".join(t.lower().split())[:4000] + "||" + (ctx or "")[:1400]).encode("utf-8")).hexdigest()
+    _key_ctx = (ctx_key if ctx_key is not None else ctx) or ""
+    _ck = hashlib.sha1((" ".join(t.lower().split())[:4000] + "||" + _key_ctx[:800]).encode("utf-8")).hexdigest()
     _cdir = os.path.expanduser("~/.cache/atmos_kg")
     _cpath = os.path.join(_cdir, f"decclass_{_ck}.json")
     if DECIDE_CLASSIFY_CACHE:
@@ -3635,6 +3827,15 @@ def _decide_hash(t):
     return hashlib.sha1(" ".join((t or "").lower().split())[:4000].encode("utf-8")).hexdigest()
 
 
+def _sig_rawtext(g):
+    """The stable RAW message of an existing signal for dedup (its display name minus a leading 'Chat —/Meeting —/
+    Transcript —/File —' source prefix). Used to fold NEAR-identical messages that a few-char diff would otherwise
+    miss on the exact hash — so the same message can't land twice with two different classifications."""
+    import re
+    nm = (g.get("name") or "").strip()
+    return re.sub(r"^(chat|meeting|transcript|file|doc|note)\s*[—–\-:]\s*", "", nm, flags=re.I).strip() or nm
+
+
 def _decide_classify_dedup(it, iid, fid, text, db):
     """DEDUP (content-hash → cosine vs existing solution-signals) + cheap CLASSIFY (solution/statement/yapping).
     Returns (base_meta, is_dupe). On a dupe, bumps the matched signal's count (+ keeps its attachment current)
@@ -3650,12 +3851,20 @@ def _decide_classify_dedup(it, iid, fid, text, db):
     except Exception:                                                # noqa: BLE001
         others = []
     dupe = next((g for g in others if g["solution_meta"].get("hash") == h), None)
-    if dupe is None:
-        sol_others = [g for g in others if g["solution_meta"].get("is_solution") and g["solution_meta"].get("statement")]
-        if sol_others:
-            vecs = _dec_embed([t] + [g["solution_meta"]["statement"] for g in sol_others])
-            if vecs:
-                dupe = next((g for g, gv in zip(sol_others, vecs[1:]) if _dec_cos(vecs[0], gv) >= DECIDE_DUPE_COSINE), None)
+    if dupe is None and others:
+        # NEAR-DUPLICATE fold (the fix for 'same message, two different labels'): a few-char diff changes the
+        # exact hash, so compare the new RAW text vs every existing signal's RAW message (its name) — a match
+        # folds it into that signal (reusing ITS classification) instead of classifying it fresh (and flipping).
+        raws = [_sig_rawtext(g) for g in others]
+        vecs = _dec_embed([t] + raws)
+        if vecs is not None and len(vecs) == len(others) + 1:
+            best, best_cos = None, 0.0
+            for g, gv in zip(others, vecs[1:]):
+                c = _dec_cos(vecs[0], gv)
+                if c > best_cos:
+                    best, best_cos = g, c
+            if best is not None and best_cos >= DECIDE_DUPE_COSINE:
+                dupe = best
     if dupe is not None:
         gm = dupe["solution_meta"]
         newcount = initiatives.files.bump_solution_count(iid, dupe["id"], target=db) or (int(gm.get("count") or 1) + 1)
@@ -3668,7 +3877,7 @@ def _decide_classify_dedup(it, iid, fid, text, db):
             except Exception as e:                                   # noqa: BLE001
                 print("decide dupe re-attach failed:", e)
         return {"applied": True, "is_solution": False, "dupe_of": dupe["id"], "count": 0, "hash": h, "kind": "dupe"}, True
-    cls = _decide_classify(t, _decide_ctx(it))   # CONTEXT-AWARE — classify relative to THIS initiative
+    cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it))   # ctx in the prompt; STABLE key for caching
     return {"applied": True, "is_solution": bool(cls.get("is_solution")), "statement": cls.get("statement") or "",
             "kind": cls.get("kind") or "statement", "count": 1, "hash": h}, False
 
