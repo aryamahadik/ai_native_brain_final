@@ -348,6 +348,12 @@ def _shape(r, detail=False):
         out["solutions_v"] = _int(r.get("solutions_v"))
         out["solutions_polish"] = r.get("solutions_polish") if isinstance(r.get("solutions_polish"), dict) else {}
         out["current_solution_id"] = r.get("current_solution_id") or ""
+        # Decide GATE: the accumulated solution-clusters carry into Decide ONLY after the PM hits "Proceed to
+        # Decide" (decide_proceeded). decide_dismissed = cluster anchor signal-ids the PM removed from Decide
+        # (the carry skips them so they don't re-appear).
+        out["decide_proceeded"] = bool(r.get("decide_proceeded"))
+        out["decide_proceeded_at"] = r.get("decide_proceeded_at") or ""
+        out["decide_dismissed"] = r.get("decide_dismissed") if isinstance(r.get("decide_dismissed"), list) else []
         out["sol_label_backfill_v"] = _int(r.get("sol_label_backfill_v"))   # one-time Decide-labeling backfill guard
         out["removed_signal_ids"] = r.get("removed_signal_ids") if isinstance(r.get("removed_signal_ids"), list) else []
         out["corr_backfill_v"] = _int(r.get("corr_backfill_v"))
@@ -621,6 +627,49 @@ def set_current_solution(iid, sid, target=None):
         print("[initiatives] set_current_solution failed:", e)
         return None
     return get_initiative(iid, target, detail=True)
+
+
+def set_decide_proceeded(iid, proceeded, target=None):
+    """Gate flag: the PM hit 'Proceed to Decide' → the accumulated solution-clusters may now carry into Decide."""
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_TYPE} SET decide_proceeded=:pp, decide_proceeded_at=:pa, updated_at=:pup WHERE id=:id",
+                {"pp": bool(proceeded), "pa": (_now() if proceeded else ""), "pup": _now(), "id": iid}, target, kind="command")
+    except Exception as e:
+        print("[initiatives] set_decide_proceeded failed:", e)
+        return None
+    return get_initiative(iid, target, detail=True)
+
+
+def remove_solution(iid, sid, target=None):
+    """Remove a SIGNAL-BORN solution from the Decide list (the PM dismissing a carried cluster). Drops it from
+    solutions_src, clears it as current if it was, and records its anchor in decide_dismissed so the cluster carry
+    won't re-add it. Default-generated solutions are NOT removable here. Clears the cards cache. Returns fresh row."""
+    target = ensure_schema(target)
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
+        hit = next((s for s in src if isinstance(s, dict) and s.get("id") == sid), None)
+        if hit is None or (hit.get("origin") == "default"):
+            return existing   # only signal/cluster-born solutions are removable
+        anchor = (hit.get("from_signal_id") or "").strip()
+        new_src = [s for s in src if not (isinstance(s, dict) and s.get("id") == sid)]
+        dismissed = [d for d in (existing.get("decide_dismissed") or []) if isinstance(d, str)]
+        if anchor and anchor not in dismissed:
+            dismissed.append(anchor)
+        cur = existing.get("current_solution_id") or ""
+        new_cur = "" if cur == sid else cur
+        try:
+            _arcade(f"UPDATE {_TYPE} SET solutions_src=:psrc, decide_dismissed=:pd, current_solution_id=:pc, "
+                    f"solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                    {"psrc": new_src, "pd": dismissed, "pc": new_cur, "pe": [], "pz": 0, "pup": _now(), "id": iid},
+                    target, kind="command")
+        except Exception as e:
+            print("[initiatives] remove_solution failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
 
 
 def add_solution(iid, sol, target=None):

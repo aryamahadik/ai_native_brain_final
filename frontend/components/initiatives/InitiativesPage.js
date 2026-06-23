@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import { listInitiatives, getInitiative, getClusterRecords, deleteInitiativeSignal, createInitiative, updateInitiative, deleteInitiative } from '@/lib/initiativesApi';
+import { listInitiatives, getInitiative, getClusterRecords, deleteInitiativeSignal, createInitiative, updateInitiative, deleteInitiative, proceedDecide } from '@/lib/initiativesApi';
 import { listProducts } from '@/lib/productsApi';
 import teamApi from '@/lib/teamApi';
 import { Avatar as RealAvatar } from '@/lib/avatars';
@@ -1451,13 +1451,28 @@ function ValidateTab({ data }) {
   const overall = conf.overall != null ? conf.overall : (data.confidence_pct || 0);
   const threshold = conf.threshold || 60;
   const canProceed = overall >= threshold;
-  const decided = ['decided', 'acting', 'launched'].includes(stage);
+  const stageDecided = ['decided', 'acting', 'launched'].includes(stage);
+  const [proceeded, setProceeded] = useState(!!data.decide_proceeded || stageDecided);
 
+  // PROCEED TO DECIDE: maps the validated solution clusters (correlated + marked) into the Decide stage and runs
+  // the decision logic. Below the confidence threshold the PM can still FORCE-proceed (confirmed). Also advances
+  // the lifecycle stage to 'decided'.
   const proceed = async () => {
-    if (!canProceed || moving || decided) return;
+    if (moving || proceeded) return;
+    if (!canProceed) {
+      const ok = await confirmDialog(
+        `Confidence is ${overall}% (below the ${threshold}% threshold). Force-proceed and map your validated solution clusters into Decide?`,
+        { title: 'Force proceed?', confirmLabel: 'Force proceed', cancelLabel: 'Not yet', danger: false });
+      if (!ok) return;
+    }
     setMoving(true);
-    try { await updateInitiative(data.id, { stage: 'decided' }); setStage('decided'); }
-    catch { /* keep silent; non-blocking */ }
+    try {
+      const res = await proceedDecide(data.id, { proceed: true, force: !canProceed });   // gate: carry clusters → Decide
+      if (res && res.ok === false && res.error === 'low_confidence') { setMoving(false); return; }
+      await updateInitiative(data.id, { stage: 'decided' });
+      setStage('decided'); setProceeded(true);
+      toast('Proceeded to Decide — your validated solution clusters are mapped into the Decide stage.');
+    } catch (e) { toast(e?.message || 'Could not proceed to Decide.'); }
     finally { setMoving(false); }
   };
 
@@ -1472,10 +1487,10 @@ function ValidateTab({ data }) {
           <div className="iv-val-head-r">
             <ConfGauge pct={overall} threshold={threshold} />
             <div className="iv-val-proceed">
-              <button className="iv-btn iv-btn--primary" disabled={!canProceed || moving || decided} onClick={proceed}>
-                {decided ? 'Moved to Decide' : moving ? 'Moving…' : 'Proceed to Decide'} {!decided && <Ic k="arrowR" size={14} />}
+              <button className="iv-btn iv-btn--primary" disabled={moving || proceeded} onClick={proceed}>
+                {proceeded ? 'Moved to Decide' : moving ? 'Moving…' : canProceed ? 'Proceed to Decide' : 'Force proceed to Decide'} {!proceeded && <Ic k="arrowR" size={14} />}
               </button>
-              <span className="iv-val-thresh">Threshold ≥ {threshold}%</span>
+              <span className="iv-val-thresh">{proceeded ? 'Solutions mapped into Decide' : canProceed ? `Threshold ≥ ${threshold}%` : `Below ${threshold}% — force to proceed`}</span>
             </div>
           </div>
         </header>

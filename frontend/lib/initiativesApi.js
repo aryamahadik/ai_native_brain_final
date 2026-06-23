@@ -131,6 +131,20 @@ export async function markSolutionCluster(iid, memberSignalIds, marked = true) {
     { method: 'POST', body: { member_signal_ids: memberSignalIds, marked } });
 }
 
+// PROCEED TO DECIDE: commit the accumulated solution-clusters into the Decide stage (force=true to proceed when
+// confidence is below the threshold; proceed=false reverts to accumulating). Returns the fresh solutions envelope
+// — OR { ok:false, error:'low_confidence', confidence, threshold } when force is needed.
+export async function proceedDecide(iid, { proceed = true, force = false } = {}) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/decide/proceed`,
+    { method: 'POST', body: { proceed, force } });
+}
+
+// Remove a carried (signal-born) solution-cluster from the Decide list (won't be re-carried). Returns the fresh
+// solutions envelope. Default-generated solutions can't be removed.
+export async function removeSolution(iid, sid) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+}
+
 // ── Initiative FILES (attached → stored as Notion-like pages; may UPDATE the initiative) ──
 // List returns lean file cards: { ok, files:[{id,name,ext,mime,engine,size_bytes,chars,block_count,
 //   excerpt,freshness:{relevant,fresh,reason,summary},applied:{updated,changes,summary},created_at}] }.
@@ -197,7 +211,7 @@ export async function deleteInitiative(id) {
 export default {
   listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
   getEvidence, markEvidence,
-  getSolutions, getSolutionDetail, selectSolution, markSolutionCluster,
+  getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, proceedDecide, removeSolution,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,
 };

@@ -822,7 +822,38 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 
 .iv-dec-main { display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; }
 .iv-dec-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
-.iv-dec-r { flex: none; }
+.iv-dec-r { flex: none; display: flex; align-items: center; gap: 6px; }
+/* Proceed-to-Decide gate banner (accumulated solutions wait until the PM commits) */
+.iv-dec-gate { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 16px; margin: 0 0 16px; border: 1px solid var(--accent-weak-line); border-left: 2px solid var(--accent); border-radius: var(--r-sm); background: var(--accent-weak); }
+.iv-dec-gate-l { min-width: 0; flex: 1; }
+.iv-dec-gate-title { display: inline-flex; align-items: center; gap: 7px; font-size: var(--t-body); font-weight: 600; color: var(--ink); }
+.iv-dec-gate-sub { margin: 5px 0 0; font-size: var(--t-sm); color: var(--ink-2); line-height: 1.5; }
+.iv-dec-gate-sub b { font-weight: 600; color: var(--ink); }
+.iv-dec-gate-warn { color: #b8862f; }
+.iv-dec-gate-btn { flex: none; display: inline-flex; align-items: center; gap: 7px; border: 0; background: var(--accent); color: #fff; font: inherit; font-size: var(--t-sm); font-weight: 600; padding: 9px 16px; border-radius: var(--r-sm); cursor: pointer; transition: opacity var(--dur-1) var(--ease); }
+.iv-dec-gate-btn:hover:not(:disabled) { opacity: 0.9; }
+.iv-dec-gate-btn:disabled { opacity: 0.5; cursor: default; }
+.iv-dec-remove { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--hairline-strong); background: var(--canvas); color: var(--ink-4); border-radius: var(--r-sm); cursor: pointer; transition: color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
+.iv-dec-remove:hover:not(:disabled) { color: #c0492b; border-color: #c0492b55; }
+.iv-dec-remove:disabled { opacity: 0.5; cursor: default; }
+/* Decide LOCKED state (carry happens from Validate → Correlations) */
+.iv-dec-locked { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 9px; padding: 40px 24px; border: 1px dashed var(--hairline-strong); border-radius: var(--r-md); background: var(--pearl); }
+.iv-dec-locked-ic { width: 46px; height: 46px; display: grid; place-items: center; color: var(--accent); background: var(--accent-weak); border-radius: 50%; }
+.iv-dec-locked-title { font-family: var(--font-display); font-size: 18px; font-weight: 500; color: var(--ink); }
+.iv-dec-locked-sub { max-width: 460px; font-size: var(--t-sm); color: var(--ink-3); line-height: 1.6; margin: 0; }
+.iv-dec-locked-sub b { color: var(--ink); font-weight: 600; }
+/* PROCEED TO DECIDE banner — lives in Validate → Correlations */
+.iv-cor-proceed { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 16px; margin: 0 0 16px; border: 1px solid var(--accent-weak-line); border-left: 2px solid var(--accent); border-radius: var(--r-sm); background: var(--accent-weak); }
+.iv-cor-proceed.done { border-color: color-mix(in srgb, #2f9e6b 35%, transparent); border-left-color: #2f9e6b; background: color-mix(in srgb, #2f9e6b 8%, var(--canvas)); }
+.iv-cor-proceed-l { min-width: 0; flex: 1; }
+.iv-cor-proceed-title { display: inline-flex; align-items: center; gap: 7px; font-size: var(--t-body); font-weight: 600; color: var(--ink); }
+.iv-cor-proceed.done .iv-cor-proceed-title { color: #2f9e6b; }
+.iv-cor-proceed-sub { margin: 5px 0 0; font-size: var(--t-sm); color: var(--ink-2); line-height: 1.5; }
+.iv-cor-proceed-sub b { font-weight: 600; color: var(--ink); }
+.iv-cor-proceed-warn { color: #b8862f; }
+.iv-cor-proceed-btn { flex: none; display: inline-flex; align-items: center; gap: 7px; border: 0; background: var(--accent); color: #fff; font: inherit; font-size: var(--t-sm); font-weight: 600; padding: 9px 16px; border-radius: var(--r-sm); cursor: pointer; transition: opacity var(--dur-1) var(--ease); }
+.iv-cor-proceed-btn:hover:not(:disabled) { opacity: 0.9; }
+.iv-cor-proceed-btn:disabled { opacity: 0.5; cursor: default; }
 
 .iv-dec-badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .iv-dec-badge { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; padding: 3px 8px; border-radius: var(--r-xs); }

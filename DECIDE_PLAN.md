@@ -260,3 +260,34 @@ fell to yapping/statement. Fix (classification path only):
   both green, own solutions; marked "Optimize the auth code" → carries as S8 green; defaults stay clean (0 atts);
   distinct proposals stay distinct (no false merge); **idempotent 8/8/8 across 3 GETs**; frontend compiles (HTTP 200).
   Test mark cleaned up afterward (workspace left at the correct auto-carry state). Knobs reuse DECIDE_DUPE_COSINE.
+
+### DECIDE — proceed-gate + merge fix + double-attach fix + remove button (BUILT + verified 2026-06-23)
+1. MERGE FIX (a half-written restatement of S1 wrongly seeded a NEW solution S8): the cluster→existing-solution
+   merge was at DUPE 0.90; a genuine same-solution ("Implement printed SOP packet…" vs the default S1) measures
+   cos 0.83, a distinct one ("replace the machine") 0.585 → new knob DECIDE_MERGE_COSINE=0.78 cleanly merges the
+   former into S1, keeps the latter its own solution. Verified: "SOP as its own solution: 0", merged into S1 (support 2).
+2. DOUBLE-ATTACH FIX: the SOP signal was on S1 (per-signal _decide_process_signal attach) AND S8 (cluster carry).
+   DECIDE_PERSIGNAL_ATTACH=0 → _decide_process_signal now CLASSIFIES only; the cluster integration is the SOLE
+   Decide attacher. No more one-signal-on-two-solutions.
+3. PROCEED-TO-DECIDE GATE: new `decide_proceeded` flag. The carry runs ONLY when proceeded; before that clusters
+   accumulate (GET /solutions returns `gate:{proceeded,pending,confidence,threshold,low_confidence}`). After
+   proceeding, NEW clusters keep flowing on each view (list grows). `POST /decide/proceed {proceed,force}` — low
+   confidence (<threshold) requires force. cluster-mark endpoint only carries when proceeded.
+4. REMOVE BUTTON: `DELETE /solutions/{sid}` (signal-born only) → `remove_solution` drops it + records the anchor in
+   `decide_dismissed` so the carry never re-adds it. Frontend trash button on signal-born cards (confirmDialog).
+5. Frontend (DecideView.js): gate banner (`.iv-dec-gate`, "N solutions ready · Proceed to Decide", force on low conf),
+   per-card remove button (`.iv-dec-remove`), proceedDecide/removeSolution API. Color-dot attachment list already there.
+   Verified live: gate(pending 3, low-conf) → proceed/force → SOP merges into S1 + machine/supply distinct, no S8, no
+   double-attach; remove → dismissed, not re-carried; idempotent; HTTP 200. Workspace reset to the clean not-proceeded state.
+   Knobs: DECIDE_MERGE_COSINE, DECIDE_PERSIGNAL_ATTACH.
+
+### Proceed-to-Decide GATE moved to Validate (2026-06-23)
+Per user: the "Proceed to Decide" button belongs in VALIDATE, and no data enters the Decide section until pressed.
+- `_decide_gate_info(it)` → {proceeded, pending, confidence, threshold, low_confidence}; added to BOTH the evidence
+  endpoint (Validate → Correlations) and the solutions endpoint envelopes as `gate`.
+- Frontend: the Proceed banner moved from DecideView → **CorrelationsView** (top, `.iv-cor-proceed`): "N solution
+  clusters waiting · Proceed to Decide" (force on low confidence via confirmDialog) → `proceedDecide`; a `done`
+  state shows "In Decide" after proceeding. DecideView now renders a **LOCKED** state (`.iv-dec-locked`) when
+  `gate.proceeded===false` (hides all solutions incl. defaults), and the full solution list once proceeded.
+- Backend gate unchanged: carry only runs when `decide_proceeded`; after proceeding new clusters keep flowing on
+  each view. Verified: evidence+solutions gate {proceeded:false,pending:3}; proceed(force) → S6/S7 carried; reset.

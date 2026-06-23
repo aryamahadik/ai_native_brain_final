@@ -10,7 +10,8 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getSolutions, selectSolution } from '@/lib/initiativesApi';
+import { getSolutions, selectSolution, removeSolution } from '@/lib/initiativesApi';
+import { toast, confirmDialog } from '@/lib/notify';
 
 // ── data colours (kept hardcoded per the theme rule — the worth scale + relation) ──
 const WORTH = {
@@ -39,6 +40,8 @@ const G = {
   spark: <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" strokeLinejoin="round" />,
   bulb: <g><path d="M9 18h6M10 21h4" strokeLinecap="round" /><path d="M12 3a6 6 0 00-4 10.5c.8.8 1.3 1.5 1.5 2.5h5c.2-1 .7-1.7 1.5-2.5A6 6 0 0012 3z" strokeLinejoin="round" /></g>,
   link: <path d="M9 15l6-6M10.5 7l1.2-1.2a3.5 3.5 0 015 5L16.5 12M13.5 17l-1.2 1.2a3.5 3.5 0 01-5-5L8.5 12" strokeLinecap="round" strokeLinejoin="round" />,
+  trash: <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-9 0l1 13a1 1 0 001 1h6a1 1 0 001-1l1-13" strokeLinecap="round" strokeLinejoin="round" />,
+  arrow: <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
   dot: <circle cx="12" cy="12" r="3.2" />,
 };
 function Ic({ k, size = 14, fill = false }) {
@@ -81,9 +84,10 @@ function Attachment({ a }) {
   );
 }
 
-function SolutionCard({ sol, open, onToggle, onSelect, busy }) {
+function SolutionCard({ sol, open, onToggle, onSelect, onRemove, busy }) {
   const atts = sol.attachments || [];
   const hasDetail = !!(sol.detail || atts.length);
+  const removable = sol.origin === 'signal';   // carried signal-clusters can be dismissed; defaults can't
   return (
     <section className={`iv-dec-card${open ? ' open' : ''}${sol.is_current ? ' current' : ''}`}>
       <div className="iv-dec-main">
@@ -113,6 +117,12 @@ function SolutionCard({ sol, open, onToggle, onSelect, busy }) {
             : <button type="button" className="iv-dec-select" onClick={onSelect} disabled={busy}>
                 <Ic k="pin" size={13} /> {busy ? '…' : 'Make current'}
               </button>}
+          {removable && (
+            <button type="button" className="iv-dec-remove" onClick={onRemove} disabled={busy}
+              title="Remove this carried solution from Decide (it won't be re-added)" aria-label="Remove solution">
+              <Ic k="trash" size={13} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -176,6 +186,20 @@ export default function DecideView({ iid }) {
     }
   };
 
+  const remove = async (sol) => {
+    if (busyId) return;
+    const ok = await confirmDialog(
+      `“${(sol.statement || '').slice(0, 120)}” will be removed from Decide and won't be carried back in.`,
+      { title: 'Remove this solution?', confirmLabel: 'Remove', cancelLabel: 'Keep' });
+    if (!ok) return;
+    setBusyId(sol.id);
+    try {
+      const res = await removeSolution(iid, sol.id);
+      if (mounted.current && res && res.ok) { setData(res); toast('Solution removed from Decide.'); }
+    } catch (e) { if (mounted.current) toast(e.message || 'Could not remove the solution.'); }
+    finally { if (mounted.current) setBusyId(null); }
+  };
+
   if (err) return <div className="iv-dec"><div className="iv-dec-error" role="alert">{err}</div></div>;
   if (!data) {
     return (
@@ -188,48 +212,63 @@ export default function DecideView({ iid }) {
 
   const sols = data.solutions || [];
   const intro = data.intro || {};
+  const gate = data.gate || {};
 
   return (
     <div className="iv-dec">
-      <p className="iv-dec-intro">
-        The strongest <b>solutions</b> for this initiative — the default set is generated from the
-        investigation's root cause. <b>Pick the starting one</b> as your current solution; new signals
-        classified as solutions then attach to it, branch to another, or seed a new one — each with a
-        <b> worth verdict</b>.
-        {intro.count != null && (
-          <span className="iv-dec-intro-meta"> · {intro.count} solution{intro.count === 1 ? '' : 's'}{intro.attached ? ` · ${intro.attached} attached signal${intro.attached === 1 ? '' : 's'}` : ''}</span>
-        )}
-      </p>
-
-      {sols.length > 0 && !intro.has_current && (
-        <div className="iv-dec-pick">
-          <Ic k="bulb" size={15} /> Pick your starting solution — choose the one you'll pursue with <b>Make current</b>.
-        </div>
-      )}
-
-      {/* worth legend */}
-      {sols.length > 0 && (
-        <div className="iv-dec-legend">
-          {['green', 'yellow', 'grey', 'red'].map((k) => (
-            <span key={k} className="iv-dec-leg"><span className="iv-dec-worth-dot" style={{ background: WORTH[k].color }} /> {WORTH[k].label}</span>
-          ))}
-        </div>
-      )}
-
-      {sols.length === 0 ? (
-        <div className="iv-dec-empty">
-          <div className="iv-dec-empty-ic"><Ic k="bulb" size={20} /></div>
-          <div className="iv-dec-empty-title">No solutions yet</div>
-          <p>{data.note || 'This initiative didn’t generate default solutions — they’re created from a deeper investigation. Mark chat/meeting signals as evidence to seed solutions here.'}</p>
+      {gate.proceeded === false ? (
+        // LOCKED — the carry happens from Validate → Correlations ("Proceed to Decide"). Nothing computes here yet.
+        <div className="iv-dec-locked">
+          <div className="iv-dec-locked-ic"><Ic k="bulb" size={22} /></div>
+          <div className="iv-dec-locked-title">Decide is waiting on Validate</div>
+          <p className="iv-dec-locked-sub">
+            {gate.pending > 0
+              ? <><b>{gate.pending}</b> validated solution cluster{gate.pending === 1 ? '' : 's'} (correlated + marked evidence) {gate.pending === 1 ? 'is' : 'are'} accumulating.</>
+              : <>No solution clusters have accumulated yet.</>}{' '}
+            They stay in <b>Validate → Correlations</b> until you hit <b>Proceed to Decide</b> there — then they map into solutions here and the decision logic runs.
+          </p>
         </div>
       ) : (
-        <div className="iv-dec-list">
-          {sols.map((s) => (
-            <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id}
-              onToggle={() => setOpenId(openId === s.id ? null : s.id)}
-              onSelect={() => makeCurrent(s)} />
-          ))}
-        </div>
+        <>
+          <p className="iv-dec-intro">
+            The strongest <b>solutions</b> for this initiative — the validated solution clusters from Correlations,
+            plus the default set generated from the investigation. <b>Pick the one you'll pursue</b> as your current
+            solution; each attached signal carries a <b>worth verdict</b>.
+            {intro.count != null && (
+              <span className="iv-dec-intro-meta"> · {intro.count} solution{intro.count === 1 ? '' : 's'}{intro.attached ? ` · ${intro.attached} attached signal${intro.attached === 1 ? '' : 's'}` : ''}</span>
+            )}
+          </p>
+
+          {sols.length > 0 && !intro.has_current && (
+            <div className="iv-dec-pick">
+              <Ic k="bulb" size={15} /> Pick your starting solution — choose the one you'll pursue with <b>Make current</b>.
+            </div>
+          )}
+
+          {sols.length > 0 && (
+            <div className="iv-dec-legend">
+              {['green', 'yellow', 'grey', 'red'].map((k) => (
+                <span key={k} className="iv-dec-leg"><span className="iv-dec-worth-dot" style={{ background: WORTH[k].color }} /> {WORTH[k].label}</span>
+              ))}
+            </div>
+          )}
+
+          {sols.length === 0 ? (
+            <div className="iv-dec-empty">
+              <div className="iv-dec-empty-ic"><Ic k="bulb" size={20} /></div>
+              <div className="iv-dec-empty-title">No solutions yet</div>
+              <p>{data.note || 'No solutions accumulated. Mark chat/meeting signals as evidence in Validate → Correlations, then proceed to Decide.'}</p>
+            </div>
+          ) : (
+            <div className="iv-dec-list">
+              {sols.map((s) => (
+                <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id}
+                  onToggle={() => setOpenId(openId === s.id ? null : s.id)}
+                  onSelect={() => makeCurrent(s)} onRemove={() => remove(s)} />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
