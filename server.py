@@ -1872,7 +1872,11 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
             # PRE-SCORE: correlate + classify the signal BEFORE create_file, so it appears in its CORRECT
             # bucket (related/unrelated) WITH its solution label immediately — never a "scoring…" state.
             verdict = _correlate_signal_to_initiative(it, md, source="chat", fid="", db=db, freshness=freshness)
-            sol_meta = _decide_classify_for_create(it, iid, md, db)
+            # Classify the RAW chat message (deterministic — the user's actual words), NOT the AI-organized
+            # markdown, which gets reworded non-deterministically (the SAME chat was framed once as an "Issue"
+            # → statement and once as "Need to replace…" → solution). Raw text + the classify cache = the same
+            # chat ALWAYS gets the same label.
+            sol_meta = _decide_classify_for_create(it, iid, text, db)
             file_rec = None
             try:
                 file_rec = initiatives.files.create_file(iid, {
@@ -3280,10 +3284,12 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
 _DEC_BUILD_VERSION = 1
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
 DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "openai/gpt-oss-120b")        # one-time at create → strong model OK
-DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "openai/gpt-oss-120b")   # FAST (reasoning_effort=low ~0.9s) + reliable JSON
-DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "openai/gpt-oss-120b")
+DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "z-ai/glm-5.1")   # GLM (per user; ~27-30s/call but stronger reasoning) — returns valid JSON with the existing call format
+DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "z-ai/glm-5.1")
 DECIDE_DUPE_COSINE = float(os.environ.get("DECIDE_DUPE_COSINE", "0.90"))     # ≥ this vs an existing solution-signal = a duplicate (bump count)
 DECIDE_ALIGN_COSINE = float(os.environ.get("DECIDE_ALIGN_COSINE", "0.52"))   # ≥ this vs a solution = aligns
+DECIDE_SAME_SOLUTION_COSINE = float(os.environ.get("DECIDE_SAME_SOLUTION_COSINE", "0.55"))   # cosine ≥ this AND not a contradiction (NLI) = the SAME solution (different words) → fold into it, don't create a new one
+DECIDE_CLASSIFY_CACHE = os.environ.get("DECIDE_CLASSIFY_CACHE", "1") == "1"   # cache classify by content-hash → SAME text always gets the SAME label (hosted models aren't reproducible even at temp=0)
 DECIDE_CONTRADICT_NLI = float(os.environ.get("DECIDE_CONTRADICT_NLI", "0.55"))  # NLI P(contradiction) ≥ this = contradicts
 DECIDE_WORTH_GREEN = float(os.environ.get("DECIDE_WORTH_GREEN", "0.60"))     # worth bands (0..1)
 DECIDE_WORTH_YELLOW = float(os.environ.get("DECIDE_WORTH_YELLOW", "0.45"))
@@ -3328,6 +3334,17 @@ def _decide_contradiction(premise, hyp):
     except Exception as e:                                            # noqa: BLE001
         print("decide NLI contradiction failed (fail-open):", e)
         return False
+
+
+def _decide_same_solution(a, b, cos):
+    """Are two proposed solutions the SAME one, just worded differently? = high enough SIMILARITY (cosine) AND
+    NOT a contradiction. We use cosine for similarity (NLI entailment is ~0 even for true paraphrases of two
+    independent proposals, so it's useless here) and NLI ONLY to EXCLUDE opposites — because an OPPOSING
+    solution can score HIGHER cosine than a real paraphrase ('raise temp' vs 'lower temp'), which cosine alone
+    would wrongly merge."""
+    if cos < DECIDE_SAME_SOLUTION_COSINE:
+        return False
+    return not _decide_contradiction((a or "").strip(), (b or "").strip())
 
 
 def _worth_band(score):
@@ -3547,6 +3564,23 @@ def _decide_classify(text, ctx=""):
     t = (text or "").strip()
     if len(t) < 4:
         return {"is_solution": False, "statement": "", "kind": "yapping"}
+    # DETERMINISM (the fix for 'same text classified Statement here, Solution there'): hosted models (GLM /
+    # gpt-oss) are NOT byte-reproducible even at temp=0, so the SAME signal could classify differently per call.
+    # Cache the verdict by content-hash of the NORMALISED text + initiative context → the same signal ALWAYS
+    # gets the same label (and a cache hit skips the slow model call entirely).
+    import hashlib
+    _ck = hashlib.sha1((" ".join(t.lower().split())[:4000] + "||" + (ctx or "")[:1400]).encode("utf-8")).hexdigest()
+    _cdir = os.path.expanduser("~/.cache/atmos_kg")
+    _cpath = os.path.join(_cdir, f"decclass_{_ck}.json")
+    if DECIDE_CLASSIFY_CACHE:
+        try:
+            if os.path.exists(_cpath):
+                with open(_cpath, "r", encoding="utf-8") as _fh:
+                    _hit = json.load(_fh)
+                if isinstance(_hit, dict) and _hit.get("kind"):
+                    return _hit
+        except Exception:                                            # noqa: BLE001
+            pass
     sys = ("You classify ONE workplace signal (a chat message / note / transcript line) for a SPECIFIC product "
            "initiative — its context is given below. Judge the signal RELATIVE TO THIS INITIATIVE, not generically. "
            "Labels: 'solution' (proposes a concrete fix / action / change that would address THIS initiative's "
@@ -3564,10 +3598,18 @@ def _decide_classify(text, ctx=""):
             kind = "statement"
         stmt = (obj.get("statement") or "").strip()[:600]
         is_sol = (kind == "solution") and bool(stmt)
-        return {"is_solution": is_sol, "statement": stmt if is_sol else "", "kind": kind}
+        result = {"is_solution": is_sol, "statement": stmt if is_sol else "", "kind": kind}
+        if DECIDE_CLASSIFY_CACHE:   # persist so the SAME text is never re-classified to a different label
+            try:
+                os.makedirs(_cdir, exist_ok=True)
+                with open(_cpath, "w", encoding="utf-8") as _fh:
+                    json.dump(result, _fh)
+            except Exception:                                        # noqa: BLE001
+                pass
+        return result
     except Exception as e:                                            # noqa: BLE001
         print("decide classify failed:", e)
-        return {"is_solution": False, "statement": "", "kind": "statement"}
+        return {"is_solution": False, "statement": "", "kind": "statement"}   # NOT cached — a transient failure must not stick
 
 
 def _decide_worth_prose(sig_stmt, sol_stmt, relation):
@@ -3702,26 +3744,43 @@ def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, mark
         else:
             sig_v = cur_v = prob_v = None
             other_vecs = [None] * len(others)
-        cur_cos = _dec_cos(sig_v, cur_v)
-        if _decide_contradiction(current.get("statement") or "", stmt):
-            relation = "contradicts"
-        elif cur_cos >= DECIDE_ALIGN_COSINE:
+        # SAME-SOLUTION semantic dedup (priority): is this solution-signal talking about the SAME solution as
+        # one we ALREADY have — different words, same meaning? Compare it to EVERY existing solution and take the
+        # best match above the "same solution" line. If matched, FOLD it into that solution (its support count
+        # rises, like a duplicate) instead of creating a new solution. Only if it matches NO existing solution do
+        # we fall through to the relation logic (and possibly seed a genuinely-new solution).
+        all_sols = [current] + others
+        all_vecs = [cur_v] + other_vecs
+        same_i, same_cos = -1, -1.0
+        for i, sv in enumerate(all_vecs):
+            c = _dec_cos(sig_v, sv)
+            if c > same_cos:
+                same_i, same_cos = i, c
+        if same_i >= 0 and _decide_same_solution(stmt, all_sols[same_i].get("statement") or "", same_cos):
+            tsol = all_sols[same_i]   # SAME solution, different words (similar + not contradictory) → fold in, raise its support
+            target_id, target_stmt, target_vec, new_created = tsol.get("id"), tsol.get("statement") or "", all_vecs[same_i], False
             relation = "aligns"
         else:
-            relation = "neither"
-        target_id, target_stmt, target_vec, new_created = current.get("id"), current.get("statement") or "", cur_v, False
-        if relation == "contradicts":
-            best, best_cos, best_vec = None, -1.0, None
-            for s, sv in zip(others, other_vecs):
-                c = _dec_cos(sig_v, sv)
-                if c > best_cos:
-                    best, best_cos, best_vec = s, c, sv
-            if best is not None and best_cos >= DECIDE_ALIGN_COSINE:
-                target_id, target_stmt, target_vec = best.get("id"), best.get("statement") or "", best_vec
-            else:   # no other fits → seed a NEW solution from this signal
-                _it2, new_sid = initiatives.add_solution(iid, {"statement": stmt, "detail": "", "from_signal_id": fid}, target=db)
-                if new_sid:
-                    target_id, target_stmt, target_vec, new_created = new_sid, stmt, sig_v, True
+            cur_cos = _dec_cos(sig_v, cur_v)
+            if _decide_contradiction(current.get("statement") or "", stmt):
+                relation = "contradicts"
+            elif cur_cos >= DECIDE_ALIGN_COSINE:
+                relation = "aligns"
+            else:
+                relation = "neither"
+            target_id, target_stmt, target_vec, new_created = current.get("id"), current.get("statement") or "", cur_v, False
+            if relation == "contradicts":
+                best, best_cos, best_vec = None, -1.0, None
+                for s, sv in zip(others, other_vecs):
+                    c = _dec_cos(sig_v, sv)
+                    if c > best_cos:
+                        best, best_cos, best_vec = s, c, sv
+                if best is not None and best_cos >= DECIDE_ALIGN_COSINE:
+                    target_id, target_stmt, target_vec = best.get("id"), best.get("statement") or "", best_vec
+                else:   # genuinely new (matches no existing solution) → seed a NEW solution from this signal
+                    _it2, new_sid = initiatives.add_solution(iid, {"statement": stmt, "detail": "", "from_signal_id": fid}, target=db)
+                    if new_sid:
+                        target_id, target_stmt, target_vec, new_created = new_sid, stmt, sig_v, True
         # 4) WORTH — new solution: how on-target it is for the problem; else how clearly it backs the target
         wscore = _dec_cos(sig_v, prob_v) if new_created else _dec_cos(sig_v, target_vec)
         band = _worth_band(wscore)
@@ -4160,7 +4219,7 @@ INITIATIVE_AUTO_UPDATE = os.environ.get("INITIATIVE_AUTO_UPDATE", "0") == "1"
 # gpt-oss-120b at reasoning_effort=low → ~0.9s and reliable structured output. (step-3.7-flash is a pure-
 # reasoning model whose `content` comes back empty — unusable for JSON; mistral-small isn't on the NVIDIA
 # endpoint — both verified. The DECISION is deterministic cosine anyway; the model only writes the 'why'.)
-INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "openai/gpt-oss-120b")
+INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "z-ai/glm-5.1")
 # when GLM fails (e.g. a 429), fall back to a SECOND reasoning model (Step-3.7-flash, always-thinking) before
 # the cosine/heuristic — so a transient GLM outage still yields a real AI verdict.
 INITIATIVE_CORRELATE_FALLBACK_MODEL = os.environ.get("INITIATIVE_CORRELATE_FALLBACK_MODEL", "stepfun-ai/step-3.7-flash")
@@ -9911,3 +9970,5 @@ if SCRAPE_DETACHED:
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=True)
+
+
