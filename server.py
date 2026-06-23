@@ -3766,7 +3766,7 @@ def _decide_classify(text, ctx="", ctx_key=None):
     # hypotheses, which used to change the key and silently re-classify the same text to a different label).
     import hashlib
     _key_ctx = (ctx_key if ctx_key is not None else ctx) or ""
-    _ck = hashlib.sha1((" ".join(t.lower().split())[:4000] + "||" + _key_ctx[:800]).encode("utf-8")).hexdigest()
+    _ck = hashlib.sha1((f"v{_DECIDE_CLASSIFY_V}||" + " ".join(t.lower().split())[:4000] + "||" + _key_ctx[:800]).encode("utf-8")).hexdigest()
     _cdir = os.path.expanduser("~/.cache/atmos_kg")
     _cpath = os.path.join(_cdir, f"decclass_{_ck}.json")
     if DECIDE_CLASSIFY_CACHE:
@@ -3778,12 +3778,16 @@ def _decide_classify(text, ctx="", ctx_key=None):
                     return _hit
         except Exception:                                            # noqa: BLE001
             pass
-    sys = ("You classify ONE workplace signal (a chat message / note / transcript line) for a SPECIFIC product "
-           "initiative — its context is given below. Judge the signal RELATIVE TO THIS INITIATIVE, not generically. "
-           "Labels: 'solution' (proposes a concrete fix / action / change that would address THIS initiative's "
-           "problem), 'statement' (an observation, fact, complaint, finding, or status about the problem — but NO "
-           "proposed fix), 'yapping' (noise / chit-chat / unrelated to this initiative). Use the context to decide "
-           "accurately. If it IS a solution, write a crisp one-line normalized solution statement (what to do). "
+    sys = ("You classify ONE workplace signal (a chat message / note / transcript line). The initiative's context "
+           "is given below ONLY to help you understand the domain and phrase a crisp solution — do NOT require the "
+           "signal to relate to the initiative (relatedness is judged separately). Labels: "
+           "'solution' = it PROPOSES a concrete fix / action / change / course of action (someone suggesting to DO "
+           "something) — label it 'solution' EVEN IF it has nothing to do with this initiative (e.g. 'we should "
+           "optimize the auth code', 'add Klarna as a payment gateway' are solutions even for a DTF-printing "
+           "initiative); "
+           "'statement' = an observation, fact, complaint, finding, opinion, or status with NO proposed action; "
+           "'yapping' = pure noise / chit-chat / greeting with no observation and no proposal. "
+           "If it IS a solution, write a crisp one-line normalized statement of what to do. "
            "Return ONLY JSON: {\"kind\":\"solution|statement|yapping\",\"statement\":\"...\"}.")
     user = (f"INITIATIVE CONTEXT:\n{ctx}\n\nSIGNAL TO CLASSIFY:\n{t[:1500]}" if ctx else t[:1500])
     try:
@@ -3879,7 +3883,7 @@ def _decide_classify_dedup(it, iid, fid, text, db):
         return {"applied": True, "is_solution": False, "dupe_of": dupe["id"], "count": 0, "hash": h, "kind": "dupe"}, True
     cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it))   # ctx in the prompt; STABLE key for caching
     return {"applied": True, "is_solution": bool(cls.get("is_solution")), "statement": cls.get("statement") or "",
-            "kind": cls.get("kind") or "statement", "count": 1, "hash": h}, False
+            "kind": cls.get("kind") or "statement", "count": 1, "hash": h, "cls_v": _DECIDE_CLASSIFY_V}, False
 
 
 def _decide_classify_for_create(it, iid, text, db):
@@ -3920,12 +3924,21 @@ def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, mark
             f = {}
         meta = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
         eligible = bool((verdict or {}).get("correlated")) or bool(marked) or bool(f.get("marked_evidence"))
-        # idempotent: skip if already processed — UNLESS it just became eligible (PM marked it) and isn't attached yet
-        if meta.get("applied") and not (eligible and meta.get("is_solution") and not meta.get("attached_solution")):
+        # a statement/yapping signal labeled by an OLDER classifier version → RE-classify (the v2 prompt now also
+        # recognizes solution-proposals that are unrelated to this initiative). Dupes/solutions are left as-is.
+        stale = (meta.get("applied") and _si(meta.get("cls_v")) < _DECIDE_CLASSIFY_V
+                 and not meta.get("dupe_of") and (meta.get("kind") in ("statement", "yapping")))
+        # idempotent: skip if already processed — UNLESS it became eligible (PM marked it) and isn't attached, OR it's stale
+        if meta.get("applied") and not stale and not (eligible and meta.get("is_solution") and not meta.get("attached_solution")):
             return
-        # 1) DEDUP + CLASSIFY — reuse a PRE-SET classification (computed at create, so the signal showed
-        # already-classified) when present; otherwise run the dedup+classify pipeline now.
-        if meta.get("applied"):
+        # 1) DEDUP + CLASSIFY — reuse a PRE-SET classification when present + fresh; RE-classify in place when stale
+        # (classify only — keep the existing hash/count, no dedup re-bump); else run the full dedup+classify pipeline.
+        if stale:
+            _cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it))
+            base = {**meta, "is_solution": bool(_cls.get("is_solution")),
+                    "statement": _cls.get("statement") or meta.get("statement") or "",
+                    "kind": _cls.get("kind") or "statement", "cls_v": _DECIDE_CLASSIFY_V}
+        elif meta.get("applied"):
             base = meta                                              # already classified (e.g. at create) — reuse
         else:
             base, is_dupe = _decide_classify_dedup(it, iid, fid, t, db)
@@ -4134,6 +4147,9 @@ def _score_signals_async(iid, db, viewer_id, stamp_done=False):
 #    column + the Decide pipeline have data. INDEPENDENT of the correlation backfill (existing signals are
 #    already correlated, so that one skips them). One-time per initiative (sol_label_backfill_v). ──
 _DECIDE_LABEL_V = 1
+# Classifier version — bump when the classify PROMPT changes so stale statement/yapping signals re-classify
+# (v2: 'solution' is the speech act — proposes a fix/action — independent of whether it relates to the initiative).
+_DECIDE_CLASSIFY_V = 2
 _DECIDE_LABELING = set()
 _DECIDE_LABELING_LOCK = threading.Lock()
 DECIDE_BACKFILL_CAP = int(os.environ.get("DECIDE_BACKFILL_CAP", "80"))
@@ -4154,7 +4170,11 @@ def _decide_unlabeled_files(iid, db, viewer_id):
         if f.get("visibility") == "restricted" and str(viewer_id or "") not in [str(x) for x in (f.get("audience") or [])]:
             continue
         sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
-        if not sm.get("applied"):
+        # unlabeled OR labeled by an older classifier version (stale statement/yapping → re-classify under v2;
+        # dupes + already-solution signals are left alone, so no count re-bump and no wasted re-runs)
+        stale = (sm.get("applied") and _si(sm.get("cls_v")) < _DECIDE_CLASSIFY_V
+                 and not sm.get("dupe_of") and (sm.get("kind") in ("statement", "yapping")))
+        if (not sm.get("applied")) or stale:
             out.append(f)
     return out
 

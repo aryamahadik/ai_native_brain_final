@@ -221,3 +221,21 @@ initiative-wide number never moved. Added a CORROBORATION boost (server.py):
 - Frontend: hypothesis card shows "+N from solutions" chip; intro explains "X% = base Y% + Z from aligned solutions".
 - Verified live (in_227f9982a2fa, 1 aligned cluster ×3): initiative 22%→27% (+5); H2 17%→26% (+9). Diminishing + capped.
   Knobs: INITIATIVE_CONF_CEIL / HYP_SOL_BOOST_MAX / HYP_SOL_SCALE / INIT_SOL_BOOST_MAX / INIT_SOL_SCALE.
+
+### "solution" is the SPEECH ACT, not initiative-relatedness (2026-06-23)
+User: an unrelated proposal ("optimize the auth code", "add Klarna as a payment gateway") that IS a solution should
+be labeled Solution (so noise/statement/solution applies to UNRELATED signal clusters too, not just related ones).
+The old `_decide_classify` prompt required a solution to "address THIS initiative's problem", so unrelated proposals
+fell to yapping/statement. Fix (classification path only):
+- PROMPT (`_decide_classify`): 'solution' = PROPOSES a concrete fix/action/change — label it solution EVEN IF
+  unrelated to the initiative (relatedness is judged separately); 'statement' = observation/finding, NO proposal;
+  'yapping' = pure noise. Context still feeds the prompt for domain/phrasing, not the label.
+- VERSIONED so existing mislabels re-classify: `_DECIDE_CLASSIFY_V=2` in the classify cache key; `solution_meta.cls_v`
+  stamped; `_decide_unlabeled_files` re-queues stale (`cls_v<V`) NON-dupe statement/yapping signals only;
+  `_decide_process_signal` re-classifies those IN PLACE (classify-only — keeps hash/count, NO dedup re-bump). Dupes +
+  already-solution signals untouched (no count inflation, no wasted GLM).
+- Uncorrelated re-classified solutions are NOT auto-attached (not eligible) — they just become no-correlation solution
+  clusters (markable → Decide), exactly as designed.
+- Verified live (in_227f9982a2fa): "optimize auth code" + "add payment gateway" yapping→SOLUTION (cls_v=2); 3
+  observations stayed statement; they now appear as 2 NO-CORRELATION solution clusters. Frontend unchanged (the
+  records "Solution?" column + no-correlation clusters already read is_solution). HTTP 200.
