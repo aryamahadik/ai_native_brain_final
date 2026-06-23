@@ -348,6 +348,7 @@ def _shape(r, detail=False):
         out["solutions_v"] = _int(r.get("solutions_v"))
         out["solutions_polish"] = r.get("solutions_polish") if isinstance(r.get("solutions_polish"), dict) else {}
         out["current_solution_id"] = r.get("current_solution_id") or ""
+        out["sol_label_backfill_v"] = _int(r.get("sol_label_backfill_v"))   # one-time Decide-labeling backfill guard
         out["removed_signal_ids"] = r.get("removed_signal_ids") if isinstance(r.get("removed_signal_ids"), list) else []
         out["corr_backfill_v"] = _int(r.get("corr_backfill_v"))
         out["file_insights"] = r.get("file_insights") if isinstance(r.get("file_insights"), list) else []

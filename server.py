@@ -1783,7 +1783,7 @@ def _apply_transcript_to_initiative(it, iid, title, text, db):
         ins = (assess.get("insight") or "").strip()
         if ins:
             changes["insight"] = {"text": ins[:280], "file": (title or "Meeting")[:120], "at": initiatives.store._now()}
-        if changes:
+        if changes and INITIATIVE_AUTO_UPDATE:   # direct initiative update is OFF by default — signals flow to Decide/correlation only
             try:
                 new_it, diff = initiatives.apply_file_update(iid, changes, target=db)
                 if diff:
@@ -1840,30 +1840,39 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
                 continue
             md = _organize_chat_message(text, it.get("name") or "")
             blocks = initiatives.files.markdown_to_blocks(md)
-            assess = _assess_initiative_file(it, f"Chat note from {who}", md)
-            applied = {"updated": False, "changes": [], "summary": assess.get("summary", ""),
-                       "confidence_reason": assess.get("confidence_reason", "")}
-            if assess.get("relevant") and assess.get("fresh"):
-                changes = {}
-                delta = _si(assess.get("confidence_delta"))
-                if delta:
-                    changes["confidence_delta"] = max(-25, min(25, delta))   # applied atomically inside the lock
-                pr = (assess.get("problem_refinement") or "").strip()
-                if pr:
-                    changes["problem_statement"] = {"what": pr[:280]}
-                ins = (assess.get("insight") or "").strip()
-                if ins:
-                    changes["insight"] = {"text": ins[:280], "file": f"Chat — {who}"[:120], "at": initiatives.store._now()}
-                if changes:
-                    try:
-                        _new_it, diff = initiatives.apply_file_update(iid, changes, target=db)
-                        if diff:
-                            applied = {"updated": True, "changes": diff, "summary": assess.get("summary", ""),
-                                       "confidence_reason": assess.get("confidence_reason", "")}
-                    except Exception as e:                    # noqa: BLE001
-                        print("chat tag apply_file_update failed:", e)
-            freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
-                         "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
+            # Direct initiative auto-update is OFF by default → skip the (otherwise wasted) freshness-assessment
+            # LLM call entirely. A new signal flows ONLY into correlation / Decide. Big latency win.
+            applied = {"updated": False, "changes": [], "summary": "", "confidence_reason": ""}
+            freshness = {"relevant": True, "fresh": True, "reason": "", "summary": ""}
+            if INITIATIVE_AUTO_UPDATE:
+                assess = _assess_initiative_file(it, f"Chat note from {who}", md)
+                freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
+                             "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
+                applied = {"updated": False, "changes": [], "summary": assess.get("summary", ""),
+                           "confidence_reason": assess.get("confidence_reason", "")}
+                if assess.get("relevant") and assess.get("fresh"):
+                    changes = {}
+                    delta = _si(assess.get("confidence_delta"))
+                    if delta:
+                        changes["confidence_delta"] = max(-25, min(25, delta))
+                    pr = (assess.get("problem_refinement") or "").strip()
+                    if pr:
+                        changes["problem_statement"] = {"what": pr[:280]}
+                    ins = (assess.get("insight") or "").strip()
+                    if ins:
+                        changes["insight"] = {"text": ins[:280], "file": f"Chat — {who}"[:120], "at": initiatives.store._now()}
+                    if changes:
+                        try:
+                            _new_it, diff = initiatives.apply_file_update(iid, changes, target=db)
+                            if diff:
+                                applied = {"updated": True, "changes": diff, "summary": assess.get("summary", ""),
+                                           "confidence_reason": assess.get("confidence_reason", "")}
+                        except Exception as e:                # noqa: BLE001
+                            print("chat tag apply_file_update failed:", e)
+            # PRE-SCORE: correlate + classify the signal BEFORE create_file, so it appears in its CORRECT
+            # bucket (related/unrelated) WITH its solution label immediately — never a "scoring…" state.
+            verdict = _correlate_signal_to_initiative(it, md, source="chat", fid="", db=db, freshness=freshness)
+            sol_meta = _decide_classify_for_create(it, iid, md, db)
             file_rec = None
             try:
                 file_rec = initiatives.files.create_file(iid, {
@@ -1873,15 +1882,16 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
                     "excerpt": initiatives.files.blocks_excerpt(blocks),
                     "freshness": freshness, "applied": applied,
                     "visibility": "workspace", "by": author or None,
+                    "correlation": verdict, "solution_meta": sol_meta,   # already scored + classified at create
                 }, target=db)
             except Exception as e:                            # noqa: BLE001
                 print("chat tag initiative file failed:", e)
-            # Validate → Evidence: correlate this NEW signal vs the initiative + its hypotheses (one bounded
-            # GLM call), route it into the hypothesis ledger, and persist the verdict on the signal.
+            # enrich (hypothesis routing + validate-graph node + Decide attach) — reuse the precomputed verdict
             try:
                 fid = (file_rec or {}).get("id")
-                if fid:   # score + route + persist + append graph node — ALL at ingest (read is pure)
-                    _persist_signal_correlation(it, iid, fid, md, "chat", freshness, db, label=label)
+                if fid:
+                    _persist_signal_correlation(it, iid, fid, md, "chat", freshness, db, label=label,
+                                                verdict=verdict, skip_if_applied=False)
             except Exception as e:                            # noqa: BLE001
                 print("chat tag correlate failed:", e)
             try:
@@ -1955,6 +1965,10 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                 it = initiatives.get_initiative(iid, target=db, detail=True)
                 if it:
                     applied, freshness, _out = _apply_transcript_to_initiative(it, iid, title, text, db)
+                    # PRE-SCORE: correlate + classify before create_file so the transcript signal shows already
+                    # scored + classified in its correct bucket (no "scoring…").
+                    t_verdict = _correlate_signal_to_initiative(it, text, source="transcript", fid="", db=db, freshness=freshness)
+                    t_sol_meta = _decide_classify_for_create(it, iid, text, db)
                     t_file_rec = None
                     try:
                         t_file_rec = initiatives.files.create_file(iid, {
@@ -1964,16 +1978,17 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                             "excerpt": initiatives.files.blocks_excerpt(body_blocks),
                             "freshness": freshness, "applied": applied,
                             "visibility": "restricted", "audience": audience,
+                            "correlation": t_verdict, "solution_meta": t_sol_meta,   # already scored + classified at create
                         }, target=db)
                     except Exception as e:                        # noqa: BLE001
                         print("transcript initiative file failed:", e)
-                    # Validate → Evidence: correlate this transcript signal vs the initiative + its hypotheses,
-                    # route it into the hypothesis ledger, persist the verdict (one bounded GLM call).
+                    # enrich (hypothesis routing + restricted graph node + Decide attach) — reuse the verdict
                     try:
                         tfid = (t_file_rec or {}).get("id")
-                        if tfid:   # score + route + persist + append (restricted) graph node — ALL at ingest
+                        if tfid:
                             _persist_signal_correlation(it, iid, tfid, text, "transcript", freshness, db,
-                                                        label=f"Transcript — {title}", restricted=True, audience=audience)
+                                                        label=f"Transcript — {title}", restricted=True, audience=audience,
+                                                        verdict=t_verdict, skip_if_applied=False)
                     except Exception as e:                        # noqa: BLE001
                         print("transcript correlate failed:", e)
                     try:
@@ -2216,6 +2231,10 @@ def get_initiative_ep(iid: str):
         it["signal_clusters"] = []
     try:
         _maybe_backfill_legacy_signals(iid, it)
+    except Exception:                            # noqa: BLE001
+        pass
+    try:
+        _maybe_label_signals(iid, it)            # one-time Decide dedup+classify so the records "Solution?" column fills in
     except Exception:                            # noqa: BLE001
         pass
     return {"ok": True, "initiative": it}
@@ -3260,8 +3279,8 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
 # →another/new, neither→current — each with a 4-level worth verdict (ML cosine + AI 'how it helps' prose).
 _DEC_BUILD_VERSION = 1
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
-DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "openai/gpt-oss-120b")
-DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "openai/gpt-oss-120b")   # cheap per-signal classify
+DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "openai/gpt-oss-120b")        # one-time at create → strong model OK
+DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "openai/gpt-oss-120b")   # FAST (reasoning_effort=low ~0.9s) + reliable JSON
 DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "openai/gpt-oss-120b")
 DECIDE_DUPE_COSINE = float(os.environ.get("DECIDE_DUPE_COSINE", "0.90"))     # ≥ this vs an existing solution-signal = a duplicate (bump count)
 DECIDE_ALIGN_COSINE = float(os.environ.get("DECIDE_ALIGN_COSINE", "0.52"))   # ≥ this vs a solution = aligns
@@ -3496,22 +3515,49 @@ def initiative_select_solution_ep(iid: str, sid: str, req: SolutionSelect):
     return _sol_envelope(cards, it2)
 
 
-def _decide_classify(text):
-    """Cheap LLM: is this signal a SOLUTION (proposes a fix/action), a STATEMENT (observation, no fix), or
-    YAPPING (noise)? If a solution, extract a crisp normalized statement. Returns {is_solution, statement,
-    kind}. Fallback-safe."""
+def _decide_ctx(it):
+    """Compact INVESTIGATION CONTEXT for the classifier — so it judges a signal RELATIVE to THIS initiative
+    (its problem + root cause + hypotheses) instead of generically. This is the cure for statement/yapping/
+    solution misclassification: 'change the machine' reads as a SOLUTION once the model knows the initiative is
+    about DTF print defects, but as noise without that context."""
+    if not isinstance(it, dict):
+        return ""
+    ps = it.get("problem_statement") if isinstance(it.get("problem_statement"), dict) else {}
+    snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
+    name = (it.get("name") or "").strip()
+    problem = (ps.get("what") or "").strip()
+    root = (snap.get("root_cause") or "").strip()
+    query = ((it.get("source") or {}).get("query") or "").strip()
+    hyps = it.get("hypotheses_src") if isinstance(it.get("hypotheses_src"), list) else []
+    hyp_lines = "; ".join((h.get("statement") or "")[:140] for h in hyps[:4] if isinstance(h, dict) and h.get("statement"))
+    parts = []
+    if name: parts.append(f"Initiative: {name}")
+    if query and query != name: parts.append(f"Investigation question: {query}")
+    if problem: parts.append(f"Problem: {problem}")
+    if root: parts.append(f"Root cause (found by the investigation): {root}")
+    if hyp_lines: parts.append(f"Leading hypotheses: {hyp_lines}")
+    return "\n".join(parts)[:1400]
+
+
+def _decide_classify(text, ctx=""):
+    """Cheap LLM, CONTEXT-AWARE: relative to a SPECIFIC initiative, is this signal a SOLUTION (proposes a fix/
+    action for the problem), a STATEMENT (an observation/finding about it, no fix), or YAPPING (noise/unrelated)?
+    If a solution, extract a crisp normalized statement. `ctx` = the initiative's investigation context (see
+    _decide_ctx). Returns {is_solution, statement, kind}. Fallback-safe."""
     t = (text or "").strip()
     if len(t) < 4:
         return {"is_solution": False, "statement": "", "kind": "yapping"}
-    sys = ("Classify ONE workplace signal (a chat message / note / transcript line) for a product team. Is it "
-           "proposing a SOLUTION — a concrete fix, action, or change to make? Labels: 'solution' (proposes a "
-           "concrete fix/action), 'statement' (an observation, fact, complaint, or status — no proposed fix), "
-           "'yapping' (noise / chit-chat / irrelevant). If it IS a solution, write a crisp one-line normalized "
-           "solution statement (what to do). Return ONLY JSON: {\"kind\":\"solution|statement|yapping\","
-           "\"statement\":\"...\"}.")
+    sys = ("You classify ONE workplace signal (a chat message / note / transcript line) for a SPECIFIC product "
+           "initiative — its context is given below. Judge the signal RELATIVE TO THIS INITIATIVE, not generically. "
+           "Labels: 'solution' (proposes a concrete fix / action / change that would address THIS initiative's "
+           "problem), 'statement' (an observation, fact, complaint, finding, or status about the problem — but NO "
+           "proposed fix), 'yapping' (noise / chit-chat / unrelated to this initiative). Use the context to decide "
+           "accurately. If it IS a solution, write a crisp one-line normalized solution statement (what to do). "
+           "Return ONLY JSON: {\"kind\":\"solution|statement|yapping\",\"statement\":\"...\"}.")
+    user = (f"INITIATIVE CONTEXT:\n{ctx}\n\nSIGNAL TO CLASSIFY:\n{t[:1500]}" if ctx else t[:1500])
     try:
-        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": t[:1500]}],
-                               max_tokens=200, model=DECIDE_CLASSIFY_MODEL, reasoning_effort="low", seed=5)
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
+                               max_tokens=220, model=DECIDE_CLASSIFY_MODEL, reasoning_effort="low", seed=5)
         obj = _parse_json_obj(out) or {}
         kind = str(obj.get("kind") or "").lower()
         if kind not in ("solution", "statement", "yapping"):
@@ -3542,6 +3588,64 @@ def _decide_hash(t):
     return hashlib.sha1(" ".join((t or "").lower().split())[:4000].encode("utf-8")).hexdigest()
 
 
+def _decide_classify_dedup(it, iid, fid, text, db):
+    """DEDUP (content-hash → cosine vs existing solution-signals) + cheap CLASSIFY (solution/statement/yapping).
+    Returns (base_meta, is_dupe). On a dupe, bumps the matched signal's count (+ keeps its attachment current)
+    and returns its dupe meta. Used BEFORE create (so the signal shows already-classified, no "scoring…") AND
+    inside _decide_process_signal. fid='' when the signal isn't created yet (dedups vs existing only)."""
+    t = (text or "").strip()
+    h = _decide_hash(t)
+    try:
+        others = [g for g in initiatives.files.list_files(iid, target=db)
+                  if isinstance(g, dict) and g.get("id") != fid
+                  and isinstance(g.get("solution_meta"), dict) and g["solution_meta"].get("applied")
+                  and not g["solution_meta"].get("dupe_of")]
+    except Exception:                                                # noqa: BLE001
+        others = []
+    dupe = next((g for g in others if g["solution_meta"].get("hash") == h), None)
+    if dupe is None:
+        sol_others = [g for g in others if g["solution_meta"].get("is_solution") and g["solution_meta"].get("statement")]
+        if sol_others:
+            vecs = _dec_embed([t] + [g["solution_meta"]["statement"] for g in sol_others])
+            if vecs:
+                dupe = next((g for g, gv in zip(sol_others, vecs[1:]) if _dec_cos(vecs[0], gv) >= DECIDE_DUPE_COSINE), None)
+    if dupe is not None:
+        gm = dupe["solution_meta"]
+        newcount = initiatives.files.bump_solution_count(iid, dupe["id"], target=db) or (int(gm.get("count") or 1) + 1)
+        if gm.get("attached_solution"):   # keep the solution's attachment count current
+            try:
+                initiatives.attach_signal_to_solution(iid, gm["attached_solution"], {
+                    "signal_id": dupe["id"], "relation": gm.get("relation") or "neither", "worth": gm.get("worth") or "grey",
+                    "worth_score": gm.get("worth_score"), "how": gm.get("how") or "", "count": newcount,
+                    "source": dupe.get("kind") or "chat", "label": dupe.get("name") or "", "at": initiatives.store._now()}, target=db)
+            except Exception as e:                                   # noqa: BLE001
+                print("decide dupe re-attach failed:", e)
+        return {"applied": True, "is_solution": False, "dupe_of": dupe["id"], "count": 0, "hash": h, "kind": "dupe"}, True
+    cls = _decide_classify(t, _decide_ctx(it))   # CONTEXT-AWARE — classify relative to THIS initiative
+    return {"applied": True, "is_solution": bool(cls.get("is_solution")), "statement": cls.get("statement") or "",
+            "kind": cls.get("kind") or "statement", "count": 1, "hash": h}, False
+
+
+def _decide_classify_for_create(it, iid, text, db):
+    """Pre-create label: classify + dedup a signal BEFORE its file exists, so create_file persists the
+    solution_meta and the signal appears ALREADY classified (no "scoring…"). When the Decide feature is OFF
+    it returns {} (no label). When it's ON it ALWAYS returns an `applied` label — on any failure it falls back
+    to a plain 'statement' rather than {} (an empty meta is what left signals stuck on "scoring…" forever)."""
+    if not DECIDE_INTAKE_ENABLED:
+        return {}
+    t = (text or "").strip()
+    fallback = {"applied": True, "is_solution": False, "statement": "", "kind": "statement",
+                "count": 1, "hash": _decide_hash(t)}
+    if not t:
+        return fallback
+    try:
+        base, _is_dupe = _decide_classify_dedup(it, iid, "", t, db)
+        return base or fallback
+    except Exception as e:                                           # noqa: BLE001
+        print("decide classify-for-create failed (fallback to 'statement'):", e)
+        return fallback
+
+
 def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, marked=False, db=None, label=""):
     """Decide intake for ONE new signal: dedup → cheap classify (solution / statement / yapping) → if a SOLUTION
     and eligible (correlated OR PM-marked), attach to a solution (aligns→current, contradicts→another/new,
@@ -3563,56 +3667,29 @@ def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, mark
         # idempotent: skip if already processed — UNLESS it just became eligible (PM marked it) and isn't attached yet
         if meta.get("applied") and not (eligible and meta.get("is_solution") and not meta.get("attached_solution")):
             return
-        h = _decide_hash(t)
-        sig_vec = None
-        # 1) DEDUP — content-hash, then cosine vs the initiative's existing classified solution-signals
-        if not meta.get("applied"):
-            try:
-                others = [g for g in initiatives.files.list_files(iid, target=db)
-                          if isinstance(g, dict) and g.get("id") != fid
-                          and isinstance(g.get("solution_meta"), dict) and g["solution_meta"].get("applied")
-                          and not g["solution_meta"].get("dupe_of")]
-            except Exception:                                        # noqa: BLE001
-                others = []
-            dupe = next((g for g in others if g["solution_meta"].get("hash") == h), None)
-            if dupe is None:
-                sol_others = [g for g in others if g["solution_meta"].get("is_solution") and g["solution_meta"].get("statement")]
-                if sol_others:
-                    vecs = _dec_embed([t] + [g["solution_meta"]["statement"] for g in sol_others])
-                    if vecs:
-                        sig_vec = vecs[0]
-                        dupe = next((g for g, gv in zip(sol_others, vecs[1:]) if _dec_cos(sig_vec, gv) >= DECIDE_DUPE_COSINE), None)
-            if dupe is not None:
-                gm = dupe["solution_meta"]
-                newcount = initiatives.files.bump_solution_count(iid, dupe["id"], target=db) or (int(gm.get("count") or 1) + 1)
-                if gm.get("attached_solution"):   # keep the solution's attachment count current
-                    try:
-                        initiatives.attach_signal_to_solution(iid, gm["attached_solution"], {
-                            "signal_id": dupe["id"], "relation": gm.get("relation") or "neither",
-                            "worth": gm.get("worth") or "grey", "worth_score": gm.get("worth_score"),
-                            "how": gm.get("how") or "", "count": newcount,
-                            "source": dupe.get("kind") or "chat", "label": dupe.get("name") or "",
-                            "at": initiatives.store._now()}, target=db)
-                    except Exception as e:                            # noqa: BLE001
-                        print("decide dupe re-attach failed:", e)
-                initiatives.files.set_solution_meta(iid, fid, {"applied": True, "is_solution": False,
-                    "dupe_of": dupe["id"], "count": 0, "hash": h, "kind": "dupe"}, target=db)
+        # 1) DEDUP + CLASSIFY — reuse a PRE-SET classification (computed at create, so the signal showed
+        # already-classified) when present; otherwise run the dedup+classify pipeline now.
+        if meta.get("applied"):
+            base = meta                                              # already classified (e.g. at create) — reuse
+        else:
+            base, is_dupe = _decide_classify_dedup(it, iid, fid, t, db)
+            if is_dupe:
+                initiatives.files.set_solution_meta(iid, fid, base, target=db)
                 return
-        # 2) CLASSIFY (reuse a prior classification if this is a re-process after marking)
-        cls = meta if (meta.get("applied") and meta.get("is_solution")) else _decide_classify(t)
-        base = {"applied": True, "is_solution": bool(cls.get("is_solution")), "statement": cls.get("statement") or "",
-                "kind": cls.get("kind") or "statement", "count": int(meta.get("count") or 1), "hash": h}
-        if not base["is_solution"]:
+        if not base.get("is_solution"):
             initiatives.files.set_solution_meta(iid, fid, base, target=db)
             return
         if not eligible:   # a solution, but not in scope yet (uncorrelated + unmarked) — store, don't attach
             initiatives.files.set_solution_meta(iid, fid, base, target=db)
             return
+        # PERSIST THE LABEL NOW — before the risky attach (embeddings / NLI / add_solution / attach). If any of
+        # those throw, the signal is STILL labeled (no "scoring…"); the attach just enriches it. This is the key
+        # fix: the label no longer depends on the whole attach succeeding.
+        initiatives.files.set_solution_meta(iid, fid, base, target=db)
         # 3) ATTACH — vs the PM's current solution (default to the first solution if none picked yet)
         src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
         if not src:
-            initiatives.files.set_solution_meta(iid, fid, base, target=db)
-            return
+            return   # already labeled above; no solutions to attach to yet
         cur_id = (it.get("current_solution_id") or "").strip()
         current = next((s for s in src if isinstance(s, dict) and s.get("id") == cur_id), None) or src[0]
         others = [s for s in src if isinstance(s, dict) and s.get("id") != current.get("id")]
@@ -3778,6 +3855,106 @@ def _score_signals_async(iid, db, viewer_id, stamp_done=False):
                 _SIG_SCORING.discard(key)
 
     threading.Thread(target=_run, daemon=True).start()
+
+
+# ── Decide-LABEL backfill: run the dedup + solution/not classify on every signal so the records "Solution?"
+#    column + the Decide pipeline have data. INDEPENDENT of the correlation backfill (existing signals are
+#    already correlated, so that one skips them). One-time per initiative (sol_label_backfill_v). ──
+_DECIDE_LABEL_V = 1
+_DECIDE_LABELING = set()
+_DECIDE_LABELING_LOCK = threading.Lock()
+DECIDE_BACKFILL_CAP = int(os.environ.get("DECIDE_BACKFILL_CAP", "80"))
+DECIDE_BACKFILL_CONC = int(os.environ.get("DECIDE_BACKFILL_CONC", "2"))
+
+
+def _decide_unlabeled_files(iid, db, viewer_id):
+    """Signal files whose Decide classification hasn't run yet (solution_meta not applied), respecting the
+    restricted-transcript audience. Newest-first (most recent labeled soonest)."""
+    try:
+        files = initiatives.files.list_files(iid, target=db)
+    except Exception:                                            # noqa: BLE001
+        return []
+    out = []
+    for f in files:
+        if (f.get("kind") or "") not in ("chat", "transcript", "file"):
+            continue
+        if f.get("visibility") == "restricted" and str(viewer_id or "") not in [str(x) for x in (f.get("audience") or [])]:
+            continue
+        sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+        if not sm.get("applied"):
+            out.append(f)
+    return out
+
+
+def _decide_label_one(iid, f, it, db):
+    fid = f.get("id")
+    try:
+        full = initiatives.files.get_file(iid, fid, target=db) or f
+        text = _blocks_text(full.get("blocks")) or full.get("excerpt") or full.get("name") or ""
+        cor = full.get("correlation") if isinstance(full.get("correlation"), dict) else {}
+        _decide_process_signal(it, iid, fid, text, source=(full.get("kind") or "chat"),
+                               verdict=cor, marked=bool(full.get("marked_evidence")), db=db, label=full.get("name") or "")
+    except Exception as e:                                        # noqa: BLE001
+        print("decide label one failed:", e)
+
+
+def _decide_label_async(iid, db, viewer_id, stamp_done=False):
+    """Background Decide-label pass over un-classified signals (bounded concurrency, double-spawn guarded).
+    Re-reads the initiative between groups so each new signal-born solution is visible to the next group."""
+    if not DECIDE_INTAKE_ENABLED:
+        return
+    key = f"{db}:{iid}"
+    with _DECIDE_LABELING_LOCK:
+        if key in _DECIDE_LABELING:
+            return
+        _DECIDE_LABELING.add(key)
+
+    def _run():
+        try:
+            pending = _decide_unlabeled_files(iid, db, viewer_id)[:DECIDE_BACKFILL_CAP]
+            from concurrent.futures import ThreadPoolExecutor
+            for i in range(0, len(pending), DECIDE_BACKFILL_CONC):
+                group = pending[i:i + DECIDE_BACKFILL_CONC]
+                it = initiatives.get_initiative(iid, target=db, detail=True)
+                if not it:
+                    break
+                with ThreadPoolExecutor(max_workers=DECIDE_BACKFILL_CONC) as ex:
+                    list(ex.map(lambda ff: _decide_label_one(iid, ff, it, db), group))
+            if stamp_done and not _decide_unlabeled_files(iid, db, viewer_id):
+                initiatives.store._arcade(f"UPDATE {initiatives.store._TYPE} SET sol_label_backfill_v=:v WHERE id=:id",
+                                          {"v": _DECIDE_LABEL_V, "id": iid}, db or initiatives.store.ARCADE_DB, kind="command")
+        except Exception as e:                                    # noqa: BLE001
+            print("decide label async failed:", e)
+        finally:
+            with _DECIDE_LABELING_LOCK:
+                _DECIDE_LABELING.discard(key)
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _maybe_label_signals(iid, it):
+    """Decide-labeling of un-classified signals (the records "Solution?" column). Runs WHENEVER there are
+    unlabeled signals (no version-stamp guard — that blocked new signals that slipped past ingest). For a
+    snappy UX: label the FIRST few signals INLINE so the API response carries them already-classified, then
+    fan the rest out to a background thread. The user no longer has to wait for a poll cycle on small sets."""
+    try:
+        db = _auth_ctx.active_db()
+    except Exception:                                            # noqa: BLE001
+        db = None
+    viewer = _my_id()
+    pending = _decide_unlabeled_files(iid, db, viewer)
+    if not pending:
+        return
+    # Inline-label up to N signals (≤ ~3 LLM calls total ≈ 3-5s) so the FIRST GET response carries them
+    # classified. Anything beyond that fans out to the async backfill (continues in the background).
+    inline_cap = int(os.environ.get("DECIDE_LABEL_INLINE", "3"))
+    for f in pending[:inline_cap]:
+        try:
+            _decide_label_one(iid, f, it, db)
+        except Exception as e:                                   # noqa: BLE001
+            print("inline label failed:", e)
+    if len(pending) > inline_cap:
+        _decide_label_async(iid, db, viewer, stamp_done=False)
 
 
 def _signal_hyp_label_map(it):
@@ -3974,7 +4151,16 @@ def _assess_initiative_file(it, filename, text):
 # initiative state + the (small, capped) hypothesis list + the ONE new signal — its input is flat regardless
 # of how many signals exist, so thousands of signals never flood the AI (the §11 cost principle). A cheap
 # EmbeddingGemma cosine GROUNDS the relation score (fail-open: skipped + warmed if the embedder is cold).
-INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "z-ai/glm-5.1")
+# A new signal (file / chat tag / meeting transcript) NO LONGER mutates the initiative directly (the old
+# auto confidence-delta + problem-refine + insight). Signals now flow ONLY into correlation / Decide /
+# hypotheses — the initiative's core fields are left as-is. Flip INITIATIVE_AUTO_UPDATE=1 to restore the
+# old direct-update behavior. (User decision: don't update the initiative directly on every new signal.)
+INITIATIVE_AUTO_UPDATE = os.environ.get("INITIATIVE_AUTO_UPDATE", "0") == "1"
+# FAST per-signal model: GLM-5.1 is a reasoning model and SLOW (signals sat in "scoring…" ~10s+). We use
+# gpt-oss-120b at reasoning_effort=low → ~0.9s and reliable structured output. (step-3.7-flash is a pure-
+# reasoning model whose `content` comes back empty — unusable for JSON; mistral-small isn't on the NVIDIA
+# endpoint — both verified. The DECISION is deterministic cosine anyway; the model only writes the 'why'.)
+INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "openai/gpt-oss-120b")
 # when GLM fails (e.g. a 429), fall back to a SECOND reasoning model (Step-3.7-flash, always-thinking) before
 # the cosine/heuristic — so a transient GLM outage still yields a real AI verdict.
 INITIATIVE_CORRELATE_FALLBACK_MODEL = os.environ.get("INITIATIVE_CORRELATE_FALLBACK_MODEL", "stepfun-ai/step-3.7-flash")
@@ -4062,8 +4248,7 @@ def _correlation_prose(it, text, source, problem, hyps, related, score, fits, co
         try:
             with _CORRELATE_SEM:                                  # bounded — a burst can't flood the AI
                 out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
-                                       max_tokens=2200, model=INITIATIVE_CORRELATE_MODEL, reasoning_effort=None,
-                                       extra={"chat_template_kwargs": {"enable_thinking": True}}, seed=7)
+                                       max_tokens=700, model=INITIATIVE_CORRELATE_MODEL, reasoning_effort="low", seed=7)
             obj = _parse_json_obj(out)
             if isinstance(obj, dict):
                 if (obj.get("why") or "").strip():
@@ -4197,20 +4382,32 @@ def _unmark_graph_node(iid, fid):
 
 
 def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
-                                label="", restricted=False, audience=None, forced=False):
+                                label="", restricted=False, audience=None, forced=False,
+                                verdict=None, skip_if_applied=True):
     """ALL correlation work for ONE signal, done ONCE at INGEST and fully PERSISTED so the read path is a pure
     DB fetch: deterministically categorize it (cosine), route into the hypothesis ledger (bump the one it fits /
     create one if novel), stamp the target hypothesis, persist the verdict, and APPEND its node to the STORED
-    Validate graph. IDEMPOTENT — a signal already scored (applied) is NOT re-run unless `forced` (a PM
-    mark-as-evidence). Returns the verdict. Never raises."""
-    if not forced:                                              # skip re-work if this signal already has a verdict
+    Validate graph. IDEMPOTENT — a signal already scored (applied) is NOT re-run unless `forced`.
+    `verdict` — pass a PRE-COMPUTED verdict (the ingest path scores BEFORE create_file so the signal shows
+    already-scored, then calls this with skip_if_applied=False to do routing/graph/Decide-attach without
+    recomputing). Returns the verdict. Never raises."""
+    if skip_if_applied and not forced:                          # skip the correlation re-work if already scored
         try:
             existing = (initiatives.files.get_file(iid, fid, target=db) or {}).get("correlation") or {}
             if existing.get("applied"):
+                # Correlation is done — but the Decide labeling (dedup + solution/not classify) is a SEPARATE,
+                # independently-idempotent step (keyed on solution_meta.applied). Run it here so a legacy or
+                # re-processed signal STILL gets labeled (it self-skips if already labeled). This is the fix for
+                # the "Solution? column shows — for everything" bug (the early return used to skip labeling).
+                try:
+                    _decide_process_signal(it, iid, fid, text, source=source, verdict=existing, marked=False, db=db, label=label)
+                except Exception as e:                          # noqa: BLE001
+                    print("decide intake (correlation-applied path) failed:", e)
                 return existing
         except Exception:                                       # noqa: BLE001
             pass
-    verdict = _correlate_signal_to_initiative(it, text, source=source, fid=fid, db=db, freshness=freshness)
+    if verdict is None:
+        verdict = _correlate_signal_to_initiative(it, text, source=source, fid=fid, db=db, freshness=freshness)
     if forced:
         # NOTE: the mark-as-evidence endpoint no longer calls this with forced=True — marking is a pure
         # evidence flag and never creates a hypothesis (see initiative_mark_evidence_ep). This branch is kept
@@ -4292,7 +4489,7 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None):
         if ins:
             changes["insight"] = {"text": ins[:280], "file": (res.get("name") or filename)[:120],
                                   "at": initiatives.store._now()}
-        if changes:
+        if changes and INITIATIVE_AUTO_UPDATE:   # direct initiative update OFF by default (signals → Decide/correlation only)
             try:
                 new_it, diff = initiatives.apply_file_update(iid, changes)
             except Exception as e:                            # noqa: BLE001
@@ -4305,22 +4502,28 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None):
 
     freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
                  "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
+    # PRE-SCORE: correlate + classify the uploaded signal BEFORE create_file so it appears already-scored in
+    # its correct bucket WITH its solution label (no "scoring…").
+    verdict = _correlate_signal_to_initiative(out_it, text, source="file", fid="", db=None, freshness=freshness)
+    sol_meta = _decide_classify_for_create(out_it, iid, text, None)
     try:
         file_rec = initiatives.files.create_file(iid, {
             "name": res.get("name") or filename, "ext": ext, "mime": res.get("mime"),
             "engine": res.get("engine"), "size_bytes": len(data),
             "chars": res.get("chars") or len(text), "blocks": blocks,
             "excerpt": initiatives.files.blocks_excerpt(blocks), "freshness": freshness, "applied": applied,
+            "correlation": verdict, "solution_meta": sol_meta,   # already scored + classified at create
         })
     except Exception as e:                                    # noqa: BLE001
         return {"ok": False, "error": f"could not store the file: {e}"}
 
-    # an uploaded file is an APPENDED SIGNAL too — run the SAME deterministic pipeline (categorize → graph node
-    # → correlation → hypothesis), once, at ingest, alongside its Files-tab page + the confidence nudge above.
+    # an uploaded file is an APPENDED SIGNAL too — enrich (hypothesis routing + graph node + Decide attach)
+    # using the precomputed verdict (no recompute), once, at ingest.
     try:
         fid = (file_rec or {}).get("id")
         if fid:
-            _persist_signal_correlation(out_it, iid, fid, text, "file", freshness, None, label=res.get("name") or filename)
+            _persist_signal_correlation(out_it, iid, fid, text, "file", freshness, None,
+                                        label=res.get("name") or filename, verdict=verdict, skip_if_applied=False)
     except Exception as e:                                    # noqa: BLE001
         print("file correlate failed:", e)
 

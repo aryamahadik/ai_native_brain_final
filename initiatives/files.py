@@ -319,6 +319,9 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
         ap = f.get("applied") if isinstance(f.get("applied"), dict) else {}
         cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
         marked = f.get("marked_evidence") if isinstance(f.get("marked_evidence"), dict) else None
+        sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+        if sm.get("dupe_of"):
+            continue   # DUPLICATE signal → no separate row; its count was folded into the original (see dupe_count)
         # SINGLE SOURCE OF TRUTH: a PM mark-as-evidence (marked_evidence) forces RELATED *while marked*; else the
         # stored DETERMINISTIC cosine verdict (correlation.correlated) decides — same text always gives the same
         # bucket. Freshness no longer decides the bucket (it only nudges initiative confidence). An un-scored
@@ -354,6 +357,13 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
             "correlation_done": ("correlated" in cor),
             "marked": bool(marked),
             "marked_by": (marked or {}).get("by") if isinstance((marked or {}).get("by"), dict) else None,
+            # Decide intake classification (for the records-table "Solution?" column). solution_done=False →
+            # not yet classified (shows "scoring…"); else is_solution + the kind (solution/statement/yapping/dupe).
+            "is_solution": bool(sm.get("is_solution")),
+            "solution_kind": (sm.get("kind") or "") if sm.get("applied") else "",
+            "solution_done": bool(sm.get("applied")),
+            # how many identical signals are folded into this one (1 = unique; >1 = N duplicates raised the count)
+            "dupe_count": max(1, int(sm.get("count") or 1)),
         }
         (related if is_rel else unrelated).append(sig)
     out = []

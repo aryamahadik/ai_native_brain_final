@@ -720,12 +720,24 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-vlive-why { font-size: var(--t-sm); color: var(--ink-3); line-height: 1.5; margin-top: 10px; padding: 9px 11px; background: var(--pearl); border-radius: var(--r-sm); border-left: 2px solid #0d9488; }
 
 /* cluster records table — signal-cluster columns (Signal/Source/Relation/When) + owner delete column */
-.iv-rectable--sig .iv-rec-tr { grid-template-columns: minmax(260px, 1fr) 96px 110px 96px; }
+.iv-rectable--sig .iv-rec-tr { grid-template-columns: minmax(220px, 1fr) 84px 96px 104px 90px; }
 .iv-rectable--del .iv-rec-tr { grid-template-columns: minmax(280px, 1fr) 90px 200px 48px 40px; }
-.iv-rectable--sig.iv-rectable--del .iv-rec-tr { grid-template-columns: minmax(240px, 1fr) 96px 110px 96px 40px; }
+.iv-rectable--sig.iv-rectable--del .iv-rec-tr { grid-template-columns: minmax(200px, 1fr) 84px 92px 100px 84px 40px; }
 .iv-rectable--sig .iv-rec-tr--row { cursor: default; }
 .iv-rc-rel { font-family: var(--font-mono); font-size: var(--t-xs); color: var(--ink-3); }
 .iv-rc-when { font-family: var(--font-mono); font-size: var(--t-xs); color: var(--ink-4); }
+/* Decide-intake "Solution?" column in the captured-signals records table */
+.iv-rc-sol { display: flex; align-items: center; }
+/* "scoring…" cell: visibly alive (pulsing dot + soft fade) so the user SEES the LLM is working — not stuck */
+.iv-rc-sol-pend { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: var(--t-xs); color: var(--accent); animation: iv-rc-sol-fade 1.2s ease-in-out infinite; }
+.iv-rc-sol-pend::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: iv-rc-sol-pulse 1.2s ease-in-out infinite; }
+@keyframes iv-rc-sol-fade { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes iv-rc-sol-pulse { 0%, 100% { transform: scale(0.7); opacity: 0.6; } 50% { transform: scale(1.1); opacity: 1; } }
+.iv-rc-sol-badge { display: inline-flex; align-items: center; font-family: var(--font-mono); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 8px; border-radius: var(--r-xs); }
+.iv-rc-sol-badge--yes { color: #1f6b48; background: color-mix(in srgb, #2f9e6b 16%, var(--canvas)); box-shadow: inset 0 0 0 1px color-mix(in srgb, #2f9e6b 35%, transparent); }
+.iv-rc-sol-badge--no { color: var(--ink-3); background: var(--pearl); box-shadow: inset 0 0 0 1px var(--hairline); }
+.iv-rc-sol-wrap { display: inline-flex; align-items: center; gap: 5px; }
+.iv-rc-sol-dupe { font-family: var(--font-mono); font-size: 10px; font-weight: 600; color: var(--accent); background: var(--accent-weak); border-radius: var(--r-xs); padding: 1px 5px; }
 .iv-rc-del { display: flex; justify-content: center; }
 .iv-rec-del { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-xs); border: 1px solid transparent; background: transparent; color: var(--ink-4); cursor: pointer; transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
 .iv-rec-del:hover:not(:disabled) { color: #c0492b; background: color-mix(in srgb, #c0492b 10%, var(--canvas)); border-color: color-mix(in srgb, #c0492b 30%, transparent); }

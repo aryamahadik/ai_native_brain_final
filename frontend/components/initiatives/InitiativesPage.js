@@ -992,6 +992,17 @@ function ComingSoon({ label }) {
 }
 
 // ── Cluster → full signal records (paginated table + detail drawer + source-record links) ──
+// the "Solution?" cell in the captured-signals records table — from the Decide-intake classification
+function SolutionCell({ r }) {
+  if (!r || !r.solution_done) return <span className="iv-rc-sol-pend">scoring…</span>;
+  const n = Math.max(1, Number(r.dupe_count) || 1);
+  const dup = n > 1 ? <span className="iv-rc-sol-dupe" title={`${n} identical signals folded in`}>×{n}</span> : null;
+  if (r.is_solution) return <span className="iv-rc-sol-wrap"><span className="iv-rc-sol-badge iv-rc-sol-badge--yes">Solution</span>{dup}</span>;
+  const k = (r.solution_kind || 'statement').toLowerCase();
+  const lbl = k === 'yapping' ? 'Noise' : k === 'dupe' ? 'Duplicate' : 'Statement';
+  return <span className="iv-rc-sol-wrap"><span className="iv-rc-sol-badge iv-rc-sol-badge--no">{lbl}</span>{dup}</span>;
+}
+
 function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
   const isSignal = cluster.kind === 'signal';   // a Related/Unrelated chat/transcript cluster (client-paginated)
   const SIZE = 50;
@@ -1001,6 +1012,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
   const [openRow, setOpenRow] = useState(null);
   const [busyDel, setBusyDel] = useState(null);
   const [refresh, setRefresh] = useState(0);
+  const [sigOverride, setSigOverride] = useState(null);   // fresh signals re-fetched while classification is in progress
 
   useEffect(() => {
     if (isSignal) return undefined;             // signal mode reads from cluster.signals — no fetch
@@ -1011,8 +1023,31 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
     return () => { live = false; };
   }, [iid, cluster.idx, page, refresh, isSignal]);
 
+  // signal-mode: REAL-TIME — always poll the initiative while this view is open so (a) new signals arriving
+  // from chat/transcript/file uploads show up as they're created (already pre-scored + classified by the
+  // backend), and (b) any "scoring…" cell fills in as the LLM finishes. Stops when the view unmounts.
+  // Adaptive interval: 2s while anything is still pending, 5s once everything is classified (just watching
+  // for new signals); idle when the tab isn't visible.
+  const pendingScore = (arr) => (arr || []).some((s) => !s.solution_done);
+  useEffect(() => {
+    if (!isSignal) return undefined;
+    let live = true, timer = null;
+    const loop = () => {
+      if (document.hidden) { timer = setTimeout(loop, 4000); return; }   // pause when the tab isn't visible
+      getInitiative(iid).then((d) => {
+        if (!live) return;
+        const sc = (d.signal_clusters || []).find((c) => (c.kind || 'signal') === 'signal' && c.related === cluster.related);
+        if (sc && Array.isArray(sc.signals)) setSigOverride(sc.signals);
+        const stillPending = pendingScore((sc && sc.signals) || []);
+        if (live) timer = setTimeout(loop, stillPending ? 2000 : 5000);
+      }).catch(() => { if (live) timer = setTimeout(loop, 5000); });
+    };
+    timer = setTimeout(loop, 1500);
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [isSignal, iid, cluster.related]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   // signal-mode rows (the cluster carries up to 40 signals; paginate them client-side)
-  const sigAll = isSignal ? (cluster.signals || cluster.sample || []) : [];
+  const sigAll = isSignal ? (sigOverride || cluster.signals || cluster.sample || []) : [];
   const rows = isSignal ? sigAll.slice((page - 1) * SIZE, page * SIZE) : (data?.rows || []);
   const total = isSignal ? (cluster.count ?? sigAll.length) : (data?.total ?? cluster.ids_total ?? cluster.count ?? 0);
   const totalPages = isSignal ? Math.max(1, Math.ceil(sigAll.length / SIZE)) : (data?.total_pages || 1);
@@ -1061,6 +1096,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
               {isSignal ? <>
                 <div className="iv-rec-th iv-rc-route">Source</div>
                 <div className="iv-rec-th iv-rc-rel">Relation</div>
+                <div className="iv-rec-th iv-rc-sol">Solution?</div>
                 <div className="iv-rec-th iv-rc-when">When</div>
               </> : <>
                 <div className="iv-rec-th iv-rc-route">Route</div>
@@ -1081,6 +1117,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
                   </div>
                   <div className="iv-rec-td iv-rc-route">{r.source === 'transcript' ? 'Meeting' : 'Chat'}</div>
                   <div className="iv-rec-td iv-rc-rel">{typeof r.relation_score === 'number' ? `R ${r.relation_score}/10` : (r.correlation_done === false ? 'scoring…' : '—')}</div>
+                  <div className="iv-rec-td iv-rc-sol"><SolutionCell r={r} /></div>
                   <div className="iv-rec-td iv-rc-when">{r.time ? relTime(r.time) : ''}</div>
                 </> : <>
                   <div className="iv-rec-td iv-rc-sig" onClick={() => setOpenRow(r)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setOpenRow(r); }}>
