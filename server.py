@@ -3666,6 +3666,13 @@ def initiative_solutions_ep(iid: str):
                 it = initiatives.get_initiative(iid, detail=True) or it
         except Exception as e:                                        # noqa: BLE001
             print("lazy default-solutions backfill failed:", e)
+    # CARRY the validated solution clusters (correlated auto + PM-marked) into the Decide solution list. Idempotent
+    # — only writes genuinely-new clusters; re-fetch `it` so the cards reflect the freshly-carried solutions.
+    try:
+        if _integrate_solution_clusters_into_decide(it, iid):
+            it = initiatives.get_initiative(iid, detail=True) or it
+    except Exception as e:                                            # noqa: BLE001
+        print("decide cluster carry failed:", e)
     cards, fresh = _current_solution_cards(it)
     if not fresh and cards:
         try:
@@ -4325,11 +4332,88 @@ def _route_solution_cluster_to_decide(iid, cluster, source, db=None):
     mark-evidence attach. This records intent + is the single, clearly-marked place to wire the full Decide
     consumption LATER (re-route signals to a Decide solution, dedupe anchors, etc.). Returns a small receipt."""
     try:
-        # TODO(decide-wiring): consume `cluster` into the Decide phase here. Kept deliberately open + tiny so
-        # wiring is trivial — call sites already pass the cluster + its origin.
+        # the receipt the evidence endpoint logs per correlated cluster; the ACTUAL carry into the Decide
+        # solution list is done by _integrate_solution_clusters_into_decide (run on the Decide GET + on mark).
         return {"routed": True, "source": source, "cluster_id": cluster.get("id") or cluster.get("anchor_signal_id")}
     except Exception:                                                # noqa: BLE001
         return {"routed": False}
+
+
+def _integrate_solution_clusters_into_decide(it, iid, db=None):
+    """Carry the SOLUTION CLUSTERS into the Decide solution list. The `correlated` pool holds BOTH the auto-carried
+    (correlated) clusters AND the PM-marked no-correlation clusters (marking routes a signal into the correlated
+    pool), so integrating that one pool covers both. Each cluster becomes a Decide solution — MERGED into an
+    existing same-meaning solution (cosine ≥ SAME_SOLUTION AND not a contradiction) if one exists, else seeded as a
+    NEW solution — with every member signal attached (its worth carried, relation 'aligns', count folded). Fully
+    idempotent: a cluster anchor seeds at most one solution (add_solution is idempotent by from_signal_id), and
+    attachments are idempotent by signal_id. Never auto-picks the current solution (the PM chooses). Returns the
+    number of NEW solutions created. Never raises."""
+    try:
+        clusters = (_build_solution_clusters(it, db) or {}).get("correlated", [])
+    except Exception as e:                                           # noqa: BLE001
+        print("decide carry: build clusters failed:", e)
+        clusters = []
+    if not clusters:
+        return 0
+    src = [s for s in (it.get("solutions_src") or []) if isinstance(s, dict)]
+    now = initiatives.store._now()
+    changed = 0
+    def _attached_ids(sid):
+        s = next((x for x in src if x.get("id") == sid), None)
+        return {a.get("signal_id") for a in (s.get("attachments") or []) if isinstance(a, dict)} if s else set()
+    for c in clusters:
+        anchor = (c.get("anchor_signal_id") or "").strip()
+        stmt = (c.get("statement") or c.get("label") or "").strip()
+        if not anchor or not stmt:
+            continue
+        members = c.get("members") or [{"signal_id": anchor, "label": c.get("label") or "",
+                                        "count": c.get("count") or 1, "worth": "grey"}]
+        # idempotency / target: did this cluster anchor already seed a solution?
+        target_sid = next((s.get("id") for s in src if s.get("from_signal_id") == anchor), None)
+        if not target_sid:
+            # Merge ONLY into a NEAR-DUPLICATE existing solution (cosine ≥ DUPE, not a contradiction) — a loose
+            # same-meaning bar wrongly folds a distinct proposal ("replace the machine") into a domain-adjacent
+            # default ("printed SOP packet"). Distinct proposals must stay their OWN solution. (Same-meaning
+            # signals are already folded into ONE cluster upstream, so cross-cluster dedup isn't needed here.)
+            cand = [s for s in src if (s.get("statement") or "").strip()]
+            if cand:
+                vecs = _dec_embed([stmt] + [s["statement"] for s in cand])
+                if vecs is not None and len(vecs) == len(cand) + 1:
+                    best, best_cos = None, 0.0
+                    for s, sv in zip(cand, vecs[1:]):
+                        cc = _dec_cos(vecs[0], sv)
+                        if cc > best_cos:
+                            best, best_cos = s, cc
+                    if best is not None and best_cos >= DECIDE_DUPE_COSINE and not _decide_contradiction(stmt, best["statement"]):
+                        target_sid = best.get("id")
+            if not target_sid:                                       # genuinely new proposal → seed a solution
+                row, target_sid = initiatives.add_solution(iid, {"statement": stmt, "detail": "",
+                                                                  "from_signal_id": anchor}, target=db)
+                if not target_sid:
+                    continue
+                if isinstance(row, dict) and isinstance(row.get("solutions_src"), list):
+                    src = [s for s in row["solutions_src"] if isinstance(s, dict)]   # refresh local view incl. the new one
+                changed += 1
+        already = _attached_ids(target_sid)
+        for m in members:                                            # attach each member ONLY if not already attached (no write-on-read churn)
+            msid = (m.get("signal_id") or "").strip()
+            if not msid or msid in already:
+                continue
+            try:
+                # these signals PROPOSED this solution → strong support for it (green), unless a real verdict was
+                # already computed for them (preserve green/yellow/red; only the uncomputed default 'grey' → green)
+                mworth = m.get("worth") if m.get("worth") in ("green", "yellow", "red") else "green"
+                row = initiatives.attach_signal_to_solution(iid, target_sid, {
+                    "signal_id": msid, "relation": "aligns", "worth": mworth,
+                    "worth_score": None, "how": "", "count": int(m.get("count") or 1),
+                    "source": c.get("source") or "chat", "label": m.get("label") or "", "at": now}, target=db)
+                if isinstance(row, dict) and isinstance(row.get("solutions_src"), list):
+                    src = [s for s in row["solutions_src"] if isinstance(s, dict)]   # keep local view current
+                already.add(msid)
+                changed += 1
+            except Exception as e:                                   # noqa: BLE001
+                print("decide carry: attach failed:", e)
+    return changed
 
 
 def _sol_cluster_inter(clusters, db=None):
@@ -4584,8 +4668,13 @@ def initiative_mark_solution_cluster_ep(iid: str, req: SolutionClusterMark):
             initiative_mark_evidence_ep(iid, fid, EvidenceMark(marked=req.marked))
         except Exception as e:                                    # noqa: BLE001
             print("solution-cluster member mark failed:", e)
-    if req.marked and ids:                    # OPEN SEAM: the marked cluster carries to Decide
+    if req.marked and ids:                    # the marked cluster carries to Decide immediately (now a real solution)
         _route_solution_cluster_to_decide(iid, {"anchor_signal_id": ids[0], "member_signal_ids": ids}, "marked")
+        try:
+            it2 = initiatives.get_initiative(iid, detail=True) or it   # re-read: the marks moved signals into the correlated pool
+            _integrate_solution_clusters_into_decide(it2, iid)
+        except Exception as e:                                        # noqa: BLE001
+            print("decide carry on mark failed:", e)
     activity.record("initiative.solution_cluster_marked" if req.marked else "initiative.solution_cluster_unmarked",
                     title=("Marked a solution-cluster as evidence" if req.marked else "Unmarked a solution-cluster"),
                     detail=f"{len(ids)} signal(s)", target_type="initiative", target_id=iid,

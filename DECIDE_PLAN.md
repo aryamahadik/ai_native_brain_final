@@ -239,3 +239,24 @@ fell to yapping/statement. Fix (classification path only):
 - Verified live (in_227f9982a2fa): "optimize auth code" + "add payment gateway" yapping→SOLUTION (cls_v=2); 3
   observations stayed statement; they now appear as 2 NO-CORRELATION solution clusters. Frontend unchanged (the
   records "Solution?" column + no-correlation clusters already read is_solution). HTTP 200.
+
+### DECIDE CARRY — solution clusters become Decide solutions, end-to-end (BUILT + verified 2026-06-23)
+5-agent study (study-decide-wiring) mapped the backend + UI; then wired the carry surgically.
+- `_integrate_solution_clusters_into_decide(it, iid, db)` (server.py): builds `_build_solution_clusters`, takes the
+  CORRELATED pool (which already contains BOTH auto-correlated clusters AND PM-marked no-correlation clusters —
+  marking routes a signal into corr_pool), and for each cluster: seeds a NEW Decide solution (idempotent by
+  `add_solution` from_signal_id=anchor) OR merges into a NEAR-DUPLICATE existing solution (cosine ≥ DECIDE_DUPE_COSINE
+  **0.90** + not-contradiction — NOT the loose 0.55 same-meaning, which wrongly folded "replace the machine" into the
+  domain-adjacent default "printed SOP packet"). Attaches each member via `attach_signal_to_solution` (idempotent by
+  signal_id; SKIP if already attached → no write-on-read churn), worth carried (uncomputed 'grey' → **'green'** since
+  these signals PROPOSED the solution = strong support), relation 'aligns', count folded.
+- Wired at: GET /api/initiatives/{iid}/solutions (carries on view, re-fetch after) + the cluster-mark endpoint
+  (carries a marked cluster immediately). `_route_solution_cluster_to_decide` stays a light receipt for the evidence
+  endpoint (no write-on-read there). Never auto-picks current (PM chooses).
+- Frontend (DecideView.js): solutions already expand to a worth-dot attachment list; made the **colour dot LEAD**
+  each row + a colour-matched left border (`.iv-dec-att-dot` + `border-left`), so expanding a solution shows a clean
+  colour-coded list (mirrors the hypothesis expand). Worth legend already present.
+- VERIFIED live (in_227f9982a2fa): correlated → S6 "Replace the DTF machine" ×3 + S7 "Streamline supply chain",
+  both green, own solutions; marked "Optimize the auth code" → carries as S8 green; defaults stay clean (0 atts);
+  distinct proposals stay distinct (no false merge); **idempotent 8/8/8 across 3 GETs**; frontend compiles (HTTP 200).
+  Test mark cleaned up afterward (workspace left at the correct auto-carry state). Knobs reuse DECIDE_DUPE_COSINE.

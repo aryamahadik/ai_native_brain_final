@@ -65,16 +65,15 @@ function Attachment({ a }) {
   const rel = RELATION[a.relation] || RELATION.neither;
   const src = SRC[a.source] || SRC.chat;
   return (
-    <div className="iv-dec-att">
+    <div className="iv-dec-att" style={{ borderLeftColor: w.color }}>
+      <span className="iv-dec-att-dot" title={w.label} style={{ background: w.color }} aria-hidden="true" />
       <span className="iv-dec-att-src" aria-hidden="true">{src.icon}</span>
       <div className="iv-dec-att-main">
         <div className="iv-dec-att-top">
           <span className="iv-dec-att-label">{a.label || 'Signal'}</span>
           {a.count > 1 && <span className="iv-dec-att-count">×{a.count}</span>}
           <span className="iv-dec-att-rel" style={{ color: rel.color, borderColor: `${rel.color}55` }}>{rel.label}</span>
-          <span className="iv-dec-worth" title={w.label} style={{ color: w.color }}>
-            <span className="iv-dec-worth-dot" style={{ background: w.color }} /> {w.label}
-          </span>
+          <span className="iv-dec-worth" title={w.label} style={{ color: w.color }}>{w.label}</span>
         </div>
         {a.how && <div className="iv-dec-att-how">{a.how}</div>}
       </div>

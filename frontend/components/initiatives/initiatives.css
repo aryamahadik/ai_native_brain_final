@@ -854,7 +854,8 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-dec-muted { color: var(--ink-4); }
 
 .iv-dec-atts { display: flex; flex-direction: column; gap: 8px; }
-.iv-dec-att { display: flex; gap: 10px; padding: 9px 11px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--pearl); }
+.iv-dec-att { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; border: 1px solid var(--hairline); border-left: 2px solid var(--ink-4); border-radius: var(--r-sm); background: var(--pearl); }
+.iv-dec-att-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; margin-top: 3px; }
 .iv-dec-att-src { font-size: 14px; line-height: 1.4; flex: none; }
 .iv-dec-att-main { flex: 1; min-width: 0; }
 .iv-dec-att-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
