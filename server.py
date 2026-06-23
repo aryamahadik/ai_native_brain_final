@@ -4259,12 +4259,32 @@ def initiative_evidence_ep(iid: str):
                     _s["solution_count"] = _sol_count[_sid]          # duped + same-meaning folded into this solution cluster
                     _s["solution_member_count"] = _sol_members[_sid]  # distinct same-meaning signals merged
                     _s["solution_anchor"] = _sol_anchor[_sid]         # is this the cluster anchor (vs a folded member)
+
+    # SOLUTIONS ONLY: the Correlations view shows ONLY solution clusters — one row per cluster (the anchor) — and
+    # drops statements / observations / other non-solution signals from BOTH buckets. Header counts recomputed.
+    def _solutions_only(clu):
+        if not clu:
+            return clu
+        rows = [s for s in (clu.get("signals") or clu.get("sample") or []) if s.get("is_solution") and s.get("solution_anchor")]
+        scored = [s["relation_score"] for s in rows if isinstance(s.get("relation_score"), (int, float))]
+        out = dict(clu)
+        out["signals"] = rows
+        out["sample"] = rows
+        out["count"] = len(rows)
+        out["ids_total"] = len(rows)
+        out["ids_capped"] = False
+        out["avg_score"] = round(sum(scored) / len(scored), 1) if scored else None
+        out["marked"] = sum(1 for s in rows if s.get("marked"))
+        return out
+
+    correlated = _solutions_only(correlated)
+    uncorrelated = _solutions_only(uncorrelated)
     return {"ok": True, "correlated": correlated, "uncorrelated": uncorrelated,
             "solution_clusters": sol_clusters,
-            "intro": {"total": sum(c.get("count", 0) for c in clusters),
+            "intro": {"total": (correlated or {}).get("count", 0) + (uncorrelated or {}).get("count", 0),
                       "correlated": (correlated or {}).get("count", 0),
                       "uncorrelated": (uncorrelated or {}).get("count", 0),
-                      "marked": sum(c.get("marked", 0) for c in clusters),
+                      "marked": (correlated or {}).get("marked", 0) + (uncorrelated or {}).get("marked", 0),
                       "pending": pending,
                       "avg_score": (correlated or {}).get("avg_score"),
                       "sol_correlated": len(sol_clusters.get("correlated", [])),

@@ -430,26 +430,26 @@ export default function CorrelationsView({ iid }) {
   return (
     <div className="iv-cor">
       <p className="iv-cor-intro">
-        How the <b>live-chat tags</b> &amp; <b>meeting transcripts</b> on this initiative relate to it. Each signal is
-        scored once against the initiative’s problem &amp; hypotheses — a relationship score <b>R</b> (0-10). <b>Click a row
-        to see how it relates.</b>
+        The <b>solution clusters</b> from this initiative’s <b>live-chat tags</b> &amp; <b>meeting transcripts</b> — each a
+        proposed solution scored against the problem &amp; hypotheses (<b>R</b> 0-10), with a count of the duplicate &amp;
+        same-meaning signals folded in. <b>Click a row to see how it relates.</b>
         {evi.pending > 0 && <span className="iv-cor-intro-meta"> · scoring {evi.pending} new signal{evi.pending !== 1 ? 's' : ''}…</span>}
       </p>
 
       {(corSigs.length === 0 && unSigs.length === 0) ? (
         <div className="iv-cor-empty">
           <div className="iv-cor-empty-ic"><Ic k="link" size={20} /></div>
-          <div className="iv-cor-empty-title">No signals yet</div>
-          <p>Tag this initiative in a live-chat message or link it to a meeting — each new signal is scored here and routed into the hypotheses.</p>
+          <div className="iv-cor-empty-title">No solution signals yet</div>
+          <p>When a live-chat tag or meeting transcript proposes a <b>solution</b>, it’s clustered here — correlated solutions carry into Decide, and you can mark an off-topic one as evidence.</p>
         </div>
       ) : (
         <>
-          <SignalSection title="Correlated signals" cluster={cor}
-            sub="Chat &amp; meeting signals tied to this initiative — each scored R/10 with how it moved a hypothesis."
+          <SignalSection title="Correlated solutions" cluster={cor}
+            sub="Proposed solutions tied to this initiative — each scored R/10, with the count of duplicate &amp; same-meaning signals folded in. These carry into Decide."
             open={openSig} onToggle={setOpenSig} onMark={mark} marking={marking} uncorrelated={false} />
 
-          <SignalSection title="No correlation" cluster={un}
-            sub="Signals judged off-topic — with why they don’t fit. You can still mark one as evidence to use in Decide later."
+          <SignalSection title="No-correlation solutions" cluster={un}
+            sub="Proposed solutions judged off-topic — with why they don’t fit. Mark one as evidence to carry it into Decide."
             open={openSig} onToggle={setOpenSig} onMark={mark} marking={marking} uncorrelated={true} />
         </>
       )}
