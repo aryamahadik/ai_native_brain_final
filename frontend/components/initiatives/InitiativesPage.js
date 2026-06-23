@@ -11,6 +11,7 @@ import StatusDot from '@/components/StatusDot';
 import '@/components/profile/profile.css';
 import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
+import DecideView from './DecideView';
 import FilesView from './FilesView';
 import Dropdown from '@/components/ui/Dropdown';
 import './initiatives.css';
@@ -763,8 +764,9 @@ function InitiativeDetail({ id, onBack, onNavigate, members }) {
             )}
             {tab === 'Identify' && <IdentifyTab data={data} onOpenCluster={setOpenCluster} />}
             {tab === 'Validate' && <ValidateTab data={data} />}
+            {tab === 'Decide' && <DecideView iid={id} />}
             {tab === 'Files' && <FilesView iid={id} onInitiativeUpdated={setData} />}
-            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && tab !== 'Files' && <ComingSoon label={tab} />}
+            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && tab !== 'Decide' && tab !== 'Files' && <ComingSoon label={tab} />}
           </div>
         </>
       )}

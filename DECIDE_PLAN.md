@@ -1,0 +1,132 @@
+# Decide section — build spec (source of truth)
+
+The Decide stage of an initiative. Mirrors how Validate→Hypotheses works (generate at creation,
+persist, anchor, cache-don't-rerun), extended to SOLUTIONS with a signal-intake + dedup + classify
+pipeline and a 4-level worth verdict. Built end-to-end: backend + ArcadeDB persistence + working
+frontend with click-to-detail. NOTHING re-runs the LLM on every view — computed once, cached in DB,
+re-derived only when inputs change (same pattern as `hypotheses_v` / Identify clusters).
+
+## Phase 0 · initiative creation
+- Investigation → initiative → auto-generate a set of DEFAULT SOLUTIONS (same engine path as
+  hypotheses — strongest, most detailed fixes for the investigated issue). Grounded in the
+  investigation; nothing fabricated.
+- PM picks the STARTING one → that's the `current / selected` solution. The rest are `other` solutions.
+- All solutions embedded into ONE vector space (small/fast embedding model — see Embeddings).
+
+## Phase 1 · signal intake — every new signal, BOTH buckets (correlated + unrelated)
+Signals still split correlated / unrelated (as in Identify/Validate→Correlations). On arrival each
+signal hits the same gate:
+1. DUPE CHECK — content-hash first (free; literal repeats) → cosine ≥ high threshold (paraphrases),
+   vs existing signals.
+   - dupe → find the match → `count++` (NO new row, NO 3B call). Done.
+   - not a dupe → cheap Mistral-3B classify: `solution` vs `not` (statement / yapping).
+     - solution → store flagged `solution`, count = 1.
+     - not a solution → store as a plain related signal, count = 1.
+- Output: both buckets hold signals tagged solution/not, each with a dedup `count` = SUPPORT STRENGTH.
+
+## Phase 2 · what becomes a solution candidate (enters Decide)
+- Correlated `solution` signals + their counts → flow forward AUTOMATICALLY.
+- Unrelated `solution` signals → enter ONLY when the PM marks one as evidence → then same rule.
+- Non-solution signals stay in their related buckets (they don't become solutions).
+
+## Phase 3 · attach — each solution-signal vs the PM's CURRENT solution
+- A · aligns → attach to the CURRENT solution.
+- B · contradicts → aligns with another solution?
+  - yes → attach to that OTHER solution.
+  - no → CREATE A NEW solution (joins the "other" pool for future signals).
+- C · neither → attach to the CURRENT solution.
+- Engine: NLI + cosine (ML) decides aligns/contradicts/neither (NLI catches "raise vs lower the
+  temp" that cosine alone misses). The `count` rides along as support.
+
+## Phase 4 · worth verdict — every attachment, ML + AI, 4-level
+| dot | meaning |
+|---|---|
+| 🟢 green | worth it → + short "how it helps" note |
+| 🟡 yellow | a little worth it |
+| ⚪ grey | neutral |
+| 🔴 red | not worth it |
+- ML scores the worth (deterministic, reproducible); AI writes the grounded "how it helps" reasoning.
+- Same split as `_correlate_signal_to_initiative` (cosine/ML decides, GLM writes prose), extended to
+  solutions + the 4-level scale.
+
+## Phase 5 · Validate → Correlations now shows SOLUTIONS too (NEW layer)
+The Correlations sub-tab keeps its existing SIGNAL correlations and adds a SOLUTION layer:
+- Correlated solutions — solution-signals that align (with the current solution / each other).
+- No-correlation solutions — those that contradict or stand alone.
+- For each: show HOW they correlate with each other — the align/contradict/neither relationship +
+  grounded "how" reasoning + the support count — so the PM sees WHY two solutions relate or don't.
+
+## Carry-over rules
+- 🔴 red solution-signals STAY attached, just flagged "not worth it" — nothing hidden/discarded.
+- A new solution (case B-no) JOINS the "other" pool for later signals.
+- The dedup `count` = SUPPORT STRENGTH; feeds the worth verdict + the ranking/order of solutions.
+
+## Embeddings
+- Use the SMALLEST + FASTEST + most accurate embedding model available/cached. Prefer reusing the
+  stack's existing small model (EmbeddingGemma, already loaded + the read-path's reproducible cosine
+  gate) IF a tinier one isn't cleanly callable; otherwise a tiny sentence-transformer (bge-small /
+  MiniLM). REQUIREMENT: solution-signals and solutions MUST be embedded in the SAME space so cosine
+  is valid. Decide's embeddings can be its own internally-consistent space (both sides same model).
+
+## Hard requirements
+- Backend + ArcadeDB persistence + WORKING frontend, end-to-end, no errors.
+- Everything selected/computed persists in DB (like Identify/Validate) and does NOT re-run the LLM on
+  every view — computed once, cached, re-derived only when inputs change (mirror `hypotheses_v`).
+- Click-to-detail works: clicking a solution / signal shows its full detail (members, counts,
+  align/contradict reasoning, worth note, evidence).
+- ArcadeDB gotchas: no reserved-word SET columns (use neutral `:p_*` params), INSERT CONTENT for
+  maps, no index on big tables, per-workspace DB via the auth.context contextvar.
+
+## Study findings (locked — file:line map)
+EMBEDDINGS: reuse `memory.embed.embed(text)` / `embed_many` (EmbeddingGemma 768-d, L2-norm, cosine=dot;
+brain/embedder.py). It's the stack's small/warm model + the read-path's reproducible cosine gate — one
+shared vector space. (A separate tiny model would fragment the space; reuse is the right call.)
+NLI (contradiction): `brain/verifier.py` `entailment_score(premise, hyp)` → entail|neutral|contradiction.
+CHEAP CLASSIFY: `_nvidia_complete(msgs, model="ministral-3b-2512", reasoning_effort=None)` (needs Mistral keys)
+ — fallback to gpt-oss-120b if Mistral unavailable. JSON via `_parse_json_obj` (server.py:2464).
+GENERATE: `_nvidia_complete(model="openai/gpt-oss-120b", reasoning_effort="low", seed=)`.
+TEMPLATE (clone for solutions): hypotheses — `_HYP_BUILD_VERSION` (server.py:2979), `_recover_hypotheses`
+ (3023), `_normalize_raw_hyps` (2982), `_build_initiative_hypotheses` (3109), `_current_hypothesis_cards`
+ (3174), `_hyp_envelope` (3158), `_hyp_overall` (3148); store `set_hypotheses` (521), `add_signal_hypothesis`
+ (631), `bump_hypothesis_evidence` (677); endpoints GET hypotheses (3193), POST anchor (3215); frontend
+ HypothesesView.js + getHypotheses/anchorHypothesis (initiativesApi.js 83-91) + CSS iv-hyp-* (514-685).
+CREATE HOOK: server.py POST /api/initiatives (2891-2939) — after `validate` (~2916) call
+ `_generate_default_solutions(result, problem_statement, ident, clusters)`; add `solutions_src` to payload;
+ persist in initiatives/store.py create_from_investigation (351-410) + _shape (308-347).
+SIGNAL INTAKE call sites: chat tag (server.py:1884), transcript (1975), file (3876), mark (3448-3481);
+ per-signal engine `_persist_signal_correlation` (3759-3804) + `signal_clusters` (files.py:296-358) +
+ `set_correlation`/`mark_evidence`/`unmark_evidence` (files.py 393-431). Correlation cosine
+ `_cosine_categorize` (3568), thresholds INITIATIVE_RELATED_COSINE=0.50/FIT=0.55 (3549-3550).
+STAGE TABS: top-level `tab` (Identify/Validate/Decide/...) in InitiativesPage.js; Validate sub-tabs
+ VAL_SUBTABS=['Graph','Correlations','Hypotheses'] (1399), ValidateTab (1399-1469). Decide = its own
+ top-level stage tab. Phase-5 solution layer goes in CorrelationsView.
+DB: per-workspace via auth.context contextvar (implicit); ArcadeDB INSERT CONTENT :doc, UPDATE SET with
+ neutral `:p*` params, no reserved-word columns, no index.
+
+## Progress log (update as built)
+- [x] Phase A study (5 agents) — done
+- [x] Backend: data model — solutions_src/solutions/solutions_v/solutions_polish/current_solution_id (store.py _shape+create) + files.solution_meta
+- [x] Backend: store helpers — set_solutions/set_solutions_src/set_current_solution/add_solution/attach/detach + files set_solution_meta/bump (TESTED 15/15 on ws_atmos_test)
+- [x] Backend: default-solution generation at creation (_generate_default_solutions, hooked in create) + lazy backfill for old initiatives (TESTED: 5 grounded solutions)
+- [x] Backend: intake — _decide_classify (3B-style) TESTED 4/4 (solution/statement/yapping); dedup (hash+cosine); count
+- [x] Backend: attach A/B/C — cosine (align/neither) + DeBERTa-NLI (contradiction) TESTED 3/3 incl. the high-cosine contradiction case (0.625 cos but 0.999 NLI → contradicts)
+- [x] Backend: worth verdict 4-level (green/yellow/grey/red) + _decide_worth_prose
+- [x] Backend: endpoints GET /solutions (+lazy backfill+cache), GET /solutions/{sid}, POST /solutions/{sid}/select — registered, server reloaded clean
+- [x] Backend: wired intake into _persist_signal_correlation + mark/unmark endpoint
+- [x] Frontend: DecideView.js + Decide tab in InitiativesPage + getSolutions/selectSolution/getSolutionDetail API + iv-dec-* CSS
+- [x] Frontend: Correlations solution layer (Phase 5) — SolutionCorrelations in CorrelationsView + iv-cor-sol* CSS
+- [x] E2E: frontend compiles clean (static import in app/page.js bundle, 0 build/console errors); backend server reloaded clean, all endpoints registered
+
+## STATUS: BUILT + backend verified end-to-end. Frontend compiles; live authed UI click-through is the
+## only step I can't run myself (auth-gated; I won't enter credentials). The user opens Decide on any
+## initiative → lazy backfill generates the default solutions (gpt-oss) → pick current → new signals
+## classify+attach with worth dots. Everything persists; the LLM never re-runs on a plain view.
+- [ ] Backend: decide store + schema
+- [ ] Backend: default-solution generation at creation
+- [ ] Backend: intake dedup + 3B classify + counts
+- [ ] Backend: attach A/B/C (NLI + cosine)
+- [ ] Backend: worth verdict (4-level)
+- [ ] Backend: endpoints (+ persistence/versioning)
+- [ ] Frontend: DecideView + solution cards + worth dots + detail panel
+- [ ] Frontend: Correlations solution layer (Phase 5)
+- [ ] E2E test + bug fixes

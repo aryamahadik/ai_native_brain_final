@@ -341,6 +341,13 @@ def _shape(r, detail=False):
         out["primary_hyp_id"] = r.get("primary_hyp_id") or ""
         out["hypotheses_v"] = _int(r.get("hypotheses_v"))
         out["hyp_polish"] = r.get("hyp_polish") if isinstance(r.get("hyp_polish"), dict) else {}
+        # Decide → Solutions: the default solutions generated at create (the ledger `solutions_src`) + the
+        # built/cached cards + the PM's selected current solution. Mirrors the hypotheses lifecycle.
+        out["solutions"] = r.get("solutions") if isinstance(r.get("solutions"), list) else []
+        out["solutions_src"] = r.get("solutions_src") if isinstance(r.get("solutions_src"), list) else []
+        out["solutions_v"] = _int(r.get("solutions_v"))
+        out["solutions_polish"] = r.get("solutions_polish") if isinstance(r.get("solutions_polish"), dict) else {}
+        out["current_solution_id"] = r.get("current_solution_id") or ""
         out["removed_signal_ids"] = r.get("removed_signal_ids") if isinstance(r.get("removed_signal_ids"), list) else []
         out["corr_backfill_v"] = _int(r.get("corr_backfill_v"))
         out["file_insights"] = r.get("file_insights") if isinstance(r.get("file_insights"), list) else []
@@ -399,6 +406,13 @@ def create_from_investigation(payload, target=None):
         "hypotheses": [],
         "hypotheses_v": 0,   # cards-cache version (0 = not built → first view builds)
         "hyp_polish": {},    # per-hypothesis AI-polish cache {id:{raw,polished}} (rebuild touches only new ones)
+        # Decide → Solutions: default solutions generated at create (the ledger), the lazy-built cards cache,
+        # and the PM's selected current solution (empty until the PM picks the starting one).
+        "solutions_src": payload.get("solutions_src") if isinstance(payload.get("solutions_src"), list) else [],
+        "solutions": [],
+        "solutions_v": 0,
+        "solutions_polish": {},
+        "current_solution_id": (payload.get("current_solution_id") or "")[:16],
         "corr_backfill_v": 1,   # new initiatives have NO legacy signals → the one-time correlation backfill is "done"
         "signals_list": ident.get("signals_list") or [],
         "source_mix": ident.get("source_mix") or [],
@@ -544,6 +558,163 @@ def set_hypotheses(iid, hyps, target=None, touch=False, version=None, polish=Non
         print("[initiatives] set_hypotheses failed:", e)
         return None
     return get_initiative(iid, target, detail=True)
+
+
+# ── Decide → Solutions (mirrors the hypotheses lifecycle) ─────────────────────────────────────────────
+_SOL_MAX = 40
+
+
+def _next_sol_id(src):
+    n = 0
+    for s in src or []:
+        if isinstance(s, dict):
+            sid = str(s.get("id") or "")
+            if sid.startswith("S") and sid[1:].isdigit():
+                n = max(n, int(sid[1:]))
+    return f"S{n + 1}"
+
+
+def set_solutions(iid, sols, target=None, touch=False, version=None, polish=None):
+    """Persist the BUILT Decide→Solutions cards cache (mirror of set_hypotheses). `version` stamps the build
+    model; `polish` = per-solution AI-touch cache. Single-field SET with neutral params. Returns fresh row."""
+    target = ensure_schema(target)
+    if not isinstance(sols, list):
+        return None
+    sets, params = ["solutions=:psols"], {"id": iid, "psols": sols}
+    if version is not None:
+        sets.append("solutions_v=:psver"); params["psver"] = int(version)
+    if isinstance(polish, dict):
+        sets.append("solutions_polish=:pspol"); params["pspol"] = polish
+    if touch:
+        sets.append("updated_at=:pup"); params["pup"] = _now()
+    try:
+        _arcade(f"UPDATE {_TYPE} SET {', '.join(sets)} WHERE id=:id", params, target, kind="command")
+    except Exception as e:
+        print("[initiatives] set_solutions failed:", e)
+        return None
+    return get_initiative(iid, target, detail=True)
+
+
+def set_solutions_src(iid, src, target=None):
+    """Write the raw solutions ledger AND clear the cards cache (solutions=[], solutions_v=0) so the next
+    view rebuilds. Used when default solutions are seeded / the ledger changes."""
+    target = ensure_schema(target)
+    if not isinstance(src, list):
+        return None
+    try:
+        _arcade(f"UPDATE {_TYPE} SET solutions_src=:psrc, solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                {"psrc": src, "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
+    except Exception as e:
+        print("[initiatives] set_solutions_src failed:", e)
+        return None
+    return get_initiative(iid, target, detail=True)
+
+
+def set_current_solution(iid, sid, target=None):
+    """PM picks the starting / current solution; clears the cards cache so is_current re-derives."""
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_TYPE} SET current_solution_id=:pcs, solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                {"pcs": (sid or "")[:16], "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
+    except Exception as e:
+        print("[initiatives] set_current_solution failed:", e)
+        return None
+    return get_initiative(iid, target, detail=True)
+
+
+def add_solution(iid, sol, target=None):
+    """Append a NEW signal-born solution to solutions_src (origin='signal'). Idempotent per from_signal_id.
+    Clears the cards cache. Returns (fresh_detail_row, new_sid) — (row,'') on cap/empty, (None,'') on miss."""
+    target = ensure_schema(target)
+    stmt = (sol.get("statement") or "").strip()[:600]
+    if not stmt:
+        return None, ""
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None, ""
+        src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
+        sid_from = (sol.get("from_signal_id") or "")[:40]
+        if sid_from:
+            for s in src:
+                if isinstance(s, dict) and s.get("from_signal_id") == sid_from:
+                    return existing, s.get("id")   # idempotent: this signal already spawned a solution
+        if len(src) >= _SOL_MAX:
+            return existing, ""
+        sid = _next_sol_id(src)
+        entry = {
+            "id": sid, "statement": stmt, "detail": (sol.get("detail") or "").strip()[:1200],
+            "origin": "signal", "from_signal_id": sid_from,
+            "attachments": sol.get("attachments") if isinstance(sol.get("attachments"), list) else [],
+            "created_at": _now(),
+        }
+        new_src = src + [entry]
+        try:
+            _arcade(f"UPDATE {_TYPE} SET solutions_src=:psrc, solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                    {"psrc": new_src, "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] add_solution failed:", e)
+            return existing, ""
+        return get_initiative(iid, target, detail=True), sid
+
+
+def attach_signal_to_solution(iid, sid, attachment, target=None):
+    """Record (or refresh) a signal attachment on solution `sid` in solutions_src. Idempotent by signal_id
+    (re-attach replaces in place). Clears the cards cache. attachment = {signal_id, relation, worth,
+    worth_score, how, count, source, label, at}. Returns the fresh detail row (unchanged on miss)."""
+    target = ensure_schema(target)
+    sig_id = (attachment.get("signal_id") or "")[:40]
+    if not sig_id:
+        return None
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
+        hit = next((s for s in src if isinstance(s, dict) and s.get("id") == sid), None)
+        if hit is None:
+            return existing
+        atts = [a for a in (hit.get("attachments") or []) if isinstance(a, dict) and a.get("signal_id") != sig_id]
+        atts.append({**attachment, "signal_id": sig_id})
+        hit["attachments"] = atts
+        try:
+            _arcade(f"UPDATE {_TYPE} SET solutions_src=:psrc, solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                    {"psrc": src, "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] attach_signal_to_solution failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
+
+
+def detach_signal_from_solution(iid, signal_id, target=None):
+    """Remove a signal's attachment from WHICHEVER solution holds it (used when a marked-evidence signal is
+    unmarked → it leaves Decide). Clears the cards cache. Returns fresh row (unchanged if not attached)."""
+    target = ensure_schema(target)
+    sig = (signal_id or "")[:40]
+    if not sig:
+        return None
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
+        changed = False
+        for s in src:
+            if isinstance(s, dict):
+                atts = s.get("attachments") or []
+                new_atts = [a for a in atts if isinstance(a, dict) and a.get("signal_id") != sig]
+                if len(new_atts) != len(atts):
+                    s["attachments"] = new_atts
+                    changed = True
+        if not changed:
+            return existing
+        try:
+            _arcade(f"UPDATE {_TYPE} SET solutions_src=:psrc, solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                    {"psrc": src, "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] detach_signal_from_solution failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
 
 
 def apply_file_update(iid, changes, target=None):

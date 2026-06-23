@@ -105,6 +105,25 @@ export async function markEvidence(iid, fid, marked = true) {
     { method: 'POST', body: { marked } });
 }
 
+// Decide → Solutions: the default solutions (generated at create) + signal-attached/seeded ones. Returns
+// { ok, solutions:[{id,statement,detail,origin,is_current,support,attachment_count,attachments:[{signal_id,
+// relation,worth,how,count,source,label}],...}], intro:{count,current_id,has_current,total_support,
+// from_signals,attached}, note }. Built+cached on first view (no LLM re-run after).
+export async function getSolutions(iid) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions`);
+}
+
+// A single solution card (for the click-to-detail view). Returns { ok, solution }.
+export async function getSolutionDetail(iid, sid) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions/${encodeURIComponent(sid)}`);
+}
+
+// PM picks the starting / current solution (select=false clears it). Returns the fresh solutions envelope.
+export async function selectSolution(iid, sid, select = true) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions/${encodeURIComponent(sid)}/select`,
+    { method: 'POST', body: { select } });
+}
+
 // ── Initiative FILES (attached → stored as Notion-like pages; may UPDATE the initiative) ──
 // List returns lean file cards: { ok, files:[{id,name,ext,mime,engine,size_bytes,chars,block_count,
 //   excerpt,freshness:{relevant,fresh,reason,summary},applied:{updated,changes,summary},created_at}] }.
@@ -171,6 +190,7 @@ export async function deleteInitiative(id) {
 export default {
   listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
   getEvidence, markEvidence,
+  getSolutions, getSolutionDetail, selectSolution,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,
 };

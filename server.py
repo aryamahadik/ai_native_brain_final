@@ -2118,6 +2118,10 @@ class EvidenceMark(BaseModel):
     marked: bool = True             # Validate → Evidence: force-mark an uncorrelated signal AS evidence (or undo)
 
 
+class SolutionSelect(BaseModel):
+    select: bool = True             # Decide → Solutions: pick this solution as the current/selected one (or clear)
+
+
 # ── Pages (Notion-like) ──
 class PageCreate(BaseModel):
     title: str | None = ""
@@ -2914,6 +2918,10 @@ def create_initiative_ep(req: InitiativeCreate):
         # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
         validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
                     "confidence": _build_validate_confidence(result, ident)}
+        # Decide tab: DEFAULT SOLUTIONS generated from the investigation (root cause + hypotheses) — the
+        # strongest, most detailed fixes for the issue. The PM picks the starting one later; new signals
+        # then attach/contradict/seed solutions in Decide. Built once at create, AI-touched lazily on view.
+        solutions_src = _generate_default_solutions(result, problem_statement, name)
         # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index on
         # source.thread_id per the no-index rule) so two concurrent same-thread creates can't both pass.
         with _initiative_create_lock:
@@ -2929,6 +2937,7 @@ def create_initiative_ep(req: InitiativeCreate):
                 # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
                 "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
                 "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
+                "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
             })
     except Exception as e:
         print("create_initiative failed:", e)
@@ -3244,6 +3253,430 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
     return _hyp_envelope(cards, overall, threshold)
 
 
+# ── Decide → Solutions (the decision stage; mirrors the hypotheses lifecycle) ─────────────────────────
+# At creation we generate DEFAULT solutions from the investigation (root cause + hypotheses); the PM picks
+# the starting one. New signals are classified (cheap LLM: solution vs statement/yapping) + deduped (count),
+# and a SOLUTION signal that's correlated (or PM-marked) attaches to a solution: aligns→current, contradicts
+# →another/new, neither→current — each with a 4-level worth verdict (ML cosine + AI 'how it helps' prose).
+_DEC_BUILD_VERSION = 1
+DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
+DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "openai/gpt-oss-120b")
+DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "openai/gpt-oss-120b")   # cheap per-signal classify
+DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "openai/gpt-oss-120b")
+DECIDE_DUPE_COSINE = float(os.environ.get("DECIDE_DUPE_COSINE", "0.90"))     # ≥ this vs an existing solution-signal = a duplicate (bump count)
+DECIDE_ALIGN_COSINE = float(os.environ.get("DECIDE_ALIGN_COSINE", "0.52"))   # ≥ this vs a solution = aligns
+DECIDE_CONTRADICT_NLI = float(os.environ.get("DECIDE_CONTRADICT_NLI", "0.55"))  # NLI P(contradiction) ≥ this = contradicts
+DECIDE_WORTH_GREEN = float(os.environ.get("DECIDE_WORTH_GREEN", "0.60"))     # worth bands (0..1)
+DECIDE_WORTH_YELLOW = float(os.environ.get("DECIDE_WORTH_YELLOW", "0.45"))
+DECIDE_WORTH_GREY = float(os.environ.get("DECIDE_WORTH_GREY", "0.30"))
+
+
+def _dec_embed(texts):
+    """Embed a list of texts (EmbeddingGemma, the same shared space as correlation). Returns vectors or None."""
+    try:
+        from memory import embed as _embed
+        if not _embed.ready():
+            _embed.ensure_model()
+        return _embed.embed_many([(t or "")[:2000] for t in texts])
+    except Exception as e:                                            # noqa: BLE001
+        print("decide embed failed:", e)
+        return None
+
+
+def _dec_cos(a, b):
+    if a is None or b is None:
+        return 0.0
+    try:
+        from memory import embed as _embed
+        return float(_embed.cosine(a, b))
+    except Exception:                                                 # noqa: BLE001
+        return 0.0
+
+
+def _decide_contradiction(premise, hyp):
+    """ML contradiction check (DeBERTa-NLI): does `hyp` (the new signal's solution) CONTRADICT `premise` (the
+    current solution)? Cosine can't tell 'raise the temp' from 'lower the temp'; NLI can. Fail-open (→ False)
+    if the NLI model isn't available so Decide degrades to cosine-only align/neither."""
+    premise, hyp = (premise or "").strip(), (hyp or "").strip()
+    if not premise or not hyp:
+        return False
+    try:
+        from brain import verifier
+        out = verifier.get_pipe()(f"{premise[:512]}</s>{hyp[:512]}")
+        rows = out[0] if (out and isinstance(out[0], list)) else out
+        scores = {str(d.get("label", "")).lower(): float(d.get("score", 0.0)) for d in rows}
+        return scores.get("contradiction", 0.0) >= DECIDE_CONTRADICT_NLI
+    except Exception as e:                                            # noqa: BLE001
+        print("decide NLI contradiction failed (fail-open):", e)
+        return False
+
+
+def _worth_band(score):
+    s = float(score or 0)
+    if s >= DECIDE_WORTH_GREEN:
+        return "green"
+    if s >= DECIDE_WORTH_YELLOW:
+        return "yellow"
+    if s >= DECIDE_WORTH_GREY:
+        return "grey"
+    return "red"
+
+
+def _normalize_solutions(raw, cap=6):
+    """Shape an LLM `solutions` list → clean, capped solutions_src entries (ids S1..). Never raises."""
+    out = []
+    for s in raw or []:
+        if not isinstance(s, dict):
+            continue
+        stmt = (s.get("statement") or s.get("title") or "").strip()
+        if not stmt:
+            continue
+        out.append({
+            "id": f"S{len(out) + 1}",
+            "statement": stmt[:600],
+            "detail": (s.get("detail") or s.get("description") or "").strip()[:1500],
+            "origin": "default",
+            "from_signal_id": "",
+            "attachments": [],
+            "created_at": initiatives.store._now(),
+        })
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _generate_default_solutions(result, problem_statement, name):
+    """Generate the initiative's DEFAULT solutions from the investigation (root cause + hypotheses) — the
+    strongest, most concrete fixes. Returns a normalized solutions_src list. Fallback-safe (→ [])."""
+    result = result or {}
+    ps = problem_statement if isinstance(problem_statement, dict) else {}
+    root = (result.get("root_cause") or (result.get("snapshot") or {}).get("root_cause") or "").strip()
+    query = (result.get("query") or name or "").strip()
+    problem = (ps.get("what") or root or query or "").strip()
+    if not (problem or root or query):
+        return []
+    hyps = result.get("hypotheses") if isinstance(result.get("hypotheses"), list) else []
+    hyp_lines = "\n".join(f"- {(h.get('statement') or '')[:200]}" for h in hyps[:5] if isinstance(h, dict))
+    sys = ("You are a senior product manager and engineer. Given a completed root-cause investigation, propose "
+           "the STRONGEST, most concrete and actionable SOLUTIONS that would actually fix the issue. For EACH "
+           "solution give a crisp one-line `statement` (what to do) and a `detail` paragraph (concrete steps / "
+           "changes / who owns it). Ground every solution in the root cause and evidence — do NOT invent metrics "
+           "or facts. Return ONLY JSON: {\"solutions\":[{\"statement\":\"...\",\"detail\":\"...\"}]}. Give 3 to 5 "
+           "solutions, STRONGEST first.")
+    user = f"Issue: {query}\nProblem: {problem}\nRoot cause: {root}\nHypotheses:\n{hyp_lines or '(none)'}"
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
+                               max_tokens=1600, model=DECIDE_GEN_MODEL, reasoning_effort="low", seed=11)
+        return _normalize_solutions((_parse_json_obj(out) or {}).get("solutions"))
+    except Exception as e:                                            # noqa: BLE001
+        print("generate default solutions failed:", e)
+        return []
+
+
+def _build_initiative_solutions(it):
+    """Build the Decide solution cards from solutions_src (+ the PM's current pick + attached signals). Pure
+    derivation — no LLM. support = Σ attachment counts; current first, then by support."""
+    src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
+    current = (it.get("current_solution_id") or "").strip()
+    ids = {s.get("id") for s in src if isinstance(s, dict)}
+    if current and current not in ids:
+        current = ""
+    cards = []
+    for s in src:
+        if not isinstance(s, dict):
+            continue
+        atts = [a for a in (s.get("attachments") or []) if isinstance(a, dict)]
+        cards.append({
+            "id": s.get("id"), "statement": s.get("statement") or "", "detail": s.get("detail") or "",
+            "origin": s.get("origin") or "default", "from_signal_id": s.get("from_signal_id") or "",
+            "is_current": bool(current) and s.get("id") == current,
+            "support": sum(int(a.get("count") or 1) for a in atts),
+            "attachment_count": len(atts),
+            "attachments": [{
+                "signal_id": a.get("signal_id"), "relation": a.get("relation") or "neither",
+                "worth": a.get("worth") or "grey", "worth_score": a.get("worth_score"),
+                "how": a.get("how") or "", "count": int(a.get("count") or 1),
+                "source": a.get("source") or "chat", "label": a.get("label") or "", "at": a.get("at") or "",
+            } for a in atts],
+            "created_at": s.get("created_at") or "",
+        })
+    cards.sort(key=lambda c: (not c["is_current"], -c["support"], c["origin"] == "signal", str(c["id"])))
+    return cards
+
+
+def _current_solution_cards(it):
+    """The solution cards as (cards, fresh). Serve cache if built by the current version, else rebuild."""
+    cached = it.get("solutions")
+    if isinstance(cached, list) and cached and _si(it.get("solutions_v")) == _DEC_BUILD_VERSION:
+        return cached, True
+    return _build_initiative_solutions(it), False
+
+
+def _sol_envelope(cards, it):
+    current = (it.get("current_solution_id") or "").strip()
+    return {"ok": True, "solutions": cards,
+            "intro": {"count": len(cards), "current_id": current, "has_current": bool(current),
+                      "total_support": sum(int(c.get("support") or 0) for c in cards),
+                      "from_signals": sum(1 for c in cards if c.get("origin") == "signal"),
+                      "attached": sum(int(c.get("attachment_count") or 0) for c in cards)},
+            "note": ("Solutions for this initiative. The default set is generated from the investigation's root "
+                     "cause — pick the starting one. New signals classified as solutions attach to a solution "
+                     "(aligning), branch to another, or seed a new one, each with a worth verdict.")}
+
+
+@app.get("/api/initiatives/{iid}/solutions")
+def initiative_solutions_ep(iid: str):
+    """Decide → Solutions: the default solutions (generated at create) + any signal-attached/seeded ones, each
+    with attached signals + a 4-level worth verdict. Built + cached on first view; pure read after. """
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                            # noqa: BLE001
+        print("get solutions failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    # LAZY BACKFILL: an initiative created BEFORE Decide existed has no solutions_src — generate the default
+    # solutions once (from the stored investigation: root cause + hypotheses), then cache. New initiatives
+    # already have them from create, so this fires at most once per old initiative.
+    if not (it.get("solutions_src") or []):
+        try:
+            result_like = {"query": (it.get("source") or {}).get("query") or it.get("name") or "",
+                           "root_cause": (it.get("snapshot") or {}).get("root_cause") or "",
+                           "hypotheses": it.get("hypotheses_src") if isinstance(it.get("hypotheses_src"), list) else []}
+            gen = _generate_default_solutions(result_like, it.get("problem_statement"), it.get("name"))
+            if gen:
+                initiatives.set_solutions_src(iid, gen)
+                it = initiatives.get_initiative(iid, detail=True) or it
+        except Exception as e:                                        # noqa: BLE001
+            print("lazy default-solutions backfill failed:", e)
+    cards, fresh = _current_solution_cards(it)
+    if not fresh and cards:
+        try:
+            initiatives.set_solutions(iid, cards, version=_DEC_BUILD_VERSION)   # cache (no stale-clock bump)
+        except Exception as e:                                        # noqa: BLE001
+            print("cache solutions failed:", e)
+    return _sol_envelope(cards, it)
+
+
+@app.get("/api/initiatives/{iid}/solutions/{sid}")
+def initiative_solution_detail_ep(iid: str, sid: str):
+    """One solution card (for the click-to-detail view)."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                            # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    cards, _f = _current_solution_cards(it)
+    card = next((c for c in cards if c.get("id") == sid), None)
+    if not card:
+        return {"ok": False, "error": "solution not found"}
+    return {"ok": True, "solution": card}
+
+
+@app.post("/api/initiatives/{iid}/solutions/{sid}/select")
+def initiative_select_solution_ep(iid: str, sid: str, req: SolutionSelect):
+    """PM picks the starting / current solution (select=False clears it). Persists; returns the fresh envelope."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                            # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
+    if req.select and not any(isinstance(s, dict) and s.get("id") == sid for s in src):
+        return {"ok": False, "error": "solution not found"}
+    initiatives.set_current_solution(iid, sid if req.select else "")
+    it2 = initiatives.get_initiative(iid, detail=True) or it
+    cards, _f = _current_solution_cards(it2)
+    activity.record("initiative.solution_selected" if req.select else "initiative.solution_deselected",
+                    title="Selected the current solution" if req.select else "Cleared the current solution",
+                    detail=(next((s.get("statement") for s in src if isinstance(s, dict) and s.get("id") == sid), "") or "")[:160],
+                    target_type="initiative", target_id=iid, target_label=it.get("name") or "", meta={"solution": sid})
+    return _sol_envelope(cards, it2)
+
+
+def _decide_classify(text):
+    """Cheap LLM: is this signal a SOLUTION (proposes a fix/action), a STATEMENT (observation, no fix), or
+    YAPPING (noise)? If a solution, extract a crisp normalized statement. Returns {is_solution, statement,
+    kind}. Fallback-safe."""
+    t = (text or "").strip()
+    if len(t) < 4:
+        return {"is_solution": False, "statement": "", "kind": "yapping"}
+    sys = ("Classify ONE workplace signal (a chat message / note / transcript line) for a product team. Is it "
+           "proposing a SOLUTION — a concrete fix, action, or change to make? Labels: 'solution' (proposes a "
+           "concrete fix/action), 'statement' (an observation, fact, complaint, or status — no proposed fix), "
+           "'yapping' (noise / chit-chat / irrelevant). If it IS a solution, write a crisp one-line normalized "
+           "solution statement (what to do). Return ONLY JSON: {\"kind\":\"solution|statement|yapping\","
+           "\"statement\":\"...\"}.")
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": t[:1500]}],
+                               max_tokens=200, model=DECIDE_CLASSIFY_MODEL, reasoning_effort="low", seed=5)
+        obj = _parse_json_obj(out) or {}
+        kind = str(obj.get("kind") or "").lower()
+        if kind not in ("solution", "statement", "yapping"):
+            kind = "statement"
+        stmt = (obj.get("statement") or "").strip()[:600]
+        is_sol = (kind == "solution") and bool(stmt)
+        return {"is_solution": is_sol, "statement": stmt if is_sol else "", "kind": kind}
+    except Exception as e:                                            # noqa: BLE001
+        print("decide classify failed:", e)
+        return {"is_solution": False, "statement": "", "kind": "statement"}
+
+
+def _decide_worth_prose(sig_stmt, sol_stmt, relation):
+    """ONE short grounded sentence: HOW this signal helps / relates to the solution. '' on failure."""
+    sys = ("In ONE short sentence, explain HOW this signal helps or relates to the solution. Be specific and "
+           "grounded; do NOT invent data. Return only the sentence, no quotes.")
+    user = f"Signal: {(sig_stmt or '')[:400]}\nSolution: {(sol_stmt or '')[:400]}\nRelationship: {relation}"
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
+                               max_tokens=90, model=DECIDE_PROSE_MODEL, reasoning_effort="low", seed=3)
+        return (out or "").strip().strip('"')[:240]
+    except Exception:                                                 # noqa: BLE001
+        return ""
+
+
+def _decide_hash(t):
+    import hashlib
+    return hashlib.sha1(" ".join((t or "").lower().split())[:4000].encode("utf-8")).hexdigest()
+
+
+def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, marked=False, db=None, label=""):
+    """Decide intake for ONE new signal: dedup → cheap classify (solution / statement / yapping) → if a SOLUTION
+    and eligible (correlated OR PM-marked), attach to a solution (aligns→current, contradicts→another/new,
+    neither→current) with a 4-level worth verdict. Persists on the signal (solution_meta) + the solution
+    (attachment). Idempotent via solution_meta.applied. Never raises (a failure just leaves it unprocessed)."""
+    if not DECIDE_INTAKE_ENABLED:
+        return
+    try:
+        t = (text or "").strip()
+        if not t:
+            return
+        it = initiatives.get_initiative(iid, db, detail=True) or it   # fresh solutions_src / current pick
+        try:
+            f = initiatives.files.get_file(iid, fid, target=db) or {}
+        except Exception:                                            # noqa: BLE001
+            f = {}
+        meta = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+        eligible = bool((verdict or {}).get("correlated")) or bool(marked) or bool(f.get("marked_evidence"))
+        # idempotent: skip if already processed — UNLESS it just became eligible (PM marked it) and isn't attached yet
+        if meta.get("applied") and not (eligible and meta.get("is_solution") and not meta.get("attached_solution")):
+            return
+        h = _decide_hash(t)
+        sig_vec = None
+        # 1) DEDUP — content-hash, then cosine vs the initiative's existing classified solution-signals
+        if not meta.get("applied"):
+            try:
+                others = [g for g in initiatives.files.list_files(iid, target=db)
+                          if isinstance(g, dict) and g.get("id") != fid
+                          and isinstance(g.get("solution_meta"), dict) and g["solution_meta"].get("applied")
+                          and not g["solution_meta"].get("dupe_of")]
+            except Exception:                                        # noqa: BLE001
+                others = []
+            dupe = next((g for g in others if g["solution_meta"].get("hash") == h), None)
+            if dupe is None:
+                sol_others = [g for g in others if g["solution_meta"].get("is_solution") and g["solution_meta"].get("statement")]
+                if sol_others:
+                    vecs = _dec_embed([t] + [g["solution_meta"]["statement"] for g in sol_others])
+                    if vecs:
+                        sig_vec = vecs[0]
+                        dupe = next((g for g, gv in zip(sol_others, vecs[1:]) if _dec_cos(sig_vec, gv) >= DECIDE_DUPE_COSINE), None)
+            if dupe is not None:
+                gm = dupe["solution_meta"]
+                newcount = initiatives.files.bump_solution_count(iid, dupe["id"], target=db) or (int(gm.get("count") or 1) + 1)
+                if gm.get("attached_solution"):   # keep the solution's attachment count current
+                    try:
+                        initiatives.attach_signal_to_solution(iid, gm["attached_solution"], {
+                            "signal_id": dupe["id"], "relation": gm.get("relation") or "neither",
+                            "worth": gm.get("worth") or "grey", "worth_score": gm.get("worth_score"),
+                            "how": gm.get("how") or "", "count": newcount,
+                            "source": dupe.get("kind") or "chat", "label": dupe.get("name") or "",
+                            "at": initiatives.store._now()}, target=db)
+                    except Exception as e:                            # noqa: BLE001
+                        print("decide dupe re-attach failed:", e)
+                initiatives.files.set_solution_meta(iid, fid, {"applied": True, "is_solution": False,
+                    "dupe_of": dupe["id"], "count": 0, "hash": h, "kind": "dupe"}, target=db)
+                return
+        # 2) CLASSIFY (reuse a prior classification if this is a re-process after marking)
+        cls = meta if (meta.get("applied") and meta.get("is_solution")) else _decide_classify(t)
+        base = {"applied": True, "is_solution": bool(cls.get("is_solution")), "statement": cls.get("statement") or "",
+                "kind": cls.get("kind") or "statement", "count": int(meta.get("count") or 1), "hash": h}
+        if not base["is_solution"]:
+            initiatives.files.set_solution_meta(iid, fid, base, target=db)
+            return
+        if not eligible:   # a solution, but not in scope yet (uncorrelated + unmarked) — store, don't attach
+            initiatives.files.set_solution_meta(iid, fid, base, target=db)
+            return
+        # 3) ATTACH — vs the PM's current solution (default to the first solution if none picked yet)
+        src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
+        if not src:
+            initiatives.files.set_solution_meta(iid, fid, base, target=db)
+            return
+        cur_id = (it.get("current_solution_id") or "").strip()
+        current = next((s for s in src if isinstance(s, dict) and s.get("id") == cur_id), None) or src[0]
+        others = [s for s in src if isinstance(s, dict) and s.get("id") != current.get("id")]
+        stmt = base["statement"]
+        problem = ((it.get("problem_statement") or {}).get("what") or (it.get("snapshot") or {}).get("root_cause")
+                   or (it.get("source") or {}).get("query") or it.get("name") or "")
+        vecs = _dec_embed([stmt, current.get("statement") or "", problem] + [s.get("statement") or "" for s in others])
+        if vecs:
+            sig_v, cur_v, prob_v, other_vecs = vecs[0], vecs[1], vecs[2], vecs[3:]
+        else:
+            sig_v = cur_v = prob_v = None
+            other_vecs = [None] * len(others)
+        cur_cos = _dec_cos(sig_v, cur_v)
+        if _decide_contradiction(current.get("statement") or "", stmt):
+            relation = "contradicts"
+        elif cur_cos >= DECIDE_ALIGN_COSINE:
+            relation = "aligns"
+        else:
+            relation = "neither"
+        target_id, target_stmt, target_vec, new_created = current.get("id"), current.get("statement") or "", cur_v, False
+        if relation == "contradicts":
+            best, best_cos, best_vec = None, -1.0, None
+            for s, sv in zip(others, other_vecs):
+                c = _dec_cos(sig_v, sv)
+                if c > best_cos:
+                    best, best_cos, best_vec = s, c, sv
+            if best is not None and best_cos >= DECIDE_ALIGN_COSINE:
+                target_id, target_stmt, target_vec = best.get("id"), best.get("statement") or "", best_vec
+            else:   # no other fits → seed a NEW solution from this signal
+                _it2, new_sid = initiatives.add_solution(iid, {"statement": stmt, "detail": "", "from_signal_id": fid}, target=db)
+                if new_sid:
+                    target_id, target_stmt, target_vec, new_created = new_sid, stmt, sig_v, True
+        # 4) WORTH — new solution: how on-target it is for the problem; else how clearly it backs the target
+        wscore = _dec_cos(sig_v, prob_v) if new_created else _dec_cos(sig_v, target_vec)
+        band = _worth_band(wscore)
+        how = _decide_worth_prose(stmt, target_stmt, relation) if band in ("green", "yellow") else ""
+        initiatives.attach_signal_to_solution(iid, target_id, {
+            "signal_id": fid, "relation": relation, "worth": band, "worth_score": round(float(wscore), 4),
+            "how": how, "count": int(base.get("count") or 1), "source": f.get("kind") or source or "chat",
+            "label": f.get("name") or label or "", "at": initiatives.store._now()}, target=db)
+        base.update({"attached_solution": target_id, "relation": relation, "worth": band, "how": how,
+                     "new_solution": bool(new_created)})
+        initiatives.files.set_solution_meta(iid, fid, base, target=db)
+    except Exception as e:                                            # noqa: BLE001
+        print("decide process signal failed:", e)
+
+
+def _decide_detach_unmarked(iid, fid, db=None):
+    """When a marked-evidence signal is UNMARKED and it's not independently correlated, it leaves Decide:
+    detach it from its solution + clear its attach record. Never raises."""
+    try:
+        f = initiatives.files.get_file(iid, fid, target=db) or {}
+        if (f.get("correlation") or {}).get("correlated"):
+            return   # still correlated → stays in Decide
+        initiatives.detach_signal_from_solution(iid, fid, target=db)
+        sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+        if sm.get("attached_solution"):
+            for k in ("attached_solution", "relation", "worth", "how", "new_solution"):
+                sm.pop(k, None)
+            initiatives.files.set_solution_meta(iid, fid, sm, target=db)
+    except Exception as e:                                            # noqa: BLE001
+        print("decide detach unmarked failed:", e)
+
+
 # ── Validate → Evidence: correlated / no-correlation signal map + the PM mark-as-evidence override ──
 def _me_min():
     """The active user as a compact {id,name,email,initials} (the `by` on a mark-as-evidence)."""
@@ -3468,6 +3901,12 @@ def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
         if not f.get("marked_evidence"):                         # first mark only — idempotent
             initiatives.files.mark_evidence(iid, fid, by=_me_min())
             _mark_evidence_node(iid, fid, f)                     # surface in the validate graph — NO hypothesis is created/run
+            # Decide: a marked-as-evidence signal now ENTERS Decide — classify + (if a solution) attach it.
+            try:
+                _decide_process_signal(it, iid, fid, _blocks_text(f.get("blocks")) or f.get("excerpt") or f.get("name") or "",
+                                       source=f.get("kind") or "chat", verdict=(f.get("correlation") or {}), marked=True)
+            except Exception as e:                               # noqa: BLE001
+                print("decide mark intake failed:", e)
             activity.record("initiative.evidence_marked", title="Marked a signal as evidence",
                             detail=(f.get("name") or "")[:160], target_type="initiative", target_id=iid,
                             target_label=it.get("name") or "")
@@ -3475,6 +3914,7 @@ def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
         if f.get("marked_evidence"):                             # only act on a real unmark
             initiatives.files.unmark_evidence(iid, fid)
             _unmark_graph_node(iid, fid)                         # back to "No correlation" (real bucket) + drop the live node
+            _decide_detach_unmarked(iid, fid)                   # leaves Decide too (unless still independently correlated)
             activity.record("initiative.evidence_unmarked", title="Removed a signal from evidence",
                             detail=(f.get("name") or "")[:160], target_type="initiative", target_id=iid,
                             target_label=it.get("name") or "")
@@ -3801,6 +4241,13 @@ def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
             initiatives.remove_validate_graph_signal(iid, f"sig_{fid}", target=db)
     except Exception as e:                                           # noqa: BLE001
         print("graph node update failed:", e)
+    # Decide intake: classify (solution vs not) + dedup + (if a correlated solution) attach to a solution.
+    # Runs for ALL signals; only a correlated solution-signal actually attaches (uncorrelated ones wait for a
+    # PM mark-as-evidence). Best-effort — never blocks the correlation write.
+    try:
+        _decide_process_signal(it, iid, fid, text, source=source, verdict=verdict, marked=False, db=db, label=label)
+    except Exception as e:                                           # noqa: BLE001
+        print("decide intake (persist) failed:", e)
     return verdict
 
 

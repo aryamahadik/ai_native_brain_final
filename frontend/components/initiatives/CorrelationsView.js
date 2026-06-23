@@ -12,7 +12,7 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getEvidence, markEvidence } from '@/lib/initiativesApi';
+import { getEvidence, markEvidence, getSolutions } from '@/lib/initiativesApi';
 
 // ── brand logos (same Iconify `logos:` map the rest of Initiatives uses) ──
 const BRAND_ICON = {
@@ -358,6 +358,78 @@ function SignalSection({ title, sub, cluster, open, onToggle, onMark, marking, u
   );
 }
 
+// ── Decide solutions surfaced in Correlations (Phase 5): which solutions signals have correlated to + HOW.
+//    Correlated solutions = those with attached signals; no-correlation = solutions nothing has correlated to. ──
+const SOL_WORTH = { green: '#2f9e6b', yellow: '#b8862f', grey: '#8a8478', red: '#c0492b' };
+const SOL_REL_LBL = { aligns: 'aligns', contradicts: 'contradicts', neither: 'related' };
+const SOL_REL_COLOR = { aligns: '#2f9e6b', contradicts: '#c0492b', neither: '#8a8478' };
+
+function SolRow({ s }) {
+  const atts = s.attachments || [];
+  return (
+    <div className="iv-cor-solrow">
+      <div className="iv-cor-solrow-head">
+        <span className="iv-cor-solrow-id">{s.id}</span>
+        <span className="iv-cor-solrow-stmt">{s.statement}</span>
+        {s.is_current && <span className="iv-cor-solrow-cur">current</span>}
+        {s.origin === 'signal' && <span className="iv-cor-solrow-sig">from signal</span>}
+      </div>
+      {atts.length > 0 && (
+        <div className="iv-cor-solrow-atts">
+          {atts.map((a, i) => (
+            <div key={a.signal_id || i} className="iv-cor-solrow-att">
+              <span className="iv-cor-worth-dot" style={{ background: SOL_WORTH[a.worth] || SOL_WORTH.grey }} />
+              <span className="iv-cor-solrow-rel" style={{ color: SOL_REL_COLOR[a.relation] || SOL_REL_COLOR.neither }}>{SOL_REL_LBL[a.relation] || 'related'}</span>
+              <span className="iv-cor-solrow-lbl">{a.label || 'Signal'}{a.count > 1 ? ` ×${a.count}` : ''}</span>
+              {a.how && <span className="iv-cor-solrow-how">— {a.how}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SolutionCorrelations({ iid }) {
+  const [sols, setSols] = useState(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    let live = true;
+    getSolutions(iid).then((d) => { if (live && mounted.current) setSols((d && d.solutions) || []); })
+      .catch(() => { if (live && mounted.current) setSols([]); });
+    return () => { live = false; };
+  }, [iid]);
+  if (!sols || !sols.length) return null;
+  const correlated = sols.filter((s) => (s.attachment_count || 0) > 0);
+  const none = sols.filter((s) => (s.attachment_count || 0) === 0);
+  return (
+    <div className="iv-cor-sols">
+      <div className="iv-cor-sols-title"><Ic k="link" size={14} /> Solutions — how signals correlate to them</div>
+      {correlated.length > 0 && (
+        <section className="iv-cor-sigsec">
+          <div className="iv-cor-sigsec-head">
+            <span className="iv-cor-sigsec-title"><i className="iv-cor-sigbullet rel" /> Correlated solutions</span>
+            <span className="iv-cor-sigsec-meta">{correlated.length}</span>
+          </div>
+          <p className="iv-cor-sigsec-sub">Solutions that chat &amp; meeting signals have correlated to — with how each one relates.</p>
+          <div className="iv-cor-sollist">{correlated.map((s) => <SolRow key={s.id} s={s} />)}</div>
+        </section>
+      )}
+      {none.length > 0 && (
+        <section className="iv-cor-sigsec">
+          <div className="iv-cor-sigsec-head">
+            <span className="iv-cor-sigsec-title"><i className="iv-cor-sigbullet un" /> No correlation</span>
+            <span className="iv-cor-sigsec-meta">{none.length}</span>
+          </div>
+          <p className="iv-cor-sigsec-sub">Solutions no signal has correlated to yet.</p>
+          <div className="iv-cor-sollist">{none.map((s) => <SolRow key={s.id} s={s} />)}</div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export default function CorrelationsView({ iid }) {
   // FAST, READ-ONLY: shows how the chat/meeting SIGNALS relate to this initiative, straight from the
   // already-computed verdicts (each signal is scored ONCE at ingest — never a full recompute here). The
@@ -441,6 +513,9 @@ export default function CorrelationsView({ iid }) {
             open={openSig} onToggle={setOpenSig} onMark={mark} marking={marking} uncorrelated={true} />
         </>
       )}
+
+      {/* Phase 5 — the Decide solutions, surfaced here: which solutions signals have correlated to + how. */}
+      <SolutionCorrelations iid={iid} />
     </div>
   );
 }

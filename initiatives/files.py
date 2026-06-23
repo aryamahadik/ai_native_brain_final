@@ -181,6 +181,10 @@ def _shape(r, full=False):
         # PM override: an UNcorrelated signal force-marked as evidence ({by:{...}, at, undo?}). None = not marked.
         # Kept as the OPEN WIRE the Decide section consumes later (a hand-asserted piece of evidence).
         "marked_evidence": r.get("marked_evidence") if isinstance(r.get("marked_evidence"), dict) else None,
+        # Decide intake: cheap-LLM classification of this signal as a solution vs not + dedup count + where it
+        # attached in Decide. {is_solution, statement, kind, count, hash, dupe_of, attached_solution, relation,
+        # worth, how, applied}. {} until the Decide intake runs.
+        "solution_meta": r.get("solution_meta") if isinstance(r.get("solution_meta"), dict) else {},
         "created_at": r.get("created_at"),
     }
     if full:
@@ -220,6 +224,7 @@ def create_file(initiative_id, payload, target=None):
         # PM mark-as-evidence override (None = not marked). Both are mutated later via set_correlation/mark_evidence.
         "correlation": payload.get("correlation") if isinstance(payload.get("correlation"), dict) else {},
         "marked_evidence": payload.get("marked_evidence") if isinstance(payload.get("marked_evidence"), dict) else None,
+        "solution_meta": payload.get("solution_meta") if isinstance(payload.get("solution_meta"), dict) else {},
         "created_at": _now(),
     }
     _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
@@ -229,7 +234,8 @@ def create_file(initiative_id, payload, target=None):
 # project only the lean-shape columns (NOT the multi-MB `blocks` payload) + cap — list_files runs on every
 # initiative-detail load; the full page bytes are fetched on demand via get_file.
 _LIST_COLS = ("id, initiative_id, name, ext, mime, engine, size_bytes, chars, block_count, excerpt, "
-              "freshness, applied, visibility, audience, kind, tagged_by, correlation, marked_evidence, created_at")
+              "freshness, applied, visibility, audience, kind, tagged_by, correlation, marked_evidence, "
+              "solution_meta, created_at")
 
 
 def list_files(initiative_id, target=None):
@@ -403,6 +409,40 @@ def set_correlation(initiative_id, fid, correlation, target=None):
         print("[initiative_files] set_correlation failed:", e)
         return None
     return get_file(initiative_id, fid, target=target)
+
+
+def set_solution_meta(initiative_id, fid, meta, target=None):
+    """Persist the Decide-intake classification/dedup metadata on a signal file (mirror of set_correlation).
+    meta = {is_solution, statement, kind, count, hash, dupe_of, attached_solution, relation, worth, how,
+    applied}. Stored natively as a MAP via a single-field SET with a neutral param. Returns the file or None."""
+    target = ensure_schema(target)
+    if not isinstance(meta, dict):
+        return None
+    try:
+        _arcade(f"UPDATE {_TYPE} SET solution_meta=:psm WHERE id=:fid AND initiative_id=:iid",
+                {"psm": meta, "fid": fid, "iid": initiative_id}, target, kind="command")
+    except Exception as e:
+        print("[initiative_files] set_solution_meta failed:", e)
+        return None
+    return get_file(initiative_id, fid, target=target)
+
+
+def bump_solution_count(initiative_id, fid, n=1, target=None):
+    """Increment the dedup count on a signal's solution_meta (a near-identical repeat folded into this one).
+    Returns the new count (or None on miss)."""
+    target = ensure_schema(target)
+    f = get_file(initiative_id, fid, target=target)
+    if not f:
+        return None
+    meta = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+    meta["count"] = int(meta.get("count") or 1) + int(n)
+    try:
+        _arcade(f"UPDATE {_TYPE} SET solution_meta=:psm WHERE id=:fid AND initiative_id=:iid",
+                {"psm": meta, "fid": fid, "iid": initiative_id}, target, kind="command")
+    except Exception as e:
+        print("[initiative_files] bump_solution_count failed:", e)
+        return None
+    return meta["count"]
 
 
 def mark_evidence(initiative_id, fid, by=None, target=None):

@@ -1,0 +1,237 @@
+'use client';
+
+/*
+  Decide → Solutions tab. Shows the initiative's SOLUTIONS: the DEFAULT set generated from the investigation
+  at create (the PM picks the starting / current one), plus solutions that new signals attached to, branched
+  to, or seeded. Each attached signal carries a 4-level WORTH verdict (green/yellow/grey/red) + a grounded
+  "how it helps" note. Built + cached server-side (no LLM re-run on view) — this is a pure read + a select.
+
+  Self-contained like HypothesesView/CorrelationsView, OUR theme (design-system tokens, iv-dec-*).
+*/
+
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { getSolutions, selectSolution } from '@/lib/initiativesApi';
+
+// ── data colours (kept hardcoded per the theme rule — the worth scale + relation) ──
+const WORTH = {
+  green:  { color: '#2f9e6b', label: 'worth it' },
+  yellow: { color: '#b8862f', label: 'a little worth it' },
+  grey:   { color: '#8a8478', label: 'neutral' },
+  red:    { color: '#c0492b', label: 'not worth it' },
+};
+const RELATION = {
+  aligns:      { label: 'aligns',      color: '#2f9e6b' },
+  contradicts: { label: 'contradicts', color: '#c0492b' },
+  neither:     { label: 'related',     color: '#8a8478' },
+};
+const SRC = {
+  chat:       { icon: '💬', label: 'Live chat' },
+  transcript: { icon: '🎙️', label: 'Meeting' },
+  meeting:    { icon: '🎙️', label: 'Meeting' },
+  file:       { icon: '📄', label: 'File' },
+};
+
+// ── inline icons (stroke, currentColor) ──
+const G = {
+  chev: <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
+  pin: <g><circle cx="12" cy="5" r="2.3" /><path d="M12 7.3V21M5.5 12.5a6.5 6.5 0 0013 0M5.5 12.5H3M18.5 12.5H21" strokeLinecap="round" strokeLinejoin="round" /></g>,
+  check: <path d="M5 12.5l4.2 4.2L19 6.5" strokeLinecap="round" strokeLinejoin="round" />,
+  spark: <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" strokeLinejoin="round" />,
+  bulb: <g><path d="M9 18h6M10 21h4" strokeLinecap="round" /><path d="M12 3a6 6 0 00-4 10.5c.8.8 1.3 1.5 1.5 2.5h5c.2-1 .7-1.7 1.5-2.5A6 6 0 0012 3z" strokeLinejoin="round" /></g>,
+  link: <path d="M9 15l6-6M10.5 7l1.2-1.2a3.5 3.5 0 015 5L16.5 12M13.5 17l-1.2 1.2a3.5 3.5 0 01-5-5L8.5 12" strokeLinecap="round" strokeLinejoin="round" />,
+  dot: <circle cx="12" cy="12" r="3.2" />,
+};
+function Ic({ k, size = 14, fill = false }) {
+  return (
+    <svg className="iv-dec-ic" viewBox="0 0 24 24" width={size} height={size} fill={fill ? 'currentColor' : 'none'}
+      stroke={fill ? 'none' : 'currentColor'} strokeWidth="1.7" aria-hidden="true">{G[k] || G.dot}</svg>
+  );
+}
+
+function relTimeShort(ts) {
+  if (!ts) return '';
+  const d = new Date((ts || '').replace(' ', 'T'));
+  if (isNaN(d)) return '';
+  const s = Math.max(1, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (s < 60) return 'just now';
+  const m = Math.floor(s / 60); if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`;
+  const dd = Math.floor(h / 24); if (dd < 30) return `${dd}d ago`;
+  return d.toLocaleDateString();
+}
+
+function Attachment({ a }) {
+  const w = WORTH[a.worth] || WORTH.grey;
+  const rel = RELATION[a.relation] || RELATION.neither;
+  const src = SRC[a.source] || SRC.chat;
+  return (
+    <div className="iv-dec-att">
+      <span className="iv-dec-att-src" aria-hidden="true">{src.icon}</span>
+      <div className="iv-dec-att-main">
+        <div className="iv-dec-att-top">
+          <span className="iv-dec-att-label">{a.label || 'Signal'}</span>
+          {a.count > 1 && <span className="iv-dec-att-count">×{a.count}</span>}
+          <span className="iv-dec-att-rel" style={{ color: rel.color, borderColor: `${rel.color}55` }}>{rel.label}</span>
+          <span className="iv-dec-worth" title={w.label} style={{ color: w.color }}>
+            <span className="iv-dec-worth-dot" style={{ background: w.color }} /> {w.label}
+          </span>
+        </div>
+        {a.how && <div className="iv-dec-att-how">{a.how}</div>}
+      </div>
+    </div>
+  );
+}
+
+function SolutionCard({ sol, open, onToggle, onSelect, busy }) {
+  const atts = sol.attachments || [];
+  const hasDetail = !!(sol.detail || atts.length);
+  return (
+    <section className={`iv-dec-card${open ? ' open' : ''}${sol.is_current ? ' current' : ''}`}>
+      <div className="iv-dec-main">
+        <div className="iv-dec-l">
+          <div className="iv-dec-badges">
+            {sol.is_current && <span className="iv-dec-badge iv-dec-badge--cur"><Ic k="pin" size={11} /> CURRENT</span>}
+            {sol.origin === 'signal' && <span className="iv-dec-badge iv-dec-badge--sig"><Ic k="spark" size={11} /> FROM SIGNAL</span>}
+          </div>
+          <div className="iv-dec-headline">
+            <span className="iv-dec-id">{sol.id}</span>
+            <p className="iv-dec-stmt">{sol.statement}</p>
+          </div>
+          <div className="iv-dec-meta">
+            <span className="iv-dec-mi"><Ic k="link" size={12} /> {atts.length} signal{atts.length !== 1 ? 's' : ''}</span>
+            {sol.support > 0 && <span className="iv-dec-mi iv-dec-mi--sup">{sol.support} support</span>}
+            <span className="iv-dec-mi iv-dec-mi--origin">{sol.origin === 'signal' ? 'signal-born' : 'default'}</span>
+          </div>
+          {hasDetail && (
+            <button type="button" className="iv-dec-expand" onClick={onToggle} aria-expanded={open}>
+              {open ? 'Hide detail' : 'Detail & attached signals'} <Ic k="chev" size={13} />
+            </button>
+          )}
+        </div>
+        <div className="iv-dec-r">
+          {sol.is_current
+            ? <span className="iv-dec-cur-pill"><Ic k="check" size={13} /> Current</span>
+            : <button type="button" className="iv-dec-select" onClick={onSelect} disabled={busy}>
+                <Ic k="pin" size={13} /> {busy ? '…' : 'Make current'}
+              </button>}
+        </div>
+      </div>
+
+      {open && hasDetail && (
+        <div className="iv-dec-body">
+          {sol.detail && (
+            <div className="iv-dec-sec">
+              <div className="iv-dec-sec-lbl">The solution</div>
+              <div className="iv-dec-sec-body">{sol.detail}</div>
+            </div>
+          )}
+          {atts.length > 0 && (
+            <div className="iv-dec-sec">
+              <div className="iv-dec-sec-lbl">Attached signals · {atts.length}</div>
+              <div className="iv-dec-atts">
+                {atts.map((a, i) => <Attachment key={a.signal_id || i} a={a} />)}
+              </div>
+            </div>
+          )}
+          {!sol.detail && !atts.length && <div className="iv-dec-sec-body iv-dec-muted">No detail yet.</div>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function DecideView({ iid }) {
+  const [data, setData] = useState(null);   // null = loading
+  const [err, setErr] = useState(null);
+  const [openId, setOpenId] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+  const mounted = useRef(true);
+  // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
+  // which would otherwise drop the select's setData on the re-mount).
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  const load = useCallback(() => {
+    let live = true;
+    setData(null); setErr(null);
+    getSolutions(iid)
+      .then((d) => { if (live && mounted.current) setData(d || {}); })
+      .catch((e) => { if (live && mounted.current) setErr(e.message || 'Could not load the solutions'); });
+    return () => { live = false; };
+  }, [iid]);
+
+  useEffect(() => load(), [load]);
+
+  const makeCurrent = async (sol) => {
+    if (busyId || sol.is_current) return;
+    setBusyId(sol.id);
+    // optimistic — flip is_current on the picked one, clear it on the rest
+    setData((d) => ({ ...d, solutions: (d.solutions || []).map((x) => ({ ...x, is_current: x.id === sol.id })),
+      intro: { ...(d.intro || {}), current_id: sol.id, has_current: true } }));
+    try {
+      const res = await selectSolution(iid, sol.id, true);
+      if (mounted.current && res && res.ok) setData(res);
+    } catch {
+      if (mounted.current) load();   // revert by reloading the truth
+    } finally {
+      if (mounted.current) setBusyId(null);
+    }
+  };
+
+  if (err) return <div className="iv-dec"><div className="iv-dec-error" role="alert">{err}</div></div>;
+  if (!data) {
+    return (
+      <div className="iv-dec">
+        <div className="iv-dec-intro iv-dec-intro--skel" />
+        {[...Array(3)].map((_, i) => <div key={i} className="iv-dec-skel" />)}
+      </div>
+    );
+  }
+
+  const sols = data.solutions || [];
+  const intro = data.intro || {};
+
+  return (
+    <div className="iv-dec">
+      <p className="iv-dec-intro">
+        The strongest <b>solutions</b> for this initiative — the default set is generated from the
+        investigation's root cause. <b>Pick the starting one</b> as your current solution; new signals
+        classified as solutions then attach to it, branch to another, or seed a new one — each with a
+        <b> worth verdict</b>.
+        {intro.count != null && (
+          <span className="iv-dec-intro-meta"> · {intro.count} solution{intro.count === 1 ? '' : 's'}{intro.attached ? ` · ${intro.attached} attached signal${intro.attached === 1 ? '' : 's'}` : ''}</span>
+        )}
+      </p>
+
+      {sols.length > 0 && !intro.has_current && (
+        <div className="iv-dec-pick">
+          <Ic k="bulb" size={15} /> Pick your starting solution — choose the one you'll pursue with <b>Make current</b>.
+        </div>
+      )}
+
+      {/* worth legend */}
+      {sols.length > 0 && (
+        <div className="iv-dec-legend">
+          {['green', 'yellow', 'grey', 'red'].map((k) => (
+            <span key={k} className="iv-dec-leg"><span className="iv-dec-worth-dot" style={{ background: WORTH[k].color }} /> {WORTH[k].label}</span>
+          ))}
+        </div>
+      )}
+
+      {sols.length === 0 ? (
+        <div className="iv-dec-empty">
+          <div className="iv-dec-empty-ic"><Ic k="bulb" size={20} /></div>
+          <div className="iv-dec-empty-title">No solutions yet</div>
+          <p>{data.note || 'This initiative didn’t generate default solutions — they’re created from a deeper investigation. Mark chat/meeting signals as evidence to seed solutions here.'}</p>
+        </div>
+      ) : (
+        <div className="iv-dec-list">
+          {sols.map((s) => (
+            <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id}
+              onToggle={() => setOpenId(openId === s.id ? null : s.id)}
+              onSelect={() => makeCurrent(s)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
