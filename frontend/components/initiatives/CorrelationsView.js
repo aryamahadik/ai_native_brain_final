@@ -279,6 +279,8 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
           })()}
           {pending ? (
             <span className="iv-cor-pending">scoring…</span>
+          ) : uncorrelated ? (
+            <span className="iv-cor-offtopic" title="Judged off-topic for this initiative. The relationship score (R) only applies to signals related to the initiative.">off-topic</span>
           ) : (
             <span className="iv-cor-strength" title={`Relationship score ${score}/10`}>
               <span className="iv-cor-strength-lbl">R</span>
@@ -287,7 +289,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
             </span>
           )}
           <span className="iv-cor-src-pill">{srcLabel.toLowerCase()}</span>
-          {!pending && <span className="iv-cor-band" style={{ color: band, borderColor: `${band}55`, background: `${band}14` }}>{BAND_LABEL[scoreBand(score)]}</span>}
+          {!pending && !uncorrelated && <span className="iv-cor-band" style={{ color: band, borderColor: `${band}55`, background: `${band}14` }}>{BAND_LABEL[scoreBand(score)]}</span>}
           <span className="iv-cor-chev"><Ic k="chev" size={15} /></span>
         </span>
       </button>
@@ -312,9 +314,11 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
               </div>
             </Section>
             <Section label="Coverage">
-              <div className="iv-cor-cov">{score != null
-                ? `GLM relationship score ${score}/10 — grounded in the signal text vs the initiative’s problem and hypotheses.`
-                : 'Scoring in progress — refreshes automatically.'}</div>
+              <div className="iv-cor-cov">{uncorrelated
+                ? 'Off-topic for this initiative — the relationship score (R) applies only to related signals, so none is shown here.'
+                : score != null
+                  ? `GLM relationship score ${score}/10 — grounded in the signal text vs the initiative’s problem and hypotheses.`
+                  : 'Scoring in progress — refreshes automatically.'}</div>
             </Section>
             <Section label="Confounders / caveats">{uncorrelated
               ? 'GLM judged this signal off-topic for the initiative. You can still mark it as evidence to fold it into the hypotheses.'
