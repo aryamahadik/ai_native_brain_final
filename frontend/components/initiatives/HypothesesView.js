@@ -154,10 +154,22 @@ export default function HypothesesView({ iid }) {
     if (busyId) return;
     setBusyId(h.id);
     const next = !h.anchored;
-    setData((d) => ({ ...d, hypotheses: (d.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: next } : x) }));  // optimistic
+    // optimistic — flips the card immediately so the anchor shows without a reload
+    setData((d) => ({ ...d, hypotheses: (d.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: next } : x) }));
     try {
       const res = await anchorHypothesis(iid, h.id, next);
-      if (mounted.current && res && res.ok) setData(res);
+      if (!mounted.current) return;
+      if (res && res.ok) {
+        // apply the server's fresh envelope (updated counts etc.) but FORCE the toggled card to `next` so a
+        // stale/rebuilt response can never clobber the just-applied anchor (the bug: needing a reload to see it).
+        setData((d) => {
+          const base = (res.hypotheses ? res : d) || {};
+          return { ...base, hypotheses: (base.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: next } : x) };
+        });
+      } else {
+        // server explicitly rejected → revert the optimistic flip
+        setData((d) => ({ ...d, hypotheses: (d.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: h.anchored } : x) }));
+      }
     } catch {
       if (mounted.current) setData((d) => ({ ...d, hypotheses: (d.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: h.anchored } : x) }));  // revert
     } finally {

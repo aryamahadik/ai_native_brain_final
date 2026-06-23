@@ -313,14 +313,19 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
         ap = f.get("applied") if isinstance(f.get("applied"), dict) else {}
         cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
         marked = f.get("marked_evidence") if isinstance(f.get("marked_evidence"), dict) else None
-        # SINGLE SOURCE OF TRUTH: a PM mark-as-evidence forces RELATED; else the stored DETERMINISTIC cosine
-        # verdict (correlation.correlated) decides — same text always gives the same bucket. Freshness no
-        # longer decides the bucket (it only nudges initiative confidence). An un-scored signal (legacy /
-        # mid-ingest) is assumed related until the one-time backfill scores it deterministically.
+        # SINGLE SOURCE OF TRUTH: a PM mark-as-evidence (marked_evidence) forces RELATED *while marked*; else the
+        # stored DETERMINISTIC cosine verdict (correlation.correlated) decides — same text always gives the same
+        # bucket. Freshness no longer decides the bucket (it only nudges initiative confidence). An un-scored
+        # signal (legacy / mid-ingest) is assumed related until the one-time backfill scores it deterministically.
+        # SELF-HEAL: a force-mark only EVER appears on an UNCORRELATED signal, so `pm_marked` means its stored
+        # `correlated` may be a leftover forced=True. Such a signal counts as related ONLY while currently marked
+        # — once the mark is removed it must fall back to its real (uncorrelated) bucket, never via the forced
+        # flag. This sends a marked-then-unmarked signal back to "No correlation" even if an older unmark left
+        # correlated=True behind (the bug the PM hit).
         if marked:
             is_rel = True
         elif "correlated" in cor:
-            is_rel = bool(cor.get("correlated"))
+            is_rel = bool(cor.get("correlated")) and not cor.get("pm_marked")
         else:
             is_rel = True
         sig = {

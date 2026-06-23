@@ -3447,10 +3447,11 @@ def initiative_evidence_ep(iid: str):
 
 @app.post("/api/initiatives/{iid}/evidence/{fid}/mark")
 def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
-    """PM override on an UNcorrelated signal: mark it AS evidence (or undo). The FIRST mark routes the signal
-    into the hypothesis ledger (PM = ground truth → bump/create a hypothesis) and stamps the open wire the
-    Decide stage reads later; re-marking is idempotent. Unmark only removes the wire (the hypothesis evidence
-    it already contributed stands). Returns the fresh evidence envelope."""
+    """PM override on an UNcorrelated signal: mark it AS evidence (or undo). Marking is a PURE evidence flag —
+    it sets the open wire the Decide stage reads later and surfaces the signal in the Correlated bucket + the
+    validate graph, but it does NOT create or run any hypothesis (the PM is just flagging the signal to keep,
+    not asserting a cause). Unmarking removes the wire and sends the signal back to its real (uncorrelated)
+    bucket. Idempotent both ways. Returns the fresh evidence envelope."""
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                        # noqa: BLE001
@@ -3464,22 +3465,19 @@ def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
     if not f or not _file_visible(f):
         return {"ok": False, "error": "signal not found"}
     if req.marked:
-        if not f.get("marked_evidence"):                         # first mark only — set the wire + route once
+        if not f.get("marked_evidence"):                         # first mark only — idempotent
             initiatives.files.mark_evidence(iid, fid, by=_me_min())
-            cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
-            if not cor.get("pm_routed"):                          # route into hypotheses ONCE (idempotent across re-mark)
-                try:   # force-route through the SAME ingest path (correlate + route + persist + graph node)
-                    text = _blocks_text(f.get("blocks")) or f.get("excerpt") or f.get("name") or ""
-                    _persist_signal_correlation(it, iid, fid, text, (f.get("kind") or "chat"), f.get("freshness"), None,
-                                                label=f.get("name") or "", restricted=(f.get("visibility") == "restricted"),
-                                                audience=f.get("audience"), forced=True)
-                except Exception as e:                            # noqa: BLE001
-                    print("mark evidence routing failed:", e)
+            _mark_evidence_node(iid, fid, f)                     # surface in the validate graph — NO hypothesis is created/run
             activity.record("initiative.evidence_marked", title="Marked a signal as evidence",
                             detail=(f.get("name") or "")[:160], target_type="initiative", target_id=iid,
                             target_label=it.get("name") or "")
     else:
-        initiatives.files.unmark_evidence(iid, fid)
+        if f.get("marked_evidence"):                             # only act on a real unmark
+            initiatives.files.unmark_evidence(iid, fid)
+            _unmark_graph_node(iid, fid)                         # back to "No correlation" (real bucket) + drop the live node
+            activity.record("initiative.evidence_unmarked", title="Removed a signal from evidence",
+                            detail=(f.get("name") or "")[:160], target_type="initiative", target_id=iid,
+                            target_label=it.get("name") or "")
     return initiative_evidence_ep(iid)
 
 
@@ -3736,6 +3734,28 @@ def _live_graph_node(fid, source, label, verdict, restricted=False, audience=Non
     return node
 
 
+def _mark_evidence_node(iid, fid, f):
+    """Surface a marked-as-evidence signal as a node in the validate graph (linked to the problem). Marking is
+    now a PURE evidence flag — it does NOT create or run any hypothesis, and it does NOT change the signal's
+    real (deterministic) correlation bucket. The signal shows in the Correlated bucket only via marked_evidence
+    (see signal_clusters); removing the mark cleanly returns it to its real bucket."""
+    cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+    try:
+        node = _live_graph_node(fid, f.get("kind") or "chat", f.get("name") or cor.get("why") or "Signal",
+                                cor, f.get("visibility") == "restricted", f.get("audience"))
+        initiatives.append_validate_graph_signal(iid, node, target=None)
+    except Exception as e:                                            # noqa: BLE001
+        print("mark evidence node failed:", e)
+
+
+def _unmark_graph_node(iid, fid):
+    """Drop a signal's validate-graph node when it's unmarked (it returns to its real, uncorrelated bucket)."""
+    try:
+        initiatives.remove_validate_graph_signal(iid, f"sig_{fid}")
+    except Exception as e:                                            # noqa: BLE001
+        print("unmark graph node remove failed:", e)
+
+
 def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
                                 label="", restricted=False, audience=None, forced=False):
     """ALL correlation work for ONE signal, done ONCE at INGEST and fully PERSISTED so the read path is a pure
@@ -3752,6 +3772,9 @@ def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
             pass
     verdict = _correlate_signal_to_initiative(it, text, source=source, fid=fid, db=db, freshness=freshness)
     if forced:
+        # NOTE: the mark-as-evidence endpoint no longer calls this with forced=True — marking is a pure
+        # evidence flag and never creates a hypothesis (see initiative_mark_evidence_ep). This branch is kept
+        # only for any future forced re-score; it surfaces the signal as related + seeds a hypothesis to route.
         verdict["correlated"] = True
         if not (verdict.get("fits_hypothesis") or verdict.get("new_hypothesis")):
             seed = (verdict.get("why") or label or (text or "")[:200]).strip()

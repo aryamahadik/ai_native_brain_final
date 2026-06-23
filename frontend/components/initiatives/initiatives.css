@@ -707,6 +707,10 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-cor-mark:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, var(--canvas)); border-color: var(--accent); }
 .iv-cor-mark:disabled { opacity: 0.55; cursor: default; }
 .iv-cor-marked { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: #2f9e6b; }
+/* the marked "Evidence" chip is a BUTTON → click to remove from evidence (hover hints removal in red) */
+.iv-cor-unmark { background: color-mix(in srgb, #2f9e6b 10%, var(--canvas)); border: 1px solid color-mix(in srgb, #2f9e6b 30%, transparent); border-radius: var(--r-xs); padding: 5px 11px; cursor: pointer; transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
+.iv-cor-unmark:hover:not(:disabled) { color: #c0492b; background: color-mix(in srgb, #c0492b 10%, var(--canvas)); border-color: color-mix(in srgb, #c0492b 30%, transparent); }
+.iv-cor-unmark:disabled { opacity: 0.55; cursor: default; }
 
 /* the source-icon "logo" fallback box reuses iv-cor-logo--init; ensure the emoji centers cleanly */
 .iv-cor-logo--init { display: grid; place-items: center; font-size: 12px; background: var(--pearl); border: 1px solid var(--hairline); border-radius: var(--r-xs); color: var(--ink-3); }

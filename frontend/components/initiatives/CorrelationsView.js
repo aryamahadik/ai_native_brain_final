@@ -283,8 +283,8 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
       <div className="iv-cor-sum">
         <span>{sig.why || sig.summary || (pending ? 'Scoring this signal against the initiative…' : 'No correlation detail.')}</span>
         {uncorrelated && !pending && (sig.marked
-          ? <span className="iv-cor-marked iv-cor-marked--inline"><Ic k="check" size={12} /> Evidence</span>
-          : <button className="iv-cor-mark iv-cor-mark--inline" onClick={(e) => { e.stopPropagation(); onMark(); }} disabled={marking}>{marking ? 'Marking…' : <><Ic k="check" size={12} /> Mark as evidence</>}</button>)}
+          ? <button className="iv-cor-marked iv-cor-marked--inline iv-cor-unmark" onClick={(e) => { e.stopPropagation(); onMark(false); }} disabled={marking} title="Click to remove from evidence">{marking ? 'Removing…' : <><Ic k="check" size={12} /> Evidence</>}</button>
+          : <button className="iv-cor-mark iv-cor-mark--inline" onClick={(e) => { e.stopPropagation(); onMark(true); }} disabled={marking}>{marking ? 'Marking…' : <><Ic k="check" size={12} /> Mark as evidence</>}</button>)}
       </div>
 
       {open && (
@@ -315,10 +315,9 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
               <span className="iv-cor-tool"><span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{srcIcon}</span> {sig.source === 'file' ? 'File upload' : sig.source === 'transcript' ? 'Meeting' : 'Live chat'}</span>
             </div>
             <div className="iv-cor-foot-r">
-              {uncorrelated && !sig.marked && (
-                <button className="iv-cor-mark" onClick={onMark} disabled={marking}>{marking ? 'Marking…' : <><Ic k="check" size={13} /> Mark as evidence</>}</button>
-              )}
-              {sig.marked && <span className="iv-cor-marked"><Ic k="check" size={13} /> Evidence</span>}
+              {sig.marked
+                ? <button className="iv-cor-marked iv-cor-unmark" onClick={() => onMark(false)} disabled={marking} title="Click to remove from evidence">{marking ? 'Removing…' : <><Ic k="check" size={13} /> Evidence</>}</button>
+                : (uncorrelated && <button className="iv-cor-mark" onClick={() => onMark(true)} disabled={marking}>{marking ? 'Marking…' : <><Ic k="check" size={13} /> Mark as evidence</>}</button>)}
             </div>
           </div>
 
@@ -352,7 +351,7 @@ function SignalSection({ title, sub, cluster, open, onToggle, onMark, marking, u
         {sigs.map((s) => (
           <SignalCard key={s.id} sig={s} uncorrelated={uncorrelated}
             open={open === s.id} onToggle={() => onToggle(open === s.id ? null : s.id)}
-            onMark={() => onMark(s)} marking={marking === s.id} />
+            onMark={(marked) => onMark(s, marked)} marking={marking === s.id} />
         ))}
       </div>
     </section>
@@ -393,10 +392,10 @@ export default function CorrelationsView({ iid }) {
 
   useEffect(() => { loadEvidence(true); }, [loadEvidence]);
 
-  const mark = async (sig) => {
+  const mark = async (sig, marked = true) => {
     if (marking) return;
     setMarking(sig.id);
-    try { const res = await markEvidence(iid, sig.id, true); if (mounted.current && res?.ok) setEv(res); }
+    try { const res = await markEvidence(iid, sig.id, marked); if (mounted.current && res?.ok) setEv(res); }
     catch { /* non-blocking */ }
     finally { if (mounted.current) setMarking(null); }
   };
