@@ -2141,6 +2141,11 @@ class SolutionSelect(BaseModel):
     select: bool = True             # Decide → Solutions: pick this solution as the current/selected one (or clear)
 
 
+class SolutionClusterMark(BaseModel):
+    member_signal_ids: list[str] = []   # the signals in a NO-CORRELATION solution-cluster to mark as evidence (→ Decide)
+    marked: bool = True
+
+
 # ── Pages (Notion-like) ──
 class PageCreate(BaseModel):
     title: str | None = ""
@@ -4079,6 +4084,130 @@ def _augment_validate_graph(it, clusters):
         g["correlations"] = int(g.get("correlations") or 0) + added
 
 
+# ── SOLUTION-CLUSTERS (a solution = a cluster of signals) — for Identify + Validate→Correlations ──────────
+# A signal classified `solution` anchors a cluster (count=1); duplicates + same-meaning signals fold in
+# (count grows). CORRELATED clusters = the Decide solutions (solutions_src + attachments) — they AUTO-carry to
+# Decide. NO-CORRELATION clusters = uncorrelated solution-signals grouped by same-meaning — the PM marks one to
+# carry it to Decide. Inter-correlation = how the clusters relate to EACH OTHER (cosine + NLI, cached).
+def _route_solution_cluster_to_decide(iid, cluster, source, db=None):
+    """OPEN SEAM (intentional, light no-op for now): a solution-cluster that should be carried into the Decide
+    phase. `source` ∈ {'correlated' (auto), 'marked' (PM marked a no-correlation cluster)}. Correlated clusters
+    ARE already Decide solutions (auto); a marked no-correlation cluster becomes eligible via the standard
+    mark-evidence attach. This records intent + is the single, clearly-marked place to wire the full Decide
+    consumption LATER (re-route signals to a Decide solution, dedupe anchors, etc.). Returns a small receipt."""
+    try:
+        # TODO(decide-wiring): consume `cluster` into the Decide phase here. Kept deliberately open + tiny so
+        # wiring is trivial — call sites already pass the cluster + its origin.
+        return {"routed": True, "source": source, "cluster_id": cluster.get("id") or cluster.get("anchor_signal_id")}
+    except Exception:                                                # noqa: BLE001
+        return {"routed": False}
+
+
+def _sol_cluster_inter(clusters, db=None):
+    """Inter-correlation between solution-clusters (how they relate to EACH OTHER): cosine similarity + NLI →
+    'same' | 'contradicts' | 'aligns' (unrelated pairs dropped). O(k²) NLI — CACHED by a hash of the cluster
+    statements so the polled evidence read never recomputes. Returns ranked pairs (same > contradicts > aligns)."""
+    stmts = [(c.get("id") or c.get("anchor_signal_id"), (c.get("statement") or "")[:300]) for c in clusters if c.get("statement")]
+    stmts = [(i, s) for i, s in stmts if i and s]
+    if len(stmts) < 2:
+        return []
+    import hashlib
+    key = hashlib.sha1(("||".join(f"{i}:{s}" for i, s in stmts)).encode("utf-8")).hexdigest()
+    cdir = os.path.expanduser("~/.cache/atmos_kg")
+    cpath = os.path.join(cdir, f"solinter_{key}.json")
+    try:
+        if os.path.exists(cpath):
+            with open(cpath, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+    except Exception:                                                # noqa: BLE001
+        pass
+    vecs = _dec_embed([s for _, s in stmts])
+    if vecs is None or len(vecs) != len(stmts):   # embed_many → numpy 2D array (no truthiness); fail-open to no edges
+        vecs = [None] * len(stmts)
+    pairs = []
+    for i in range(len(stmts)):
+        for j in range(i + 1, len(stmts)):
+            cos = _dec_cos(vecs[i], vecs[j]) if (vecs[i] is not None and vecs[j] is not None) else 0.0
+            if cos < DECIDE_ALIGN_COSINE:
+                continue   # unrelated → no edge
+            rel = "contradicts" if _decide_contradiction(stmts[i][1], stmts[j][1]) else ("same" if cos >= DECIDE_SAME_SOLUTION_COSINE else "aligns")
+            pairs.append({"a": stmts[i][0], "b": stmts[j][0], "similarity": round(float(cos), 3), "relation": rel})
+    pairs.sort(key=lambda p: ({"same": 0, "contradicts": 1, "aligns": 2}.get(p["relation"], 3), -p["similarity"]))
+    try:
+        os.makedirs(cdir, exist_ok=True)
+        with open(cpath, "w", encoding="utf-8") as fh:
+            json.dump(pairs, fh)
+    except Exception:                                                # noqa: BLE001
+        pass
+    return pairs
+
+
+def _group_solution_signals(pool):
+    """Group a list of solution-SIGNALS into clusters by SAME-MEANING (anchor + cosine/NLI fold). Each signal
+    already carries its dupe `count` (identical-text folds happened at ingest); this adds the same-meaning fold
+    on top so a reworded duplicate joins its anchor and the cluster count grows. A lone signal = a cluster of 1.
+    Returns clusters sorted by count desc. Shape: {anchor_signal_id, statement, label, count, member_count,
+    member_signal_ids, source, members:[{signal_id,label,count,worth}]}. Never raises (fail-open: no folds)."""
+    if not pool:
+        return []
+    vecs = _dec_embed([p["statement"] for p in pool])
+    if vecs is None or len(vecs) != len(pool):   # embed_many → numpy 2D array (no truthiness); fail-open
+        vecs = [None] * len(pool)
+    used = [False] * len(pool)
+    out = []
+    for i, p in enumerate(pool):
+        if used[i]:
+            continue
+        members = [p]
+        used[i] = True
+        for j in range(i + 1, len(pool)):
+            if used[j]:
+                continue
+            cos = _dec_cos(vecs[i], vecs[j]) if (vecs[i] is not None and vecs[j] is not None) else 0.0
+            if _decide_same_solution(p["statement"], pool[j]["statement"], cos):
+                members.append(pool[j])
+                used[j] = True
+        out.append({"anchor_signal_id": p["id"], "statement": p["statement"], "label": p["label"],
+                    "count": sum(int(m["count"]) for m in members), "member_count": len(members),
+                    "member_signal_ids": [m["id"] for m in members], "source": p["source"],
+                    "members": [{"signal_id": m["id"], "label": m["label"], "count": int(m["count"]), "worth": m.get("worth") or "grey"} for m in members]})
+    out.sort(key=lambda c: -c["count"])
+    return out
+
+
+def _build_solution_clusters(it, db=None):
+    """The two solution-cluster groups for Identify + Validate→Correlations (pure read + cached NLI; never raises).
+    A solution = a CLUSTER of signals. Built straight from the solution-classified SIGNALS (each anchors a cluster;
+    dupes + same-meaning fold in, count grows):
+      • CORRELATED = solution-signals that correlated to this initiative (or the PM marked) — these AUTO-carry to Decide.
+      • NO-CORRELATION = off-topic solution-signals — the PM marks a cluster to carry it into Decide.
+    Plus INTER-CORRELATION (how the clusters relate to EACH OTHER: same / aligns / contradicts), cached."""
+    iid = it.get("id")
+    try:
+        files = initiatives.files.list_files(iid, target=db)
+    except Exception:                                                # noqa: BLE001
+        files = []
+    corr_pool, none_pool = [], []
+    for f in files:
+        if (f.get("kind") or "") not in ("chat", "transcript", "file"):
+            continue
+        sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+        cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+        if sm.get("dupe_of") or not (sm.get("applied") and sm.get("is_solution")):
+            continue   # a duplicate folds into its anchor; a non-solution signal isn't a solution-cluster
+        sig = {"id": f.get("id"), "statement": (sm.get("statement") or f.get("name") or "").strip(),
+               "label": f.get("name") or "", "count": int(sm.get("count") or 1), "source": f.get("kind") or "chat",
+               "worth": sm.get("worth") or "grey"}
+        if not sig["statement"]:
+            continue
+        (corr_pool if (cor.get("correlated") or f.get("marked_evidence")) else none_pool).append(sig)
+    corr = _group_solution_signals(corr_pool)
+    nocorr = _group_solution_signals(none_pool)
+    return {"correlated": corr, "no_correlation": nocorr,
+            "inter": {"correlated": _sol_cluster_inter(corr, db),
+                      "no_correlation": _sol_cluster_inter(nocorr, db)}}
+
+
 @app.get("/api/initiatives/{iid}/evidence")
 def initiative_evidence_ep(iid: str):
     """Validate → Correlations (signals): the chat/transcript signals mapped to this initiative — a
@@ -4101,13 +4230,45 @@ def initiative_evidence_ep(iid: str):
     correlated = next((c for c in clusters if c.get("related")), None)
     uncorrelated = next((c for c in clusters if not c.get("related")), None)
     pending = sum(1 for c in clusters for s in (c.get("signals") or []) if not s.get("correlation_done"))
+    # SOLUTION-CLUSTERS: correlated (auto-carry to Decide) + no-correlation (markable). Pure read + cached NLI.
+    try:
+        sol_clusters = _build_solution_clusters(it)
+    except Exception as e:                                        # noqa: BLE001
+        print("build solution clusters failed:", e)
+        sol_clusters = {"correlated": [], "no_correlation": [], "inter": {}}
+    # OPEN SEAM: each correlated solution-cluster auto-carries to Decide (it already IS a Decide solution).
+    for _c in sol_clusters.get("correlated", []):
+        _route_solution_cluster_to_decide(iid, _c, "correlated")
+    # Inline the solution-cluster COUNT (duped + same-meaning) + anchor onto each signal row, so the EXISTING
+    # correlated/no-correlation cards just show "×N" — no separate block. count = the cluster's total fold count.
+    _sol_count, _sol_anchor, _sol_members = {}, {}, {}
+    for _grp in (sol_clusters.get("correlated", []), sol_clusters.get("no_correlation", [])):
+        for _c in _grp:
+            _aid = _c.get("anchor_signal_id")
+            for _sid in (_c.get("member_signal_ids") or []):
+                _sol_count[_sid] = int(_c.get("count") or 1)
+                _sol_members[_sid] = int(_c.get("member_count") or 1)
+                _sol_anchor[_sid] = (_sid == _aid)
+    for _clu in (correlated, uncorrelated):
+        if not _clu:
+            continue
+        for _key in ("signals", "sample"):
+            for _s in (_clu.get(_key) or []):
+                _sid = _s.get("id")
+                if _sid in _sol_count:
+                    _s["solution_count"] = _sol_count[_sid]          # duped + same-meaning folded into this solution cluster
+                    _s["solution_member_count"] = _sol_members[_sid]  # distinct same-meaning signals merged
+                    _s["solution_anchor"] = _sol_anchor[_sid]         # is this the cluster anchor (vs a folded member)
     return {"ok": True, "correlated": correlated, "uncorrelated": uncorrelated,
+            "solution_clusters": sol_clusters,
             "intro": {"total": sum(c.get("count", 0) for c in clusters),
                       "correlated": (correlated or {}).get("count", 0),
                       "uncorrelated": (uncorrelated or {}).get("count", 0),
                       "marked": sum(c.get("marked", 0) for c in clusters),
                       "pending": pending,
-                      "avg_score": (correlated or {}).get("avg_score")},
+                      "avg_score": (correlated or {}).get("avg_score"),
+                      "sol_correlated": len(sol_clusters.get("correlated", [])),
+                      "sol_no_correlation": len(sol_clusters.get("no_correlation", []))},
             "note": ("Signals from live chat and meetings, mapped to this initiative by GLM. Each correlated "
                      "signal carries a relation score (0-10) and how it moved a hypothesis. An uncorrelated "
                      "signal can still be marked as evidence — that routes it into the hypotheses and keeps it "
@@ -4154,6 +4315,32 @@ def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
             activity.record("initiative.evidence_unmarked", title="Removed a signal from evidence",
                             detail=(f.get("name") or "")[:160], target_type="initiative", target_id=iid,
                             target_label=it.get("name") or "")
+    return initiative_evidence_ep(iid)
+
+
+@app.post("/api/initiatives/{iid}/solution-cluster/mark")
+def initiative_mark_solution_cluster_ep(iid: str, req: SolutionClusterMark):
+    """Mark a NO-CORRELATION solution-cluster as evidence (or undo) → carry it to Decide. Marks EVERY member
+    signal via the standard per-signal mark flow (which makes each eligible → attaches it to a Decide solution),
+    so the whole cluster moves as a unit. Then invokes the open Decide-carry seam. Returns the fresh envelope."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    ids = [s for s in (req.member_signal_ids or []) if s][:50]
+    for fid in ids:
+        try:                                  # reuse the per-signal mark path (mark_evidence + graph node + Decide attach)
+            initiative_mark_evidence_ep(iid, fid, EvidenceMark(marked=req.marked))
+        except Exception as e:                                    # noqa: BLE001
+            print("solution-cluster member mark failed:", e)
+    if req.marked and ids:                    # OPEN SEAM: the marked cluster carries to Decide
+        _route_solution_cluster_to_decide(iid, {"anchor_signal_id": ids[0], "member_signal_ids": ids}, "marked")
+    activity.record("initiative.solution_cluster_marked" if req.marked else "initiative.solution_cluster_unmarked",
+                    title=("Marked a solution-cluster as evidence" if req.marked else "Unmarked a solution-cluster"),
+                    detail=f"{len(ids)} signal(s)", target_type="initiative", target_id=iid,
+                    target_label=it.get("name") or "", meta={"members": len(ids)})
     return initiative_evidence_ep(iid)
 
 

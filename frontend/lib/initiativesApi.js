@@ -124,6 +124,13 @@ export async function selectSolution(iid, sid, select = true) {
     { method: 'POST', body: { select } });
 }
 
+// Mark a NO-CORRELATION solution-cluster as evidence (or undo) → carries the whole cluster to Decide. Marks
+// every member signal. Returns the fresh evidence envelope (with solution_clusters).
+export async function markSolutionCluster(iid, memberSignalIds, marked = true) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/solution-cluster/mark`,
+    { method: 'POST', body: { member_signal_ids: memberSignalIds, marked } });
+}
+
 // ── Initiative FILES (attached → stored as Notion-like pages; may UPDATE the initiative) ──
 // List returns lean file cards: { ok, files:[{id,name,ext,mime,engine,size_bytes,chars,block_count,
 //   excerpt,freshness:{relevant,fresh,reason,summary},applied:{updated,changes,summary},created_at}] }.
@@ -190,7 +197,7 @@ export async function deleteInitiative(id) {
 export default {
   listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
   getEvidence, markEvidence,
-  getSolutions, getSolutionDetail, selectSolution,
+  getSolutions, getSolutionDetail, selectSolution, markSolutionCluster,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,
 };

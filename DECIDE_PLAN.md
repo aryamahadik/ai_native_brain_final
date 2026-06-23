@@ -130,3 +130,53 @@ DB: per-workspace via auth.context contextvar (implicit); ArcadeDB INSERT CONTEN
 - [ ] Frontend: DecideView + solution cards + worth dots + detail panel
 - [ ] Frontend: Correlations solution layer (Phase 5)
 - [ ] E2E test + bug fixes
+
+---
+
+## SOLUTION-CLUSTERS (Identify + Validate→Correlations) — BUILT + verified 2026-06-23
+
+A solution = a **CLUSTER of signals** (anchor + duplicates + same-meaning folds; a lone solution-signal = a
+cluster of 1). Built straight from the solution-classified SIGNALS (NOT `solutions_src`) so a correlated
+solution-signal that hasn't attached to a Decide solution still surfaces as a cluster (the symmetric,
+signal-first model — the old `solutions_src`-only approach returned empty for exactly that case).
+
+**Backend (`server.py`):**
+- `_group_solution_signals(pool)` — anchor + SAME-MEANING fold (`_dec_embed` cosine + `_decide_same_solution`
+  NLI-not-contradiction); each signal carries its dupe `count`, cluster count = Σ. Fail-open (no folds) if the
+  embedder is cold. Shape: `{anchor_signal_id, statement, label, count, member_count, member_signal_ids, source, members}`.
+- `_sol_cluster_inter(clusters)` — INTER-correlation between clusters (how they relate to EACH OTHER): cosine +
+  NLI → `same | aligns | contradicts` (unrelated dropped), ranked. **CACHED** by sha1(cluster statements) in
+  `~/.cache/atmos_kg/solinter_*.json` so the polled evidence read never recomputes the O(k²) NLI.
+- `_build_solution_clusters(it, db)` — pools the initiative's solution-signals, splits CORRELATED
+  (`correlation.correlated` OR `marked_evidence` → auto-carry to Decide) vs NO-CORRELATION (markable), groups
+  each, returns `{correlated, no_correlation, inter:{correlated, no_correlation}}`. Exposed on the detail
+  endpoint (`it["solution_clusters"]`, for Identify) AND the evidence endpoint (for Correlations).
+- **OPEN SEAM** `_route_solution_cluster_to_decide(iid, cluster, source, db)` — deliberately light no-op
+  (returns a receipt + TODO). Invoked for every correlated cluster (auto, from the evidence endpoint) and for a
+  marked no-correlation cluster (from the cluster-mark endpoint). The full Decide consumption (cluster →
+  `solutions_src` entry, signal re-routing) is the single place to flesh out later — kept open per the user.
+- `POST /api/initiatives/{iid}/solution-cluster/mark` (`SolutionClusterMark{member_signal_ids, marked}`) — marks
+  EVERY member signal via the existing per-signal mark flow (→ eligible → Decide attach), then invokes the seam.
+
+**Frontend:**
+- Identify (`InitiativesPage.js`): a "💡 Solution clusters" section — Correlated + No-correlation groups, each a
+  card list with statement + ×count + "N merged" (`.iv-solc-*` CSS).
+- Correlations (`CorrelationsView.js` `SolutionCorrelations`/`SolClusterCard`): rebuilt off `ev.solution_clusters`
+  — Correlated section ("carries to Decide automatically", NO mark button) + No-correlation section (mark-as-
+  evidence button per cluster → `markSolutionCluster`). Each card shows ×count, "N merged", and inter-correlation
+  edges ("same solution / aligns / contradicts — <other cluster>"). `markSolutionCluster` added to `initiativesApi.js`.
+
+**Verified:** real workspace `ws_atmos_test`/`in_227f9982a2fa` → 1 correlated cluster (count=2, the folded
+"Replace the machine" signal), 0 no-correlation. Synthetic engine test → two paraphrases fold to 1 cluster
+(count=4, 2 members); "lower temp" ↔ "raise temp" = **contradicts** (cos 0.915, NLI caught it); "SOP packet" ↔
+"raise temp" = aligns. Server reloaded (route registered), frontend compiles (HTTP 200, no errors).
+
+### Relocation fix (2026-06-23, per user): solution clusters belong in CORRELATIONS, not Identify
+- REMOVED the Identify solution-clusters section + its `it["solution_clusters"]` detail-endpoint computation +
+  the orphaned `.iv-solc-*` CSS (user: "why adding in indentify wtf").
+- `SolutionCorrelations` MOVED to the TOP of Validate→Correlations (right after the intro, before the raw signal
+  sections) so the counts are the first thing seen. Order: intro → solution clusters → Correlated/No-correlation signals.
+- `SolClusterCard` now shows the count breakdown the user asked for: ×N total + "N signals in this cluster · X
+  same-meaning · Y duplicates" (related = member_count−1, duplicates = count−member_count), plus inter-correlation
+  pills ("relates to: same/aligns/contradicts · <other cluster>"). Verified live envelope for in_227f9982a2fa:
+  1 correlated cluster "Replace the machine…" ×2 (1 duplicate), 0 no-correlation, inter empty (single cluster).
