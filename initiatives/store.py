@@ -354,6 +354,7 @@ def _shape(r, detail=False):
         out["decide_proceeded"] = bool(r.get("decide_proceeded"))
         out["decide_proceeded_at"] = r.get("decide_proceeded_at") or ""
         out["decide_dismissed"] = r.get("decide_dismissed") if isinstance(r.get("decide_dismissed"), list) else []
+        out["decide_dismissed_signals"] = r.get("decide_dismissed_signals") if isinstance(r.get("decide_dismissed_signals"), list) else []
         out["sol_label_backfill_v"] = _int(r.get("sol_label_backfill_v"))   # one-time Decide-labeling backfill guard
         out["removed_signal_ids"] = r.get("removed_signal_ids") if isinstance(r.get("removed_signal_ids"), list) else []
         out["corr_backfill_v"] = _int(r.get("corr_backfill_v"))
@@ -732,6 +733,34 @@ def attach_signal_to_solution(iid, sid, attachment, target=None):
                     {"psrc": src, "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
         except Exception as e:
             print("[initiatives] attach_signal_to_solution failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
+
+
+def dismiss_solution_signal(iid, signal_id, target=None):
+    """The PM deletes ONE attached signal from its solution: detaches it from every solution AND records it in
+    decide_dismissed_signals so the cluster carry won't re-attach it. Clears the cards cache. Returns fresh row."""
+    target = ensure_schema(target)
+    sig = (signal_id or "")[:40]
+    if not sig:
+        return None
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
+        for s in src:
+            if isinstance(s, dict):
+                s["attachments"] = [a for a in (s.get("attachments") or []) if isinstance(a, dict) and a.get("signal_id") != sig]
+        dismissed = [d for d in (existing.get("decide_dismissed_signals") or []) if isinstance(d, str)]
+        if sig not in dismissed:
+            dismissed.append(sig)
+        try:
+            _arcade(f"UPDATE {_TYPE} SET solutions_src=:psrc, decide_dismissed_signals=:pd, solutions=:pe, "
+                    f"solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                    {"psrc": src, "pd": dismissed, "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] dismiss_solution_signal failed:", e)
             return existing
         return get_initiative(iid, target, detail=True)
 

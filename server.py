@@ -3691,10 +3691,18 @@ def initiative_solutions_ep(iid: str):
     cards, fresh = _current_solution_cards(it)
     if not fresh and cards:
         try:
-            initiatives.set_solutions(iid, cards, version=_DEC_BUILD_VERSION)   # cache (no stale-clock bump)
+            initiatives.set_solutions(iid, cards, version=_DEC_BUILD_VERSION)   # cache the FULL set (no stale-clock bump)
         except Exception as e:                                        # noqa: BLE001
             print("cache solutions failed:", e)
-    env = _sol_envelope(cards, it)
+    # The investigation's DEFAULT solutions are always shown. The carried solution-clusters — both signal-born
+    # solutions AND signals merged onto a default — appear ONLY after the PM proceeds. Before that, show the
+    # defaults with NO carried attachments (the carried data is kept in the cache, just hidden until proceed).
+    if it.get("decide_proceeded"):
+        shown = cards
+    else:
+        shown = [{**c, "attachments": [], "support": 0, "attachment_count": 0}
+                 for c in cards if c.get("origin") == "default"]
+    env = _sol_envelope(shown, it)
     env["gate"] = _decide_gate_info(it)
     return env
 
@@ -3767,6 +3775,25 @@ def initiative_remove_solution_ep(iid: str, sid: str):
                     detail=(next((s.get("statement") for s in (it.get("solutions_src") or [])
                                   if isinstance(s, dict) and s.get("id") == sid), "") or "")[:160],
                     target_type="initiative", target_id=iid, target_label=it.get("name") or "", meta={"solution": sid})
+    return initiative_solutions_ep(iid)
+
+
+@app.delete("/api/initiatives/{iid}/solutions/{sid}/signals/{fid}")
+def initiative_remove_attachment_ep(iid: str, sid: str, fid: str):
+    """Delete ONE attached signal from a Decide solution (PM's choice). Detaches it + remembers it so the cluster
+    carry won't re-attach it. Returns the fresh solutions envelope."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                            # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    row = initiatives.dismiss_solution_signal(iid, fid)
+    if row is None:
+        return {"ok": False, "error": "could not remove"}
+    activity.record("initiative.solution_attachment_removed", title="Removed a signal from a solution",
+                    detail=fid, target_type="initiative", target_id=iid, target_label=it.get("name") or "",
+                    meta={"solution": sid, "signal": fid})
     return initiative_solutions_ep(iid)
 
 
@@ -4449,6 +4476,7 @@ def _integrate_solution_clusters_into_decide(it, iid, db=None):
         return 0
     src = [s for s in (it.get("solutions_src") or []) if isinstance(s, dict)]
     dismissed = set(d for d in (it.get("decide_dismissed") or []) if isinstance(d, str))   # clusters the PM removed
+    dismissed_sigs = set(d for d in (it.get("decide_dismissed_signals") or []) if isinstance(d, str))   # attachments the PM deleted
     now = initiatives.store._now()
     changed = 0
     def _attached_ids(sid):
@@ -4490,7 +4518,7 @@ def _integrate_solution_clusters_into_decide(it, iid, db=None):
         already = _attached_ids(target_sid)
         for m in members:                                            # attach each member ONLY if not already attached (no write-on-read churn)
             msid = (m.get("signal_id") or "").strip()
-            if not msid or msid in already:
+            if not msid or msid in already or msid in dismissed_sigs:   # skip an attachment the PM deleted
                 continue
             try:
                 # these signals PROPOSED this solution → strong support for it (green), unless a real verdict was

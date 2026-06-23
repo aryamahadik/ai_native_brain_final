@@ -145,6 +145,11 @@ export async function removeSolution(iid, sid) {
   return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
 }
 
+// Delete ONE attached signal from a solution (won't be re-attached by the carry). Returns the fresh envelope.
+export async function removeSolutionSignal(iid, sid, fid) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions/${encodeURIComponent(sid)}/signals/${encodeURIComponent(fid)}`, { method: 'DELETE' });
+}
+
 // ── Initiative FILES (attached → stored as Notion-like pages; may UPDATE the initiative) ──
 // List returns lean file cards: { ok, files:[{id,name,ext,mime,engine,size_bytes,chars,block_count,
 //   excerpt,freshness:{relevant,fresh,reason,summary},applied:{updated,changes,summary},created_at}] }.
@@ -211,7 +216,7 @@ export async function deleteInitiative(id) {
 export default {
   listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
   getEvidence, markEvidence,
-  getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, proceedDecide, removeSolution,
+  getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, proceedDecide, removeSolution, removeSolutionSignal,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,
 };

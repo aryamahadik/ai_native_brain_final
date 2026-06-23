@@ -10,7 +10,7 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getSolutions, selectSolution, removeSolution } from '@/lib/initiativesApi';
+import { getSolutions, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
 
 // ── data colours (kept hardcoded per the theme rule — the worth scale + relation) ──
@@ -63,7 +63,7 @@ function relTimeShort(ts) {
   return d.toLocaleDateString();
 }
 
-function Attachment({ a }) {
+function Attachment({ a, onDelete, busy }) {
   const w = WORTH[a.worth] || WORTH.grey;
   const rel = RELATION[a.relation] || RELATION.neither;
   const src = SRC[a.source] || SRC.chat;
@@ -80,11 +80,17 @@ function Attachment({ a }) {
         </div>
         {a.how && <div className="iv-dec-att-how">{a.how}</div>}
       </div>
+      {onDelete && (
+        <button type="button" className="iv-dec-att-del" onClick={onDelete} disabled={busy}
+          title="Remove this signal from the solution (won't be re-added)" aria-label="Remove attached signal">
+          <Ic k="trash" size={13} />
+        </button>
+      )}
     </div>
   );
 }
 
-function SolutionCard({ sol, open, onToggle, onSelect, onRemove, busy }) {
+function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, attBusy, busy }) {
   const atts = sol.attachments || [];
   const hasDetail = !!(sol.detail || atts.length);
   const removable = sol.origin === 'signal';   // carried signal-clusters can be dismissed; defaults can't
@@ -138,7 +144,10 @@ function SolutionCard({ sol, open, onToggle, onSelect, onRemove, busy }) {
             <div className="iv-dec-sec">
               <div className="iv-dec-sec-lbl">Attached signals · {atts.length}</div>
               <div className="iv-dec-atts">
-                {atts.map((a, i) => <Attachment key={a.signal_id || i} a={a} />)}
+                {atts.map((a, i) => (
+                  <Attachment key={a.signal_id || i} a={a}
+                    onDelete={onDeleteAtt ? () => onDeleteAtt(a) : null} busy={attBusy === a.signal_id} />
+                ))}
               </div>
             </div>
           )}
@@ -186,6 +195,21 @@ export default function DecideView({ iid }) {
     }
   };
 
+  const [attBusy, setAttBusy] = useState(null);
+  const deleteAtt = async (sol, a) => {
+    if (attBusy) return;
+    const ok = await confirmDialog(
+      `Remove “${(a.label || 'this signal').slice(0, 90)}” from this solution? It won't be re-attached.`,
+      { title: 'Remove attached signal?', confirmLabel: 'Remove', cancelLabel: 'Keep' });
+    if (!ok) return;
+    setAttBusy(a.signal_id);
+    try {
+      const res = await removeSolutionSignal(iid, sol.id, a.signal_id);
+      if (mounted.current && res && res.ok) { setData(res); toast('Signal removed from the solution.'); }
+    } catch (e) { if (mounted.current) toast(e.message || 'Could not remove the signal.'); }
+    finally { if (mounted.current) setAttBusy(null); }
+  };
+
   const remove = async (sol) => {
     if (busyId) return;
     const ok = await confirmDialog(
@@ -216,59 +240,52 @@ export default function DecideView({ iid }) {
 
   return (
     <div className="iv-dec">
-      {gate.proceeded === false ? (
-        // LOCKED — the carry happens from Validate → Correlations ("Proceed to Decide"). Nothing computes here yet.
-        <div className="iv-dec-locked">
-          <div className="iv-dec-locked-ic"><Ic k="bulb" size={22} /></div>
-          <div className="iv-dec-locked-title">Decide is waiting on Validate</div>
-          <p className="iv-dec-locked-sub">
-            {gate.pending > 0
-              ? <><b>{gate.pending}</b> validated solution cluster{gate.pending === 1 ? '' : 's'} (correlated + marked evidence) {gate.pending === 1 ? 'is' : 'are'} accumulating.</>
-              : <>No solution clusters have accumulated yet.</>}{' '}
-            They stay in <b>Validate → Correlations</b> until you hit <b>Proceed to Decide</b> there — then they map into solutions here and the decision logic runs.
-          </p>
+      <p className="iv-dec-intro">
+        The strongest <b>solutions</b> for this initiative — the default set generated from the investigation at
+        create, plus the validated solution clusters mapped in from Correlations. <b>Pick the one you'll pursue</b>
+        as your current solution; each attached signal carries a <b>worth verdict</b>.
+        {intro.count != null && (
+          <span className="iv-dec-intro-meta"> · {intro.count} solution{intro.count === 1 ? '' : 's'}{intro.attached ? ` · ${intro.attached} attached signal${intro.attached === 1 ? '' : 's'}` : ''}</span>
+        )}
+      </p>
+
+      {/* The investigation's default solutions are ALWAYS here. The correlation/marked solution CLUSTERS only map
+          in once the PM hits "Proceed to Decide" in Validate — until then this just notes how many are waiting. */}
+      {gate.proceeded === false && gate.pending > 0 && (
+        <div className="iv-dec-pending">
+          <Ic k="bulb" size={15} />
+          <span><b>{gate.pending}</b> validated solution cluster{gate.pending === 1 ? '' : 's'} (correlated + marked evidence) {gate.pending === 1 ? 'is' : 'are'} waiting in <b>Validate → Correlations</b>. Hit <b>Proceed to Decide</b> there to map them into the solutions below.</span>
+        </div>
+      )}
+
+      {sols.length > 0 && !intro.has_current && (
+        <div className="iv-dec-pick">
+          <Ic k="bulb" size={15} /> Pick your starting solution — choose the one you'll pursue with <b>Make current</b>.
+        </div>
+      )}
+
+      {sols.length > 0 && (
+        <div className="iv-dec-legend">
+          {['green', 'yellow', 'grey', 'red'].map((k) => (
+            <span key={k} className="iv-dec-leg"><span className="iv-dec-worth-dot" style={{ background: WORTH[k].color }} /> {WORTH[k].label}</span>
+          ))}
+        </div>
+      )}
+
+      {sols.length === 0 ? (
+        <div className="iv-dec-empty">
+          <div className="iv-dec-empty-ic"><Ic k="bulb" size={20} /></div>
+          <div className="iv-dec-empty-title">No solutions yet</div>
+          <p>{data.note || 'This initiative didn’t generate default solutions — run a deeper investigation, or mark chat/meeting signals as evidence in Validate → Correlations and proceed to Decide.'}</p>
         </div>
       ) : (
-        <>
-          <p className="iv-dec-intro">
-            The strongest <b>solutions</b> for this initiative — the validated solution clusters from Correlations,
-            plus the default set generated from the investigation. <b>Pick the one you'll pursue</b> as your current
-            solution; each attached signal carries a <b>worth verdict</b>.
-            {intro.count != null && (
-              <span className="iv-dec-intro-meta"> · {intro.count} solution{intro.count === 1 ? '' : 's'}{intro.attached ? ` · ${intro.attached} attached signal${intro.attached === 1 ? '' : 's'}` : ''}</span>
-            )}
-          </p>
-
-          {sols.length > 0 && !intro.has_current && (
-            <div className="iv-dec-pick">
-              <Ic k="bulb" size={15} /> Pick your starting solution — choose the one you'll pursue with <b>Make current</b>.
-            </div>
-          )}
-
-          {sols.length > 0 && (
-            <div className="iv-dec-legend">
-              {['green', 'yellow', 'grey', 'red'].map((k) => (
-                <span key={k} className="iv-dec-leg"><span className="iv-dec-worth-dot" style={{ background: WORTH[k].color }} /> {WORTH[k].label}</span>
-              ))}
-            </div>
-          )}
-
-          {sols.length === 0 ? (
-            <div className="iv-dec-empty">
-              <div className="iv-dec-empty-ic"><Ic k="bulb" size={20} /></div>
-              <div className="iv-dec-empty-title">No solutions yet</div>
-              <p>{data.note || 'No solutions accumulated. Mark chat/meeting signals as evidence in Validate → Correlations, then proceed to Decide.'}</p>
-            </div>
-          ) : (
-            <div className="iv-dec-list">
-              {sols.map((s) => (
-                <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id}
-                  onToggle={() => setOpenId(openId === s.id ? null : s.id)}
-                  onSelect={() => makeCurrent(s)} onRemove={() => remove(s)} />
-              ))}
-            </div>
-          )}
-        </>
+        <div className="iv-dec-list">
+          {sols.map((s) => (
+            <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id} attBusy={attBusy}
+              onToggle={() => setOpenId(openId === s.id ? null : s.id)}
+              onSelect={() => makeCurrent(s)} onRemove={() => remove(s)} onDeleteAtt={(a) => deleteAtt(s, a)} />
+          ))}
+        </div>
       )}
     </div>
   );

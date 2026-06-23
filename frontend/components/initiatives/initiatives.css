@@ -836,6 +836,10 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-dec-remove { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--hairline-strong); background: var(--canvas); color: var(--ink-4); border-radius: var(--r-sm); cursor: pointer; transition: color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
 .iv-dec-remove:hover:not(:disabled) { color: #c0492b; border-color: #c0492b55; }
 .iv-dec-remove:disabled { opacity: 0.5; cursor: default; }
+/* Decide PENDING note — investigation defaults stay visible; clusters map in once the PM proceeds in Validate */
+.iv-dec-pending { display: flex; align-items: flex-start; gap: 8px; font-size: var(--t-sm); color: var(--ink-2); background: var(--accent-weak); border: 1px solid var(--accent-weak-line); border-radius: var(--r-sm); padding: 9px 12px; margin: 0 0 12px; line-height: 1.5; }
+.iv-dec-pending b { font-weight: 600; color: var(--ink); }
+.iv-dec-pending .iv-dec-ic { color: var(--accent); flex: none; margin-top: 1px; }
 /* Decide LOCKED state (carry happens from Validate → Correlations) */
 .iv-dec-locked { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 9px; padding: 40px 24px; border: 1px dashed var(--hairline-strong); border-radius: var(--r-md); background: var(--pearl); }
 .iv-dec-locked-ic { width: 46px; height: 46px; display: grid; place-items: center; color: var(--accent); background: var(--accent-weak); border-radius: 50%; }
@@ -895,6 +899,9 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-dec-att-rel { font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; border: 1px solid; border-radius: var(--r-xs); padding: 1px 6px; }
 .iv-dec-worth { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: var(--t-xs); font-weight: 600; }
 .iv-dec-att-how { font-size: var(--t-sm); color: var(--ink-3); line-height: 1.5; margin-top: 5px; }
+.iv-dec-att-del { flex: none; align-self: flex-start; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid transparent; background: transparent; color: var(--ink-4); border-radius: var(--r-sm); cursor: pointer; transition: color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), background var(--dur-1) var(--ease); }
+.iv-dec-att-del:hover:not(:disabled) { color: #c0492b; border-color: #c0492b55; background: color-mix(in srgb, #c0492b 8%, transparent); }
+.iv-dec-att-del:disabled { opacity: 0.5; cursor: default; }
 
 .iv-dec-empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 56px 20px; gap: 8px; }
 .iv-dec-empty-ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--pearl); color: var(--ink-4); }

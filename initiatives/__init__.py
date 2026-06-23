@@ -18,6 +18,7 @@ from .store import (  # noqa: F401
     set_current_solution,
     set_decide_proceeded,
     remove_solution,
+    dismiss_solution_signal,
     add_solution,
     attach_signal_to_solution,
     detach_signal_from_solution,
