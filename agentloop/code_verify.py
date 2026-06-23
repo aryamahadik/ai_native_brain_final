@@ -23,7 +23,9 @@ _PATH = r"[A-Za-z0-9_.\-/]+\.[A-Za-z][A-Za-z0-9]{0,4}"
 _RANGE_RX = re.compile(rf"({_PATH}):(\d+)\s*-\s*(\d+)")
 _LINE_RX = re.compile(rf"({_PATH}):(\d+)")
 # a citation is a package/module reference (not a repo file) if it's an import or an @scope
-_IMPORTish = re.compile(r"(?:^|[\s'\"(])(?:import|from|require|@)\s*$")
+# Only `import …`/`@scope` precede a non-citeable module path. Do NOT include `from`/`require` — the English
+# word "from" ("from server.py:5633 …") was making the gate EXCLUDE (and thus never verify) real citations.
+_IMPORTish = re.compile(r"(?:^|[\s'\"(])(?:import|@)\s*$")
 
 
 def _norm(p):

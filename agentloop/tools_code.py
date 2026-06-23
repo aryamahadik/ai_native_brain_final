@@ -85,7 +85,8 @@ _SKIP_DIRS = {".git", "node_modules", ".next", "__pycache__", ".venv", "venv", "
 _SENSITIVE_RX = re.compile(
     r"(?i)(^\.env($|\.)|(^|\.)env\.(local|production|development|prod)$|^\.envrc$|"
     r"\.(pem|key|p12|pfx|keystore|jks)$|(^|_)id_rsa|(^|_)id_ed25519|"
-    r"secret|credential|\.npmrc$|\.pypirc$|\.netrc$|\.htpasswd$|"
+    r"secret|credential|(^|[._-])creds?([._-]|$)|"    # creds.json/integration_creds.json — NOT credit_card/accreditation
+    r"(^|[._-])(token|apikey|api_key|passwd|password)([._-]|$)|\.npmrc$|\.pypirc$|\.netrc$|\.htpasswd$|"
     r"_enc_key$|\.enc_key$|service.?account.*\.json$|\.sqlite\d?$|\.db$)")
 
 
@@ -115,6 +116,18 @@ _BASH_DENY = re.compile(
     # pipe into ANY interpreter/shell (not just sh/bash) — `… | python`/`| node`/`| perl` is code execution
     r"\|\s*(sh|bash|zsh|ksh|fish|python3?|ruby|node|deno|bun|perl|php|awk|gawk|tcl|lua|Rscript)\b|"
     r"\bnc\s+-|\bmkfifo\b|\bcrontab\b|\beval\b|\bexec\b)")
+# run_bash gets a SCRUBBED env — NEVER {**os.environ}, which would let `env`/`printenv`/`echo $NVIDIA_API_KEY`
+# dump every API key + DB password into the chat answer. Only non-secret shell essentials pass through, so
+# there is simply nothing sensitive in the subprocess environment to leak (the load-bearing secret fix).
+_BASH_ENV = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM",
+                                        "SHELL", "USER", "TZ") if k in os.environ}
+_BASH_ENV.update({"GIT_PAGER": "cat", "PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"})
+# Best-effort path confinement on shell=True: refuse commands that reference sensitive SYSTEM paths or
+# common credential files anywhere on the host (true multi-tenant confinement needs a sandbox / BASH off).
+_BASH_PATH_DENY = re.compile(
+    r"(?i)(/etc/|/private/etc/|/var/|/root/|/proc/|/sys/|(^|[\s'\"=])~?/?\.ssh\b|/\.aws\b|/\.gnupg\b|"
+    r"\.config/|\bid_rsa\b|\bid_ed25519\b|\bauthorized_keys\b|\bknown_hosts\b|\.pem\b|\.netrc\b|"
+    r"/\.docker/config|aws/credentials)")
 # Shell constructs that let a benign-looking command HIDE a denied one (`echo $(rm -rf /)`, backticks,
 # process substitution) or WRITE a file. run_bash is READ-ONLY inspection — it never needs command
 # substitution or output redirection — so these are refused, which closes the denylist-bypass the review
@@ -159,43 +172,9 @@ def _cap(text):
     return text
 
 
-# ── code_search — grep the codebase (ripgrep if present, else a python walk) ──────────────────────
+# ── Grep — search file contents with ripgrep, exactly like Claude Code (NO python fallback) ───────
 def _rg_path():
     return shutil.which("rg")
-
-
-def _py_search(query, root, regex, max_results, ftype="", word=False):
-    """Pure-python fallback grep when ripgrep isn't installed (smart-case, optional word-boundary +
-    file-type scope). This is the path that actually runs on the server (no rg on its PATH)."""
-    # smart-case: case-insensitive UNLESS the query has an uppercase letter (matches rg -S / Claude Code)
-    flags = 0 if any(c.isupper() for c in query) else re.IGNORECASE
-    body = query if regex else re.escape(query)
-    if word:
-        body = r"\b(?:" + body + r")\b"               # group so \b binds the WHOLE pattern (not just one |-branch)
-    try:
-        pat = re.compile(body, flags)
-    except re.error:                                  # invalid regex (e.g. a literal '[config]') → search literally
-        lit = re.escape(query)
-        pat = re.compile((r"\b(?:" + lit + r")\b") if word else lit, flags)
-    ftype = ("." + ftype) if ftype else ""
-    hits = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
-        for fn in filenames:
-            ext = os.path.splitext(fn)[1].lower()
-            if ext in _SKIP_EXT or _is_sensitive(fn) or (ftype and ext != ftype):
-                continue
-            fp = os.path.join(dirpath, fn)
-            try:
-                with open(fp, "r", encoding="utf-8", errors="ignore") as f:
-                    for i, line in enumerate(f, 1):
-                        if pat.search(line):
-                            hits.append((_rel(fp), i, line.rstrip()[:300]))
-                            if len(hits) >= max_results:
-                                return hits
-            except Exception:                                    # noqa: BLE001
-                continue
-    return hits
 
 
 def _code_search(args, trace):
@@ -211,7 +190,7 @@ def _code_search(args, trace):
     context = max(0, min(int(args.get("context") if args.get("context") is not None else 2), 6))
     max_results = min(int(args.get("max_results") or SEARCH_DEFAULT), SEARCH_MAX)  # default 60, raise up to 200
     root = _resolve(sub) or _active_root()
-    yield {"type": "step", "step": {"kind": "code_search", "title": f"Searched code for “{query[:60]}”",
+    yield {"type": "step", "step": {"kind": "code_search", "title": f"Grep “{query[:60]}”",
                                     "detail": (f"in {_rel(root)}" if sub else "across the codebase"),
                                     "query": query, "path": _rel(root)}}
     if not query:
@@ -219,30 +198,37 @@ def _code_search(args, trace):
         return
     matches = []
     rg = _rg_path()
-    if rg:
-        cmd = [rg, "--line-number", "--no-heading", "--color", "never", "--max-count", str(PER_FILE_MAX),
-               "-S", "-m", str(max_results)]
-        if literal:                                   # regex is the DEFAULT (like ripgrep); -F only on request
-            cmd.append("--fixed-strings")
+    if not rg:                                        # Grep IS ripgrep (exactly like Claude Code) — NO fallback
+        yield ("__result__", "ripgrep (`rg`) is required for code search but isn't installed. Install it: "
+                             "`brew install ripgrep` (macOS) or `apt-get install ripgrep` (Linux).")
+        return
+
+    def _run_rg(fixed):
+        c = [rg, "--line-number", "--no-heading", "--color", "never", "--max-count", str(PER_FILE_MAX),
+             "-S", "-m", str(max_results)]                 # -S = smart-case (like Claude Code)
+        if fixed:                                          # regex is the DEFAULT (like ripgrep); -F only on request
+            c.append("--fixed-strings")
         if word:
-            cmd.append("-w")
+            c.append("-w")
         for d in _SKIP_DIRS:
-            cmd += ["-g", f"!{d}"]
+            c += ["-g", f"!{d}"]
         if ftype:
-            cmd += ["-g", f"*.{ftype}"]
-        cmd += [query, root]
-        try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=BASH_TIMEOUT, cwd=root)
-            for ln in (out.stdout or "").splitlines():
-                m = re.match(r"^(.*?):(\d+):(.*)$", ln)
-                if m and not _is_sensitive(m.group(1)):       # never surface secret-file hits
-                    matches.append((_rel(m.group(1)), int(m.group(2)), m.group(3).rstrip()[:300]))
-                if len(matches) >= max_results:
-                    break
-        except Exception:                                        # noqa: BLE001
-            matches = _py_search(query, root, use_regex, max_results, ftype, word)
-    else:
-        matches = _py_search(query, root, use_regex, max_results, ftype, word)
+            c += ["-g", f"*.{ftype}"]
+        c += [query, root]
+        return subprocess.run(c, capture_output=True, text=True, timeout=BASH_TIMEOUT, cwd=root)
+    try:
+        out = _run_rg(literal)
+        if out.returncode == 2 and not literal and "regex parse error" in (out.stderr or "").lower():
+            out = _run_rg(True)                            # an INVALID regex → literal search (never errors out)
+    except Exception as e:                                            # noqa: BLE001
+        yield ("__result__", f"ripgrep failed: {type(e).__name__}: {str(e)[:120]}")
+        return
+    for ln in (out.stdout or "").splitlines():
+        m = re.match(r"^(.*?):(\d+):(.*)$", ln)
+        if m and not _is_sensitive(m.group(1)):               # never surface secret-file hits
+            matches.append((_rel(m.group(1)), int(m.group(2)), m.group(3).rstrip()[:300]))
+        if len(matches) >= max_results:
+            break
     capped = len(matches) >= max_results                                 # hit the cap → tell the model there may be more
     n_files = len({m[0] for m in matches})
     # 3-tuple trace (Phase 3): the files this search touched, so a cite of a searched file isn't "unread"
@@ -253,7 +239,7 @@ def _code_search(args, trace):
         _md += f" in {n_files} file{'s' if n_files != 1 else ''}"
     if capped:
         _md += " (capped)"
-    yield {"type": "step", "step": {"kind": "code_search", "title": f"Searched code for “{query[:60]}”",
+    yield {"type": "step", "step": {"kind": "code_search", "title": f"Grep “{query[:60]}”",
                                     "detail": _md, "query": query, "matches": len(matches),
                                     "match_files": n_files, "capped": capped, "path": _rel(root)}}
     if not matches:
@@ -367,36 +353,46 @@ def _list_dir(args, trace):
     yield ("__result__", _cap("\n".join(out)))
 
 
-# ── find_files — glob/find files by name pattern ──────────────────────────────────────────────────
+# ── Glob — find files by glob pattern, exactly like Claude Code (src/**/*.ts, *.py, recursive) ─────
 def _find_files(args, trace):
-    pattern = (args.get("pattern") or "").strip()
+    pattern = (args.get("pattern") or args.get("glob") or "").strip()
     sub = (args.get("path") or "").strip()
     root = _resolve(sub) or _active_root()
-    yield {"type": "step", "step": {"kind": "code_find", "title": f"Found files matching “{pattern}”",
+    yield {"type": "step", "step": {"kind": "code_find", "title": f"Glob {pattern}",
                                     "detail": (f"in {_rel(root)}" if sub else ""), "pattern": pattern}}
     if not pattern:
-        yield ("__result__", "find_files needs a `pattern` (e.g. '*.js', 'Checkout*', 'apple').")
+        yield ("__result__", "Glob needs a `pattern` — a glob like `**/*.ts`, `src/**/*.js`, `*.py`, or "
+                             "`Checkout*` (a bare word matches that substring anywhere).")
         return
-    try:
-        rx = re.compile(re.escape(pattern).replace(r"\*", ".*").replace(r"\?", "."), re.IGNORECASE)
-    except re.error:
-        rx = re.compile(re.escape(pattern), re.IGNORECASE)
-    found = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
-        for fn in filenames:
-            if rx.search(fn) and not _is_sensitive(fn):
-                found.append(_rel(os.path.join(dirpath, fn)))
-                if len(found) >= 200:
-                    break
-        if len(found) >= 200:
+    import glob as _glob
+    # bare token (no glob meta, no slash) → match it as a substring anywhere; bare `*.ext` → also recurse
+    if not any(ch in pattern for ch in "*?[/"):
+        pats = [f"**/*{pattern}*"]
+    elif "/" not in pattern and "**" not in pattern:
+        pats = [pattern, f"**/{pattern}"]
+    else:
+        pats = [pattern]
+    found, seen = [], set()
+    for pat in pats:
+        for ap in _glob.glob(os.path.join(root, pat), recursive=True):
+            if not os.path.isfile(ap):
+                continue
+            rel = _rel(ap)
+            if rel in seen or any(part in _SKIP_DIRS for part in rel.split(os.sep)) or _is_sensitive(ap):
+                continue
+            seen.add(rel)
+            found.append(ap)
+            if len(found) >= 400:
+                break
+        if len(found) >= 400:
             break
-    found.sort()
-    trace.append(("code_find", f"{pattern!r}->{len(found)}"))
-    if not found:
-        yield ("__result__", f"No files matching {pattern!r}.")
+    found.sort(key=lambda p: -os.path.getmtime(p))       # most-recently-modified first, like Claude Code's Glob
+    rels = [_rel(p) for p in found]
+    trace.append(("code_find", f"{pattern!r}->{len(rels)}"))
+    if not rels:
+        yield ("__result__", f"No files matching glob {pattern!r} in {_rel(root)}.")
         return
-    yield ("__result__", _cap(f"{len(found)} file(s) matching {pattern!r}:\n" + "\n".join(found)))
+    yield ("__result__", _cap(f"{len(rels)} file(s) matching {pattern!r} (most recent first):\n" + "\n".join(rels)))
 
 
 # ── code_outline — cheap symbol map of a file (functions/classes/components) ──────────────────────
@@ -449,18 +445,21 @@ def _run_bash(args, trace):
         yield ("__result__", "The shell tool is disabled in this deployment. Use code_search / read_file / "
                              "find_files / trace_calls to inspect the code instead.")
         return
-    if _BASH_DENY.search(cmd) or _bash_injection(cmd) or _cmd_touches_secret(cmd):
+    if (_BASH_DENY.search(cmd) or _bash_injection(cmd) or _cmd_touches_secret(cmd)
+            or _BASH_PATH_DENY.search(cmd)):
         trace.append(("code_bash", "DENIED"))
         yield ("__result__", f"Refused to run {cmd!r}: it is destructive/system-mutating, references a "
-                             "SECRET file (.env, keys, credentials), or uses shell constructs that can hide "
-                             "a dangerous command (command substitution $()/``, output redirection, "
-                             "pipe-to-interpreter, sudo, installs). This is a READ-ONLY code-analysis "
-                             "terminal — use plain inspection: grep, find, cat a SOURCE file, git "
+                             "SECRET file (.env, keys, credentials) or a sensitive system path "
+                             "(/etc, ~/.ssh, ~/.aws, …), or uses shell constructs that can hide a dangerous "
+                             "command (command substitution $()/``, output redirection, pipe-to-interpreter, "
+                             "sudo, installs). This is a READ-ONLY code-analysis terminal scoped to the "
+                             "codebase — use plain inspection: grep, find, cat a SOURCE file, git "
                              "log/diff/blame, wc, head, tail, ls, tree (a pipe into head/grep/wc is fine).")
         return
     try:
+        # SCRUBBED env (no secrets) — see _BASH_ENV. Never {**os.environ}.
         out = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=BASH_TIMEOUT,
-                             cwd=_active_root(), env={**os.environ, "GIT_PAGER": "cat", "PAGER": "cat"})
+                             cwd=_active_root(), env=_BASH_ENV)
     except subprocess.TimeoutExpired:
         trace.append(("code_bash", "timeout"))
         yield ("__result__", f"Command timed out after {BASH_TIMEOUT}s: {cmd!r}. Narrow it (add a path, "
@@ -725,11 +724,13 @@ def register_all():
         handler=_list_dir)
     registry.register(
         "find_files",
-        description=("Find files in the codebase by name/glob pattern (e.g. '*.tsx', 'Checkout*', "
-                     "'apple'). Use to locate a file when you know part of its name."),
+        description=("GLOB — find files by path/name pattern, exactly like Claude Code's Glob. Supports "
+                     "recursive globs: `**/*.ts`, `src/**/*.js`, `*.py`, `Checkout*`; a bare word matches "
+                     "that substring in a filename anywhere. Results are sorted most-recently-modified first. "
+                     "Use to locate files by NAME; use code_search (Grep) to search file CONTENTS."),
         parameters={"type": "object", "properties": {
-            "pattern": {"type": "string", "description": "Filename pattern (supports * and ?)."},
-            "path": {"type": "string", "description": "Optional subdirectory to scope the find."}},
+            "pattern": {"type": "string", "description": "A glob pattern, e.g. `src/**/*.tsx`, `*.py`, `Checkout*`."},
+            "path": {"type": "string", "description": "Optional subdirectory to scope the glob."}},
             "required": ["pattern"]},
         handler=_find_files)
     registry.register(

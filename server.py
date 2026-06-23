@@ -6289,11 +6289,12 @@ def _agent_tool_names():
     names += ["conversation_search", "recent_chats",
               "show_widget", "ask_user_input", "write_artifact", "read_artifact",
               "search_integration_registry", "read_skill", "memory_search", "memory_write",
-              # CODEBASE ANALYSIS (Claude-Code-style, NO embeddings): clone a GitHub repo, grep/read/list/
-              # find/outline + a read-only terminal + a regex call graph (definitions/refs/trace)
+              # CODEBASE ANALYSIS — Claude Code's exact tool model (NO embeddings, NO bespoke heuristics):
+              # Grep (code_search = ripgrep), Glob (find_files), Read (read_file), Bash (run_bash, read-only),
+              # plus clone a GitHub repo / switch back to the local project. Definitions, references and
+              # call-graphs are found WITH Grep (like Claude Code) — the old regex call-graph tools are gone.
               "clone_repo", "use_local_codebase",
-              "code_search", "read_file", "list_dir", "find_files", "code_outline", "run_bash",
-              "trace_calls", "find_definition", "find_references",
+              "code_search", "find_files", "read_file", "run_bash",
               # AI WEB SCRAPING (chat-driven): search→classify, start, status, stop, query the scraped corpus
               "web_scrape_search", "web_scrape_start", "web_scrape_status", "web_scrape_stop",
               "external_scrape_search"]

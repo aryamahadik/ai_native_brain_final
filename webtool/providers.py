@@ -147,8 +147,9 @@ def stream_turn_nvidia(spec, messages, tools=None, tool_choice="auto", effort=No
         "max_tokens": min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT),
         "stream": True, **(spec.get("extra") or {}),
     }
-    if "reasoning_effort" in body:                # spend the token budget on the ANSWER, not hidden thinking
-        body["reasoning_effort"] = effort or config.REASONING_EFFORT
+    if "reasoning_effort" in body:                # HONOR the spec's reasoning_effort (gpt-oss=medium for the
+        #   agent/code lane); an explicit `effort` arg overrides; only a spec WITHOUT one falls to the default.
+        body["reasoning_effort"] = effort or body.get("reasoning_effort") or config.REASONING_EFFORT
     if tools and tool_choice != "none":
         body["tools"] = tools
         body["tool_choice"] = tool_choice

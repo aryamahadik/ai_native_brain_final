@@ -198,10 +198,38 @@ def _strip_tool_markup(text):
 
 
 def _emit_answer(text):
-    """Stream a buffered answer out in small chunks so the frontend still types it out."""
-    text = text or ""
+    """Stream a buffered answer out in small chunks so the frontend still types it out. Strips any leaked
+    tool-call markup as a final net (no model's tool syntax ever reaches the user, on ANY emit path)."""
+    text = _strip_tool_markup(text or "") if (text and _LEAK_HEAD_RX.search(text)) else (text or "")
     for i in range(0, len(text), 24):
         yield {"type": "content", "delta": text[i:i + 24]}
+
+
+class _LeakGuard:
+    """Per-turn content guard for leaked TEXT tool calls (any model's format: MiniMax `]<]minimax[>[<invoke…`,
+    `<tool_call>`, `<function=…>`). Feed each streamed content delta → returns the prefix that is SAFE to show
+    live NOW; once a leak marker appears it LATCHES and captures everything after it into `.buf` instead of
+    streaming. Used on EVERY content-emit path so no model can leak markup to the user."""
+    __slots__ = ("tail", "leaked", "buf")
+
+    def __init__(self):
+        self.tail, self.leaked, self.buf = "", False, []
+
+    def feed(self, data):
+        if self.leaked:
+            self.buf.append(data)
+            return ""
+        if not (_LEAK_MID_RX.search(data) or _LEAK_HEAD_RX.search(self.tail[-16:] + data)):
+            self.tail = (self.tail + data)[-32:]
+            return data
+        self.leaked = True
+        mm = _LEAK_MID_RX.search(data) or _LEAK_HEAD_RX.search(data)
+        cut = mm.start() if mm else 0
+        self.buf.append(data[cut:])
+        return data[:cut]
+
+    def buffered(self):
+        return "".join(self.buf)
 
 
 def _looks_like_html(text):
@@ -471,35 +499,49 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
         return
     nudge(_SYNTH_NUDGE)
     answered = False
-    for _attempt in range(2):
+    for _attempt in range(3):
         if _stop():
             return
-        sbuf, slive, sfirst, ssus = [], [], None, False
+        guard, slive = _LeakGuard(), []
         for kind, data in stream("none"):
             if _stop():
                 return
             if kind == "reasoning":
                 yield {"type": "reasoning", "delta": data}
             elif kind == "content":
-                if sfirst is None and data.strip():
-                    sfirst = data.lstrip()[0]
-                    ssus = (sfirst in "{<")
-                if ssus:
-                    sbuf.append(data)
-                else:
-                    slive.append(data)
-                    yield {"type": "content", "delta": data}
-        if "".join(slive).strip():
+                safe = guard.feed(data)              # LEAK-GUARDED: never stream leaked tool markup live
+                if safe:
+                    slive.append(safe)
+                    yield {"type": "content", "delta": safe}
+        streamed = "".join(slive).strip()
+        leaked = guard.buffered().strip()
+        # The model LEAKED a tool call as text in the synthesis round (MiniMax does this — often after a
+        # 'I'll search…' preamble). Salvage it so the tool actually RUNS, feed the result back, and let it
+        # compose a real answer next round — instead of the leak polluting the reply (why MiniMax used to
+        # MISS + show '<tool_call>' garbage). Any clean preamble already streamed stays; the leak never does.
+        if leaked and _attempt < 2:
+            sc = _salvage_leaked(leaked)
+            if sc:
+                for c in sc:
+                    res = ""
+                    for ev in _exec(c["name"], _parse_args(c["arguments"]), trace):
+                        if isinstance(ev, tuple) and ev[0] == "__result__":
+                            res = ev[1]
+                        else:
+                            yield ev
+                    record([c], [res])
+                nudge(_SYNTH_NUDGE)
+                continue
+        if streamed:
             answered = True
             break
-        buffered = "".join(sbuf).strip()
-        if buffered and not _is_jsonish(buffered):
-            if _looks_like_html(buffered):       # leaked dashboard HTML → render as a widget
-                yield _html_widget_event(buffered)
+        if leaked and not _is_jsonish(leaked):
+            if _looks_like_html(leaked):             # leaked dashboard HTML → render as a widget
+                yield _html_widget_event(leaked)
                 yield from _emit_answer("Here's the dashboard above — built from the data I pulled.")
                 answered = True
                 break
-            cleaned = _strip_tool_markup(buffered)   # strip any leaked tool-call markup (safety net)
+            cleaned = _strip_tool_markup(leaked)     # strip residual markup → emit whatever real prose remains
             if cleaned:
                 yield from _emit_answer(cleaned)
                 answered = True

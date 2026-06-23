@@ -62,6 +62,15 @@ def nvidia_tools(only=None):
 
 
 def gemini_tools(only=None):
-    """Gemini native functionDeclarations."""
-    return [{"name": n, "description": _REGISTRY[n]["description"], "parameters": _REGISTRY[n]["parameters"]}
-            for n in _selected(only)]
+    """Gemini native functionDeclarations. Gemini REJECTS a functionDeclaration whose parameters has empty
+    `properties` ('should be non-empty for OBJECT type') — so for a param-less tool (use_local_codebase,
+    web_scrape_stop, …) DROP the `parameters` key entirely (a parameterless declaration is valid). Without
+    this, the whole Gemini agent/code lane 400s the moment such a tool is offered."""
+    out = []
+    for n in _selected(only):
+        params = _REGISTRY[n]["parameters"] or {}
+        decl = {"name": n, "description": _REGISTRY[n]["description"]}
+        if params.get("properties"):                          # only attach parameters when there ARE some
+            decl["parameters"] = params
+        out.append(decl)
+    return out
