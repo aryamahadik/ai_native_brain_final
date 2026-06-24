@@ -862,18 +862,27 @@ function IdentifyTab({ data, onOpenCluster }) {
   );
 }
 
-// Meeting transcripts + live-chat initiative-tags, AI-split into two buckets (Related / Unrelated).
-// Related / Unrelated chat+transcript signals — SAME card chrome as the investigation ClusterCard
+// Signal-source → display, ONE source of truth (chat tag · meeting transcript · uploaded file · tagged page).
+const SIG_GLYPH = { chat: '💬', transcript: '🎙️', file: '📄', page: '📃' };
+const SIG_NOUN = { chat: 'Live-chat message', transcript: 'Meeting transcript', file: 'Uploaded file', page: 'Tagged page' };
+const SIG_ROUTE = { chat: 'Chat', transcript: 'Meeting', file: 'File', page: 'Page' };
+const sigGlyph = (s) => SIG_GLYPH[s] || '💬';
+const sigNoun = (s) => SIG_NOUN[s] || 'Live-chat message';
+const sigRoute = (s) => SIG_ROUTE[s] || 'Chat';
+
+// Meeting transcripts + live-chat initiative-tags + tagged pages, AI-split into two buckets (Related / Unrelated).
+// Related / Unrelated chat+transcript+page signals — SAME card chrome as the investigation ClusterCard
 // (breakdown bar + sample rows + "View all" → the paginated records table), so the layout matches.
 function SignalEvidenceCluster({ cluster, onOpen }) {
   const sigs = cluster.sample || cluster.signals || [];
   const n = cluster.count || sigs.length;
-  const tT = cluster.transcripts || 0, cT = cluster.chats || 0, fT = cluster.files || 0;
-  const tot = tT + cT + fT || 1;
+  const tT = cluster.transcripts || 0, cT = cluster.chats || 0, fT = cluster.files || 0, pT = cluster.pages || 0;
+  const tot = tT + cT + fT + pT || 1;
   const mix = [
     cT ? { k: 'chat', label: 'Chat', count: cT, color: '#3b7dd8', glyph: '💬' } : null,
     tT ? { k: 'meeting', label: 'Meeting', count: tT, color: '#0d9488', glyph: '🎙️' } : null,
-    (cluster.files || 0) ? { k: 'file', label: 'File', count: cluster.files, color: '#b8862f', glyph: '📄' } : null,
+    fT ? { k: 'file', label: 'File', count: fT, color: '#b8862f', glyph: '📄' } : null,
+    pT ? { k: 'page', label: 'Page', count: pT, color: '#8b5cf6', glyph: '📃' } : null,
   ].filter(Boolean);
   const canOpen = !!onOpen && n > 0;
   return (
@@ -908,15 +917,15 @@ function SignalEvidenceCluster({ cluster, onOpen }) {
 }
 
 function EvidenceSignalRow({ sig }) {
-  const chat = sig.source === 'chat';
-  const glyph = sig.source === 'file' ? '📄' : sig.source === 'transcript' ? '🎙️' : '💬';
-  const by = chat && sig.by && sig.by.name ? sig.by : null;
+  const glyph = sigGlyph(sig.source);
+  // a chat tag OR a tagged page both carry the tagger → show "Tagged by"; a transcript's author isn't a tagger
+  const by = (sig.source === 'chat' || sig.source === 'page') && sig.by && sig.by.name ? sig.by : null;
   const openBy = (e) => { e.stopPropagation(); if (by && by.id) openUserProfile(by); };
   return (
     <div className="iv-tsx-row">
       <span className="iv-tsx-ic" aria-hidden="true">{glyph}</span>
       <span className="iv-tsx-meat">
-        <span className="iv-tsx-title">{sig.label || (chat ? 'Chat message' : 'Meeting transcript')}{sig.updated ? <span className="iv-tsx-upd" title="This signal updated the initiative">updated</span> : null}</span>
+        <span className="iv-tsx-title">{sig.label || sigNoun(sig.source)}{sig.updated ? <span className="iv-tsx-upd" title="This signal updated the initiative">updated</span> : null}</span>
         {sig.summary ? <span className="iv-tsx-sum">{sig.summary}</span> : null}
         {by ? (
           <span className={`iv-tsx-by${by.id ? ' clickable' : ''}`} role={by.id ? 'button' : undefined} tabIndex={by.id ? 0 : undefined}
@@ -1109,13 +1118,13 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
               <div key={r.id} className="iv-rec-tr iv-rec-tr--row">
                 {isSignal ? <>
                   <div className="iv-rec-td iv-rc-sig">
-                    <span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{r.source === 'file' ? '📄' : r.source === 'transcript' ? '🎙️' : '💬'}</span>
+                    <span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{sigGlyph(r.source)}</span>
                     <div className="iv-rc-sigmain">
                       <div className="iv-rc-label">{r.label}</div>
-                      <div className="iv-rc-sub">{r.summary || (r.source === 'file' ? 'Uploaded file' : r.source === 'transcript' ? 'Meeting transcript' : 'Live-chat message')}{r.by?.name ? ` · ${r.by.name}` : ''}</div>
+                      <div className="iv-rc-sub">{r.summary || sigNoun(r.source)}{r.by?.name ? ` · ${r.by.name}` : ''}</div>
                     </div>
                   </div>
-                  <div className="iv-rec-td iv-rc-route">{r.source === 'transcript' ? 'Meeting' : 'Chat'}</div>
+                  <div className="iv-rec-td iv-rc-route">{sigRoute(r.source)}</div>
                   <div className="iv-rec-td iv-rc-rel">{typeof r.relation_score === 'number' ? `R ${r.relation_score}/10` : (r.correlation_done === false ? 'scoring…' : '—')}</div>
                   <div className="iv-rec-td iv-rc-sol"><SolutionCell r={r} /></div>
                   <div className="iv-rec-td iv-rc-when">{r.time ? relTime(r.time) : ''}</div>
@@ -1325,7 +1334,7 @@ function ValidateGraph({ graph, selectedId, onSelect }) {
         backgroundColor={t.bg}
         nodeRelSize={4}
         nodeVal={(n) => n.val || 3}
-        nodeLabel={(n) => `${fgClean(n.label)}${n.live ? `  ·  live ${n.source === 'transcript' ? 'meeting' : 'chat'} signal${typeof n.relation_score === 'number' ? ` · R ${n.relation_score}/10` : ''}` : n.kind === 'signal' && n.integration ? '  ·  ' + n.integration : n.kind === 'entity' ? '  ·  ' + (n.entity_type || 'entity') : ''}`}
+        nodeLabel={(n) => `${fgClean(n.label)}${n.live ? `  ·  live ${sigRoute(n.source).toLowerCase()} signal${typeof n.relation_score === 'number' ? ` · R ${n.relation_score}/10` : ''}` : n.kind === 'signal' && n.integration ? '  ·  ' + n.integration : n.kind === 'entity' ? '  ·  ' + (n.entity_type || 'entity') : ''}`}
         nodeColor={(n) => (neighbors && !neighbors.has(n.id) ? t.dim : fgNodeColor(n, t))}
         linkColor={(l) => {
           if (neighbors) {
@@ -1398,14 +1407,14 @@ function ValidateNodePanel({ node, graph, onClear }) {
         <button className="iv-iconbtn" onClick={onClear} aria-label="Clear selection"><Ic k="x" size={15} /></button>
       </div>
       <div className="iv-vpanel-name">
-        {node.live ? <span className="iv-vlive-ic" aria-hidden="true">{node.source === 'file' ? '📄' : node.source === 'transcript' ? '🎙️' : '💬'}</span>
+        {node.live ? <span className="iv-vlive-ic" aria-hidden="true">{sigGlyph(node.source)}</span>
           : node.kind === 'signal' && <Logo slug={node.integration} name={node.integration} size={22} />}
         <span>{node.label}</span>
       </div>
       <div className="iv-vmeta">
         {node.live ? (
           <>
-            <div className="iv-vmeta-row"><span>Source</span><b>{node.source === 'file' ? 'Uploaded file' : node.source === 'transcript' ? 'Meeting transcript' : 'Live chat'}</b></div>
+            <div className="iv-vmeta-row"><span>Source</span><b>{sigNoun(node.source)}</b></div>
             {typeof node.relation_score === 'number' && <div className="iv-vmeta-row"><span>Relation</span><b>{node.relation_score}/10</b></div>}
           </>
         ) : (

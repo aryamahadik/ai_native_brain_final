@@ -30,6 +30,7 @@ const SRC = {
   transcript: { icon: '🎙️', label: 'Meeting' },
   meeting:    { icon: '🎙️', label: 'Meeting' },
   file:       { icon: '📄', label: 'File' },
+  page:       { icon: '📃', label: 'Page' },
 };
 
 // ── inline icons (stroke, currentColor) ──

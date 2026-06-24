@@ -130,4 +130,12 @@ export async function deletePage(pid) {
   return true;
 }
 
-export default { listPages, createPage, getPage, updatePageMeta, saveBlocks, deletePage };
+// Tag this page to one or more initiatives — the WHOLE page is sent to each as a signal (correlated +
+// classified + attached, the same flow as a live-chat tag). `iids` = initiative id strings. Returns {ok,tagged}.
+export async function tagPageToInitiatives(pid, iids) {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/tag-initiatives`, { method: 'POST', body: { iids } });
+  if (!d?.ok) throw new Error(d?.error || 'Could not tag the page to initiatives');
+  return d;
+}
+
+export default { listPages, createPage, getPage, updatePageMeta, saveBlocks, deletePage, tagPageToInitiatives };

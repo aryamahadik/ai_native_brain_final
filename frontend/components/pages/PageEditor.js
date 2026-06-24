@@ -9,7 +9,8 @@
 */
 
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, memo } from 'react';
-import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, pageAi, listComments } from '@/lib/pagesApi';
+import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, pageAi, listComments, tagPageToInitiatives } from '@/lib/pagesApi';
+import { listInitiatives } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
 import EmbedBlock from './EmbedBlock';
@@ -77,6 +78,8 @@ const TYPES = [
   { type: 'embed:product', label: 'Product', hint: 'Link a product', icon: '📦' },
   // ── map a full initiative dashboard (live counts-by-category, scale-safe) ──
   { type: 'initiative_view', label: 'Initiative dashboard', hint: 'Map an initiative — live counts by category', icon: '📊' },
+  // ── tag the WHOLE page to an initiative as a captured signal (not a block — opens the picker) ──
+  { type: 'tag:initiatives', label: 'Send page to initiative', hint: 'Tag this whole page to an initiative as a signal', icon: '🎯' },
 ];
 // AI writing-assistant actions (block menu → Ask AI)
 const AI_ACTIONS = [
@@ -379,6 +382,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const focusAfter = useRef(null);
   const saveTimer = useRef(null);
   const pendingBlocks = useRef(null);
+  const saveRetry = useRef(0);     // consecutive transient-save failures → exponential backoff (survives the dev-reload race)
+  const openTagRef = useRef(null); // bridges the '/initiatives' slash command (defined above) to openTagPicker (defined below)
   const metaTimer = useRef(null);
 
   useEffect(() => {
@@ -412,10 +417,19 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     const toSave = pendingBlocks.current; if (!toSave) return; pendingBlocks.current = null; setSaved('saving');
     try {
       const res = await saveBlocks(pid, toSave, revRef.current);
-      if (res?.conflict) { revRef.current = res.rev; setBlocks(res.blocks || []); setSaved('saved'); }
-      else if (res?.ok) { revRef.current = res.rev; setSaved('saved'); }
-      else setSaved('error');
-    } catch { setSaved('error'); }
+      if (res?.conflict) { revRef.current = res.rev; setBlocks(res.blocks || []); setSaved('saved'); saveRetry.current = 0; }
+      else if (res?.ok) { revRef.current = res.rev; setSaved('saved'); saveRetry.current = 0; }
+      else setSaved('error');   // backend REJECTED (e.g. forbidden) — a real, non-transient error; don't retry-loop
+    } catch {
+      // Transient failure: the server was momentarily unreachable (the dev hot-reload race / a network blip).
+      // Don't lose the edit — re-queue it (unless a NEWER edit already superseded it) and retry with backoff so
+      // autosave self-heals instead of stranding the user on "Save failed".
+      if (!pendingBlocks.current) pendingBlocks.current = toSave;
+      saveRetry.current = Math.min(saveRetry.current + 1, 8);
+      setSaved('saving');
+      clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(flush, Math.min(500 * saveRetry.current, 5000));
+    }
   }, [pid]);
   const queueSave = useCallback((next) => { pendingBlocks.current = next; setSaved('saving'); clearTimeout(saveTimer.current); saveTimer.current = setTimeout(flush, 350); }, [flush]);
   useEffect(() => () => { clearTimeout(saveTimer.current); if (pendingBlocks.current) flush(); }, [flush]);
@@ -623,6 +637,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
 
   const onSlashPick = useCallback((id, type) => {
     setSlash(null);
+    if (type === 'tag:initiatives') {                 // '/initiatives' → tag the WHOLE page to an initiative (a captured signal)
+      commit((prev) => prev.map((b) => (b.id === id ? { ...b, text: '' } : b)));   // wipe the typed "/initiatives"
+      setTimeout(() => { const el = blockEls.current.get(id); if (el) { el.textContent = ''; setCaret(el, 0); } }, 0);
+      if (openTagRef.current) openTagRef.current();
+      return;
+    }
     onAction(id, 'turn', type);
     if (isNonText(type)) {
       // for non-text inserts, drop a fresh paragraph after so the user can keep typing
@@ -660,6 +680,36 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   };
 
   const saveMeta = useCallback((patch) => { clearTimeout(metaTimer.current); metaTimer.current = setTimeout(() => { updatePageMeta(pid, patch).then((p) => onMeta && onMeta(p)).catch(() => {}); }, 400); }, [pid, onMeta]);
+
+  // ── Tag this page to initiative(s): the whole page is sent to each as a signal (correlate + classify + attach) ──
+  const [tagOpen, setTagOpen] = useState(false);
+  const [tagInits, setTagInits] = useState(null);   // null = loading
+  const [tagQ, setTagQ] = useState('');
+  const [tagSel, setTagSel] = useState([]);          // selected initiative ids
+  const [tagBusy, setTagBusy] = useState(false);
+  const openTagPicker = useCallback(() => {
+    setTagOpen(true); setTagSel([]); setTagQ('');
+    if (tagInits === null) {
+      listInitiatives().then((r) => setTagInits((r.items || []).filter((i) => !i.archived)))
+        .catch(() => setTagInits([]));
+    }
+  }, [tagInits]);
+  openTagRef.current = openTagPicker;   // keep the slash-command bridge pointing at the latest opener
+  const sendPageToInitiatives = useCallback(async () => {
+    if (tagBusy || !tagSel.length) return;
+    setTagBusy(true);
+    try {
+      const res = await tagPageToInitiatives(pid, tagSel);
+      const n = res.tagged ?? tagSel.length;
+      if (n > 0) {
+        toast(`Sent this page to ${n} initiative${n === 1 ? '' : 's'} — it's now a captured signal.`, { type: 'info' });
+        setTagOpen(false); setTagSel([]);
+      } else {
+        toast('The page could not be added — please try again.', { type: 'error' });
+      }
+    } catch (e) { toast(e.message || 'Could not tag the page.', { type: 'error' }); }
+    finally { setTagBusy(false); }
+  }, [pid, tagSel, tagBusy]);
 
   const toggleVisibility = useCallback(() => {
     if (!canManage) return;   // only the creator may change a page's visibility
@@ -827,6 +877,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                 </div>
               ) : null}
             </div>
+            <button className="pg-tbtn" onClick={openTagPicker} title="Send this page to an initiative as a signal (it'll be analyzed for relevance, like a chat tag)">
+              <span className="pg-tbtn-ic">🎯</span> Tag
+            </button>
             <button className={`pg-tbtn${showComments ? ' on' : ''}`} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">
               <span className="pg-tbtn-ic">💬</span>{commentCount > 0 ? ` ${commentCount}` : ''}
             </button>
@@ -848,6 +901,49 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           </div>
           {coverEdit && (<div className="pg-coveredit"><input autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
         </div>
+
+        {tagOpen && (
+          <div className="pg-taginit-scrim" onClick={() => !tagBusy && setTagOpen(false)}>
+            <div className="pg-taginit" onClick={(e) => e.stopPropagation()}>
+              <div className="pg-taginit-head">
+                <div className="pg-taginit-title">🎯 Send this page to initiative(s)</div>
+                <button className="pg-taginit-x" onClick={() => setTagOpen(false)} aria-label="Close">✕</button>
+              </div>
+              <p className="pg-taginit-sub">The whole page is sent as a signal — analyzed for relevance and routed into the initiative (correlations, hypotheses, Decide), just like a live-chat tag.</p>
+              <input className="pg-taginit-search" autoFocus placeholder="Search initiatives…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} />
+              <div className="pg-taginit-list">
+                {tagInits === null ? (
+                  <div className="pg-taginit-empty">Loading initiatives…</div>
+                ) : (() => {
+                  const q = tagQ.trim().toLowerCase();
+                  const opts = (tagInits || []).filter((i) => !q || (i.name || '').toLowerCase().includes(q)).slice(0, 60);
+                  if (!opts.length) return <div className="pg-taginit-empty">{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
+                  return opts.map((i) => {
+                    const on = tagSel.includes(i.id);
+                    return (
+                      <button key={i.id} type="button" className={`pg-taginit-opt${on ? ' on' : ''}`}
+                        onClick={() => setTagSel((s) => on ? s.filter((x) => x !== i.id) : [...s, i.id])}>
+                        <span className="pg-taginit-check">{on ? '✓' : ''}</span>
+                        <span className="pg-taginit-name">{i.name || 'Untitled initiative'}</span>
+                        {i.stage && <span className="pg-taginit-stage">{i.stage}</span>}
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+              <div className="pg-taginit-foot">
+                <span className="pg-taginit-count">{tagSel.length} selected</span>
+                <div className="pg-taginit-actions">
+                  <button className="pg-taginit-btn" onClick={() => setTagOpen(false)} disabled={tagBusy}>Cancel</button>
+                  <button className="pg-taginit-btn pg-taginit-btn--primary" onClick={sendPageToInitiatives} disabled={tagBusy || !tagSel.length}>
+                    {tagBusy ? 'Sending…' : `Send to ${tagSel.length || ''} initiative${tagSel.length === 1 ? '' : 's'}`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="pg-titlerow">
           <button className="pg-icon" onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
           {emojiOpen && (

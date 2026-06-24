@@ -1915,6 +1915,80 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
             print("route chat tag failed:", e)
 
 
+def _route_page_to_initiatives(page, iids, author, db, workspace_id=None):
+    """A PAGE (from the Pages section) tagged to one or more initiatives → for EACH initiative the WHOLE page
+    flows as an initiative SIGNAL through the SAME pipeline as a live-chat tag: judge relevance (correlate),
+    classify (solution/statement/noise), store as a 'page' initiative_file, and route into hypotheses + Decide +
+    the validate graph. Best-effort; NEVER raises. Runs on a daemon thread — the page dict (already read in the
+    request, where the user/db contextvars were set) + db + workspace_id are passed explicitly."""
+    iids = [i for i in dict.fromkeys(iids or []) if i][:8]
+    if not iids or not isinstance(page, dict):
+        return
+    pid = page.get("id") or ""
+    blocks = page.get("blocks") if isinstance(page.get("blocks"), list) else []
+    text = (_blocks_text(blocks, cap=6000) or "").strip()
+    title = (page.get("title") or "Untitled page").strip()[:120]
+    if not text and not title:
+        return
+    body = (f"{title}\n\n{text}").strip()[:8000]              # the page content the AI judges + classifies
+    author = author if isinstance(author, dict) else {}
+    who = (author.get("name") or "Teammate").strip()[:80]
+    label = (re.sub(r"\s+", " ", title).strip())[:60] or "Page"
+    created = 0
+    for iid in iids:
+        try:
+            it = initiatives.get_initiative(iid, target=db, detail=True)
+            if not it:
+                continue
+            # auto-update stays OFF by default (same as the chat tag) — a new signal flows ONLY into correlation/Decide.
+            freshness = {"relevant": True, "fresh": True, "reason": "", "summary": ""}
+            applied = {"updated": False, "changes": [], "summary": "", "confidence_reason": ""}
+            if INITIATIVE_AUTO_UPDATE:
+                assess = _assess_initiative_file(it, f"Page — {title}", body)
+                freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
+                             "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
+            # PRE-SCORE: correlate + classify BEFORE create_file so the page lands in its CORRECT bucket
+            # (related/unrelated) WITH its solution label immediately — never a "scoring…" state.
+            verdict = _correlate_signal_to_initiative(it, body, source="page", fid="", db=db, freshness=freshness)
+            sol_meta = _decide_classify_for_create(it, iid, body, db)
+            file_rec = None
+            try:
+                file_rec = initiatives.files.create_file(iid, {
+                    "name": f"Page — {label}", "ext": "md", "mime": "text/markdown",
+                    "engine": "page", "kind": "page", "blocks": blocks[:400],
+                    "chars": len(body), "size_bytes": len(body.encode("utf-8")),
+                    "excerpt": initiatives.files.blocks_excerpt(blocks) or text[:200],
+                    "freshness": freshness, "applied": applied,
+                    "visibility": page.get("visibility") or "workspace", "by": author or None,
+                    "page_id": pid,                                 # back-reference to the source page
+                    "correlation": verdict, "solution_meta": sol_meta,   # scored + classified at create
+                }, target=db)
+            except Exception as e:                            # noqa: BLE001
+                print("page tag initiative file failed:", e)
+            if file_rec and (file_rec or {}).get("id"):
+                created += 1
+            try:
+                fid = (file_rec or {}).get("id")
+                if fid:
+                    _persist_signal_correlation(it, iid, fid, body, "page", freshness, db, label=label,
+                                                verdict=verdict, skip_if_applied=False)
+            except Exception as e:                            # noqa: BLE001
+                print("page tag correlate failed:", e)
+            try:
+                activity.record_for(db, "initiative.page_signal",
+                                    title=f"Page signal added — {it.get('name') or ''}",
+                                    detail=f"{who} tagged this initiative with the page “{title}” ({'related.' if freshness['relevant'] else 'filed as unrelated.'})",
+                                    category="initiative", actor=(author or None),
+                                    target_type="initiative", target_id=iid,
+                                    target_label=it.get("name") or "", workspace_id=workspace_id,
+                                    meta={"relevant": bool(freshness["relevant"]), "page_id": pid})
+            except Exception as e:                            # noqa: BLE001
+                print("page tag activity failed:", e)
+        except Exception as e:                                # noqa: BLE001
+            print("route page tag failed:", e)
+    return created
+
+
 # Register the chat-tag router with livechat NOW that _route_chat_tag_to_initiatives is defined (the
 # livechat-mount block above runs at import time, before this function exists, so it can't register there).
 def _register_chat_tag_router():
@@ -2171,6 +2245,10 @@ class PageMetaUpdate(BaseModel):
 class BlocksSave(BaseModel):
     blocks: list = []
     rev: int | None = None          # optimistic-concurrency token (reject a stale full-array save)
+
+
+class PageTagInitiatives(BaseModel):
+    iids: list = []                 # initiative ids (strings) OR {id,name} objects — the page is sent to each as a signal
 
 
 @app.get("/api/initiatives")
@@ -4255,7 +4333,7 @@ def _unscored_signal_files(iid, db, viewer_id):
         return []
     out = []
     for f in files:
-        if (f.get("kind") or "") not in ("chat", "transcript", "file"):
+        if (f.get("kind") or "") not in ("chat", "transcript", "file", "page"):
             continue
         if f.get("visibility") == "restricted" and str(viewer_id or "") not in [str(x) for x in (f.get("audience") or [])]:
             continue
@@ -4335,7 +4413,7 @@ def _decide_unlabeled_files(iid, db, viewer_id):
         return []
     out = []
     for f in files:
-        if (f.get("kind") or "") not in ("chat", "transcript", "file"):
+        if (f.get("kind") or "") not in ("chat", "transcript", "file", "page"):
             continue
         if f.get("visibility") == "restricted" and str(viewer_id or "") not in [str(x) for x in (f.get("audience") or [])]:
             continue
@@ -4471,7 +4549,7 @@ def _augment_validate_graph(it, clusters):
         score = s.get("relation_score")
         sc = float(score) if isinstance(score, (int, float)) else None
         nodes.append({"id": nid, "kind": "signal", "label": (s.get("label") or "Signal")[:80],
-                      "integration": ("meeting" if s.get("source") == "transcript" else "chat"),
+                      "integration": ("meeting" if s.get("source") == "transcript" else "file" if s.get("source") == "file" else "page" if s.get("source") == "page" else "chat"),
                       "source": s.get("source") or "chat", "live": True, "outcome": "",
                       "relation_score": score, "why": (s.get("why") or s.get("summary") or "")[:240],
                       "val": round(4 + (sc / 2.5 if sc is not None else 0), 2)})   # bigger than KG signals so they read
@@ -4685,7 +4763,7 @@ def _build_solution_clusters(it, db=None):
         files = []
     corr_pool, none_pool = [], []
     for f in files:
-        if (f.get("kind") or "") not in ("chat", "transcript", "file"):
+        if (f.get("kind") or "") not in ("chat", "transcript", "file", "page"):
             continue
         sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
         cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
@@ -5116,7 +5194,7 @@ def _live_graph_node(fid, source, label, verdict, restricted=False, audience=Non
     sc = verdict.get("score")
     scf = float(sc) if isinstance(sc, (int, float)) else None
     node = {"id": f"sig_{fid}", "kind": "signal", "label": (label or "Signal")[:80],
-            "integration": ("meeting" if source == "transcript" else "file" if source == "file" else "chat"),
+            "integration": ("meeting" if source == "transcript" else "file" if source == "file" else "page" if source == "page" else "chat"),
             "source": source or "chat",
             "live": True, "outcome": "", "relation_score": sc, "why": (verdict.get("why") or "")[:240],
             "val": round(4 + (scf / 2.5 if scf is not None else 0), 2)}
@@ -5510,6 +5588,38 @@ def save_page_blocks_ep(pid: str, req: BlocksSave):
         print("save page blocks failed:", e)
         return {"ok": False, "error": str(e)}
     return res
+
+
+@app.post("/api/pages/{pid}/tag-initiatives")
+def tag_page_initiatives_ep(pid: str, req: PageTagInitiatives):
+    """Tag a PAGE to one or more initiatives → the WHOLE page is sent to EACH as an initiative SIGNAL (correlated,
+    classified, attached, and routed into Decide/hypotheses — the same flow as a live-chat tag). The page is read
+    HERE (contextvars set → visibility check + correct db), then routed on a daemon thread so the UI never blocks."""
+    iids = [(x.get("id") if isinstance(x, dict) else x) for x in (req.iids or [])]
+    iids = [str(i) for i in iids if i][:8]
+    if not iids:
+        return {"ok": False, "error": "no initiatives selected"}
+    try:
+        page = pages_store.get_page(pid)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not page:
+        return {"ok": False, "error": "not found"}
+    try:
+        db = _auth_ctx.active_db()
+        wid = _auth_ctx.active_workspace_id()
+    except Exception:                                            # noqa: BLE001
+        db, wid = None, None
+    author = _me() or None
+    # Run SYNCHRONOUSLY: this endpoint already runs in FastAPI's threadpool, where the request's auth
+    # contextvars propagate (unlike a fresh daemon thread). So the signal is fully created + correlated +
+    # routed BEFORE we respond — no race, errors surface, and the initiative view shows it on next refresh.
+    try:
+        created = _route_page_to_initiatives(page, iids, author, db, wid)
+    except Exception as e:                                       # noqa: BLE001
+        print("tag page route failed:", e)
+        return {"ok": False, "error": "could not tag the page to initiatives"}
+    return {"ok": True, "tagged": int(created or 0), "requested": len(iids)}
 
 
 class PageCommentReq(BaseModel):

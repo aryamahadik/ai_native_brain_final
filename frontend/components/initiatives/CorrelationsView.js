@@ -248,8 +248,8 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
   const pending = !sig.correlation_done;
   const band = BAND_COLOR[scoreBand(score ?? 0)];
   const verdict = VERDICT[scoreVerdict(score ?? 0)] || VERDICT.weak;
-  const srcIcon = sig.source === 'file' ? '📄' : sig.source === 'transcript' ? '🎙️' : '💬';
-  const srcLabel = sig.source === 'file' ? 'File' : sig.source === 'transcript' ? 'Meeting' : 'Chat';
+  const srcIcon = sig.source === 'page' ? '📃' : sig.source === 'file' ? '📄' : sig.source === 'transcript' ? '🎙️' : '💬';
+  const srcLabel = sig.source === 'page' ? 'Page' : sig.source === 'file' ? 'File' : sig.source === 'transcript' ? 'Meeting' : 'Chat';
   const target = sig.target_label || (sig.target_hid ? `Hypothesis ${sig.target_hid}` : 'This initiative’s problem');
   const strength = score != null ? Math.min(1, score / 10) : 0;
 
@@ -308,7 +308,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
             {sig.hypothesis_impact ? <Section label="Mechanism">{impactText(sig.hypothesis_impact, sig.target_label)}</Section> : null}
             <Section label="Signal detail">
               <div className="iv-cor-detail">
-                <div className="iv-cor-detail-row"><Ic k="dot" size={13} fill /> {sig.source === 'file' ? 'Uploaded file' : sig.source === 'transcript' ? 'Meeting transcript' : 'Live-chat message'}{sig.by?.name ? ` · ${sig.by.name}` : ''}</div>
+                <div className="iv-cor-detail-row"><Ic k="dot" size={13} fill /> {sig.source === 'page' ? 'Tagged page' : sig.source === 'file' ? 'Uploaded file' : sig.source === 'transcript' ? 'Meeting transcript' : 'Live-chat message'}{sig.by?.name ? ` · ${sig.by.name}` : ''}</div>
                 {sig.time && <div className="iv-cor-detail-row"><Ic k="spark" size={13} /> Captured {relTimeShort(sig.time)}</div>}
                 {sig.marked && <div className="iv-cor-detail-row"><Ic k="check" size={13} /> Marked as evidence by the PM</div>}
               </div>
@@ -328,7 +328,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
           <div className="iv-cor-foot">
             <div className="iv-cor-tools">
               <span className="iv-cor-tools-lbl">Source</span>
-              <span className="iv-cor-tool"><span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{srcIcon}</span> {sig.source === 'file' ? 'File upload' : sig.source === 'transcript' ? 'Meeting' : 'Live chat'}</span>
+              <span className="iv-cor-tool"><span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{srcIcon}</span> {sig.source === 'page' ? 'Tagged page' : sig.source === 'file' ? 'File upload' : sig.source === 'transcript' ? 'Meeting' : 'Live chat'}</span>
             </div>
             <div className="iv-cor-foot-r">
               {sig.marked

@@ -265,6 +265,8 @@ def _signal_source(f):
         return "chat"
     if k == "transcript" or e == "meeting":
         return "transcript"
+    if k == "page" or e == "page":                   # a tagged Page is an appended signal too (📄/📃)
+        return "page"
     if k == "file":                                  # uploaded files are appended signals too (📄)
         return "file"
     return ""
@@ -272,11 +274,13 @@ def _signal_source(f):
 
 def _clean_signal_title(name, source):
     n = (name or "").strip()
-    for p in ("Transcript — ", "Transcript - ", "Transcript: ", "Transcript ", "Chat — ", "Chat - ", "Chat: "):
+    for p in ("Transcript — ", "Transcript - ", "Transcript: ", "Transcript ", "Chat — ", "Chat - ", "Chat: ",
+              "Page — ", "Page - ", "Page: "):
         if n.startswith(p):
             n = n[len(p):].strip()
             break
-    return (n or ("Chat message" if source == "chat" else "Meeting transcript"))[:120]
+    _default = {"chat": "Chat message", "page": "Page", "file": "File"}.get(source, "Meeting transcript")
+    return (n or _default)[:120]
 
 
 def _signal_cluster(title, sigs, related):
@@ -293,6 +297,7 @@ def _signal_cluster(title, sigs, related):
         "transcripts": sum(1 for s in sigs if s.get("source") == "transcript"),
         "chats": sum(1 for s in sigs if s.get("source") == "chat"),
         "files": sum(1 for s in sigs if s.get("source") == "file"),
+        "pages": sum(1 for s in sigs if s.get("source") == "page"),
         "marked": sum(1 for s in sigs if s.get("marked")),
         "avg_score": round(sum(scored) / len(scored), 1) if scored else None,
         "source_mix": [], "sample": sigs[:40], "signals": sigs[:40],
