@@ -82,9 +82,10 @@ def _act_code_repo(initiative=None):
 
 
 # Which model drives the agentic code analysis. DEFAULT = Kimi K2.6 (per request; it tool-calls correctly under
-# the lane="agentic" prompt — same as the chat agent). Swap via ACT_CODE_MODEL=kimi|gpt-oss|glm.
+# the lane="agentic" prompt — same as the chat agent). Swap via ACT_CODE_MODEL=kimi|minimax|gpt-oss|glm.
 _CODE_MODELS = {
     "kimi": {"provider": "nvidia", "id": "moonshotai/kimi-k2.6", "max_tokens": 262144, "extra": {}},
+    "minimax": {"provider": "nvidia", "id": "minimaxai/minimax-m3", "max_tokens": 131072, "extra": {}},
     "gpt-oss": {"provider": "nvidia", "id": "openai/gpt-oss-120b", "max_tokens": 131072,
                 "extra": {"reasoning_effort": "medium"}},
     "glm": {"provider": "nvidia", "id": "z-ai/glm-5.1", "max_tokens": 131072,
@@ -92,6 +93,23 @@ _CODE_MODELS = {
 }
 _CODE_MODEL = _CODE_MODELS.get((os.environ.get("ACT_CODE_MODEL", "kimi") or "kimi").strip().lower(),
                                _CODE_MODELS["kimi"])
+
+
+def _code_model_chain():
+    """The code-analysis model fallback chain: the configured primary first, then the alternates. If the primary
+    fails with a HARD (non-rate-limit) error, _locate_code tries the next — 'use kimi 2.6 OR minimax m3'. Order
+    overridable via ACT_CODE_MODEL_CHAIN=kimi,minimax,gpt-oss (rate-limits are waited out, not failed over)."""
+    env = (os.environ.get("ACT_CODE_MODEL_CHAIN", "") or "").strip()
+    if env:
+        keys = [k.strip().lower() for k in env.split(",") if k.strip().lower() in _CODE_MODELS]
+    else:
+        primary = (os.environ.get("ACT_CODE_MODEL", "kimi") or "kimi").strip().lower()
+        keys = [primary] + [k for k in ("kimi", "minimax", "gpt-oss") if k != primary]
+    seen, chain = set(), []
+    for k in keys:
+        if k in _CODE_MODELS and k not in seen:
+            seen.add(k); chain.append(_CODE_MODELS[k])
+    return chain or [_CODE_MODEL]
 
 
 # ── rate-limit handling for the code-analysis pipeline (429 → wait & retry, never fabricate) ──
@@ -277,6 +295,25 @@ def _synthesize_issues(solution, initiative, focus=""):
 _NOTFOUND_RX = re.compile(r"unable to (?:locate|find)|couldn'?t (?:find|locate|compose)|could not (?:find|locate)"
                           r"|no (?:source )?code|not found in", re.I)
 
+# leaked tool-call markup that must NEVER reach the user-facing summary (a raw `functions.code_search:0 {…}` /
+# salvaged `fd_1 {…}` / `<invoke>`/`<function=>`/`<tool_call>` / a bare leaked-args JSON line the model emitted)
+_TOOLCALL_LEAK_RX = re.compile(
+    r"functions\.[\w.\-]+:\d+\s*\{[\s\S]*?\}"
+    r"|\b(?:fd|fn|xml|salv)_\d+\s*\{[\s\S]*?\}"
+    r"|<\s*invoke\b[\s\S]*?(?:</\s*invoke\s*>|$)"
+    r"|<\s*function\s*=[\s\S]*?>"
+    r"|<\s*/?\s*tool_call[\s\S]*?(?:>|$)"
+    r"|\]<\]\w+\[>\[[\s\S]*", re.I)
+
+
+def _clean_summary(text):
+    """Strip any leaked tool-call markup / bare-JSON arg blobs from the code-analysis SUMMARY so the user never
+    sees a raw `fd_1 {"query": …}` style call (called AFTER located[] is extracted, so the real JSON block is
+    already parsed). Drops lines that are just a JSON object/array."""
+    t = _TOOLCALL_LEAK_RX.sub("", text or "")
+    lines = [ln for ln in t.splitlines() if not re.match(r"^\s*[\{\[][\s\S]*[\}\]]\s*$", ln.strip())]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
 
 def _located_from_json(text):
     """The agent's OWN {"located":[...]} block — authoritative."""
@@ -329,17 +366,17 @@ def _located_from_reads(trace):
 def _locate_code(issues, focus="", repo=""):
     """Drive the in-process code-analysis agent (agentloop.run over the code tools) to LOCATE the code for each
     issue, against the configured PRODUCT codebase (repo URL → clone; local path → that dir; else this repo).
-    Returns (summary_text, located[]). Never raises (caller wraps)."""
+    Tries the model fallback chain (kimi → minimax → gpt-oss) on a HARD error; a rate-limit PROPAGATES so the
+    caller waits & retries. Returns (summary_text, located[]). Raises only when every model fails hard."""
     if not agentloop or not issues:
         return "", []
-    spec = dict(_CODE_MODEL)
     # lane="agentic" (NOT "code") — this is the lane the chat agent uses; its stronger tool-use discipline makes
-    # Kimi K2.6 actually CALL the code tools instead of narrating its plan (verified: code-lane → Kimi narrates &
-    # locates nothing; agentic-lane → Kimi greps/reads & locates the real file:line).
+    # Kimi/MiniMax actually CALL the code tools instead of narrating (verified: code-lane → narrate & locate
+    # nothing; agentic-lane → grep/read & locate the real file:line).
     sys = agentloop.prompts.assemble(lane="agentic")
     bullets = "\n".join(f"- {i}" for i in issues)
 
-    # point the agent at the right codebase
+    # point the agent at the right codebase (computed once; shared across the model chain)
     tools = list(_CODE_TOOLS)
     repo_hint, local_key, local_set = "", None, False
     try:
@@ -361,41 +398,67 @@ def _locate_code(issues, focus="", repo=""):
     usr = (f"Locate where this is implemented in the codebase: \"{focus}\".\n"
            "Use code_search to grep for the LITERAL button label / UI text / feature words from that "
            "description (the exact words a user sees, e.g. the button's text — try close variants too; never an "
-           "invented camelCase symbol name). When a search hits, read the matching file to confirm the location."
+           "invented camelCase symbol name). When a search hits, read the matching file to confirm the location. "
+           "If after a real search NOTHING matches, say so plainly — DO NOT invent a location."
            + (f"\n\nAlso locate, if separate:\n{bullets}" if len(issues) > 1 else "")
            + repo_hint
            + "\n\nReport each location as file:line + what it is. End with this JSON block (nothing after it):\n"
            "```json\n{\"located\":[{\"file\":\"path\",\"line\":0,\"symbol\":\"\",\"why\":\"\"}]}\n```")
-    answer, trace = [], []
-    gen = agentloop.run(spec, [{"role": "system", "content": sys}, {"role": "user", "content": usr}],
-                        tool_names=tools, trace=trace, cancel_fn=None)
-    try:
-        for ev in gen:
-            if isinstance(ev, dict) and ev.get("type") == "content":
-                answer.append(ev.get("delta") or "")
-    finally:
+
+    def _run_one(spec):
+        """One agent run with a given model spec → joined content + trace. Raises on a provider error."""
+        answer, trace = [], []
+        gen = agentloop.run(spec, [{"role": "system", "content": sys}, {"role": "user", "content": usr}],
+                            tool_names=tools, trace=trace, cancel_fn=None)
         try:
-            gen.close()
-        except Exception:
-            pass
+            for ev in gen:
+                if isinstance(ev, dict) and ev.get("type") == "content":
+                    answer.append(ev.get("delta") or "")
+        finally:
+            try:
+                gen.close()
+            except Exception:
+                pass
+        return "".join(answer).strip(), trace
+
+    text, trace, located, not_found, last_exc = "", [], [], True, None
+    try:
+        for spec_src in _code_model_chain():
+            try:
+                text, trace = _run_one(dict(spec_src))
+            except Exception as e:
+                last_exc = e
+                if _is_rate_limited(e):
+                    raise                                    # let _spawn_code_analysis wait & retry on a 429/5xx
+                continue                                     # a HARD model error (400/timeout) → try the next model
+            not_found = (not text) or bool(_NOTFOUND_RX.search(text))
+            located = _located_from_json(text)               # the agent's own JSON block is authoritative
+            if not located and not not_found:
+                located = _located_from_prose(text)          # …else file paths it CITED in prose
+            if not located and not not_found:
+                located = _located_from_reads(trace)         # …else the files it READ during the run
+            if located:
+                break                                        # SUCCESS with this model → stop the chain
+            # nothing located with this model → try the NEXT (kimi → minimax → gpt-oss)
+        if not located and not text and last_exc is not None:
+            raise last_exc                                   # every model failed hard → surface to the caller
+    finally:
         if local_set:                                        # restore the active root
             try:
                 _tc._ACTIVE_REPOS.pop(local_key, None)
             except Exception:
                 pass
-    text = "".join(answer).strip()
-    not_found = (not text) or bool(_NOTFOUND_RX.search(text))
-    located = _located_from_json(text)                       # the agent's own answer is always authoritative
-    if not located and not not_found:                        # found case, no clean JSON → file paths it CITED in prose
-        located = _located_from_prose(text)
-    if not located and not not_found:                        # …then the files it READ during the run
-        located = _located_from_reads(trace)
+
+    text = _clean_summary(text)                              # strip any leaked tool-call markup from the summary
     if not_found and not located:
-        text = (text or "The code-analysis agent didn't locate matching code in this codebase.")
-        if "couldn't compose" in (text or ""):
-            text = "The analysis didn't reach a clean conclusion — re-run if needed."
+        # HONEST not-found — the feature genuinely isn't in the connected codebase (don't fabricate / don't leak
+        # the raw search). This is exactly the "apple pay isn't in the codebase, so what is this giving" case.
+        f = (focus or "this change").strip()[:120]
+        text = (f"No matching code was found in the connected codebase for “{f}” after searching — the "
+                "feature may not be implemented in this repository, so there's nothing concrete to point at. "
+                "If that's wrong, point Act at the right product repo (set the initiative's code repo / "
+                "ACT_CODE_REPO) and re-run.")
     elif located:
-        # we have real located code — if the agent's prose is garbled/confused, replace it with a clean summary
         confused = re.search(r"can'?t (find|locate)|provide more detail|could you|couldn't compose|more broadly", text, re.I)
         if not text or confused:
             text = "Located " + ", ".join(f"{l['file']}" + (f":{l['line']}" if l.get('line') else "") for l in located[:8])

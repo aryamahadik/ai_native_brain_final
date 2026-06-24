@@ -398,7 +398,11 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
         def record(calls, results):
             messages.append({"role": "assistant", "content": "", "tool_calls": [
                 {"id": c["id"], "type": "function",
-                 "function": {"name": c["name"], "arguments": c["arguments"]}} for c in calls]})
+                 # RE-SERIALIZE the args before relaying: a malformed/truncated `arguments` (a leaked or
+                 # cut-off tool call) would otherwise make the provider 400 on the next turn with
+                 # "Expecting ':' delimiter". _parse_args returns {} on bad JSON, so we always send valid JSON;
+                 # for already-valid args this is a semantic no-op (same parsed object).
+                 "function": {"name": c["name"], "arguments": json.dumps(_parse_args(c["arguments"]))}} for c in calls]})
             for c, r in zip(calls, results):
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": r})
             _compress_tool_results(messages)        # Phase-F: trim older results if over the context budget
