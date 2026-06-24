@@ -10,7 +10,7 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getSolutions, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
+import { getSolutions, selectSolution, removeSolution, removeSolutionSignal, moveSolutionSignal } from '@/lib/initiativesApi';
 import { addSolutionTask } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 
@@ -65,7 +65,7 @@ function relTimeShort(ts) {
   return d.toLocaleDateString();
 }
 
-function Attachment({ a, onDelete, busy, onAddToAct, addBusy }) {
+function Attachment({ a, onDelete, busy, onAddToAct, addBusy, canAdd, onDragStartSig, onDragEndSig }) {
   const w = WORTH[a.worth] || WORTH.grey;
   const rel = RELATION[a.relation] || RELATION.neither;
   const src = SRC[a.source] || SRC.chat;
@@ -73,7 +73,11 @@ function Attachment({ a, onDelete, busy, onAddToAct, addBusy }) {
   const [open, setOpen] = useState(false);
   const canExpand = members.length > 1;   // a cluster of several distinct signals → expand to see them
   return (
-    <div className="iv-dec-att" style={{ borderLeftColor: w.color }}>
+    <div className="iv-dec-att" draggable
+      onDragStart={(e) => { e.dataTransfer.setData('text/plain', a.signal_id || ''); e.dataTransfer.effectAllowed = 'move'; onDragStartSig && onDragStartSig(a.signal_id); }}
+      onDragEnd={() => onDragEndSig && onDragEndSig()}
+      title="Drag onto another solution card to move this signal there"
+      style={{ borderLeftColor: w.color, cursor: 'grab' }}>
       <span className="iv-dec-att-dot" title={w.label} style={{ background: w.color }} aria-hidden="true" />
       <span className="iv-dec-att-src" aria-hidden="true">{src.icon}</span>
       <div className="iv-dec-att-main">
@@ -83,10 +87,12 @@ function Attachment({ a, onDelete, busy, onAddToAct, addBusy }) {
           <span className="iv-dec-att-rel" style={{ color: rel.color, borderColor: `${rel.color}55` }}>{rel.label}</span>
           <span className="iv-dec-worth" title={w.label} style={{ color: w.color }}>{w.label}</span>
           {onAddToAct && (
-            <button type="button" className="iv-dec-att-toact" onClick={onAddToAct} disabled={addBusy}
-              title="Add this signal as a task in the Act phase"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto', background: 'var(--accent)',
-                color: '#fff', border: 0, borderRadius: 6, padding: '3px 9px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+            <button type="button" className="iv-dec-att-toact" onClick={canAdd ? onAddToAct : undefined} disabled={addBusy || !canAdd}
+              title={canAdd ? 'Add this signal as a task in the Act phase' : 'Make this solution current first to add its signals to Act'}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto',
+                background: canAdd ? 'var(--accent)' : 'var(--sunken)', color: canAdd ? '#fff' : 'var(--ink-4)',
+                border: 0, borderRadius: 6, padding: '3px 9px', fontSize: 11.5, fontWeight: 600,
+                cursor: canAdd ? 'pointer' : 'not-allowed', whiteSpace: 'nowrap', opacity: canAdd ? 1 : 0.7 }}>
               <Ic k="arrow" size={12} /> {addBusy ? 'Adding…' : 'Add to Act'}
             </button>
           )}
@@ -119,12 +125,27 @@ function Attachment({ a, onDelete, busy, onAddToAct, addBusy }) {
   );
 }
 
-function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig, attBusy, busy }) {
+function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig, attBusy, busy,
+  onMoveSignal, dragActive, onDragStartSig, onDragEndSig }) {
   const atts = sol.attachments || [];
-  const hasDetail = !!(sol.detail || atts.length);
+  // signal-born solutions stay EXPANDABLE even when empty (after their cluster is dragged away) so you can see
+  // the drop-zone and DRAG THE CLUSTER BACK — the source solution is kept, never deleted.
+  const hasDetail = !!(sol.detail || atts.length || sol.origin === 'signal');
   const removable = sol.origin === 'signal';   // carried signal-clusters can be dismissed; defaults can't
+  const [over, setOver] = useState(false);
+  const dropHandlers = onMoveSignal ? {
+    onDragOver: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (!over) setOver(true); },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); },
+    onDrop: (e) => {
+      e.preventDefault(); setOver(false);
+      const sig = e.dataTransfer.getData('text/plain');
+      if (sig && !atts.some((a) => a.signal_id === sig)) onMoveSignal(sol.id, sig);   // ignore self-drop
+    },
+  } : {};
   return (
-    <section className={`iv-dec-card${open ? ' open' : ''}${sol.is_current ? ' current' : ''}`}>
+    <section className={`iv-dec-card${open ? ' open' : ''}${sol.is_current ? ' current' : ''}`} {...dropHandlers}
+      style={over ? { outline: '2px dashed var(--accent)', outlineOffset: 2, background: 'color-mix(in oklab, var(--accent), transparent 92%)' }
+        : (dragActive ? { outline: '1px dashed var(--ink-4)', outlineOffset: 2 } : undefined)}>
       <div className="iv-dec-main">
         <div className="iv-dec-l">
           <div className="iv-dec-badges">
@@ -169,19 +190,27 @@ function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, on
               <div className="iv-dec-sec-body">{sol.detail}</div>
             </div>
           )}
-          {atts.length > 0 && (
-            <div className="iv-dec-sec">
-              <div className="iv-dec-sec-lbl">Attached signals · {atts.length}</div>
+          <div className="iv-dec-sec">
+            <div className="iv-dec-sec-lbl">Attached signals · {atts.length}</div>
+            {atts.length > 0 ? (
               <div className="iv-dec-atts">
                 {atts.map((a, i) => (
                   <Attachment key={a.signal_id || i} a={a}
                     onDelete={onDeleteAtt ? () => onDeleteAtt(a) : null} busy={attBusy === a.signal_id}
-                    onAddToAct={onAddSignal ? () => onAddSignal(a) : null} addBusy={addBusySig === a.signal_id} />
+                    onAddToAct={onAddSignal ? () => onAddSignal(a) : null} addBusy={addBusySig === a.signal_id}
+                    canAdd={!!sol.is_current} onDragStartSig={onDragStartSig} onDragEndSig={onDragEndSig} />
                 ))}
               </div>
-            </div>
-          )}
-          {!sol.detail && !atts.length && <div className="iv-dec-sec-body iv-dec-muted">No detail yet.</div>}
+            ) : (
+              <div className="iv-dec-dropzone" style={{
+                border: `1.5px dashed ${over ? 'var(--accent)' : 'var(--hairline)'}`, borderRadius: 9,
+                padding: '14px 16px', textAlign: 'center', fontSize: 12.5, color: 'var(--ink-3)',
+                background: over ? 'color-mix(in oklab, var(--accent), transparent 92%)' : 'transparent' }}>
+                No signals here — <b>drag a signal cluster onto this card</b> to add one. Nothing was lost; the
+                cluster you moved can be dragged right back.
+              </div>
+            )}
+          </div>
         </div>
       )}
     </section>
@@ -194,6 +223,7 @@ export default function DecideView({ iid }) {
   const [openId, setOpenId] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [addBusyId, setAddBusyId] = useState(null);
+  const [dragSig, setDragSig] = useState(null);   // the attached signal being dragged (drop-to-another-solution)
   const mounted = useRef(true);
   // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
   // which would otherwise drop the select's setData on the re-mount).
@@ -223,6 +253,19 @@ export default function DecideView({ iid }) {
       if (mounted.current) toast(e.message || 'Could not add to Act.');
     } finally {
       if (mounted.current) setAddBusyId(null);
+    }
+  };
+
+  // drag-and-drop: move an attached signal/cluster onto another solution card (forcefully reassign it)
+  const moveSignal = async (targetSid, signalId) => {
+    setDragSig(null);
+    try {
+      const res = await moveSolutionSignal(iid, targetSid, signalId);
+      if (!mounted.current) return;
+      if (res && res.ok) { setData(res); toast('Signal moved to the solution.'); }
+      else toast('Could not move the signal.');
+    } catch (e) {
+      if (mounted.current) toast(e.message || 'Could not move the signal.');
     }
   };
 
@@ -320,6 +363,8 @@ export default function DecideView({ iid }) {
           {sols.map((s) => (
             <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id} attBusy={attBusy}
               onAddSignal={(a) => addSignalToAct(s, a)} addBusySig={addBusyId}
+              onMoveSignal={moveSignal} dragActive={!!dragSig}
+              onDragStartSig={setDragSig} onDragEndSig={() => setDragSig(null)}
               onToggle={() => setOpenId(openId === s.id ? null : s.id)}
               onSelect={() => makeCurrent(s)} onRemove={() => remove(s)} onDeleteAtt={(a) => deleteAtt(s, a)} />
           ))}

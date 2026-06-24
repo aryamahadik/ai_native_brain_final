@@ -156,6 +156,13 @@ export async function removeSolutionSignal(iid, sid, fid) {
   return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions/${encodeURIComponent(sid)}/signals/${encodeURIComponent(fid)}`, { method: 'DELETE' });
 }
 
+// Drag-and-drop in Decide: MOVE an attached signal/cluster to solution `sid` (the drop target). Returns the
+// fresh solutions envelope.
+export async function moveSolutionSignal(iid, sid, signalId) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions/${encodeURIComponent(sid)}/move-signal`,
+    { method: 'POST', body: { signal_id: signalId } });
+}
+
 // ── Initiative FILES (attached → stored as Notion-like pages; may UPDATE the initiative) ──
 // List returns lean file cards: { ok, files:[{id,name,ext,mime,engine,size_bytes,chars,block_count,
 //   excerpt,freshness:{relevant,fresh,reason,summary},applied:{updated,changes,summary},created_at}] }.

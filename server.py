@@ -3885,6 +3885,48 @@ def initiative_remove_attachment_ep(iid: str, sid: str, fid: str):
     return initiative_solutions_ep(iid)
 
 
+class MoveSignalIn(BaseModel):
+    signal_id: str = ""             # Decide drag-and-drop: move this attached signal/cluster to another solution
+
+
+@app.post("/api/initiatives/{iid}/solutions/{sid}/move-signal")
+def initiative_move_signal_ep(iid: str, sid: str, req: MoveSignalIn):
+    """Drag-and-drop in Decide: MOVE an attached signal/cluster to solution `sid` (the drop target). Reuses
+    detach + attach (no new store logic). No-op if it's already on the target. Returns the fresh solutions envelope."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                            # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    sig = (req.signal_id or "").strip()
+    if not sig:
+        return {"ok": False, "error": "no signal"}
+    # find the attachment object + its source solution (so the re-attach preserves the full shape)
+    att, src_sid = None, ""
+    for s in (it.get("solutions_src") or []):
+        if not isinstance(s, dict):
+            continue
+        for a in (s.get("attachments") or []):
+            if isinstance(a, dict) and a.get("signal_id") == sig:
+                att, src_sid = a, s.get("id"); break
+        if att:
+            break
+    if att is None:
+        return {"ok": False, "error": "signal not attached"}
+    # target solution must exist
+    if not any(isinstance(s, dict) and s.get("id") == sid for s in (it.get("solutions_src") or [])):
+        return {"ok": False, "error": "target not found"}
+    if src_sid == sid:
+        return initiative_solutions_ep(iid)                          # already there → no-op
+    initiatives.detach_signal_from_solution(iid, sig)                # remove from its current solution (NOT dismissed)
+    initiatives.attach_signal_to_solution(iid, sid, att)             # add to the drop-target solution
+    activity.record("initiative.solution_signal_moved", title="Moved a signal to another solution",
+                    detail=(att.get("label") or sig)[:160], target_type="initiative", target_id=iid,
+                    target_label=it.get("name") or "", meta={"from": src_sid, "to": sid, "signal": sig})
+    return initiative_solutions_ep(iid)
+
+
 @app.get("/api/initiatives/{iid}/solutions/{sid}")
 def initiative_solution_detail_ep(iid: str, sid: str):
     """One solution card (for the click-to-detail view)."""
