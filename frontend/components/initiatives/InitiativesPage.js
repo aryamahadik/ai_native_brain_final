@@ -766,7 +766,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members }) {
             )}
             {tab === 'Identify' && <IdentifyTab data={data} onOpenCluster={setOpenCluster} />}
             {tab === 'Validate' && <ValidateTab data={data} />}
-            {tab === 'Decide' && <DecideView iid={id} />}
+            {tab === 'Decide' && <DecideView iid={id} onGoToAct={() => setTab('Act')} />}
             {tab === 'Act' && <ActTab data={data} members={members} onInitiativeUpdated={setData} />}
             {tab === 'Files' && <FilesView iid={id} onInitiativeUpdated={setData} />}
             {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && tab !== 'Decide' && tab !== 'Act' && tab !== 'Files' && <ComingSoon label={tab} />}

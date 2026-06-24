@@ -152,7 +152,8 @@ def read_initiative(iid, target=None):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT id,name,stage,category,impact,problem_statement,snapshot,"
-                       f"current_solution_id,solutions_src,clusters,confidence_pct "
+                       f"current_solution_id,solutions_src,clusters,confidence_pct,"
+                       f"source_mix,hypotheses_src,tc,signals_total "
                        f"FROM {_INIT} WHERE id=:id LIMIT 1", {"id": iid}, target)
     except Exception as e:
         print("[act] read_initiative failed:", e)
@@ -169,6 +170,11 @@ def read_initiative(iid, target=None):
         "current_solution_id": r.get("current_solution_id") or "",
         "solutions_src": r.get("solutions_src") if isinstance(r.get("solutions_src"), list) else [],
         "clusters": r.get("clusters") if isinstance(r.get("clusters"), list) else [],
+        # aggregated investigation METADATA (never raw rows) for the decompose LLM
+        "source_mix": r.get("source_mix") if isinstance(r.get("source_mix"), list) else [],
+        "hypotheses_src": r.get("hypotheses_src") if isinstance(r.get("hypotheses_src"), list) else [],
+        "tc": r.get("tc") if isinstance(r.get("tc"), dict) else {},
+        "signals_total": r.get("signals_total") or 0,
     }
 
 

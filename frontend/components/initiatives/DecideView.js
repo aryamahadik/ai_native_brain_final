@@ -226,7 +226,7 @@ function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, on
   );
 }
 
-export default function DecideView({ iid }) {
+export default function DecideView({ iid, onGoToAct }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [openId, setOpenId] = useState(null);
@@ -275,10 +275,10 @@ export default function DecideView({ iid }) {
     try {
       const res = await moveToAct(iid, { solution_id: sol.id, statement: sol.statement, detail: sol.detail });
       if (!mounted.current) return;
-      if (res && res.ok) toast(res.already ? `Already in Act as ${res.task?.task_ref || 'a task'}.`
-        : res.analyzing ? `Technical solution — analyzing the codebase. The task will appear in Act when ready.`
-        : `Moved to Act as ${res.task?.task_ref || 'a new task'}.`);
-      else toast(res?.error === 'not_found' ? 'Open the Act tab once to start it, then try again.' : 'Could not move to Act.');
+      if (res && res.ok) {
+        toast('Moved to Act — the AI is planning the tasks for your solution.');
+        onGoToAct && onGoToAct();   // jump to the Act tab where the task-plan review appears
+      } else toast(res?.error === 'not_found' ? 'Could not load this initiative.' : 'Could not move to Act.');
     } catch (e) {
       if (mounted.current) toast(e.message || 'Could not move to Act.');
     } finally {

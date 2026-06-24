@@ -125,6 +125,91 @@ def _classify_flow(statement, solution):
     return ""
 
 
+def _decompose_fallback(sol):
+    stmt = (sol or {}).get("statement") or "the chosen solution"
+    h, hm = drafting._hours_meta("tech")
+    return [{"title": f"Implement: {stmt[:140]}", "flow": "tech", "description": stmt[:300],
+             "rationale": "Build the chosen solution.", "dev_hours": h, "dev_hours_meta": hm}]
+
+
+def _decompose_solution(it, sol):
+    """The MOVE-TO-ACT brain: ONE LLM call that sees the FULL initiative knowledge (the aggregated investigation
+    METADATA — never raw rows — + hypotheses + the chosen solution + its sub-clusters/signals) and decomposes the
+    solution into the MINIMAL COMPLETE set of typed tasks (the LLM decides HOW MANY + which areas, tech/design/
+    nontech). Returns (tasks[], source). Never raises."""
+    it, sol = it or {}, sol or {}
+    ps = it.get("problem_statement") if isinstance(it.get("problem_statement"), dict) else {}
+    snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
+    ev = snap.get("events") if isinstance(snap.get("events"), dict) else {}
+    smix = [m for m in (it.get("source_mix") or []) if isinstance(m, dict) and m.get("integration")]
+    hyps = [h for h in (it.get("hypotheses_src") or []) if isinstance(h, dict)]
+    clusters = [c for c in (it.get("clusters") or []) if isinstance(c, dict)]
+    atts = [a for a in (sol.get("attachments") or []) if isinstance(a, dict)]
+    n_int = len(snap.get("integrations") or [])
+
+    src_lines = "\n".join(f"- {m.get('integration')}: {m.get('total', 0)} events "
+                          f"({m.get('success', 0)} ok / {m.get('failure', 0)} failed)" for m in smix[:12]) or "(none)"
+    hyp_lines = "\n".join(f"- {(h.get('statement') or '')[:200]} [{h.get('assessment', '')}]" for h in hyps[:6]) or "(none)"
+    cl_lines = "\n".join(f"- {(c.get('title') or c.get('label') or 'cluster')[:90]} "
+                         f"({c.get('count') or len(c.get('members') or c.get('signals') or [])} signals)"
+                         for c in clusters[:8]) or "(none)"
+    att_lines = "\n".join(f"- {(a.get('label') or '')[:130]} (worth: {a.get('worth', '')}, ×{a.get('count', 1)})"
+                          for a in atts[:10]) or "(none)"
+    # METADATA bundle — aggregates ONLY (a real investigation has millions of rows that don't fit context)
+    user = (
+        f"INITIATIVE: {it.get('name', '')}\n"
+        f"PROBLEM: {ps.get('what', '')}\n"
+        f"IMPACT: {ps.get('impact', '') or it.get('impact', '')}\n"
+        f"ROOT CAUSE (from the investigation): {snap.get('root_cause', '')}\n"
+        f"EVIDENCE (aggregated metadata, not raw rows): {ev.get('total', 0)} events measured "
+        f"({ev.get('succeeded', 0)} succeeded / {ev.get('failed', 0)} failed); confidence {it.get('confidence_pct', 0)}%\n"
+        f"INTEGRATIONS INVOLVED: {', '.join(snap.get('integrations') or []) or '(none)'}\n"
+        f"SOURCE MIX (events per integration):\n{src_lines}\n"
+        f"INVESTIGATION HYPOTHESES:\n{hyp_lines}\n"
+        f"SIGNAL CLUSTERS:\n{cl_lines}\n\n"
+        f"CHOSEN SOLUTION: {sol.get('statement', '')}\n{sol.get('detail', '')}\n"
+        f"THE SOLUTION'S ATTACHED SIGNAL CLUSTERS (sub-solutions):\n{att_lines}")
+    sysp = (
+        "You are a senior product manager AND engineering lead. A problem has been fully investigated and a "
+        "solution chosen. DECOMPOSE that solution into the MINIMAL COMPLETE set of execution tasks needed to "
+        "actually ship it. Analyse the solution from ALL angles and include ONLY the areas THIS specific problem "
+        "needs: technical (code changes), design (UI/UX), testing/QA, deployment/rollout/rollback, "
+        "data/migration, process/comms/docs/ops. Decide HOW MANY tasks are truly required — it could be 1, it "
+        "could be several — do NOT pad with generic boilerplate and do NOT force a fixed template; if an area "
+        "isn't needed, omit it. Ground EVERY task in the investigation evidence + the chosen solution above "
+        "(reference the real integrations / root cause where relevant). For EACH task output: a concrete "
+        "imperative `title`; a `flow` = 'tech' (needs CODE changes — UI/components/API/backend/logic), 'design' "
+        "(visual/UX work, no code), or 'nontech' (process/comms/docs/ops/research); a one-sentence "
+        "`description`; and a short `rationale` for why THIS area needs work. Output ONLY JSON: "
+        "{\"tasks\":[{\"title\":\"\",\"flow\":\"tech|design|nontech\",\"description\":\"\",\"rationale\":\"\"}]}. "
+        "No prose, no code fences. Between 1 and 12 tasks.")
+    try:
+        out = _llm([{"role": "system", "content": sysp}, {"role": "user", "content": user}], max_tokens=2200)
+    except Exception:
+        return _decompose_fallback(sol), "fallback"
+    out = re.sub(r"^```(?:json)?|```$", "", (out or "").strip()).strip()
+    try:
+        arr = (json.loads(out) or {}).get("tasks") or []
+    except Exception:
+        arr = []
+    tasks = []
+    for t in arr[:12]:
+        if not isinstance(t, dict):
+            continue
+        title = (t.get("title") or "").strip()
+        if not title:
+            continue
+        flow = t.get("flow") if t.get("flow") in ("tech", "design", "nontech") else "nontech"
+        h, hm = drafting._hours_meta(flow, n_int)
+        tasks.append({"title": title[:200], "flow": flow,
+                      "description": (t.get("description") or "").strip()[:600],
+                      "rationale": (t.get("rationale") or "").strip()[:400],
+                      "dev_hours": h, "dev_hours_meta": hm})
+    if not tasks:
+        return _decompose_fallback(sol), "fallback"
+    return tasks, "llm"
+
+
 def _synthesize_issues(solution, initiative, focus=""):
     """ONE LLM call: combine THIS solution + the OTHER solutions on the initiative → concrete engineering issues."""
     others = [s for s in (initiative.get("solutions_src") or []) if isinstance(s, dict) and s.get("id") != solution.get("id")]
@@ -500,11 +585,16 @@ def register(app):
     # ── build sequence ───────────────────────────────────────────────────────────
     @app.post("/api/act/{iid}/draft-tasks")
     def act_draft(iid: str):
+        """The AI task plan for Move-to-Act: the LLM analyses the investigation metadata + the chosen solution +
+        its sub-clusters and decomposes it into the right set of TYPED tasks (variable count). For review."""
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
         sol = store.chosen_solution(iid)
-        return {"ok": True, **drafting.draft_tasks(it, sol)}
+        tasks, source = _decompose_solution(it, sol)
+        return {"ok": True, "tasks": tasks, "from_solution": (sol or {}).get("id") or "", "source": source,
+                "note": "The AI analysed the investigation evidence and your chosen solution, and proposed these "
+                        "tasks. Edit, add, or remove — technical tasks will analyse the codebase once you create them."}
 
     @app.get("/api/act/{iid}/tasks")
     def act_list_tasks(iid: str):
@@ -604,9 +694,23 @@ def register(app):
 
     @app.post("/api/act/{iid}/move-to-act")
     def act_move_to_act(iid: str, req: SolutionTaskIn):
-        """Turn the CURRENT/selected solution into ONE Act task (the 'Move to Act' button in Decide). No signal_id
-        ⇒ idempotency key = the solution id. Same tech/non-tech + code-analysis branch as solution-task."""
-        return act_solution_task(iid, req)
+        """Move the CURRENT solution into Act (the 'Move to Act' button in Decide). Flips stage→act + snapshots the
+        solution. Does NOT create a task — the Act tab then runs the AI task DECOMPOSITION review (the LLM breaks
+        the solution into the right set of typed tasks from the investigation metadata; the PM edits/approves
+        before they're created; tech tasks then analyse the codebase)."""
+        it = store.read_initiative(iid)
+        if not it:
+            return {"ok": False, "error": "not_found"}
+        sol = store.chosen_solution(iid) or {}
+        existing = store.get_meta(iid) or {}
+        prio = existing.get("priority") or {"high": "high", "medium": "medium", "low": "low"}.get(it.get("impact"), "medium")
+        label = existing.get("label") or (it.get("category") or "").replace("_", " ")
+        store.upsert_meta(iid, {"current_solution_id": sol.get("id") or "", "solution": sol,
+                                "priority": prio, "label": label, "plan_status": "reviewing"})
+        store.set_initiative_stage(iid, "act")
+        _log("act.moved", title=f"Moved to Act: {(sol.get('statement') or it.get('name') or '')[:60]}",
+             target_type="initiative", target_id=iid)
+        return {"ok": True, "ready": True}
 
     @app.get("/api/act/tasks/{tid}")
     def act_get_task(tid: str):
@@ -632,11 +736,22 @@ def register(app):
             r = dict(r)
             for k in ("priority", "label", "version"):   # cascade mirror at create (read-only thereafter)
                 r[k] = meta.get(k)
+            # a TECHNICAL task carries code_analysis=analyzing → the pipeline runs after create (async)
+            if r.get("flow") == "tech" and agentloop is not None:
+                r["code_analysis"] = {"status": "analyzing", "grounded_issues": [], "located": [], "summary": "",
+                                      "source": "code_agent", "started_at": store._now(), "finished_at": "", "error": ""}
             rows.append(r)
         created = store.bulk_create(iid, rows)
-        store.upsert_meta(iid, {"plan_status": "building", "build_step": 2})
+        store.upsert_meta(iid, {"plan_status": "scheduled", "build_step": 2})
         engine.recompute(iid)
-        _log("act.tasks_created", title=f"Added {len(created)} task(s)", target_type="initiative", target_id=iid)
+        # fire the codebase-analysis pipeline for every TECH task (off-request daemon thread)
+        sol = store.chosen_solution(iid) or {}
+        it = store.read_initiative(iid) or {}
+        for t in created:
+            if t.get("flow") == "tech" and (t.get("code_analysis") or {}).get("status") == "analyzing":
+                _spawn_code_analysis(iid, t["id"], sol, it, focus=t.get("title") or "")
+        _log("act.tasks_created", title=f"Created {len(created)} task(s) for the solution",
+             target_type="initiative", target_id=iid)
         return {"ok": True, "tasks": store.list_tasks(iid), "created": len(created)}
 
     @app.post("/api/act/tasks/{tid}")
