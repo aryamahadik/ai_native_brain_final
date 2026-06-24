@@ -41,6 +41,7 @@ CATEGORY_OF = {
     "workspace": "workspace",
     "team": "team",
     "account": "account",
+    "act": "initiative",
 }
 
 

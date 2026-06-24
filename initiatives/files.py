@@ -312,6 +312,10 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
     cluster dicts (only non-empty ones)."""
     files = list_files(initiative_id, target=target)
     vid = str(viewer_id or "")
+    # id → source map, so a dupe is only HIDDEN when its anchor still exists AND is the SAME source. A dupe whose
+    # anchor was DELETED (orphan) or is a DIFFERENT source (a page wrongly folded into a chat — the bug that made
+    # on-topic tagged pages vanish) is surfaced as its own row instead of disappearing.
+    _src_by_id = {g.get("id"): _signal_source(g) for g in files}
     related, unrelated = [], []
     for f in files:
         source = _signal_source(f)
@@ -325,8 +329,9 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
         cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
         marked = f.get("marked_evidence") if isinstance(f.get("marked_evidence"), dict) else None
         sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
-        if sm.get("dupe_of"):
-            continue   # DUPLICATE signal → no separate row; its count was folded into the original (see dupe_count)
+        _anchor = sm.get("dupe_of")
+        if _anchor and _anchor in _src_by_id and _src_by_id.get(_anchor) == source:
+            continue   # genuine SAME-source duplicate with a live anchor → fold (count carried on the original)
         # SINGLE SOURCE OF TRUTH: a PM mark-as-evidence (marked_evidence) forces RELATED *while marked*; else the
         # stored DETERMINISTIC cosine verdict (correlation.correlated) decides — same text always gives the same
         # bucket. Freshness no longer decides the bucket (it only nudges initiative confidence). An un-scored

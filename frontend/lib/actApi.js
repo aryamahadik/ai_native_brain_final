@@ -1,0 +1,129 @@
+// Act API client — the execution phase of an initiative (Jira-like: tasks, sub-bugs, the self-computing
+// Gantt, the auto-bug loop). Workspace-scoped via the session cookie. POST (never PATCH) for mutations.
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+
+async function call(path, { method = 'GET', body = null } = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: 'include',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) {
+    const detail = (data && (data.detail || data.error || data.message)) || `Request failed (${res.status})`;
+    const err = new Error(detail); err.status = res.status; throw err;
+  }
+  return data;
+}
+
+// The whole cockpit in one call: { ok, initiative, meta, tasks, solution, rollup, flows, region_warning, started }
+export async function getCockpit(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}`);
+}
+
+// Enter the Act phase: snapshots the chosen solution onto the meta + flips the initiative stage to 'act'.
+export async function startAct(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/start`, { method: 'POST' });
+}
+
+// Set initiative-level plan settings (priority/label/version/target_date/timebox) — cascades to every task.
+export async function setActMeta(iid, patch) {
+  return call(`/api/act/${encodeURIComponent(iid)}/meta`, { method: 'POST', body: patch });
+}
+
+// Ship: gated on all tasks Done + no open bugs → flips stage to 'measure'.
+export async function launchAct(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/launch`, { method: 'POST' });
+}
+
+// AI scaffold from the chosen solution: { ok, tasks:[{title,flow,rationale,dev_hours,dev_hours_meta}], note }.
+export async function draftTasks(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/draft-tasks`, { method: 'POST' });
+}
+
+export async function listTasks(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/tasks`);
+}
+
+// Bulk-create tasks (the wizard finalize). rows = [{title,flow,dev_hours,...}]. Returns the fresh task list.
+export async function createTasks(iid, rows) {
+  return call(`/api/act/${encodeURIComponent(iid)}/tasks`, { method: 'POST', body: { tasks: rows } });
+}
+
+// Update a task (whitelist excludes priority/label/version — those cascade read-only from the initiative).
+export async function updateTask(tid, patch) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}`, { method: 'POST', body: patch });
+}
+
+export async function deleteTask(tid) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}`, { method: 'DELETE' });
+}
+
+export async function setBlockedBy(tid, blocked_by) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/blocked-by`, { method: 'POST', body: { blocked_by } });
+}
+
+// Move a task along its flow. Returns { ok, task, events } — ok=false (events explain) on an illegal move.
+export async function transitionTask(tid, to) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/transition`, { method: 'POST', body: { to } });
+}
+
+// Drive the Verifying gate: { ci?, sentry?, qa_result?, tester? }. Returns { ok, task, outcome }.
+export async function verifyTask(tid, body) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/verify`, { method: 'POST', body });
+}
+
+// File a bug by hand against a task → auto-bug loop (assign to its assignee, bounce the parent).
+export async function fileBug(tid, body) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/bug`, { method: 'POST', body });
+}
+
+export async function listComments(tid) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/comments`);
+}
+
+export async function addComment(tid, body) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/comments`, { method: 'POST', body: { body } });
+}
+
+// Skill-rank workspace members for a task (role-fit + earliest-start). members = the team list.
+export async function rankPeople(iid, task, members) {
+  return call(`/api/act/${encodeURIComponent(iid)}/rank-people`, { method: 'POST', body: { task, members } });
+}
+
+export async function earliestStart(uid, hours) {
+  return call(`/api/act/people/${encodeURIComponent(uid)}/earliest-start?hours=${encodeURIComponent(hours || 0)}`);
+}
+
+// Recompute the self-computing Gantt. Returns { ok, tasks, rollup }.
+export async function schedule(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/schedule`, { method: 'POST' });
+}
+
+export async function getGantt(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/gantt`);
+}
+
+// Loose, unrouted bugs (triage queue — bugs only).
+export async function getTriage() {
+  return call('/api/act/triage');
+}
+
+// The OPEN incoming-data seam: drive a git/Sentry event manually (no auto-producer yet).
+export async function hook(kind, payload) {
+  return call('/api/act/hooks', { method: 'POST', body: { kind, payload } });
+}
+
+export default {
+  getCockpit, startAct, setActMeta, launchAct, draftTasks, listTasks, createTasks, updateTask, deleteTask,
+  setBlockedBy, transitionTask, verifyTask, fileBug, listComments, addComment, rankPeople, earliestStart,
+  schedule, getGantt, getTriage, hook,
+};

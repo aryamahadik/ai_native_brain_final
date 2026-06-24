@@ -531,6 +531,18 @@ except Exception as _e:
     _tb_lc.print_exc()
     print("livechat routes NOT registered:", _e)
 
+# ACT phase — Jira-like execution under an initiative (Initiative→Task→Sub-bug, three rigid flows, a
+# self-computing Gantt, the auto-bug loop). Workspace-scoped via the same auth contextvar. The incoming
+# git/Sentry data wire is an OPEN SEAM (act.autostate) — driveable via /api/act/hooks, no auto-producer yet.
+try:
+    from act import api_routes as _act_routes
+    _act_routes.register(app)
+    print("act API routes registered")
+except Exception as _e:
+    import traceback as _tb_act
+    _tb_act.print_exc()
+    print("act routes NOT registered:", _e)
+
 # Chat durability at boot: own the schema + reconstruct any threads orphaned by an out-of-band wipe
 # of the chat_conversations type (rows vanish while chat_messages survive). The list_threads drift
 # guard catches any wipe that happens while the server is already up.
@@ -1950,7 +1962,7 @@ def _route_page_to_initiatives(page, iids, author, db, workspace_id=None):
             # PRE-SCORE: correlate + classify BEFORE create_file so the page lands in its CORRECT bucket
             # (related/unrelated) WITH its solution label immediately — never a "scoring…" state.
             verdict = _correlate_signal_to_initiative(it, body, source="page", fid="", db=db, freshness=freshness)
-            sol_meta = _decide_classify_for_create(it, iid, body, db)
+            sol_meta = _decide_classify_for_create(it, iid, body, db, source="page")
             file_rec = None
             try:
                 file_rec = initiatives.files.create_file(iid, {
@@ -2046,7 +2058,7 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                     # PRE-SCORE: correlate + classify before create_file so the transcript signal shows already
                     # scored + classified in its correct bucket (no "scoring…").
                     t_verdict = _correlate_signal_to_initiative(it, text, source="transcript", fid="", db=db, freshness=freshness)
-                    t_sol_meta = _decide_classify_for_create(it, iid, text, db)
+                    t_sol_meta = _decide_classify_for_create(it, iid, text, db, source="transcript")
                     t_file_rec = None
                     try:
                         t_file_rec = initiatives.files.create_file(iid, {
@@ -3602,6 +3614,10 @@ _DEC_BUILD_VERSION = 2   # bump → rebuild solution cards (v2 carries the clust
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
 DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "openai/gpt-oss-120b")        # one-time at create → strong model OK
 DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "z-ai/glm-5.1")   # GLM (per user; ~27-30s/call but stronger reasoning) — returns valid JSON with the existing call format
+DECIDE_CLASSIFY_FALLBACK_MODEL = os.environ.get("DECIDE_CLASSIFY_FALLBACK_MODEL", "openai/gpt-oss-120b")  # robust classify when GLM is DEGRADED/down — a fast model so a signal never silently falls back to 'statement'
+DECIDE_CLASSIFY_TEXT_CAP = int(os.environ.get("DECIDE_CLASSIFY_TEXT_CAP", "4000"))  # analyze the WHOLE page/note (not just the first lines) when deciding solution vs statement
+DECIDE_SOLUTION_MATCH_COSINE = float(os.environ.get("DECIDE_SOLUTION_MATCH_COSINE", "0.66"))  # BACKSTOP (LLM DOWN): ≥ this vs an existing solution = treat as that solution (measured: same-meaning paraphrase ≈ 0.67-0.86, unrelated ≈ 0.43)
+DECIDE_SOLUTION_STRONG_COSINE = float(os.environ.get("DECIDE_SOLUTION_STRONG_COSINE", "0.80"))  # STRONG restatement: ≥ this vs an existing solution = it IS that solution even if the LLM confidently said 'statement' (a near-verbatim restatement)
 DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "z-ai/glm-5.1")
 DECIDE_DUPE_COSINE = float(os.environ.get("DECIDE_DUPE_COSINE", "0.90"))     # ≥ this vs an existing solution-signal = a duplicate (bump count)
 DECIDE_ALIGN_COSINE = float(os.environ.get("DECIDE_ALIGN_COSINE", "0.52"))   # ≥ this vs a solution = aligns
@@ -3983,28 +3999,40 @@ def _decide_classify(text, ctx="", ctx_key=None):
            "'yapping' = pure noise / chit-chat / greeting with no observation and no proposal. "
            "If it IS a solution, write a crisp one-line normalized statement of what to do. "
            "Return ONLY JSON: {\"kind\":\"solution|statement|yapping\",\"statement\":\"...\"}.")
-    user = (f"INITIATIVE CONTEXT:\n{ctx}\n\nSIGNAL TO CLASSIFY:\n{t[:1500]}" if ctx else t[:1500])
-    try:
-        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
-                               max_tokens=220, model=DECIDE_CLASSIFY_MODEL, reasoning_effort="low", seed=5)
-        obj = _parse_json_obj(out) or {}
-        kind = str(obj.get("kind") or "").lower()
-        if kind not in ("solution", "statement", "yapping"):
-            kind = "statement"
-        stmt = (obj.get("statement") or "").strip()[:600]
-        is_sol = (kind == "solution") and bool(stmt)
-        result = {"is_solution": is_sol, "statement": stmt if is_sol else "", "kind": kind}
-        if DECIDE_CLASSIFY_CACHE:   # persist so the SAME text is never re-classified to a different label
-            try:
-                os.makedirs(_cdir, exist_ok=True)
-                with open(_cpath, "w", encoding="utf-8") as _fh:
-                    json.dump(result, _fh)
-            except Exception:                                        # noqa: BLE001
-                pass
-        return result
-    except Exception as e:                                            # noqa: BLE001
-        print("decide classify failed:", e)
-        return {"is_solution": False, "statement": "", "kind": "statement"}   # NOT cached — a transient failure must not stick
+    _ut = t[:DECIDE_CLASSIFY_TEXT_CAP]                                 # the WHOLE page/note, not just the first lines
+    user = (f"INITIATIVE CONTEXT:\n{ctx}\n\nSIGNAL TO CLASSIFY:\n{_ut}" if ctx else _ut)
+    msgs = [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+    # ROBUST: try the primary (GLM) then a FAST fallback (gpt-oss) — a DEGRADED/down primary must NOT silently
+    # collapse every signal to 'statement' (the bug behind 'my solution page classified as a statement').
+    obj, _err = {}, None
+    for _model in [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL]:
+        if not _model:
+            continue
+        try:
+            out = _nvidia_complete(msgs, max_tokens=220, model=_model, reasoning_effort="low", seed=5)
+            obj = _parse_json_obj(out) or {}
+            if obj.get("kind"):
+                break
+        except Exception as e:                                        # noqa: BLE001
+            _err = e
+            continue
+    if not obj.get("kind"):
+        print("decide classify failed (both models):", _err)
+        return {"is_solution": False, "statement": "", "kind": "statement", "ok": False}   # ok=False → LLM DOWN; NOT cached (a transient failure must not stick) → the caller can apply the similarity backstop
+    kind = str(obj.get("kind") or "").lower()
+    if kind not in ("solution", "statement", "yapping"):
+        kind = "statement"
+    stmt = (obj.get("statement") or "").strip()[:600]
+    is_sol = (kind == "solution") and bool(stmt)
+    result = {"is_solution": is_sol, "statement": stmt if is_sol else "", "kind": kind, "ok": True}
+    if DECIDE_CLASSIFY_CACHE:   # persist so the SAME text is never re-classified to a different label
+        try:
+            os.makedirs(_cdir, exist_ok=True)
+            with open(_cpath, "w", encoding="utf-8") as _fh:
+                json.dump(result, _fh)
+        except Exception:                                            # noqa: BLE001
+            pass
+    return result
 
 
 def _decide_worth_prose(sig_stmt, sol_stmt, relation):
@@ -4031,7 +4059,7 @@ def _sig_rawtext(g):
     miss on the exact hash — so the same message can't land twice with two different classifications."""
     import re
     nm = (g.get("name") or "").strip()
-    return re.sub(r"^(chat|meeting|transcript|file|doc|note)\s*[—–\-:]\s*", "", nm, flags=re.I).strip() or nm
+    return re.sub(r"^(chat|meeting|transcript|file|doc|note|page)\s*[—–\-:]\s*", "", nm, flags=re.I).strip() or nm
 
 
 def _rededup_solution_signals(iid, it=None, db=None):
@@ -4084,11 +4112,54 @@ def _rededup_solution_signals(iid, it=None, db=None):
     return folded
 
 
-def _decide_classify_dedup(it, iid, fid, text, db):
+def _decide_match_existing_solution(it, others, text):
+    """The (statement, cosine) of the EXISTING solution this text is MOST similar to — checks BOTH the Decide
+    solutions (solutions_src) and the existing solution-classified SIGNALS. Returns ('', 0.0) if none / a
+    contradiction. Whole-content (embedding) match, NOT the title. Lets a page/chat with the same content as a
+    solution be recognized as that solution (the caller applies the threshold); the matched statement is reused
+    so it folds/merges into that solution instead of sitting as a lone statement."""
+    t = (text or "").strip()
+    if not t:
+        return "", 0.0
+    cands = []
+    for s in (it.get("solutions_src") or []):
+        if isinstance(s, dict):
+            st = (s.get("statement") or "").strip()
+            if st:
+                cands.append(st)
+    for g in (others or []):
+        gm = g.get("solution_meta") if isinstance(g.get("solution_meta"), dict) else {}
+        if gm.get("is_solution"):
+            st = (gm.get("statement") or _sig_rawtext(g) or "").strip()
+            if st:
+                cands.append(st)
+    cands = list(dict.fromkeys(cands))[:50]
+    if not cands:
+        return "", 0.0
+    try:
+        vecs = _dec_embed([t] + cands)
+    except Exception:                                                # noqa: BLE001
+        return "", 0.0
+    if vecs is None or len(vecs) != len(cands) + 1:
+        return "", 0.0
+    best, best_cos = "", 0.0
+    for st, v in zip(cands, vecs[1:]):
+        c = _dec_cos(vecs[0], v)
+        if c > best_cos:
+            best, best_cos = st, c
+    if best and not _decide_contradiction(t, best):
+        return best, best_cos
+    return "", 0.0
+
+
+def _decide_classify_dedup(it, iid, fid, text, db, source="chat"):
     """DEDUP (content-hash → cosine vs existing solution-signals) + cheap CLASSIFY (solution/statement/yapping).
     Returns (base_meta, is_dupe). On a dupe, bumps the matched signal's count (+ keeps its attachment current)
     and returns its dupe meta. Used BEFORE create (so the signal shows already-classified, no "scoring…") AND
-    inside _decide_process_signal. fid='' when the signal isn't created yet (dedups vs existing only)."""
+    inside _decide_process_signal. fid='' when the signal isn't created yet (dedups vs existing only).
+    `source` = the NEW signal's source (chat/page/transcript/file) — dedup is SOURCE-AWARE: a signal only folds
+    into a duplicate of its OWN source (so a tagged PAGE never disappears into a same-topic CHAT message — the
+    bug where on-topic page tags got dupe_of a chat and signal_clusters dropped them)."""
     t = (text or "").strip()
     h = _decide_hash(t)
     try:
@@ -4098,16 +4169,19 @@ def _decide_classify_dedup(it, iid, fid, text, db):
                   and not g["solution_meta"].get("dupe_of")]
     except Exception:                                                # noqa: BLE001
         others = []
-    dupe = next((g for g in others if g["solution_meta"].get("hash") == h), None)
-    if dupe is None and others:
+    # DEDUP candidates = SAME source only (a page dedups vs pages, a chat vs chats). `others` (all sources) is
+    # still used for the existing-solution match below — a page CAN match a chat-authored solution, that's fine.
+    dupe_cands = [g for g in others if initiatives.files._signal_source(g) == source]
+    dupe = next((g for g in dupe_cands if g["solution_meta"].get("hash") == h), None)
+    if dupe is None and dupe_cands:
         # NEAR-DUPLICATE fold (the fix for 'same message, two different labels'): a few-char diff changes the
         # exact hash, so compare the new RAW text vs every existing signal's RAW message (its name) — a match
         # folds it into that signal (reusing ITS classification) instead of classifying it fresh (and flipping).
-        raws = [_sig_rawtext(g) for g in others]
+        raws = [_sig_rawtext(g) for g in dupe_cands]
         vecs = _dec_embed([t] + raws)
-        if vecs is not None and len(vecs) == len(others) + 1:
+        if vecs is not None and len(vecs) == len(dupe_cands) + 1:
             best, best_cos = None, 0.0
-            for g, gv in zip(others, vecs[1:]):
+            for g, gv in zip(dupe_cands, vecs[1:]):
                 c = _dec_cos(vecs[0], gv)
                 if c > best_cos:
                     best, best_cos = g, c
@@ -4126,15 +4200,33 @@ def _decide_classify_dedup(it, iid, fid, text, db):
                 print("decide dupe re-attach failed:", e)
         return {"applied": True, "is_solution": False, "dupe_of": dupe["id"], "count": 0, "hash": h, "kind": "dupe"}, True
     cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it))   # ctx in the prompt; STABLE key for caching
-    return {"applied": True, "is_solution": bool(cls.get("is_solution")), "statement": cls.get("statement") or "",
-            "kind": cls.get("kind") or "statement", "count": 1, "hash": h, "cls_v": _DECIDE_CLASSIFY_V}, False
+    is_sol = bool(cls.get("is_solution"))
+    stmt = cls.get("statement") or ""
+    kind = cls.get("kind") or "statement"
+    llm_ok = cls.get("ok", True)
+    # CONTENT-MATCH to an EXISTING solution (whole content, embedding — not the title). This is what makes
+    # 'a page with the SAME data as a solution' actually become that solution and attach to it. Tiered so it
+    # never over-fires on a topical OBSERVATION when the LLM is healthy:
+    #   • LLM said SOLUTION → if it strongly matches an existing solution, REUSE that statement so it MERGES
+    #     cleanly into it (instead of spawning a near-duplicate new solution).
+    #   • LLM is DOWN (ok=False) → a moderate match recovers the solution (backstop for a degraded classifier).
+    #   • LLM confidently said STATEMENT → only a STRONG (near-verbatim restatement) match overrides it.
+    mstmt, mcos = _decide_match_existing_solution(it, others, t)
+    if mstmt:
+        if is_sol and mcos >= DECIDE_MERGE_COSINE:
+            stmt = mstmt
+        elif not is_sol and ((not llm_ok and mcos >= DECIDE_SOLUTION_MATCH_COSINE) or mcos >= DECIDE_SOLUTION_STRONG_COSINE):
+            is_sol, kind, stmt = True, "solution", mstmt
+    return {"applied": True, "is_solution": is_sol, "statement": stmt if is_sol else "",
+            "kind": kind, "count": 1, "hash": h, "cls_v": _DECIDE_CLASSIFY_V}, False
 
 
-def _decide_classify_for_create(it, iid, text, db):
+def _decide_classify_for_create(it, iid, text, db, source="chat"):
     """Pre-create label: classify + dedup a signal BEFORE its file exists, so create_file persists the
-    solution_meta and the signal appears ALREADY classified (no "scoring…"). When the Decide feature is OFF
-    it returns {} (no label). When it's ON it ALWAYS returns an `applied` label — on any failure it falls back
-    to a plain 'statement' rather than {} (an empty meta is what left signals stuck on "scoring…" forever)."""
+    solution_meta and the signal appears ALREADY classified (no "scoring…"). `source` = the new signal's source
+    (chat/page/transcript/file), so dedup stays SOURCE-AWARE (a page never folds into a chat). When the Decide
+    feature is OFF it returns {} (no label). When it's ON it ALWAYS returns an `applied` label — on any failure
+    it falls back to a plain 'statement' rather than {} (an empty meta left signals stuck on 'scoring…')."""
     if not DECIDE_INTAKE_ENABLED:
         return {}
     t = (text or "").strip()
@@ -4143,7 +4235,7 @@ def _decide_classify_for_create(it, iid, text, db):
     if not t:
         return fallback
     try:
-        base, _is_dupe = _decide_classify_dedup(it, iid, "", t, db)
+        base, _is_dupe = _decide_classify_dedup(it, iid, "", t, db, source=source)
         return base or fallback
     except Exception as e:                                           # noqa: BLE001
         print("decide classify-for-create failed (fallback to 'statement'):", e)
@@ -4185,7 +4277,7 @@ def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, mark
         elif meta.get("applied"):
             base = meta                                              # already classified (e.g. at create) — reuse
         else:
-            base, is_dupe = _decide_classify_dedup(it, iid, fid, t, db)
+            base, is_dupe = _decide_classify_dedup(it, iid, fid, t, db, source=source)
             if is_dupe:
                 initiatives.files.set_solution_meta(iid, fid, base, target=db)
                 return
@@ -5350,7 +5442,7 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None):
     # PRE-SCORE: correlate + classify the uploaded signal BEFORE create_file so it appears already-scored in
     # its correct bucket WITH its solution label (no "scoring…").
     verdict = _correlate_signal_to_initiative(out_it, text, source="file", fid="", db=None, freshness=freshness)
-    sol_meta = _decide_classify_for_create(out_it, iid, text, None)
+    sol_meta = _decide_classify_for_create(out_it, iid, text, None, source="file")
     try:
         file_rec = initiatives.files.create_file(iid, {
             "name": res.get("name") or filename, "ext": ext, "mime": res.get("mime"),

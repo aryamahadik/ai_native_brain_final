@@ -844,10 +844,12 @@ function IdentifyTab({ data, onOpenCluster }) {
         const tT = sc.reduce((a, c) => a + (c.transcripts || 0), 0);
         const cT = sc.reduce((a, c) => a + (c.chats || 0), 0);
         const fT = sc.reduce((a, c) => a + (c.files || 0), 0);
+        const pT = sc.reduce((a, c) => a + (c.pages || 0), 0);
         const parts = [];
         if (tT) parts.push(`${tT} from meetings`);
         if (cT) parts.push(`${cT} from chat`);
         if (fT) parts.push(`${fT} from files`);
+        if (pT) parts.push(`${pT} from pages`);
         return (
           <>
             <div className="iv-clusters-head iv-tsx-head">

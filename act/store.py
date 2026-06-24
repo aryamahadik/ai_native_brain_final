@@ -1,0 +1,485 @@
+"""act.store — ArcadeDB CRUD for the ACT phase (Jira-like execution under an Initiative).
+
+The ACT phase turns a DECIDED initiative's CHOSEN SOLUTION into scheduled, executable work:
+  Initiative → Task → Sub-bug (recursive, unlimited depth), three rigid flows (Tech/Non-tech/Design),
+  a self-computing Gantt, and an auto-bug loop.
+
+Per-workspace isolation via the auth.context contextvar (active_db), exactly like initiatives.store /
+activity.store. Storage = ArcadeDB DOCUMENT types (NO index — small per workspace; reads scan+sort):
+  - act_meta     : one row per initiative (the Act initiative-level state: priority/label/version,
+                   target_date/timebox, plan_status, rollup, the snapshot of the chosen SOLUTION).
+  - act_tasks    : tasks AND sub-bugs (one recursive type; kind='subbug' + parent_id for a bug).
+  - act_comments : comments per task (incl. engine-posted system comments).
+
+Persistence: create/update = full-document **DELETE+INSERT CONTENT** under a lock. INSERT CONTENT stores
+nested objects/lists natively and — unlike `UPDATE … SET col=:p` — has ZERO reserved-word / param-name
+landmines (no SET identifiers at all). We never name a column `type`/`order`/`start`/`end` (use
+kind/position/starts_at/ends_at). NEVER mutate the initiatives doc except the single `stage` flip.
+
+The incoming real-world data wire (git/PR/Sentry → auto-states + auto-bug) is an OPEN SEAM — see
+act/autostate.py. The chosen SOLUTION that flows in from Decide is read here and will become "more
+structured" later; act/drafting.py consumes it.
+"""
+import os
+import uuid
+import threading
+from pathlib import Path
+from datetime import datetime, timezone
+
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
+ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
+ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+
+try:
+    from auth import context as _ws_context
+except Exception:  # pragma: no cover
+    _ws_context = None
+
+T_META = "act_meta"
+T_TASKS = "act_tasks"
+T_COMMENTS = "act_comments"
+_INIT = "initiatives"
+
+# ── controlled vocab (mirrors act/flows.py) ──────────────────────────────────────
+FLOWS = ("tech", "nontech", "design")
+PRIORITIES = ("low", "medium", "high", "critical")
+PLAN_STATUS = ("draft", "building", "scheduled", "executing", "shipped")
+KINDS = ("task", "subbug")
+
+
+def _active_db():
+    try:
+        return _ws_context.active_db() if _ws_context else None
+    except Exception:
+        return None
+
+
+def _active_user():
+    try:
+        return _ws_context.active_user() if _ws_context else None
+    except Exception:
+        return None
+
+
+def _active_workspace_id():
+    try:
+        return (_ws_context.active_workspace_id() if _ws_context else "") or ""
+    except Exception:
+        return ""
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _seq():
+    return int(datetime.now(timezone.utc).timestamp() * 1_000_000)
+
+
+def _arcade(sql, params, target, kind="query"):
+    body = {"command": sql, "language": "sql"}
+    if params:
+        body["params"] = params
+    verb = "command" if kind == "command" else "query"
+    r = httpx.post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body, auth=ARCADE_AUTH, timeout=25)
+    r.raise_for_status()
+    return r.json().get("result", [])
+
+
+_ready = set()
+_lock = threading.Lock()
+_write_lock = threading.Lock()   # serialize DELETE+INSERT upserts (no unique index → emulate)
+
+
+def ensure_schema(target=None):
+    target = target or _active_db() or ARCADE_DB
+    if target in _ready:
+        return target
+    with _lock:
+        if target in _ready:
+            return target
+        ok = True
+        for t in (T_META, T_TASKS, T_COMMENTS):
+            try:
+                _arcade(f"CREATE DOCUMENT TYPE {t} IF NOT EXISTS", None, target, kind="command")
+            except Exception as e:
+                ok = False
+                print(f"[act] ensure_schema {t} failed:", e)
+        if ok:
+            _ready.add(target)   # cache only on FULL success (a transient is retried next call)
+    return target
+
+
+# ── people helpers (mirror initiatives.store) ────────────────────────────────────
+def _initials(name):
+    parts = (name or "?").strip().split()
+    s = ((parts[0][:1] if parts else "") + (parts[1][:1] if len(parts) > 1 else "")).upper()
+    return s or "?"
+
+
+def owner_fields():
+    u = _active_user() or {}
+    name = (u.get("name") or "").strip()
+    email = (u.get("email") or "").strip()
+    display = name or (email.split("@")[0] if email else "Someone")
+    return {"id": u.get("id") or u.get("user_id") or "", "name": display, "email": email,
+            "initials": _initials(display), "avatar": u.get("avatar") or ""}
+
+
+def norm_person(p):
+    if not isinstance(p, dict):
+        return {}
+    name = (p.get("name") or "").strip()
+    email = (p.get("email") or "").strip()
+    pid = (p.get("id") or p.get("user_id") or "").strip()
+    if not (name or email or pid):
+        return {}
+    display = name or (email.split("@")[0] if email else "Someone")
+    return {"id": pid, "name": display, "email": email, "initials": _initials(display),
+            "avatar": p.get("avatar") or ""}
+
+
+# ── reading the initiative (the Decide handoff: the CHOSEN SOLUTION) ──────────────
+def read_initiative(iid, target=None):
+    """Read the initiative doc fields Act needs (READ-ONLY; never written except the stage flip).
+    Returns {id,name,stage,category,impact,problem_statement,snapshot,current_solution_id,
+    solutions_src,clusters} or None."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT id,name,stage,category,impact,problem_statement,snapshot,"
+                       f"current_solution_id,solutions_src,clusters,confidence_pct "
+                       f"FROM {_INIT} WHERE id=:id LIMIT 1", {"id": iid}, target)
+    except Exception as e:
+        print("[act] read_initiative failed:", e)
+        return None
+    if not rows:
+        return None
+    r = rows[0]
+    return {
+        "id": r.get("id"), "name": r.get("name") or "", "stage": r.get("stage") or "identify",
+        "category": r.get("category") or "quality", "impact": r.get("impact") or "medium",
+        "confidence_pct": r.get("confidence_pct") or 0,
+        "problem_statement": r.get("problem_statement") if isinstance(r.get("problem_statement"), dict) else {},
+        "snapshot": r.get("snapshot") if isinstance(r.get("snapshot"), dict) else {},
+        "current_solution_id": r.get("current_solution_id") or "",
+        "solutions_src": r.get("solutions_src") if isinstance(r.get("solutions_src"), list) else [],
+        "clusters": r.get("clusters") if isinstance(r.get("clusters"), list) else [],
+    }
+
+
+def chosen_solution(iid, target=None):
+    """The DECIDE handoff: the PM-picked current solution, or the first solution, or None. Returns
+    {id,statement,detail,attachments} — the structured 'solution' data Act plans against (OPEN SEAM:
+    this shape will get richer; Act reads whatever is here)."""
+    it = read_initiative(iid, target)
+    if not it:
+        return None
+    src = it.get("solutions_src") or []
+    cur = it.get("current_solution_id") or ""
+    pick = None
+    if cur:
+        pick = next((s for s in src if isinstance(s, dict) and s.get("id") == cur), None)
+    if pick is None and src:
+        pick = next((s for s in src if isinstance(s, dict)), None)
+    if not isinstance(pick, dict):
+        return None
+    return {
+        "id": pick.get("id") or "", "statement": (pick.get("statement") or "").strip(),
+        "detail": (pick.get("detail") or "").strip(),
+        "origin": pick.get("origin") or "default",
+        "attachments": pick.get("attachments") if isinstance(pick.get("attachments"), list) else [],
+    }
+
+
+def set_initiative_stage(iid, stage, target=None):
+    """The ONE write Act makes to the initiatives doc: flip its stage (canonical value only — 'act'/'measure'
+    are in STAGES so this never hits the alias-normalize bug). Returns True/False."""
+    target = ensure_schema(target)
+    if stage not in ("decide", "act", "measure"):
+        return False
+    try:
+        _arcade(f"UPDATE {_INIT} SET stage=:ps, updated_at=:pu WHERE id=:id",
+                {"ps": stage, "pu": _now(), "id": iid}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[act] set_initiative_stage failed:", e)
+        return False
+
+
+# ── act_meta (one per initiative) ────────────────────────────────────────────────
+def _meta_id(iid):
+    return f"actm_{iid}"
+
+
+def get_meta(iid, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {T_META} WHERE initiative_id=:id LIMIT 1", {"id": iid}, target)
+        return rows[0] if rows else None
+    except Exception as e:
+        print("[act] get_meta failed:", e)
+        return None
+
+
+def upsert_meta(iid, patch, target=None):
+    """Create-or-update the Act meta for an initiative (DELETE+INSERT under the write lock). `patch` may
+    set: priority, label, version, target_date, timebox, plan_status, build_step, schedule_status, rollup,
+    current_solution_id, solution. Returns the fresh meta doc."""
+    target = ensure_schema(target)
+    with _write_lock:
+        existing = get_meta(iid, target) or {}
+        now = _now()
+        doc = {
+            "id": existing.get("id") or _meta_id(iid),
+            "workspace_id": existing.get("workspace_id") or _active_workspace_id(),
+            "initiative_id": iid,
+            "priority": existing.get("priority") or "medium",
+            "label": existing.get("label") or "",
+            "version": existing.get("version") or "",
+            "target_date": existing.get("target_date") or "",
+            "timebox": existing.get("timebox") if isinstance(existing.get("timebox"), dict)
+                       else {"start": now[:10], "days": int(os.environ.get("ACT_TIMEBOX_DEFAULT_DAYS", "14")),
+                             "warn": False, "warn_msg": ""},
+            "plan_status": existing.get("plan_status") or "draft",
+            "build_step": int(existing.get("build_step") or 0),
+            "schedule_status": existing.get("schedule_status") or "on_track",
+            "rollup": existing.get("rollup") if isinstance(existing.get("rollup"), dict) else {},
+            "current_solution_id": existing.get("current_solution_id") or "",
+            "solution": existing.get("solution") if isinstance(existing.get("solution"), dict) else {},
+            "created_at": existing.get("created_at") or now,
+            "updated_at": now,
+        }
+        for k in ("priority", "label", "version", "target_date", "timebox", "plan_status",
+                  "build_step", "schedule_status", "rollup", "current_solution_id", "solution"):
+            if k in patch and patch[k] is not None:
+                doc[k] = patch[k]
+        try:
+            _arcade(f"DELETE FROM {T_META} WHERE initiative_id=:id", {"id": iid}, target, kind="command")
+            _arcade(f"INSERT INTO {T_META} CONTENT :doc", {"doc": doc}, target, kind="command")
+        except Exception as e:
+            print("[act] upsert_meta failed:", e)
+            return existing or doc
+        return doc
+
+
+# ── act_tasks (tasks + sub-bugs) ─────────────────────────────────────────────────
+def _new_task_id():
+    return "act_" + uuid.uuid4().hex[:12]
+
+
+def _task_ref(tid):
+    return "act-" + tid[-5:]
+
+
+def new_task_doc(iid, fields, target=None):
+    """Build a fully-defaulted task doc from partial `fields` (does NOT persist). Server-derives reporter."""
+    tid = fields.get("id") or _new_task_id()
+    parent_id = (fields.get("parent_id") or "").strip()
+    kind = "subbug" if (fields.get("kind") == "subbug" or parent_id) else "task"
+    flow = fields.get("flow") if fields.get("flow") in FLOWS else ("tech" if kind == "subbug" else "tech")
+    now = _now()
+    return {
+        "id": tid, "workspace_id": _active_workspace_id(), "initiative_id": iid,
+        "kind": kind, "parent_id": parent_id, "root_id": fields.get("root_id") or tid,
+        "task_ref": _task_ref(tid),
+        "title": (fields.get("title") or "Untitled task").strip()[:240],
+        "description": (fields.get("description") or "").strip()[:6000],
+        "flow": flow,
+        "status": fields.get("status") or "todo",
+        "cross_flags": fields.get("cross_flags") if isinstance(fields.get("cross_flags"), list) else [],
+        "priority": fields.get("priority") or "medium",
+        "label": fields.get("label") or "",
+        "version": fields.get("version") or "",
+        "reporter": fields.get("reporter") if isinstance(fields.get("reporter"), dict) else owner_fields(),
+        "assignee": norm_person(fields.get("assignee")) if fields.get("assignee") else {},
+        "dev_hours": _num(fields.get("dev_hours"), 0),
+        "dev_hours_meta": fields.get("dev_hours_meta") if isinstance(fields.get("dev_hours_meta"), dict) else {},
+        "actual_hours": _num(fields.get("actual_hours"), 0),
+        "blocked_by": [b for b in (fields.get("blocked_by") or []) if isinstance(b, str) and b != tid],
+        "git": fields.get("git") if isinstance(fields.get("git"), dict) else _empty_git(),
+        "gate": fields.get("gate") if isinstance(fields.get("gate"), dict) else _empty_gate(),
+        "sched": fields.get("sched") if isinstance(fields.get("sched"), dict) else _empty_sched(),
+        "state_log": fields.get("state_log") if isinstance(fields.get("state_log"), list) else [],
+        "rationale": (fields.get("rationale") or "").strip()[:600],
+        "position": fields.get("position") or _seq(),
+        "created_at": now, "updated_at": now,
+    }
+
+
+def _num(v, d=0):
+    try:
+        n = float(v)
+        return int(n) if n == int(n) else round(n, 1)
+    except (TypeError, ValueError):
+        return d
+
+
+def _empty_git():
+    return {"branch": "", "pr_url": "", "pr_number": 0, "pr_state": "", "commit_sha": "",
+            "merge_sha": "", "merged_at": "", "reviewers": [], "integration": "", "repo": "",
+            "ci_available": False}
+
+
+def _empty_gate():
+    return {"entered_at": "", "window_until": "",
+            "ci": {"state": "unknown", "run_id": "", "checked_at": ""},
+            "sentry": {"state": "watching", "issue_url": "", "fired_at": "", "tie": "none"},
+            "qa": {"required": False, "tester": {}, "result": "pending", "at": ""},
+            "bounced": False}
+
+
+def _empty_sched():
+    return {"starts_at": "", "ends_at": "", "planned_starts_at": "", "planned_ends_at": "",
+            "actual_start": "", "actual_end": "", "color": "neutral", "split": None,
+            "cause": None, "contention_seen": None, "lane": 0}
+
+
+def list_tasks(iid, target=None):
+    target = ensure_schema(target)
+    try:
+        return _arcade(f"SELECT FROM {T_TASKS} WHERE initiative_id=:id ORDER BY position ASC",
+                       {"id": iid}, target)
+    except Exception as e:
+        print("[act] list_tasks failed:", e)
+        return []
+
+
+_WS_TASK_CAP = int(os.environ.get("ACT_TASKS_CAP", "5000"))
+
+
+def list_workspace_tasks(target=None):
+    """Every Act task in the workspace (bounded) — for cross-initiative workload (earliest-start) + the
+    autostate task_ref match + Triage. No index → scan+cap."""
+    target = ensure_schema(target)
+    try:
+        return _arcade(f"SELECT FROM {T_TASKS} LIMIT {_WS_TASK_CAP}", None, target)
+    except Exception as e:
+        print("[act] list_workspace_tasks failed:", e)
+        return []
+
+
+def get_task(tid, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {T_TASKS} WHERE id=:id LIMIT 1", {"id": tid}, target)
+        return rows[0] if rows else None
+    except Exception as e:
+        print("[act] get_task failed:", e)
+        return None
+
+
+def persist_task(task, target=None):
+    """Full-document upsert (DELETE by id + INSERT CONTENT) under the write lock. Stores all nested
+    objects/lists natively; no SET reserved-word/param landmines."""
+    target = ensure_schema(target)
+    task = dict(task)
+    task["updated_at"] = _now()
+    with _write_lock:
+        try:
+            _arcade(f"DELETE FROM {T_TASKS} WHERE id=:id", {"id": task["id"]}, target, kind="command")
+            _arcade(f"INSERT INTO {T_TASKS} CONTENT :doc", {"doc": task}, target, kind="command")
+        except Exception as e:
+            print("[act] persist_task failed:", e)
+            return None
+    return task
+
+
+def persist_many(tasks, target=None):
+    """Persist a batch (used by the scheduler to write recomputed sched/colors)."""
+    target = ensure_schema(target)
+    out = []
+    for t in tasks:
+        r = persist_task(t, target)
+        if r:
+            out.append(r)
+    return out
+
+
+def create_task(iid, fields, target=None):
+    target = ensure_schema(target)
+    doc = new_task_doc(iid, fields, target)
+    with _write_lock:
+        try:
+            _arcade(f"INSERT INTO {T_TASKS} CONTENT :doc", {"doc": doc}, target, kind="command")
+        except Exception as e:
+            print("[act] create_task failed:", e)
+            return None
+    return doc
+
+
+def bulk_create(iid, rows, target=None):
+    """Create many tasks at once (the build wizard's finalize). Returns the created docs."""
+    target = ensure_schema(target)
+    out = []
+    base = _seq()
+    for i, r in enumerate(rows or []):
+        r = dict(r)
+        r.setdefault("position", base + i)
+        doc = create_task(iid, r, target)
+        if doc:
+            out.append(doc)
+    return out
+
+
+def descendant_ids(tid, all_tasks):
+    """Every id in the subtree rooted at tid (BFS; guarded against cycles)."""
+    out, seen, frontier = [], {tid}, [tid]
+    while frontier:
+        nxt = []
+        for t in all_tasks:
+            if t.get("parent_id") in frontier and t.get("id") not in seen:
+                seen.add(t["id"]); out.append(t["id"]); nxt.append(t["id"])
+        frontier = nxt
+    return out
+
+
+def delete_task(tid, target=None):
+    """Delete a task AND its whole sub-bug subtree + their comments."""
+    target = ensure_schema(target)
+    t = get_task(tid, target)
+    if not t:
+        return False
+    iid = t.get("initiative_id")
+    all_tasks = list_tasks(iid, target)
+    ids = [tid] + descendant_ids(tid, all_tasks)
+    with _write_lock:
+        try:
+            for x in ids:
+                _arcade(f"DELETE FROM {T_TASKS} WHERE id=:id", {"id": x}, target, kind="command")
+                _arcade(f"DELETE FROM {T_COMMENTS} WHERE task_id=:id", {"id": x}, target, kind="command")
+        except Exception as e:
+            print("[act] delete_task failed:", e)
+            return False
+    return True
+
+
+# ── comments ─────────────────────────────────────────────────────────────────────
+def list_comments(tid, target=None):
+    target = ensure_schema(target)
+    try:
+        return _arcade(f"SELECT FROM {T_COMMENTS} WHERE task_id=:id ORDER BY seq ASC", {"id": tid}, target)
+    except Exception as e:
+        print("[act] list_comments failed:", e)
+        return []
+
+
+def add_comment(tid, body, *, system=False, author=None, initiative_id="", target=None):
+    target = ensure_schema(target)
+    doc = {
+        "id": "cmt_" + uuid.uuid4().hex[:12], "workspace_id": _active_workspace_id(),
+        "task_id": tid, "initiative_id": initiative_id,
+        "author": author if isinstance(author, dict) else ({"id": "system", "name": "Act"} if system else owner_fields()),
+        "body": (body or "").strip()[:6000], "system": bool(system),
+        "seq": _seq(), "created_at": _now(),
+    }
+    try:
+        _arcade(f"INSERT INTO {T_COMMENTS} CONTENT :doc", {"doc": doc}, target, kind="command")
+    except Exception as e:
+        print("[act] add_comment failed:", e)
+        return None
+    return doc
