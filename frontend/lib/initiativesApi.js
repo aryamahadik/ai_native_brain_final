@@ -90,6 +90,12 @@ export async function anchorHypothesis(iid, hid, anchored) {
     { method: 'POST', body: { anchored } });
 }
 
+// Delete a SIGNAL-BORN (AI-suggested) hypothesis — the investigation's own hypotheses can't be removed.
+// Returns the fresh hypotheses envelope.
+export async function removeHypothesis(iid, hid) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/hypotheses/${encodeURIComponent(hid)}`, { method: 'DELETE' });
+}
+
 // Validate → Evidence: chat/transcript signals mapped to this initiative by GLM. Returns { ok,
 // correlated:{...cluster}, uncorrelated:{...cluster}, intro:{total,correlated,uncorrelated,marked,avg_score},
 // note }. Each signal carries { id, source, label, summary, time, relation_score, why, hypothesis_impact,
@@ -215,7 +221,7 @@ export async function deleteInitiative(id) {
 
 export default {
   listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
-  getEvidence, markEvidence,
+  getEvidence, markEvidence, removeHypothesis,
   getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, proceedDecide, removeSolution, removeSolutionSignal,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,

@@ -2146,11 +2146,6 @@ class SolutionClusterMark(BaseModel):
     marked: bool = True
 
 
-class DecideProceed(BaseModel):
-    proceed: bool = True            # commit: carry the accumulated solution-clusters into Decide (False = revert/accumulate)
-    force: bool = False             # proceed even when confidence is below the validate threshold
-
-
 # ── Pages (Notion-like) ──
 class PageCreate(BaseModel):
     title: str | None = ""
@@ -3462,12 +3457,41 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
     return env
 
 
+@app.delete("/api/initiatives/{iid}/hypotheses/{hid}")
+def initiative_remove_hypothesis_ep(iid: str, hid: str):
+    """Delete a SIGNAL-BORN (AI-suggested) hypothesis. The investigation's OWN hypotheses can't be removed here.
+    Returns the fresh hypotheses envelope."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                            # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+    if not it:
+        return {"ok": False, "error": "not found"}
+    stmt = next((h.get("statement") for h in (it.get("hypotheses_src") or [])
+                 if isinstance(h, dict) and h.get("id") == hid), "")
+    row = initiatives.remove_hypothesis(iid, hid)
+    if row is None:
+        return {"ok": False, "error": "could not remove"}
+    activity.record("initiative.hypothesis_removed", title="Removed an AI-suggested hypothesis",
+                    detail=(stmt or "")[:160], target_type="initiative", target_id=iid,
+                    target_label=it.get("name") or "", meta={"hypothesis": hid})
+    overall, threshold = _hyp_overall(row)
+    cards, _fresh, _polish = _current_hypothesis_cards(row, overall, threshold)
+    flow, overall_eff, overall_boost = _attach_solution_flow(row, cards, threshold)
+    env = _hyp_envelope(cards, overall_eff, threshold)
+    env["solution_flow"] = flow
+    env["intro"]["solution_clusters"] = len(flow)
+    env["intro"]["overall_base"] = overall
+    env["intro"]["overall_boost"] = overall_boost
+    return env
+
+
 # ── Decide → Solutions (the decision stage; mirrors the hypotheses lifecycle) ─────────────────────────
 # At creation we generate DEFAULT solutions from the investigation (root cause + hypotheses); the PM picks
 # the starting one. New signals are classified (cheap LLM: solution vs statement/yapping) + deduped (count),
 # and a SOLUTION signal that's correlated (or PM-marked) attaches to a solution: aligns→current, contradicts
 # →another/new, neither→current — each with a 4-level worth verdict (ML cosine + AI 'how it helps' prose).
-_DEC_BUILD_VERSION = 1
+_DEC_BUILD_VERSION = 2   # bump → rebuild solution cards (v2 carries the cluster `members` on each attachment)
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
 DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "openai/gpt-oss-120b")        # one-time at create → strong model OK
 DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "z-ai/glm-5.1")   # GLM (per user; ~27-30s/call but stronger reasoning) — returns valid JSON with the existing call format
@@ -3626,6 +3650,9 @@ def _build_initiative_solutions(it):
                 "signal_id": a.get("signal_id"), "relation": a.get("relation") or "neither",
                 "worth": a.get("worth") or "grey", "worth_score": a.get("worth_score"),
                 "how": a.get("how") or "", "count": int(a.get("count") or 1),
+                "member_count": int(a.get("member_count") or 0),
+                "members": [{"signal_id": m.get("signal_id"), "label": m.get("label") or "", "count": int(m.get("count") or 1)}
+                            for m in (a.get("members") or []) if isinstance(m, dict) and m.get("signal_id")],
                 "source": a.get("source") or "chat", "label": a.get("label") or "", "at": a.get("at") or "",
             } for a in atts],
             "created_at": s.get("created_at") or "",
@@ -3679,83 +3706,21 @@ def initiative_solutions_ep(iid: str):
                 it = initiatives.get_initiative(iid, detail=True) or it
         except Exception as e:                                        # noqa: BLE001
             print("lazy default-solutions backfill failed:", e)
-    # GATE: the accumulated solution-clusters carry into Decide ONLY after the PM hits "Proceed to Decide".
-    # Before that they just accumulate in Validate (Correlations + marked evidence). After proceeding, NEW clusters
-    # keep flowing in on each view (the list grows). Idempotent — re-fetch `it` only when something was carried.
-    if bool(it.get("decide_proceeded")):
-        try:
-            if _integrate_solution_clusters_into_decide(it, iid):
-                it = initiatives.get_initiative(iid, detail=True) or it
-        except Exception as e:                                        # noqa: BLE001
-            print("decide cluster carry failed:", e)
+    # AUTO-CARRY (no gate): the validated solution-clusters (correlated auto + PM-marked) ALWAYS map into Decide —
+    # merged into a same-meaning solution or seeded as their own. Idempotent; re-fetch `it` only when something
+    # was carried. As new signals arrive they keep flowing in on each view (the list grows). No "Proceed" button.
+    try:
+        if _integrate_solution_clusters_into_decide(it, iid):
+            it = initiatives.get_initiative(iid, detail=True) or it
+    except Exception as e:                                            # noqa: BLE001
+        print("decide cluster carry failed:", e)
     cards, fresh = _current_solution_cards(it)
     if not fresh and cards:
         try:
-            initiatives.set_solutions(iid, cards, version=_DEC_BUILD_VERSION)   # cache the FULL set (no stale-clock bump)
+            initiatives.set_solutions(iid, cards, version=_DEC_BUILD_VERSION)   # cache (no stale-clock bump)
         except Exception as e:                                        # noqa: BLE001
             print("cache solutions failed:", e)
-    # The investigation's DEFAULT solutions are always shown. The carried solution-clusters — both signal-born
-    # solutions AND signals merged onto a default — appear ONLY after the PM proceeds. Before that, show the
-    # defaults with NO carried attachments (the carried data is kept in the cache, just hidden until proceed).
-    if it.get("decide_proceeded"):
-        shown = cards
-    else:
-        shown = [{**c, "attachments": [], "support": 0, "attachment_count": 0}
-                 for c in cards if c.get("origin") == "default"]
-    env = _sol_envelope(shown, it)
-    env["gate"] = _decide_gate_info(it)
-    return env
-
-
-def _decide_pending_count(it):
-    """How many solution-clusters (correlated auto + PM-marked, minus dismissed) map into Decide. Pure read."""
-    try:
-        clusters = (_build_solution_clusters(it) or {}).get("correlated", [])
-    except Exception:                                                # noqa: BLE001
-        return 0
-    dismissed = set(d for d in (it.get("decide_dismissed") or []) if isinstance(d, str))
-    return sum(1 for c in clusters if (c.get("anchor_signal_id") or "") not in dismissed
-               and (c.get("statement") or c.get("label") or "").strip())
-
-
-def _decide_gate_info(it):
-    """The Decide GATE state, shown in Validate → Correlations (where the PM hits 'Proceed to Decide'): whether
-    they've proceeded, how many solution-clusters map, and the confidence vs the validate threshold (force needed
-    when below). Pure read; never raises."""
-    overall, threshold = _hyp_overall(it)
-    return {"proceeded": bool(it.get("decide_proceeded")), "pending": _decide_pending_count(it),
-            "confidence": int(overall or 0), "threshold": int(threshold or 60), "low_confidence": int(overall or 0) < int(threshold or 60)}
-
-
-@app.post("/api/initiatives/{iid}/decide/proceed")
-def initiative_decide_proceed_ep(iid: str, req: DecideProceed):
-    """PROCEED TO DECIDE: the PM commits — the accumulated solution-clusters now carry into Decide and compute.
-    If confidence is below the validate threshold the PM must FORCE (force=True) to proceed anyway. select=False
-    reverts the gate (back to accumulating). Returns the fresh solutions envelope."""
-    try:
-        it = initiatives.get_initiative(iid, detail=True)
-    except Exception as e:                                            # noqa: BLE001
-        return {"ok": False, "error": str(e)}
-    if not it:
-        return {"ok": False, "error": "not found"}
-    if not req.proceed:                                               # revert → stop carrying (accumulate again)
-        initiatives.set_decide_proceeded(iid, False)
-        return initiative_solutions_ep(iid)
-    overall, threshold = _hyp_overall(it)
-    if overall < threshold and not req.force:                        # low confidence → require an explicit force
-        return {"ok": False, "error": "low_confidence", "confidence": overall, "threshold": threshold,
-                "pending": _decide_pending_count(it),
-                "note": f"Confidence is {overall}% (below the {threshold}% threshold). Force to proceed anyway."}
-    initiatives.set_decide_proceeded(iid, True)
-    it = initiatives.get_initiative(iid, detail=True) or it
-    try:
-        _integrate_solution_clusters_into_decide(it, iid)            # compute: carry the accumulated clusters in NOW
-    except Exception as e:                                            # noqa: BLE001
-        print("decide proceed carry failed:", e)
-    activity.record("initiative.decide_proceeded", title="Proceeded to Decide",
-                    detail=f"{_decide_pending_count(it)} solution clusters carried", target_type="initiative",
-                    target_id=iid, target_label=it.get("name") or "", meta={"forced": bool(req.force)})
-    return initiative_solutions_ep(iid)
+    return _sol_envelope(cards, it)
 
 
 @app.delete("/api/initiatives/{iid}/solutions/{sid}")
@@ -3960,6 +3925,56 @@ def _sig_rawtext(g):
     import re
     nm = (g.get("name") or "").strip()
     return re.sub(r"^(chat|meeting|transcript|file|doc|note)\s*[—–\-:]\s*", "", nm, flags=re.I).strip() or nm
+
+
+def _rededup_solution_signals(iid, it=None, db=None):
+    """SAFETY NET for the ingest dedup. Ingest dedup can MISS a near-identical repeat because (a) the GLM classify
+    is slow (~30s), so two tags seconds apart don't see each other yet, and (b) it can't fold into a cluster whose
+    anchor was deleted (orphaned dupes). This re-dedups at read time: it folds every near-identical applied SOLUTION
+    signal (raw-text cosine ≥ DUPE) into the EARLIEST one — persisting `dupe_of` + bumping the anchor's count — so
+    the SAME comment shows ONCE with a rising count, never as separate rows. Idempotent (folded rows are skipped
+    next time) and cheap (only the live non-dupe solution signals). Returns the number folded. Never raises."""
+    try:
+        files = initiatives.files.list_files(iid, target=db)
+    except Exception:                                                # noqa: BLE001
+        return 0
+    sols = [f for f in files if isinstance(f.get("solution_meta"), dict)
+            and f["solution_meta"].get("applied") and f["solution_meta"].get("is_solution")
+            and not f["solution_meta"].get("dupe_of") and _sig_rawtext(f)]
+    if len(sols) < 2:
+        return 0
+    sols.sort(key=lambda f: (f.get("created_at") or "", f.get("id") or ""))   # the earliest is the stable anchor
+    # Fold by SAME-MEANING (the SOLUTION STATEMENT via EmbeddingGemma cosine ≥ SAME_SOLUTION + DeBERTa-NLI
+    # not-contradiction) — the SAME logic Validate→Correlations uses (_group_solution_signals), so "change the
+    # machine" and "get a new machine" fold even with different words, while distinct proposals (machine vs SOP)
+    # stay separate. Small cached models only (no big LLM). Falls back to the raw chat text when no statement.
+    def _stmt(f):
+        return (f["solution_meta"].get("statement") or "").strip() or _sig_rawtext(f)
+    vecs = _dec_embed([_stmt(f) for f in sols])
+    if vecs is None or len(vecs) != len(sols):
+        return 0
+    used = [False] * len(sols)
+    folded = 0
+    for i in range(len(sols)):
+        if used[i]:
+            continue
+        anchor = sols[i]
+        for j in range(i + 1, len(sols)):
+            if used[j]:
+                continue
+            if _decide_same_solution(_stmt(sols[i]), _stmt(sols[j]), _dec_cos(vecs[i], vecs[j])):
+                jm = sols[j]["solution_meta"]
+                try:
+                    initiatives.files.bump_solution_count(iid, anchor["id"], n=int(jm.get("count") or 1), target=db)
+                    initiatives.files.set_solution_meta(iid, sols[j]["id"], {
+                        "applied": True, "is_solution": False, "dupe_of": anchor["id"], "count": 0,
+                        "hash": jm.get("hash") or _decide_hash(_sig_rawtext(sols[j])),
+                        "kind": "dupe", "cls_v": _DECIDE_CLASSIFY_V}, target=db)
+                    used[j] = True
+                    folded += 1
+                except Exception as e:                               # noqa: BLE001
+                    print("re-dedup fold failed:", e)
+    return folded
 
 
 def _decide_classify_dedup(it, iid, fid, text, db):
@@ -4361,6 +4376,10 @@ def _maybe_label_signals(iid, it):
     except Exception:                                            # noqa: BLE001
         db = None
     viewer = _my_id()
+    try:                                                         # fold any near-identical solution signals the
+        _rededup_solution_signals(iid, it, db)                   # ingest dedup raced past (idempotent, cheap)
+    except Exception as e:                                       # noqa: BLE001
+        print("re-dedup pass failed:", e)
     pending = _decide_unlabeled_files(iid, db, viewer)
     if not pending:
         return
@@ -4515,25 +4534,26 @@ def _integrate_solution_clusters_into_decide(it, iid, db=None):
                 if isinstance(row, dict) and isinstance(row.get("solutions_src"), list):
                     src = [s for s in row["solutions_src"] if isinstance(s, dict)]   # refresh local view incl. the new one
                 changed += 1
+        # ONE attachment per CLUSTER (keyed by the anchor) — like a solution-signal with its ×count, the individual
+        # member signals nested so the UI can expand them. (Not one row per member.) Idempotent by the anchor.
         already = _attached_ids(target_sid)
-        for m in members:                                            # attach each member ONLY if not already attached (no write-on-read churn)
-            msid = (m.get("signal_id") or "").strip()
-            if not msid or msid in already or msid in dismissed_sigs:   # skip an attachment the PM deleted
-                continue
-            try:
-                # these signals PROPOSED this solution → strong support for it (green), unless a real verdict was
-                # already computed for them (preserve green/yellow/red; only the uncomputed default 'grey' → green)
-                mworth = m.get("worth") if m.get("worth") in ("green", "yellow", "red") else "green"
-                row = initiatives.attach_signal_to_solution(iid, target_sid, {
-                    "signal_id": msid, "relation": "aligns", "worth": mworth,
-                    "worth_score": None, "how": "", "count": int(m.get("count") or 1),
-                    "source": c.get("source") or "chat", "label": m.get("label") or "", "at": now}, target=db)
-                if isinstance(row, dict) and isinstance(row.get("solutions_src"), list):
-                    src = [s for s in row["solutions_src"] if isinstance(s, dict)]   # keep local view current
-                already.add(msid)
-                changed += 1
-            except Exception as e:                                   # noqa: BLE001
-                print("decide carry: attach failed:", e)
+        if anchor in already or anchor in dismissed_sigs:            # already attached, or the PM deleted it
+            continue
+        # the signals PROPOSED this solution → strong support (green) unless a real verdict was computed for them
+        cworth = next((m.get("worth") for m in members if m.get("worth") in ("green", "yellow", "red")), "green")
+        try:
+            row = initiatives.attach_signal_to_solution(iid, target_sid, {
+                "signal_id": anchor, "relation": "aligns", "worth": cworth, "worth_score": None, "how": "",
+                "count": int(c.get("count") or 1), "member_count": int(c.get("member_count") or len(members)),
+                "source": c.get("source") or "chat", "label": stmt,
+                "members": [{"signal_id": m.get("signal_id"), "label": m.get("label") or "", "count": int(m.get("count") or 1)}
+                            for m in members if m.get("signal_id")],
+                "at": now}, target=db)
+            if isinstance(row, dict) and isinstance(row.get("solutions_src"), list):
+                src = [s for s in row["solutions_src"] if isinstance(s, dict)]   # keep local view current
+            changed += 1
+        except Exception as e:                                       # noqa: BLE001
+            print("decide carry: attach failed:", e)
     return changed
 
 
@@ -4715,7 +4735,6 @@ def initiative_evidence_ep(iid: str):
     uncorrelated = _solutions_only(uncorrelated)
     return {"ok": True, "correlated": correlated, "uncorrelated": uncorrelated,
             "solution_clusters": sol_clusters,
-            "gate": _decide_gate_info(it),   # Proceed-to-Decide gate lives HERE (Validate → Correlations)
             "intro": {"total": (correlated or {}).get("count", 0) + (uncorrelated or {}).get("count", 0),
                       "correlated": (correlated or {}).get("count", 0),
                       "uncorrelated": (uncorrelated or {}).get("count", 0),
@@ -4790,12 +4809,11 @@ def initiative_mark_solution_cluster_ep(iid: str, req: SolutionClusterMark):
             initiative_mark_evidence_ep(iid, fid, EvidenceMark(marked=req.marked))
         except Exception as e:                                    # noqa: BLE001
             print("solution-cluster member mark failed:", e)
-    if req.marked and ids:                    # the marked cluster ACCUMULATES; it carries into Decide only once the
+    if req.marked and ids:                    # the marked cluster carries into Decide immediately (auto, no gate)
         _route_solution_cluster_to_decide(iid, {"anchor_signal_id": ids[0], "member_signal_ids": ids}, "marked")
-        try:                                  # PM has hit "Proceed to Decide" (else it just waits in the pending count)
+        try:
             it2 = initiatives.get_initiative(iid, detail=True) or it
-            if it2.get("decide_proceeded"):
-                _integrate_solution_clusters_into_decide(it2, iid)
+            _integrate_solution_clusters_into_decide(it2, iid)
         except Exception as e:                                        # noqa: BLE001
             print("decide carry on mark failed:", e)
     activity.record("initiative.solution_cluster_marked" if req.marked else "initiative.solution_cluster_unmarked",

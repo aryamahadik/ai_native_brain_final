@@ -348,11 +348,8 @@ def _shape(r, detail=False):
         out["solutions_v"] = _int(r.get("solutions_v"))
         out["solutions_polish"] = r.get("solutions_polish") if isinstance(r.get("solutions_polish"), dict) else {}
         out["current_solution_id"] = r.get("current_solution_id") or ""
-        # Decide GATE: the accumulated solution-clusters carry into Decide ONLY after the PM hits "Proceed to
-        # Decide" (decide_proceeded). decide_dismissed = cluster anchor signal-ids the PM removed from Decide
-        # (the carry skips them so they don't re-appear).
-        out["decide_proceeded"] = bool(r.get("decide_proceeded"))
-        out["decide_proceeded_at"] = r.get("decide_proceeded_at") or ""
+        # Decide curation: cluster anchor signal-ids / attachment signal-ids the PM REMOVED from Decide (the
+        # auto-carry skips them so they don't re-appear). (The carry is automatic — no proceed gate.)
         out["decide_dismissed"] = r.get("decide_dismissed") if isinstance(r.get("decide_dismissed"), list) else []
         out["decide_dismissed_signals"] = r.get("decide_dismissed_signals") if isinstance(r.get("decide_dismissed_signals"), list) else []
         out["sol_label_backfill_v"] = _int(r.get("sol_label_backfill_v"))   # one-time Decide-labeling backfill guard
@@ -626,18 +623,6 @@ def set_current_solution(iid, sid, target=None):
                 {"pcs": (sid or "")[:16], "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
     except Exception as e:
         print("[initiatives] set_current_solution failed:", e)
-        return None
-    return get_initiative(iid, target, detail=True)
-
-
-def set_decide_proceeded(iid, proceeded, target=None):
-    """Gate flag: the PM hit 'Proceed to Decide' → the accumulated solution-clusters may now carry into Decide."""
-    target = ensure_schema(target)
-    try:
-        _arcade(f"UPDATE {_TYPE} SET decide_proceeded=:pp, decide_proceeded_at=:pa, updated_at=:pup WHERE id=:id",
-                {"pp": bool(proceeded), "pa": (_now() if proceeded else ""), "pup": _now(), "id": iid}, target, kind="command")
-    except Exception as e:
-        print("[initiatives] set_decide_proceeded failed:", e)
         return None
     return get_initiative(iid, target, detail=True)
 
@@ -922,6 +907,32 @@ def add_signal_hypothesis(iid, hyp, target=None):
             print("[initiatives] add_signal_hypothesis failed:", e)
             return existing, ""
         return get_initiative(iid, target, detail=True), hid
+
+
+def remove_hypothesis(iid, hid, target=None):
+    """Remove a SIGNAL-BORN hypothesis (origin='signal' — the AI-suggested ones from new chat/meeting signals)
+    from hypotheses_src. The investigation's OWN hypotheses are NOT removable here. Clears the cards cache so the
+    next view re-derives. Returns the fresh detail row (unchanged on a miss / a non-signal hypothesis)."""
+    target = ensure_schema(target)
+    hid = (hid or "").strip()
+    if not hid:
+        return None
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("hypotheses_src") if isinstance(existing.get("hypotheses_src"), list) else []
+        hit = next((h for h in src if isinstance(h, dict) and h.get("id") == hid), None)
+        if hit is None or hit.get("origin") != "signal":   # only signal-born hypotheses are deletable
+            return existing
+        new_src = [h for h in src if not (isinstance(h, dict) and h.get("id") == hid)]
+        try:
+            _arcade(f"UPDATE {_TYPE} SET hypotheses_src=:psrc, hypotheses=:phyps, hypotheses_v=:phver, updated_at=:pup WHERE id=:id",
+                    {"psrc": new_src, "phyps": [], "phver": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] remove_hypothesis failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
 
 
 def bump_hypothesis_evidence(iid, hid, direction="for", signal_id=None, target=None):

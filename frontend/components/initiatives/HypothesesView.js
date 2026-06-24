@@ -12,7 +12,8 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getHypotheses, anchorHypothesis } from '@/lib/initiativesApi';
+import { getHypotheses, anchorHypothesis, removeHypothesis } from '@/lib/initiativesApi';
+import { toast, confirmDialog } from '@/lib/notify';
 
 // ── data colours (kept hardcoded per the theme rule — band only) ──
 const BAND_COLOR = { high: '#2f9e6b', medium: '#b8862f', low: '#8a8478' };
@@ -30,6 +31,7 @@ const G = {
   spark: <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" strokeLinejoin="round" />,
   plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
   minus: <path d="M5 12h14" strokeLinecap="round" />,
+  trash: <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-9 0l1 13a1 1 0 001 1h6a1 1 0 001-1l1-13" strokeLinecap="round" strokeLinejoin="round" />,
   dot: <circle cx="12" cy="12" r="3.2" />,
 };
 function Ic({ k, size = 14, fill = false }) {
@@ -60,7 +62,7 @@ function HypGauge({ pct, color }) {
   );
 }
 
-function Card({ h, open, onToggle, onAnchor, busy }) {
+function Card({ h, open, onToggle, onAnchor, onRemove, busy }) {
   const band = BAND_COLOR[h.band] || BAND_COLOR.low;
   const sols = h.solution_clusters || [];
   const hasMore = !!(h.rationale || h.evidence_count || h.counter_count || (h.statement_raw && h.statement_raw !== h.statement) || sols.length);
@@ -99,9 +101,17 @@ function Card({ h, open, onToggle, onAnchor, busy }) {
               <Ic k="spark" size={11} /> +{h.confidence_boost} from solutions
             </span>
           )}
-          <button type="button" className={`iv-hyp-anchor${h.anchored ? ' on' : ''}`} onClick={onAnchor} disabled={busy}>
-            <Ic k="anchor" size={13} /> {busy ? '…' : h.anchored ? 'Un-anchor' : 'Anchor'}
-          </button>
+          <div className="iv-hyp-actions">
+            <button type="button" className={`iv-hyp-anchor${h.anchored ? ' on' : ''}`} onClick={onAnchor} disabled={busy}>
+              <Ic k="anchor" size={13} /> {busy ? '…' : h.anchored ? 'Un-anchor' : 'Anchor'}
+            </button>
+            {h.origin === 'signal' && (
+              <button type="button" className="iv-hyp-remove" onClick={onRemove} disabled={busy}
+                title="Delete this AI-suggested hypothesis (the investigation's own can't be removed)" aria-label="Delete hypothesis">
+                <Ic k="trash" size={13} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -260,6 +270,20 @@ export default function HypothesesView({ iid }) {
     }
   };
 
+  const remove = async (h) => {
+    if (busyId || h.origin !== 'signal') return;
+    const ok = await confirmDialog(
+      `Delete the AI-suggested hypothesis “${(h.statement || '').slice(0, 110)}”? This can't be undone.`,
+      { title: 'Delete hypothesis?', confirmLabel: 'Delete', cancelLabel: 'Keep' });
+    if (!ok) return;
+    setBusyId(h.id);
+    try {
+      const res = await removeHypothesis(iid, h.id);
+      if (mounted.current && res && res.ok) { setData(res); toast('Hypothesis deleted.'); }
+    } catch (e) { if (mounted.current) toast(e.message || 'Could not delete the hypothesis.'); }
+    finally { if (mounted.current) setBusyId(null); }
+  };
+
   if (err) return <div className="iv-hyp"><div className="iv-hyp-error" role="alert">{err}</div></div>;
   if (!data) {
     return (
@@ -299,7 +323,7 @@ export default function HypothesesView({ iid }) {
       ) : (
         <div className="iv-hyp-list">
           {hyps.map((h) => (
-            <Card key={h.id} h={h} open={openId === h.id} busy={busyId === h.id}
+            <Card key={h.id} h={h} open={openId === h.id} busy={busyId === h.id} onRemove={() => remove(h)}
               onToggle={() => setOpenId(openId === h.id ? null : h.id)}
               onAnchor={() => toggleAnchor(h)} />
           ))}

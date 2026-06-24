@@ -67,6 +67,9 @@ function Attachment({ a, onDelete, busy }) {
   const w = WORTH[a.worth] || WORTH.grey;
   const rel = RELATION[a.relation] || RELATION.neither;
   const src = SRC[a.source] || SRC.chat;
+  const members = a.members || [];
+  const [open, setOpen] = useState(false);
+  const canExpand = members.length > 1;   // a cluster of several distinct signals → expand to see them
   return (
     <div className="iv-dec-att" style={{ borderLeftColor: w.color }}>
       <span className="iv-dec-att-dot" title={w.label} style={{ background: w.color }} aria-hidden="true" />
@@ -74,15 +77,31 @@ function Attachment({ a, onDelete, busy }) {
       <div className="iv-dec-att-main">
         <div className="iv-dec-att-top">
           <span className="iv-dec-att-label">{a.label || 'Signal'}</span>
-          {a.count > 1 && <span className="iv-dec-att-count">×{a.count}</span>}
+          {a.count > 1 && <span className="iv-dec-att-count" title={`${a.count} signals folded into this solution cluster`}>×{a.count}</span>}
           <span className="iv-dec-att-rel" style={{ color: rel.color, borderColor: `${rel.color}55` }}>{rel.label}</span>
           <span className="iv-dec-worth" title={w.label} style={{ color: w.color }}>{w.label}</span>
         </div>
         {a.how && <div className="iv-dec-att-how">{a.how}</div>}
+        {canExpand && (
+          <button type="button" className="iv-dec-att-expand" onClick={() => setOpen(!open)} aria-expanded={open}>
+            {open ? 'Hide signals' : `${members.length} signals in this cluster`} <Ic k="chev" size={12} />
+          </button>
+        )}
+        {open && canExpand && (
+          <div className="iv-dec-att-members">
+            {members.map((m, i) => (
+              <div key={m.signal_id || i} className="iv-dec-att-member">
+                <span className="iv-dec-att-member-ic" aria-hidden="true">💬</span>
+                <span className="iv-dec-att-member-label">{m.label || 'Signal'}</span>
+                {m.count > 1 && <span className="iv-dec-att-count">×{m.count}</span>}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       {onDelete && (
         <button type="button" className="iv-dec-att-del" onClick={onDelete} disabled={busy}
-          title="Remove this signal from the solution (won't be re-added)" aria-label="Remove attached signal">
+          title="Remove this solution cluster from the solution (won't be re-added)" aria-label="Remove attached cluster">
           <Ic k="trash" size={13} />
         </button>
       )}
@@ -236,27 +255,17 @@ export default function DecideView({ iid }) {
 
   const sols = data.solutions || [];
   const intro = data.intro || {};
-  const gate = data.gate || {};
 
   return (
     <div className="iv-dec">
       <p className="iv-dec-intro">
         The strongest <b>solutions</b> for this initiative — the default set generated from the investigation at
-        create, plus the validated solution clusters mapped in from Correlations. <b>Pick the one you'll pursue</b>
-        as your current solution; each attached signal carries a <b>worth verdict</b>.
+        create, plus the validated solution clusters that <b>auto-map in</b> from Correlations as signals arrive.
+        <b> Pick the one you'll pursue</b> as your current solution; each attached signal carries a <b>worth verdict</b>.
         {intro.count != null && (
           <span className="iv-dec-intro-meta"> · {intro.count} solution{intro.count === 1 ? '' : 's'}{intro.attached ? ` · ${intro.attached} attached signal${intro.attached === 1 ? '' : 's'}` : ''}</span>
         )}
       </p>
-
-      {/* The investigation's default solutions are ALWAYS here. The correlation/marked solution CLUSTERS only map
-          in once the PM hits "Proceed to Decide" in Validate — until then this just notes how many are waiting. */}
-      {gate.proceeded === false && gate.pending > 0 && (
-        <div className="iv-dec-pending">
-          <Ic k="bulb" size={15} />
-          <span><b>{gate.pending}</b> validated solution cluster{gate.pending === 1 ? '' : 's'} (correlated + marked evidence) {gate.pending === 1 ? 'is' : 'are'} waiting in <b>Validate → Correlations</b>. Hit <b>Proceed to Decide</b> there to map them into the solutions below.</span>
-        </div>
-      )}
 
       {sols.length > 0 && !intro.has_current && (
         <div className="iv-dec-pick">
