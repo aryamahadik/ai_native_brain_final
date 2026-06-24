@@ -146,7 +146,9 @@ function CodeAnalysisPanel({ ca }) {
   if (ca.status === 'analyzing') {
     return (
       <Section label="Code analysis">
-        <div className="act-ca-analyzing"><span className="act-ca-spin" /> Analyzing the codebase to locate the work…</div>
+        <div className="act-ca-analyzing"><span className="act-ca-spin" />
+          {ca.retry_note || 'Analyzing the codebase to locate the work…'}</div>
+        {ca.retry_note && <div className="act-ca-wait-sub">The provider is busy — staying idle and retrying automatically until it answers. No action needed.</div>}
       </Section>
     );
   }

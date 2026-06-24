@@ -263,15 +263,26 @@ def derive_identify(result, thread_id=None):
         signals.append({"id": sid, "label": (label or "")[:160], "integration": (integration or "")[:40],
                         "stream": (stream or "")[:60], "outcome": (outcome or "")[:20], "time": (time or "")[:25]})
 
-    recs = events.get("scope_records")
-    if not (isinstance(recs, list) and recs):
-        recs = _read_scope_cache(thread_id)
-    for r in (recs or []):
-        if isinstance(r, dict):
-            _add(r.get("id"), r.get("name") or r.get("label"), r.get("integration"), r.get("stream"), r.get("outcome"), r.get("time"))
+    # RELEVANT signals = the investigation's bounded evidence SUBGRAPH (the jury/PPR survivors stitched into a
+    # connected subgraph — on-topic BY CONSTRUCTION). We cluster ONLY these, NOT the broad scope_records
+    # telemetry: scope_records is the IMPACT-measurement scope and over-pulls unrelated events (e.g. random
+    # github push/delete events from other repos) that are pure NOISE for the signal clusters. Impact counts
+    # still come from the event AGGREGATES (events.*) downstream, so nothing is lost — the clusters just stay
+    # ABOUT the initiative instead of dragging in every signal the scan happened to touch.
     for n in (((result.get("subgraph") or {}).get("nodes")) or []):
         if isinstance(n, dict) and n.get("type") == "signal":
-            _add(n.get("id"), n.get("label"), n.get("integration"), n.get("stream"), "", "")
+            _add(n.get("id"), n.get("label"), n.get("integration"), n.get("stream"),
+                 n.get("outcome") or "", n.get("time") or "")
+    if not signals:
+        # FALLBACK only when the investigation surfaced NO relevant subgraph signals (a sparse case) — then use
+        # the scoped records so the Identify view isn't empty. (A healthy investigation always has survivors.)
+        recs = events.get("scope_records")
+        if not (isinstance(recs, list) and recs):
+            recs = _read_scope_cache(thread_id)
+        for r in (recs or []):
+            if isinstance(r, dict):
+                _add(r.get("id"), r.get("name") or r.get("label"), r.get("integration"),
+                     r.get("stream"), r.get("outcome"), r.get("time"))
     signals_total = len(signals)
     # cluster over the FULL scoped set (capped at CLUSTER_MAX, the cache cap) — not the 120 display cap,
     # so clusters reflect the real population; full per-signal detail is fetched on demand by id later.
@@ -535,6 +546,32 @@ def update_initiative(iid, patch, target=None):
         print("[initiatives] update failed:", e)
         return existing
     return get_initiative(iid, target)
+
+
+def refresh_identify(iid, ident, clusters, validate, target=None):
+    """Re-derive ONLY the Identify substrate (signal clusters + signals list + signals_total + source mix +
+    validate graph) on an EXISTING initiative from a freshly-posted investigation result — used when 'Generate
+    initiative' is re-run for a thread that already produced one. Preserves EVERYTHING else (Decide solutions,
+    current_solution_id, stage, Act, owner, problem statement, hypotheses). Neutral SET params; ArcadeDB stores
+    the list/map natively. Returns the fresh DETAIL row, or None on failure."""
+    target = ensure_schema(target)
+    existing = get_initiative(iid, target)
+    if not existing:
+        return None
+    ident = ident or {}
+    params = {"id": iid, "pup": _now(),
+              "pcl": clusters if isinstance(clusters, list) else [],
+              "psl": ident.get("signals_list") if isinstance(ident.get("signals_list"), list) else [],
+              "pst": _int(ident.get("signals_total")),
+              "psm": ident.get("source_mix") if isinstance(ident.get("source_mix"), list) else [],
+              "pval": validate if isinstance(validate, dict) else {}}
+    try:
+        _arcade(f"UPDATE {_TYPE} SET clusters=:pcl, signals_list=:psl, signals_total=:pst, source_mix=:psm, "
+                f"validate=:pval, updated_at=:pup WHERE id=:id", params, target, kind="command")
+    except Exception as e:
+        print("[initiatives] refresh_identify failed:", e)
+        return None
+    return get_initiative(iid, target, detail=True)
 
 
 def set_hypotheses(iid, hyps, target=None, touch=False, version=None, polish=None):

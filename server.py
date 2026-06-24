@@ -3022,10 +3022,34 @@ def _build_validate_confidence(result, ident):
 _initiative_create_lock = threading.Lock()   # serialize the one-per-investigation re-check + insert (atomic)
 
 
+def _maybe_refresh_existing(existing, req):
+    """Re-clicking 'Generate initiative' for a thread that ALREADY produced one → REFRESH its Identify substrate
+    (re-cluster from the RELEVANT subgraph signals — fixing a stale/noisy cluster set) from the freshly-posted
+    investigation result, preserving Decide/Act/stage/owner. Returns a success response, or None to fall through
+    to the normal 'exists' refusal (e.g. no usable result payload)."""
+    result = req.result or {}
+    sg = result.get("subgraph") if isinstance(result.get("subgraph"), dict) else {}
+    if not sg.get("nodes"):     # no real investigation payload to re-derive from → keep the 1:1 refusal
+        return None
+    try:
+        name = existing.get("name") or _generate_initiative_title(result)
+        ident = initiatives.derive_identify(result, thread_id=req.thread_id)
+        clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+        validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
+                    "confidence": _build_validate_confidence(result, ident)}
+        fresh = initiatives.refresh_identify(existing.get("id"), ident, clusters, validate)
+        if fresh:
+            return {"ok": True, "initiative": fresh, "refreshed": True}
+    except Exception as e:
+        print("refresh existing identify failed:", e)
+    return None
+
+
 @app.post("/api/initiatives")
 def create_initiative_ep(req: InitiativeCreate):
-    # ONE initiative per investigation: if this thread already produced one, refuse — the user must delete
-    # the old one to recreate. (Keeps the investigation→initiative mapping 1:1, which the chat relies on.)
+    # ONE initiative per investigation: if this thread already produced one, REFRESH its Identify substrate from
+    # the re-posted result (re-cluster on the relevant signals) instead of creating a duplicate. (Keeps the
+    # investigation→initiative mapping 1:1, which the chat relies on, while letting a re-generate fix the clusters.)
     tid = (req.thread_id or "").strip()
     def _exists_resp(ex):
         return {"ok": False, "error": "exists", "existing": {"id": ex.get("id"), "name": ex.get("name")}}
@@ -3035,7 +3059,7 @@ def create_initiative_ep(req: InitiativeCreate):
         except Exception:
             existing = None
         if existing:
-            return _exists_resp(existing)
+            return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
     try:
         result = req.result or {}
         name = _generate_initiative_title(result)
@@ -3058,7 +3082,7 @@ def create_initiative_ep(req: InitiativeCreate):
             if tid:
                 existing = initiatives.find_by_thread(tid)
                 if existing:
-                    return _exists_resp(existing)
+                    return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
             it = initiatives.create_from_investigation({
                 "result": result, "product_id": req.product_id,
                 "thread_id": req.thread_id, "message_id": req.message_id, "name": name,

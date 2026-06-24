@@ -9,6 +9,8 @@ git/Sentry producer (poll/webhook); for now it's driveable manually (also how th
 import os
 import re
 import json
+import time
+import random
 import threading
 
 import httpx
@@ -92,16 +94,54 @@ _CODE_MODEL = _CODE_MODELS.get((os.environ.get("ACT_CODE_MODEL", "kimi") or "kim
                                _CODE_MODELS["kimi"])
 
 
-def _llm(messages, max_tokens=800, model="openai/gpt-oss-120b"):
-    """One non-streaming NVIDIA chat call (replicated here so act/ never imports server → no circular import)."""
+# ── rate-limit handling for the code-analysis pipeline (429 → wait & retry, never fabricate) ──
+# Short retry for SYNC calls (classify/decompose — can't hang the request long); the ASYNC code-analysis
+# pipeline retries the WHOLE run for as long as it takes (see _spawn_code_analysis). All env-tunable.
+_ACT_RETRY_MAX = int(os.environ.get("ACT_CODE_RETRY_MAX", "40"))      # async pipeline: max wait-and-retry rounds
+_ACT_RETRY_BASE = float(os.environ.get("ACT_CODE_RETRY_BASE", "20"))  # async pipeline: base backoff seconds
+_ACT_RETRY_CAP = float(os.environ.get("ACT_CODE_RETRY_CAP", "120"))   # async pipeline: backoff cap seconds
+
+
+def _is_rate_limited(exc):
+    """True if an exception is a provider rate-limit / overload (429, or a transient 5xx we should wait out)."""
+    s = str(exc).lower()
+    if "429" in s or "too many request" in s or "rate limit" in s or "overload" in s:
+        return True
+    if re.search(r"\bhttp 5\d\d\b", s) or "503" in s or "502" in s:
+        return True
+    resp = getattr(exc, "response", None)
+    code = getattr(resp, "status_code", None)
+    return code == 429 or (isinstance(code, int) and 500 <= code < 600)
+
+
+def _llm(messages, max_tokens=800, model="openai/gpt-oss-120b", retries=4):
+    """One non-streaming NVIDIA chat call (replicated here so act/ never imports server → no circular import).
+    Retries a FEW times on a 429 / transient 5xx so a momentary rate-limit doesn't blow up a sync call; a SUSTAINED
+    limit still raises (the async code-analysis pipeline then waits it out and retries the whole run)."""
     body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1.0,
             "max_tokens": max_tokens, "stream": False, "reasoning_effort": "medium"}
     headers = {"Authorization": f"Bearer {_NVIDIA_KEY}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=75.0, write=10.0, pool=10.0)) as c:
-        r = c.post(_NVIDIA_URL, headers=headers, json=body)
-        r.raise_for_status()
-        d = r.json()
-        return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    last = None
+    for attempt in range(max(1, retries)):
+        try:
+            with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=75.0, write=10.0, pool=10.0)) as c:
+                r = c.post(_NVIDIA_URL, headers=headers, json=body)
+                if r.status_code == 429 or 500 <= r.status_code < 600:
+                    last = RuntimeError(f"HTTP {r.status_code}: {r.text[:160]}")
+                    if attempt < retries - 1:
+                        time.sleep(min(8.0, 0.5 * (2 ** attempt)) + random.uniform(0, 1.0))
+                        continue
+                    raise last
+                r.raise_for_status()
+                d = r.json()
+                return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        except (httpx.TransportError, httpx.TimeoutException) as e:
+            last = e
+            if attempt < retries - 1:
+                time.sleep(min(8.0, 0.5 * (2 ** attempt)) + random.uniform(0, 1.0))
+                continue
+            raise
+    raise last or RuntimeError("llm call failed")
 
 
 def _classify_flow(statement, solution):
@@ -370,22 +410,50 @@ def _spawn_code_analysis(iid, tid, solution, initiative, focus=""):
     user = actx.active_user() if actx else None
     sol, it = dict(solution or {}), dict(initiative or {})
 
+    def _mark_waiting(attempt, delay):
+        """Keep the task in 'analyzing' but tell the UI we're waiting out a rate limit (never mark it failed)."""
+        try:
+            t = store.get_task(tid, target=db)
+            if not t:
+                return
+            ca = dict(t.get("code_analysis") if isinstance(t.get("code_analysis"), dict) else {})
+            ca.update({"status": "analyzing", "attempt": attempt,
+                       "retry_note": f"The code model is rate-limited — waiting {int(delay)}s and retrying "
+                                     f"(attempt {attempt})…"})
+            t["code_analysis"] = ca
+            store.persist_task(t, target=db)
+        except Exception:
+            pass
+
     def _run():
         if actx:
             actx.set_active(db, kg, wid, user)   # re-bind: a fresh thread does NOT inherit request contextvars
         try:
-            try:
-                issues = _synthesize_issues(sol, it, focus)
-                summary, located = _locate_code(issues, focus, repo=_act_code_repo(it))
-                status, err = "done", ""
-            except Exception as e:               # the thread must NEVER raise
-                issues, summary, located, status, err = [], "", [], "failed", str(e)[:300]
+            issues, summary, located, status, err = [], "", [], "failed", "analysis_incomplete"
+            attempt = 0
+            while True:                          # WAIT-AND-RETRY on a 429: stay idle and try again until it answers
+                attempt += 1
+                try:
+                    issues = _synthesize_issues(sol, it, focus)
+                    summary, located = _locate_code(issues, focus, repo=_act_code_repo(it))
+                    status, err = "done", ""
+                    break
+                except Exception as e:           # the thread must NEVER raise
+                    if _is_rate_limited(e) and attempt < _ACT_RETRY_MAX:
+                        delay = min(_ACT_RETRY_CAP, _ACT_RETRY_BASE * (1.5 ** min(attempt - 1, 8))) + random.uniform(0, 3)
+                        _mark_waiting(attempt, delay)
+                        print(f"[act] code-analysis rate-limited (attempt {attempt}) — waiting {int(delay)}s", flush=True)
+                        time.sleep(delay)
+                        continue
+                    status = "failed"
+                    err = (("still rate-limited after retries: " if _is_rate_limited(e) else "") + str(e))[:300]
+                    break
             task = store.get_task(tid, target=db)
             if not task:
                 return
             prev = task.get("code_analysis") if isinstance(task.get("code_analysis"), dict) else {}
             task["code_analysis"] = {"status": status, "grounded_issues": issues, "located": located,
-                                     "summary": summary, "source": "code_agent",
+                                     "summary": summary, "source": "code_agent", "retry_note": "", "attempt": attempt,
                                      "started_at": prev.get("started_at") or store._now(),
                                      "finished_at": store._now(), "error": err}
             store.persist_task(task, target=db)
