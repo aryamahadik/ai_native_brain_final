@@ -6,8 +6,9 @@ import { toast } from '@/lib/notify';
 import { Ic } from './icons';
 import { FLOW_COLUMNS, AUTO_COLUMNS, STATUS_LABEL, FLOW_META, PRIORITY_META, ActAvatar, isClosed, childrenOf } from './util';
 
-export default function BoardView({ tasks, flow, onOpen, onTransition }) {
+export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition }) {
   const [drag, setDrag] = useState(null);
+  const tree = allTasks || tasks;
   const cols = FLOW_COLUMNS[flow] || FLOW_COLUMNS.tech;
   const auto = AUTO_COLUMNS[flow] || new Set();
 
@@ -47,7 +48,7 @@ export default function BoardView({ tasks, flow, onOpen, onTransition }) {
             </div>
             <div className="act-col-body">
               {(byCol[c] || []).map((t) => (
-                <Card key={t.id} t={t} tasks={tasks} onOpen={onOpen}
+                <Card key={t.id} t={t} tasks={tree} onOpen={onOpen}
                   draggable={!auto.has(t.status) || c === 'todo'}
                   onDragStart={() => setDrag(t)} />
               ))}
@@ -65,11 +66,13 @@ function Card({ t, tasks, onOpen, draggable, onDragStart }) {
   const pm = PRIORITY_META[t.priority] || PRIORITY_META.medium;
   const kids = childrenOf(t.id, tasks);
   const openBugs = kids.filter((k) => k.kind === 'subbug' && !isClosed(k)).length;
-  const blocked = (t.cross_flags || []).includes('blocked') || (t.blocked_by || []).length > 0;
+  const blocked = (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress') || (t.blocked_by || []).length > 0;
   const regression = (t.sched?.cause || {}).kind === 'regression';
   return (
-    <div className={`act-card${regression ? ' act-card--reg' : ''}`} draggable={draggable}
-      onDragStart={onDragStart} onClick={() => onOpen(t)} role="button" tabIndex={0}>
+    <div className={`act-card${regression ? ' act-card--reg' : ''}${blocked ? ' act-card--blocked' : ''}`} draggable={draggable}
+      onDragStart={onDragStart} onClick={() => onOpen(t)} role="button" tabIndex={0}
+      style={{ '--prio': pm.color }}>
+      <div className="act-card-edge" style={{ background: pm.color }} />
       <div className="act-card-top">
         <span className="act-card-ref">{t.task_ref}</span>
         <span className="act-card-prio" style={{ color: pm.color }} title={`${pm.label} priority`}>
@@ -82,7 +85,7 @@ function Card({ t, tasks, onOpen, draggable, onDragStart }) {
         {blocked && <span className="act-chip act-chip--block"><Ic k="link" size={10} /> blocked</span>}
         {openBugs > 0 && <span className="act-chip act-chip--bug"><Ic k="bug" size={10} /> {openBugs}</span>}
         <span className="act-card-spacer" />
-        {t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : <span className="act-av-empty" />}
+        {t.assignee?.id ? <ActAvatar person={t.assignee} size={22} /> : <span className="act-av-empty" />}
       </div>
     </div>
   );

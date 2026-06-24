@@ -23,6 +23,8 @@ const P = {
   trash: 'M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13',
   chevron: 'M9 6l6 6-6 6',
   warn: 'M12 4l9 16H3l9-16zM12 10v4M12 17v.5',
+  funnel: 'M4 5h16l-6 7v6l-4 2v-8L4 5z',
+  rings: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
   calendar: 'M4 6h16v15H4zM4 10h16M8 3v4M16 3v4',
   rocket: 'M5 19c1-3 3-5 6-6M14 5c4 0 5 4 5 5-3 1-5 3-6 6-2-1-4-3-5-5 3-1 5-3 6-6zM9 15l-3 3',
   edit: 'M4 20h4l11-11-4-4L4 16zM14 5l4 4',

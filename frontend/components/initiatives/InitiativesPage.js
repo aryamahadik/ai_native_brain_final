@@ -13,8 +13,10 @@ import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
 import DecideView from './DecideView';
 import FilesView from './FilesView';
+import ActTab from '@/components/act/ActTab';
 import Dropdown from '@/components/ui/Dropdown';
 import './initiatives.css';
+import '@/components/act/act.css';
 import { confirmDialog, toast } from '@/lib/notify';
 
 // react-force-graph is client-only (canvas/window) — load with SSR off, like the Graph section.
@@ -765,8 +767,9 @@ function InitiativeDetail({ id, onBack, onNavigate, members }) {
             {tab === 'Identify' && <IdentifyTab data={data} onOpenCluster={setOpenCluster} />}
             {tab === 'Validate' && <ValidateTab data={data} />}
             {tab === 'Decide' && <DecideView iid={id} />}
+            {tab === 'Act' && <ActTab data={data} members={members} onInitiativeUpdated={setData} />}
             {tab === 'Files' && <FilesView iid={id} onInitiativeUpdated={setData} />}
-            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && tab !== 'Decide' && tab !== 'Files' && <ComingSoon label={tab} />}
+            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && tab !== 'Decide' && tab !== 'Act' && tab !== 'Files' && <ComingSoon label={tab} />}
           </div>
         </>
       )}

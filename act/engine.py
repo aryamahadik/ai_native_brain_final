@@ -283,6 +283,14 @@ def recompute(iid):
     busy = availability.build_people_busy(person_ids)
     scheduler.schedule(meta, tasks, busy)
     store.persist_many(tasks)
+    # timebox warning — the PLANNED span exceeds the timebox (~2 weeks) → an amber build-time signal, distinct
+    # from the computed RED (completion past target). Set before rollup so rollup reads the fresh flag.
+    tb = dict(meta.get("timebox") or {})
+    span = scheduler.working_days_span(tb.get("start"), tasks)
+    warn = span > int(tb.get("days") or 14)
+    tb["warn"] = warn
+    tb["warn_msg"] = f"Planned to run {span} working days — past the {tb.get('days', 14)}-day timebox." if warn else ""
+    meta = store.upsert_meta(iid, {"timebox": tb})
     rl = scheduler.rollup(meta, tasks)
     store.upsert_meta(iid, {"rollup": rl, "schedule_status": rl.get("state", "on_track")})
     return tasks, rl

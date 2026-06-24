@@ -299,6 +299,24 @@ def critical_chain(tasks):
     return chain
 
 
+def working_days_span(start, tasks):
+    """Working (Mon-Fri) days from the timebox start to the latest planned end across tasks."""
+    s = _parse(start) or _now_dt()
+    ends = [_parse((t.get("sched") or {}).get("planned_ends_at")) for t in tasks]
+    ends = [e for e in ends if e]
+    if not ends:
+        return 0
+    end = max(ends)
+    if end <= s:
+        return 0
+    d, n = s.date(), 0
+    while d < end.date():
+        if d.weekday() < 5:
+            n += 1
+        d = d + timedelta(days=1)
+    return n
+
+
 def rollup(meta, tasks):
     ends = [_parse((t.get("sched") or {}).get("planned_ends_at")) for t in tasks]
     ends = [e for e in ends if e]
