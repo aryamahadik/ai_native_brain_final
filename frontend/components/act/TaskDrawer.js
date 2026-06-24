@@ -95,6 +95,8 @@ export default function TaskDrawer({ task, tasks, members, onClose, onChanged })
             <BlockedBy t={t} tasks={tasks} onChanged={onChanged} />
           </Section>
 
+          {t.flow === 'tech' && t.code_analysis && t.code_analysis.status && t.code_analysis.status !== 'none' &&
+            <CodeAnalysisPanel ca={t.code_analysis} />}
           {t.flow === 'tech' && <GitPanel t={t} onChanged={onChanged} />}
           {t.flow === 'tech' && t.status === 'verifying' && <VerifyPanel t={t} onChanged={onChanged} />}
 
@@ -136,6 +138,47 @@ function Section({ label, children }) {
 }
 function Field({ label, children }) {
   return <div className="act-dr-field"><span className="act-dr-fl">{label}</span><div className="act-dr-fv">{children}</div></div>;
+}
+
+// Technical-task code analysis: the grounded issues + the located code (file:line) the agent found, with an
+// "analyzing…" state while the background pipeline runs.
+function CodeAnalysisPanel({ ca }) {
+  if (ca.status === 'analyzing') {
+    return (
+      <Section label="Code analysis">
+        <div className="act-ca-analyzing"><span className="act-ca-spin" /> Analyzing the codebase to locate the work…</div>
+      </Section>
+    );
+  }
+  if (ca.status === 'failed') {
+    return <Section label="Code analysis"><div className="act-muted">Analysis didn’t complete{ca.error ? ` (${ca.error})` : '.'}</div></Section>;
+  }
+  const issues = ca.grounded_issues || [];
+  const located = ca.located || [];
+  return (
+    <Section label="Code analysis">
+      {issues.length > 0 && (
+        <Field label="Grounded issues">
+          <ul className="act-ca-issues">{issues.map((g, i) => <li key={i}>{g}</li>)}</ul>
+        </Field>
+      )}
+      {located.length > 0 && (
+        <Field label="Located code">
+          <div className="act-ca-loc">
+            {located.map((l, i) => (
+              <div key={i} className="act-ca-locrow">
+                <code className="act-ca-file">{l.file}{l.line ? `:${l.line}` : ''}</code>
+                {l.symbol ? <span className="act-ca-sym"> · {l.symbol}</span> : null}
+                {l.why ? <span className="act-ca-why"> — {l.why}</span> : null}
+              </div>
+            ))}
+          </div>
+        </Field>
+      )}
+      {ca.summary && <Field label="Summary"><div className="act-ca-sum">{ca.summary}</div></Field>}
+      {!issues.length && !located.length && !ca.summary && <div className="act-muted">No code located.</div>}
+    </Section>
+  );
 }
 
 function TitleEditor({ t, onChanged }) {

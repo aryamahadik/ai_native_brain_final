@@ -145,14 +145,17 @@ def _salvage_leaked(text):
 #   `tool_calls` field — MiniMax M3 intermittently prints `<invoke name="read_file"><path>…</path></invoke>`
 #   with `]<]minimax[>[` separator artifacts; others use `<function=name>{json}</function>`). We PARSE these
 #   so the tool still executes, and STRIP any residual markup so it NEVER pollutes the answer. ──────────────
-_LEAK_HEAD_RX = re.compile(r"<\s*tool_call|<\s*invoke\b|<\s*function\s*=|\]<\]\w+\[>\[|<\|tool", re.I)
+# `functions.<name>:<n> {json}` is how Kimi K2.6 (NVIDIA) intermittently LEAKS a tool call as text instead of
+# the structured tool_calls field — the `:<digit> {` makes it unambiguous (never appears in real prose).
+_LEAK_HEAD_RX = re.compile(r"<\s*tool_call|<\s*invoke\b|<\s*function\s*=|\]<\]\w+\[>\[|<\|tool|functions\.[\w.\-]+:\d+\s*\{", re.I)
 # MID-STREAM (after prose) uses ONLY the unambiguous leak markers — a bare `<invoke>` mid-text can be a
 # code answer EXPLAINING tool syntax, but the `]<]minimax[>[` separator / `<tool_call>` wrapper / `<|tool`
 # never appear in real prose. Keeps the post-prose detector from eating a legitimate explanation.
-_LEAK_MID_RX = re.compile(r"\]<\]\w+\[>\[|<\s*tool_call|<\s*function\s*=|<\|tool", re.I)
+_LEAK_MID_RX = re.compile(r"\]<\]\w+\[>\[|<\s*tool_call|<\s*function\s*=|<\|tool|functions\.[\w.\-]+:\d+\s*\{", re.I)
 _XML_INVOKE_RX = re.compile(r'<invoke\s+name=["\']?([\w.\-]+)["\']?\s*>(.*?)</invoke>', re.I | re.S)
 _XML_PARAM_RX = re.compile(r'<([\w.\-]+)\s*>(.*?)</\1>', re.S)
 _FUNC_RX = re.compile(r'<function\s*=\s*["\']?([\w.\-]+)["\']?\s*>(.*?)</function>', re.I | re.S)
+_FUNC_DOT_RX = re.compile(r'functions\.([\w.\-]+):\d+\s*(\{[\s\S]*?\})')   # Kimi leak: functions.tool:0 {json}
 
 
 def _strip_special(text):
@@ -205,6 +208,16 @@ def _parse_xml_calls(text):
             except Exception:                              # noqa: BLE001
                 args = {}
             calls.append({"id": f"fn_{len(calls)}", "name": name, "arguments": json.dumps(args)})
+    if not calls:
+        for m in _FUNC_DOT_RX.finditer(t):                  # functions.name:0 {json}  (Kimi K2.6 NVIDIA leak)
+            name = m.group(1)
+            if not registry.has(name):
+                continue
+            try:
+                args = json.loads(m.group(2))
+            except Exception:                              # noqa: BLE001
+                args = {}
+            calls.append({"id": f"fd_{len(calls)}", "name": name, "arguments": json.dumps(args)})
     return calls or None
 
 
@@ -215,6 +228,7 @@ def _strip_tool_markup(text):
     t = re.sub(r"<tool_call>.*?</tool_call>", "", t, flags=re.S | re.I)
     t = re.sub(r"<invoke\s+name=.*?</invoke>", "", t, flags=re.S | re.I)
     t = re.sub(r"<function\s*=.*?</function>", "", t, flags=re.S | re.I)
+    t = re.sub(r"functions\.[\w.\-]+:\d+\s*\{[\s\S]*?\}", "", t)  # Kimi functions.tool:0 {json} leak
     t = re.sub(r"</?tool_call>|</?invoke>", "", t, flags=re.I)   # stray unmatched wrappers
     return t.strip()
 

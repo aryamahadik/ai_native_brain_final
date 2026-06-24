@@ -6,6 +6,12 @@ active DB automatically). All mutations are POST/DELETE (no PATCH — CORS). Bes
 The incoming-data wire is OPEN: /api/act/hooks/{kind} feeds act.autostate.apply_event(...) — ready for a future
 git/Sentry producer (poll/webhook); for now it's driveable manually (also how the auto-bug loop is demoed).
 """
+import os
+import re
+import json
+import threading
+
+import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -20,6 +26,12 @@ try:
     import activity
 except Exception:
     activity = None
+
+# the in-process code-analysis agent (ripgrep/python-walk tools, no torch) — see _spawn_code_analysis below.
+try:
+    import agentloop
+except Exception:  # pragma: no cover
+    agentloop = None
 
 
 def _me():
@@ -46,6 +58,268 @@ def _cascade(iid, meta):
                 t[k] = meta.get(k); changed = True
         if changed:
             store.persist_task(t)
+
+
+# ── TECHNICAL task → code-analysis pipeline (grounded issues → locate code → finalize the task) ──────────
+# Runs OFF-REQUEST on a daemon thread (a slow agent run must never block the HTTP request). The task is created
+# immediately with code_analysis.status='analyzing'; the thread re-binds the workspace contextvar (a fresh
+# thread does NOT inherit contextvars), synthesizes issues, runs the in-process code agent to LOCATE the code,
+# and persists the result (status→done|failed). The frontend polls until status leaves 'analyzing'.
+_NVIDIA_URL = os.environ.get("NVIDIA_CHAT_URL", "https://integrate.api.nvidia.com/v1/chat/completions")
+_NVIDIA_KEY = os.environ.get("NVIDIA_API_KEY", "")
+_CODE_TOOLS = ["code_search", "read_file", "list_dir", "find_files", "code_outline"]
+# WHICH codebase the analysis runs against. Default = this app's own repo (CODE_AGENT_ROOT). Set ACT_CODE_REPO
+# (a https github/gitlab/… URL → the agent clones it; OR an absolute local path) to point the analysis at the
+# USER'S PRODUCT codebase — otherwise it can only find features that exist in THIS repo. An initiative may also
+# carry its own `code_repo` which overrides the env.
+_GIT_URL_RX = re.compile(r"^https://(www\.)?(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|gitea\.com)/", re.I)
+
+
+def _act_code_repo(initiative=None):
+    return ((initiative or {}).get("code_repo") or os.environ.get("ACT_CODE_REPO", "") or "").strip()
+
+
+# Which model drives the agentic code analysis. DEFAULT = Kimi K2.6 (per request; it tool-calls correctly under
+# the lane="agentic" prompt — same as the chat agent). Swap via ACT_CODE_MODEL=kimi|gpt-oss|glm.
+_CODE_MODELS = {
+    "kimi": {"provider": "nvidia", "id": "moonshotai/kimi-k2.6", "max_tokens": 262144, "extra": {}},
+    "gpt-oss": {"provider": "nvidia", "id": "openai/gpt-oss-120b", "max_tokens": 131072,
+                "extra": {"reasoning_effort": "medium"}},
+    "glm": {"provider": "nvidia", "id": "z-ai/glm-5.1", "max_tokens": 131072,
+            "extra": {"chat_template_kwargs": {"enable_thinking": True}}},
+}
+_CODE_MODEL = _CODE_MODELS.get((os.environ.get("ACT_CODE_MODEL", "kimi") or "kimi").strip().lower(),
+                               _CODE_MODELS["kimi"])
+
+
+def _llm(messages, max_tokens=800, model="openai/gpt-oss-120b"):
+    """One non-streaming NVIDIA chat call (replicated here so act/ never imports server → no circular import)."""
+    body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1.0,
+            "max_tokens": max_tokens, "stream": False, "reasoning_effort": "medium"}
+    headers = {"Authorization": f"Bearer {_NVIDIA_KEY}", "Content-Type": "application/json"}
+    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=75.0, write=10.0, pool=10.0)) as c:
+        r = c.post(_NVIDIA_URL, headers=headers, json=body)
+        r.raise_for_status()
+        d = r.json()
+        return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+
+
+def _classify_flow(statement, solution):
+    """LLM flow-type classification (the keyword heuristic misses UI tasks like 'disable the Apply Pay button').
+    'tech' = needs CODE changes; 'design' = visual/UX; 'nontech' = process/comms/docs. Returns '' on error so the
+    caller falls back to the heuristic draft flow. ONE short call — the user expects an LLM in task creation."""
+    if not _NVIDIA_KEY:
+        return ""
+    txt = f"{statement}\n{(solution or {}).get('detail', '')}"[:1200]
+    sys = ("Classify a product task into ONE flow. 'tech' = needs CODE changes (UI buttons/components, styling, "
+           "frontend, backend, API, schema, logic — e.g. 'disable the Apply Pay button' is tech). 'design' = "
+           "visual/UX design with no code. 'nontech' = process, comms, docs, ops, research. Reply with ONLY one "
+           "word: tech, design, or nontech.")
+    try:
+        out = _llm([{"role": "system", "content": sys}, {"role": "user", "content": txt}], max_tokens=200).lower()
+    except Exception:
+        return ""
+    for f in ("nontech", "design", "tech"):   # check nontech/design first ('nontech' contains 'tech')
+        if f in out:
+            return f
+    return ""
+
+
+def _synthesize_issues(solution, initiative, focus=""):
+    """ONE LLM call: combine THIS solution + the OTHER solutions on the initiative → concrete engineering issues."""
+    others = [s for s in (initiative.get("solutions_src") or []) if isinstance(s, dict) and s.get("id") != solution.get("id")]
+    others_txt = "\n".join(f"- {s.get('statement', '')}: {(s.get('detail') or '')[:200]}" for s in others) or "(none)"
+    prob = initiative.get("problem_statement") if isinstance(initiative.get("problem_statement"), dict) else {}
+    sys = ("You are a senior engineer. Given a chosen solution and the other candidate solutions for the same "
+           "initiative, produce the concrete ENGINEERING ISSUES to address in the codebase. Refer to UI elements "
+           "by their EXACT user-facing text/label as a person would see it (e.g. 'the Add to Act button', 'the "
+           "Apply Pay button') — do NOT invent code symbol/component names like 'AddToActButton'. Each issue: what "
+           "to find + what to change. Output ONLY JSON: {\"issues\":[\"...\",\"...\"]}. Give 3-8 issues, each one "
+           "sentence. No prose, no code fences.")
+    usr = (f"Initiative: {initiative.get('name', '')}\nProblem: {prob.get('what', '')}\n\n"
+           f"THE TASK TO BUILD: {focus or solution.get('statement', '')}\n\n"
+           f"CHOSEN SOLUTION:\n{solution.get('statement', '')}\n{solution.get('detail', '')}\n\n"
+           f"OTHER SOLUTIONS:\n{others_txt}")
+    out = _llm([{"role": "system", "content": sys}, {"role": "user", "content": usr}], max_tokens=700)
+    out = re.sub(r"^```(?:json)?|```$", "", out.strip()).strip()
+    try:
+        issues = (json.loads(out) or {}).get("issues") or []
+    except Exception:
+        issues = [ln.strip("-• ").strip() for ln in out.splitlines() if ln.strip()][:8]
+    return [str(i).strip()[:400] for i in issues if str(i).strip()][:8]
+
+
+_NOTFOUND_RX = re.compile(r"unable to (?:locate|find)|couldn'?t (?:find|locate|compose)|could not (?:find|locate)"
+                          r"|no (?:source )?code|not found in", re.I)
+
+
+def _located_from_json(text):
+    """The agent's OWN {"located":[...]} block — authoritative."""
+    m = re.search(r"\{[\s\S]*\"located\"[\s\S]*\}", text or "")
+    if not m:
+        return []
+    try:
+        arr = (json.loads(m.group(0)) or {}).get("located") or []
+    except Exception:
+        return []
+    out, seen = [], set()
+    for it in arr:
+        if isinstance(it, dict) and it.get("file") and str(it.get("file")) not in seen:
+            seen.add(str(it.get("file")))
+            out.append({"file": str(it.get("file"))[:300], "line": int(it.get("line") or 0),
+                        "symbol": str(it.get("symbol") or "")[:160], "why": str(it.get("why") or "")[:300]})
+    return out[:20]
+
+
+_FILE_RX = re.compile(r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.(?:jsx?|tsx?|py|css|scss|go|java|rb|php|vue|svelte|html))(?::(\d+))?")
+
+
+def _located_from_prose(text):
+    """Pull real file paths the agent named in its prose answer (model-agnostic — works for any output style)."""
+    out, seen = [], set()
+    for m in _FILE_RX.finditer(text or ""):
+        f, ln = m.group(1), m.group(2)
+        if f in seen or ("/" not in f and not ln):   # skip bare filenames with no path & no line (too ambiguous)
+            continue
+        seen.add(f)
+        out.append({"file": f[:300], "line": int(ln) if ln else 0, "symbol": "", "why": "cited in the analysis"})
+    return out[:20]
+
+
+def _located_from_reads(trace):
+    """Files the agent deliberately READ — ("code_read", "path:start-end/total", …). Used ONLY when the agent did
+    NOT conclude 'not found' (an exploratory read on a not-found run would be noise)."""
+    out, seen = [], set()
+    for e in (trace or []):
+        if isinstance(e, (list, tuple)) and len(e) >= 2 and e[0] == "code_read":
+            path = str(e[1]).rsplit(":", 1)[0]
+            mm = re.search(r":(\d+)-", str(e[1]))
+            if path and path not in seen:
+                seen.add(path)
+                out.append({"file": path[:300], "line": int(mm.group(1)) if mm else 0,
+                            "symbol": "", "why": "read during analysis"})
+    return out[:20]
+
+
+def _locate_code(issues, focus="", repo=""):
+    """Drive the in-process code-analysis agent (agentloop.run over the code tools) to LOCATE the code for each
+    issue, against the configured PRODUCT codebase (repo URL → clone; local path → that dir; else this repo).
+    Returns (summary_text, located[]). Never raises (caller wraps)."""
+    if not agentloop or not issues:
+        return "", []
+    spec = dict(_CODE_MODEL)
+    # lane="agentic" (NOT "code") — this is the lane the chat agent uses; its stronger tool-use discipline makes
+    # Kimi K2.6 actually CALL the code tools instead of narrating its plan (verified: code-lane → Kimi narrates &
+    # locates nothing; agentic-lane → Kimi greps/reads & locates the real file:line).
+    sys = agentloop.prompts.assemble(lane="agentic")
+    bullets = "\n".join(f"- {i}" for i in issues)
+
+    # point the agent at the right codebase
+    tools = list(_CODE_TOOLS)
+    repo_hint, local_key, local_set = "", None, False
+    try:
+        _tc = agentloop.tools_code
+    except Exception:
+        _tc = None
+    if repo and _GIT_URL_RX.match(repo):                      # GitHub/GitLab URL → the agent clones it first
+        tools = tools + ["clone_repo", "use_local_codebase"]
+        repo_hint = (f"\n\nFIRST call clone_repo('{repo}') to load the PRODUCT codebase, then search/read THAT "
+                     "repo only. Every file path you report must be inside that cloned repo.")
+    elif repo and os.path.isdir(repo) and _tc is not None:    # local checkout → make it this run's active root
+        try:
+            local_key = _tc._tid()
+            _tc._ACTIVE_REPOS[local_key] = os.path.abspath(repo)
+            local_set = True
+        except Exception:
+            pass
+
+    usr = (f"Locate where this is implemented in the codebase: \"{focus}\".\n"
+           "Use code_search to grep for the LITERAL button label / UI text / feature words from that "
+           "description (the exact words a user sees, e.g. the button's text — try close variants too; never an "
+           "invented camelCase symbol name). When a search hits, read the matching file to confirm the location."
+           + (f"\n\nAlso locate, if separate:\n{bullets}" if len(issues) > 1 else "")
+           + repo_hint
+           + "\n\nReport each location as file:line + what it is. End with this JSON block (nothing after it):\n"
+           "```json\n{\"located\":[{\"file\":\"path\",\"line\":0,\"symbol\":\"\",\"why\":\"\"}]}\n```")
+    answer, trace = [], []
+    gen = agentloop.run(spec, [{"role": "system", "content": sys}, {"role": "user", "content": usr}],
+                        tool_names=tools, trace=trace, cancel_fn=None)
+    try:
+        for ev in gen:
+            if isinstance(ev, dict) and ev.get("type") == "content":
+                answer.append(ev.get("delta") or "")
+    finally:
+        try:
+            gen.close()
+        except Exception:
+            pass
+        if local_set:                                        # restore the active root
+            try:
+                _tc._ACTIVE_REPOS.pop(local_key, None)
+            except Exception:
+                pass
+    text = "".join(answer).strip()
+    not_found = (not text) or bool(_NOTFOUND_RX.search(text))
+    located = _located_from_json(text)                       # the agent's own answer is always authoritative
+    if not located and not not_found:                        # found case, no clean JSON → file paths it CITED in prose
+        located = _located_from_prose(text)
+    if not located and not not_found:                        # …then the files it READ during the run
+        located = _located_from_reads(trace)
+    if not_found and not located:
+        text = (text or "The code-analysis agent didn't locate matching code in this codebase.")
+        if "couldn't compose" in (text or ""):
+            text = "The analysis didn't reach a clean conclusion — re-run if needed."
+    elif located:
+        # we have real located code — if the agent's prose is garbled/confused, replace it with a clean summary
+        confused = re.search(r"can'?t (find|locate)|provide more detail|could you|couldn't compose|more broadly", text, re.I)
+        if not text or confused:
+            text = "Located " + ", ".join(f"{l['file']}" + (f":{l['line']}" if l.get('line') else "") for l in located[:8])
+    return text[:4000], located
+
+
+def _spawn_code_analysis(iid, tid, solution, initiative, focus=""):
+    """Run the (slow) code-analysis pipeline off-request on a daemon thread, then finalize the task."""
+    db = actx.active_db() if actx else None
+    kg = actx.active_kg_db() if actx else None
+    wid = actx.active_workspace_id() if actx else None
+    user = actx.active_user() if actx else None
+    sol, it = dict(solution or {}), dict(initiative or {})
+
+    def _run():
+        if actx:
+            actx.set_active(db, kg, wid, user)   # re-bind: a fresh thread does NOT inherit request contextvars
+        try:
+            try:
+                issues = _synthesize_issues(sol, it, focus)
+                summary, located = _locate_code(issues, focus, repo=_act_code_repo(it))
+                status, err = "done", ""
+            except Exception as e:               # the thread must NEVER raise
+                issues, summary, located, status, err = [], "", [], "failed", str(e)[:300]
+            task = store.get_task(tid, target=db)
+            if not task:
+                return
+            prev = task.get("code_analysis") if isinstance(task.get("code_analysis"), dict) else {}
+            task["code_analysis"] = {"status": status, "grounded_issues": issues, "located": located,
+                                     "summary": summary, "source": "code_agent",
+                                     "started_at": prev.get("started_at") or store._now(),
+                                     "finished_at": store._now(), "error": err}
+            store.persist_task(task, target=db)
+            try:
+                engine.recompute(iid)
+            except Exception:
+                pass
+            if activity:
+                try:
+                    activity.record_for(db, "act.task_analyzed", category="initiative",
+                                        title=f"Code analysis {'ready' if status == 'done' else 'failed'}: {task.get('title', '')[:60]}",
+                                        target_type="initiative", target_id=iid)
+                except Exception:
+                    pass
+        finally:
+            if actx:
+                actx.reset_active()
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 # ── pydantic bodies ───────────────────────────────────────────────────────────────
@@ -122,6 +396,7 @@ class SolutionTaskIn(BaseModel):
     signal_id: str | None = None     # the ATTACHED signal/cluster to push into Act (idempotency key)
     statement: str | None = None     # the task title (the attachment's text)
     detail: str | None = None
+    tech_pipeline: bool | None = None  # None=auto-detect from flow; True=force code-analysis; False=plain create
 
 
 def _proposals(iid, it=None, sol=None, tasks=None, meta=None):
@@ -248,13 +523,29 @@ def register(app):
             return {"ok": False, "error": "no_proposal"}
         meta = store.get_meta(iid) or store.upsert_meta(iid, {})
         d = prop["proposed"]
+        flow = req.flow if req.flow in store.FLOWS else d["flow"]
         fields = {
-            "title": (req.title or d["title"]), "flow": (req.flow if req.flow in store.FLOWS else d["flow"]),
+            "title": (req.title or d["title"]), "flow": flow,
             "dev_hours": req.dev_hours if req.dev_hours is not None else d["dev_hours"],
             "dev_hours_meta": d.get("dev_hours_meta") or {}, "rationale": d.get("rationale") or "",
             "from_signal_id": sid,
             "priority": meta.get("priority"), "label": meta.get("label"), "version": meta.get("version"),
         }
+        # same tech/non-tech branch as solution-task: tech → code-analysis first (async)
+        is_tech = (flow == "tech")
+        if is_tech and agentloop is not None:
+            fields["code_analysis"] = {"status": "analyzing", "grounded_issues": [], "located": [],
+                                       "summary": "", "source": "code_agent",
+                                       "started_at": store._now(), "finished_at": "", "error": ""}
+            task = store.create_task(iid, fields)
+            engine.recompute(iid)
+            if task:
+                _spawn_code_analysis(iid, task["id"], store.chosen_solution(iid) or {},
+                                     store.read_initiative(iid) or {}, focus=fields["title"])
+            _log("act.proposal_approved", title=f"Analyzing the codebase for: {fields['title'][:60]}",
+                 target_type="initiative", target_id=iid)
+            return {"ok": bool(task), "task": task, "tasks": store.list_tasks(iid), "analyzing": True}
+
         task = store.create_task(iid, fields)
         engine.recompute(iid)
         _log("act.proposal_approved", title=f"Approved a new-signal task: {fields['title'][:60]}",
@@ -284,13 +575,44 @@ def register(app):
             "label": (it.get("category") or "").replace("_", " ")})
         draft = drafting.draft_from_signal(it, sol, {"signal_id": sid, "label": statement,
                                                      "detail": req.detail or sol.get("detail")})
-        task = store.create_task(iid, {**draft, "from_signal_id": sid, "priority": meta.get("priority"),
-                                       "label": meta.get("label"), "version": meta.get("version")})
+        # AI decides the flow-type (the keyword heuristic misses UI tasks); fall back to the heuristic if LLM down.
+        flow = _classify_flow(statement, sol) or draft.get("flow") or "tech"
+        base = {**draft, "flow": flow, "from_signal_id": sid, "priority": meta.get("priority"),
+                "label": meta.get("label"), "version": meta.get("version")}
+        # TECH → run a code-analysis pipeline FIRST (async); NON-TECH → plain synchronous create.
+        is_tech = req.tech_pipeline if req.tech_pipeline is not None else (flow == "tech")
+        if is_tech and agentloop is not None:
+            base["flow"] = "tech"
+            base["code_analysis"] = {"status": "analyzing", "grounded_issues": [], "located": [],
+                                     "summary": "", "source": "code_agent",
+                                     "started_at": store._now(), "finished_at": "", "error": ""}
+            task = store.create_task(iid, base)
+            store.set_initiative_stage(iid, "act")
+            engine.recompute(iid)
+            if task:
+                _spawn_code_analysis(iid, task["id"], sol, it, focus=statement)
+            _log("act.solution_task_added", title=f"Analyzing the codebase for an Act task: {statement[:60]}",
+                 target_type="initiative", target_id=iid)
+            return {"ok": bool(task), "task": task, "analyzing": True}
+
+        task = store.create_task(iid, base)
         store.set_initiative_stage(iid, "act")
         engine.recompute(iid)
         _log("act.solution_task_added", title=f"Added solution as an Act task: {statement[:60]}",
              target_type="initiative", target_id=iid)
         return {"ok": bool(task), "task": task}
+
+    @app.post("/api/act/{iid}/move-to-act")
+    def act_move_to_act(iid: str, req: SolutionTaskIn):
+        """Turn the CURRENT/selected solution into ONE Act task (the 'Move to Act' button in Decide). No signal_id
+        ⇒ idempotency key = the solution id. Same tech/non-tech + code-analysis branch as solution-task."""
+        return act_solution_task(iid, req)
+
+    @app.get("/api/act/tasks/{tid}")
+    def act_get_task(tid: str):
+        """Cheap single-task poll — the frontend watches a task whose code_analysis.status is 'analyzing'."""
+        t = store.get_task(tid)
+        return {"ok": bool(t), "task": t}
 
     @app.post("/api/act/{iid}/proposals/{sid}/dismiss")
     def act_dismiss_proposal(iid: str, sid: str):

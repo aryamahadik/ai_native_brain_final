@@ -11,7 +11,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getSolutions, selectSolution, removeSolution, removeSolutionSignal, moveSolutionSignal } from '@/lib/initiativesApi';
-import { addSolutionTask } from '@/lib/actApi';
+import { addSolutionTask, moveToAct } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 
 // ── data colours (kept hardcoded per the theme rule — the worth scale + relation) ──
@@ -126,7 +126,7 @@ function Attachment({ a, onDelete, busy, onAddToAct, addBusy, canAdd, onDragStar
 }
 
 function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig, attBusy, busy,
-  onMoveSignal, dragActive, onDragStartSig, onDragEndSig }) {
+  onMoveSignal, dragActive, onDragStartSig, onDragEndSig, onMoveToAct, moveBusy }) {
   const atts = sol.attachments || [];
   // signal-born solutions stay EXPANDABLE even when empty (after their cluster is dragged away) so you can see
   // the drop-zone and DRAG THE CLUSTER BACK — the source solution is kept, never deleted.
@@ -169,7 +169,16 @@ function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, on
         </div>
         <div className="iv-dec-r">
           {sol.is_current
-            ? <span className="iv-dec-cur-pill"><Ic k="check" size={13} /> Current</span>
+            ? <>
+                <span className="iv-dec-cur-pill"><Ic k="check" size={13} /> Current</span>
+                {onMoveToAct && (
+                  <button type="button" className="iv-dec-select" onClick={() => onMoveToAct(sol)} disabled={moveBusy}
+                    title="Turn this solution into a task in the Act phase (technical → analyzes the codebase first)"
+                    style={{ background: 'var(--accent)', color: '#fff', border: 0 }}>
+                    <Ic k="arrow" size={13} /> {moveBusy ? 'Working…' : 'Move to Act'}
+                  </button>
+                )}
+              </>
             : <button type="button" className="iv-dec-select" onClick={onSelect} disabled={busy}>
                 <Ic k="pin" size={13} /> {busy ? '…' : 'Make current'}
               </button>}
@@ -223,6 +232,7 @@ export default function DecideView({ iid }) {
   const [openId, setOpenId] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [addBusyId, setAddBusyId] = useState(null);
+  const [moveBusyId, setMoveBusyId] = useState(null);   // the current solution being moved to Act
   const [dragSig, setDragSig] = useState(null);   // the attached signal being dragged (drop-to-another-solution)
   const mounted = useRef(true);
   // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
@@ -247,12 +257,32 @@ export default function DecideView({ iid }) {
     try {
       const res = await addSolutionTask(iid, { solution_id: sol.id, signal_id: a.signal_id, statement: a.label, detail: a.how });
       if (!mounted.current) return;
-      if (res && res.ok) toast(res.already ? `Already in Act as ${res.task?.task_ref || 'a task'}.` : `Added to Act as ${res.task?.task_ref || 'a new task'}.`);
+      if (res && res.ok) toast(res.already ? `Already in Act as ${res.task?.task_ref || 'a task'}.`
+        : res.analyzing ? `Technical task — analyzing the codebase. It'll appear in Act when ready.`
+        : `Added to Act as ${res.task?.task_ref || 'a new task'}.`);
       else toast(res?.error === 'not_found' ? 'Open the Act tab once to start it, then try again.' : 'Could not add to Act.');
     } catch (e) {
       if (mounted.current) toast(e.message || 'Could not add to Act.');
     } finally {
       if (mounted.current) setAddBusyId(null);
+    }
+  };
+
+  // "Move to Act": turn the CURRENT/selected solution into ONE Act task (technical → code analysis runs first).
+  const handleMoveToAct = async (sol) => {
+    if (moveBusyId) return;
+    setMoveBusyId(sol.id);
+    try {
+      const res = await moveToAct(iid, { solution_id: sol.id, statement: sol.statement, detail: sol.detail });
+      if (!mounted.current) return;
+      if (res && res.ok) toast(res.already ? `Already in Act as ${res.task?.task_ref || 'a task'}.`
+        : res.analyzing ? `Technical solution — analyzing the codebase. The task will appear in Act when ready.`
+        : `Moved to Act as ${res.task?.task_ref || 'a new task'}.`);
+      else toast(res?.error === 'not_found' ? 'Open the Act tab once to start it, then try again.' : 'Could not move to Act.');
+    } catch (e) {
+      if (mounted.current) toast(e.message || 'Could not move to Act.');
+    } finally {
+      if (mounted.current) setMoveBusyId(null);
     }
   };
 
@@ -363,6 +393,7 @@ export default function DecideView({ iid }) {
           {sols.map((s) => (
             <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id} attBusy={attBusy}
               onAddSignal={(a) => addSignalToAct(s, a)} addBusySig={addBusyId}
+              onMoveToAct={handleMoveToAct} moveBusy={moveBusyId === s.id}
               onMoveSignal={moveSignal} dragActive={!!dragSig}
               onDragStartSig={setDragSig} onDragEndSig={() => setDragSig(null)}
               onToggle={() => setOpenId(openId === s.id ? null : s.id)}

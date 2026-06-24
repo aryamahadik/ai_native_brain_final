@@ -311,6 +311,9 @@ def new_task_doc(iid, fields, target=None):
         # the signal/attachment this task was born from (a Decide solution attachment that came in DURING Act) —
         # so a proposed task is never re-proposed once created. "" for the original scaffold tasks.
         "from_signal_id": (fields.get("from_signal_id") or "").strip()[:60],
+        # code-analysis context for a TECHNICAL task (Move/Add to Act): grounded issues + located code (file/line).
+        # {} for non-tech & scaffold tasks. status ∈ none|analyzing|done|failed. Stored nested via INSERT CONTENT.
+        "code_analysis": fields.get("code_analysis") if isinstance(fields.get("code_analysis"), dict) else {},
         "position": fields.get("position") or _seq(),
         "created_at": now, "updated_at": now,
     }

@@ -54,6 +54,13 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
     if (!cock || !cock.started) return;
     if ((cock.tasks || []).length && cock.meta?.plan_status === 'building') setView('plan');
   }, [cock?.started]);   // eslint-disable-line
+  // a technical task is analyzing the codebase in the background → poll until it finishes
+  useEffect(() => {
+    const analyzing = (cock?.tasks || []).some((t) => (t.code_analysis || {}).status === 'analyzing');
+    if (!analyzing) return undefined;
+    const id = setTimeout(() => { if (mounted.current) load(); }, 5000);
+    return () => clearTimeout(id);
+  }, [cock?.tasks, load]);
 
   const tasks = cock?.tasks || [];
   const filtered = useMemo(() => {

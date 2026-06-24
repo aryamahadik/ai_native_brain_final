@@ -113,9 +113,20 @@ export async function getGantt(iid) {
 }
 
 // Push a Decide solution straight into the running Act as a new task (the "Add to Act" button in Decide).
-// Idempotent per solution. Returns { ok, task, already? }.
+// Idempotent per solution. Returns { ok, task, already?, analyzing? } — analyzing=true when a TECHNICAL task is
+// running its code-analysis pipeline (the task lands with code_analysis.status='analyzing').
 export async function addSolutionTask(iid, body = {}) {
   return call(`/api/act/${encodeURIComponent(iid)}/solution-task`, { method: 'POST', body });
+}
+
+// Turn the CURRENT/selected solution into ONE Act task (the "Move to Act" button on the current solution card).
+export async function moveToAct(iid, body = {}) {
+  return call(`/api/act/${encodeURIComponent(iid)}/move-to-act`, { method: 'POST', body });
+}
+
+// Poll a single Act task (watch a technical task whose code_analysis.status is 'analyzing'). Returns { ok, task }.
+export async function getTask(tid) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}`);
 }
 
 // New-signal proposals: signals attached to the chosen solution that the AI proposes as tasks (deduped).
@@ -146,4 +157,5 @@ export default {
   getCockpit, startAct, setActMeta, launchAct, draftTasks, listTasks, createTasks, updateTask, deleteTask,
   setBlockedBy, transitionTask, verifyTask, fileBug, listComments, addComment, rankPeople, earliestStart,
   schedule, getGantt, getTriage, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,
+  moveToAct, getTask,
 };
