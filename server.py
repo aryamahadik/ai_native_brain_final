@@ -3275,11 +3275,34 @@ def _cluster_cosine_fit(cluster, ledger):
     return (best, False) if (best and best_cos >= INITIATIVE_FIT_COSINE) else (None, True)
 
 
+def _folded_signals_by_root(files):
+    """Map each ROOT (non-dupe) signal id → the dupe files that fold (transitively) into it. So a cluster can list
+    ALL the original chats that combined — the same-meaning fold hides dupes from member_signal_ids, but we want to
+    SEE every chat (Decide expand) and CHECK every chat against the hypothesis ledger. Never raises."""
+    by_id = {f.get("id"): f for f in files if isinstance(f, dict)}
+    def _root(sid):
+        seen = set(); cur = sid
+        while cur and cur not in seen:
+            seen.add(cur)
+            sm = (by_id.get(cur) or {}).get("solution_meta")
+            d = sm.get("dupe_of") if isinstance(sm, dict) else None
+            if not d:
+                break
+            cur = d
+        return cur
+    out = {}
+    for f in files:
+        sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+        if sm.get("dupe_of"):
+            out.setdefault(_root(f.get("id")), []).append(f)
+    return out
+
+
 def _map_solution_clusters_to_hypotheses(it, db=None):
     """For each CORRELATED solution-cluster, which hypothesis did it land on (read from the ledger — the routing
-    already ran at ingest)? Returns {flow:[per-cluster {cluster_id, statement, count, member_count, fit_hid,
-    fit_statement, is_new, routed}], by_hyp:{hid:[{cluster_id, statement, count, is_new}]}}. Invokes the Decide
-    second-lane seam per cluster. Pure read; never raises."""
+    already ran at ingest)? CREATED-a-new-hypothesis takes priority over merely-aligned, and we check EVERY chat in
+    the cluster (members + their folded dupes) so a hypothesis created by a now-folded chat still shows as 'creates
+    new'. Returns {flow, by_hyp}. Invokes the Decide second-lane seam. Pure read; never raises."""
     iid = it.get("id")
     try:
         clusters = (_build_solution_clusters(it, db) or {}).get("correlated", [])
@@ -3299,26 +3322,32 @@ def _map_solution_clusters_to_hypotheses(it, db=None):
             created_by[h["from_signal_id"]] = hid          # this signal CREATED this (signal-origin) hypothesis
         for sid in (h.get("contributors") or []):
             attached_by.setdefault(sid, hid)               # this signal BUMPED this hypothesis
+    try:
+        folded = _folded_signals_by_root(initiatives.files.list_files(iid, target=db))
+    except Exception:                                                # noqa: BLE001
+        folded = {}
     flow, by_hyp = [], {}
     for c in clusters:
         members = c.get("member_signal_ids") or []
-        hid, is_new, routed = None, False, True
-        for sid in members:                                # 1) created a new hypothesis?
-            if sid in created_by:
-                hid, is_new = created_by[sid], True
-                break
-        if not hid:                                        # 2) attached to (bumped) an existing hypothesis?
-            for sid in members:
-                if sid in attached_by:
-                    hid, is_new = attached_by[sid], False
-                    break
-        if not hid:                                        # 3) not in the ledger → cosine fit for DISPLAY only
+        all_sigs = set(members)                            # every chat in the cluster: members + their folded dupes
+        for sid in members:
+            all_sigs |= {d.get("id") for d in folded.get(sid, []) if d.get("id")}
+        created_hid = next((created_by[s] for s in all_sigs if s in created_by), None)   # CREATED wins over aligned
+        attached_hid = next((attached_by[s] for s in all_sigs if s in attached_by and attached_by[s] != created_hid), None)
+        if created_hid:
+            hid, is_new, routed = created_hid, True, True
+        elif attached_hid:
+            hid, is_new, routed = attached_hid, False, True
+        else:                                              # not in the ledger → cosine fit for DISPLAY only
             routed = False
             hid, is_new = _cluster_cosine_fit(c, ledger)
+        # if the cluster ALSO aligns to a DIFFERENT existing hypothesis, surface it (created new + aligns)
+        also_aligned = attached_hid if (created_hid and attached_hid and attached_hid != created_hid) else ""
         flow.append({"cluster_id": c.get("anchor_signal_id"), "statement": c.get("statement"),
                      "count": c.get("count"), "member_count": c.get("member_count"),
                      "fit_hid": hid, "fit_statement": (hstmt.get(hid) or "")[:160] if hid else "",
-                     "is_new": bool(is_new), "routed": routed})
+                     "is_new": bool(is_new), "routed": routed,
+                     "also_aligned_hid": also_aligned, "also_aligned_statement": (hstmt.get(also_aligned) or "")[:120] if also_aligned else ""})
         if hid:
             by_hyp.setdefault(hid, []).append({"cluster_id": c.get("anchor_signal_id"), "statement": c.get("statement"),
                                                "count": c.get("count"), "is_new": bool(is_new)})
@@ -4496,6 +4525,10 @@ def _integrate_solution_clusters_into_decide(it, iid, db=None):
     src = [s for s in (it.get("solutions_src") or []) if isinstance(s, dict)]
     dismissed = set(d for d in (it.get("decide_dismissed") or []) if isinstance(d, str))   # clusters the PM removed
     dismissed_sigs = set(d for d in (it.get("decide_dismissed_signals") or []) if isinstance(d, str))   # attachments the PM deleted
+    try:                                                             # each member's FOLDED dupe chats → so the
+        folded = _folded_signals_by_root(initiatives.files.list_files(iid, target=db))   # attachment can expand + show them
+    except Exception:                                                # noqa: BLE001
+        folded = {}
     now = initiatives.store._now()
     changed = 0
     def _attached_ids(sid):
@@ -4541,13 +4574,22 @@ def _integrate_solution_clusters_into_decide(it, iid, db=None):
             continue
         # the signals PROPOSED this solution → strong support (green) unless a real verdict was computed for them
         cworth = next((m.get("worth") for m in members if m.get("worth") in ("green", "yellow", "red")), "green")
+        # the INDIVIDUAL chats that combined into this solution = each member + its folded dupes (so the UI can
+        # expand the cluster row and read every original chat, even the same-meaning ones the fold hid).
+        chats = []
+        for m in members:
+            msid = (m.get("signal_id") or "").strip()
+            if not msid:
+                continue
+            chats.append({"signal_id": msid, "label": m.get("label") or "", "count": 1})
+            for dup in folded.get(msid, []):
+                chats.append({"signal_id": dup.get("id"), "label": dup.get("name") or "", "count": 1})
         try:
             row = initiatives.attach_signal_to_solution(iid, target_sid, {
                 "signal_id": anchor, "relation": "aligns", "worth": cworth, "worth_score": None, "how": "",
-                "count": int(c.get("count") or 1), "member_count": int(c.get("member_count") or len(members)),
+                "count": int(c.get("count") or 1), "member_count": len(chats) or int(c.get("member_count") or len(members)),
                 "source": c.get("source") or "chat", "label": stmt,
-                "members": [{"signal_id": m.get("signal_id"), "label": m.get("label") or "", "count": int(m.get("count") or 1)}
-                            for m in members if m.get("signal_id")],
+                "members": chats,
                 "at": now}, target=db)
             if isinstance(row, dict) and isinstance(row.get("solutions_src"), list):
                 src = [s for s in row["solutions_src"] if isinstance(s, dict)]   # keep local view current

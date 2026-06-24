@@ -213,6 +213,9 @@ function SolutionFlow({ flow, hyps }) {
                   )}
                 </span>
                 <span className="iv-hyp-flow-hyp-stmt">{h ? h.statement : (f.fit_statement || (f.is_new ? 'A new hypothesis will be created' : 'a hypothesis'))}</span>
+                {f.also_aligned_hid && (
+                  <span className="iv-hyp-flow-also" title={f.also_aligned_statement}>+ also aligns to {f.also_aligned_hid}</span>
+                )}
               </div>
             </div>
           );

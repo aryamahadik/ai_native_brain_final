@@ -610,6 +610,7 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-hyp-flow-hyp-conf { font-family: var(--font-mono); font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px; }
 .iv-hyp-flow-up { font-size: 13px; }
 .iv-hyp-flow-hyp-stmt { font-size: var(--t-sm); color: var(--ink); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.iv-hyp-flow-also { font-family: var(--font-mono); font-size: 10px; color: #3b7dd8; }
 @media (max-width: 760px) {
   .iv-hyp-flow-cols { display: none; }
   .iv-hyp-flow-row { grid-template-columns: 1fr; gap: 0; }
