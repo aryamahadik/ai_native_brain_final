@@ -88,3 +88,48 @@ def draft_tasks(initiative, solution, *, llm=None):
         s["position_hint"] = i
     return {"tasks": steps, "from_solution": (solution or {}).get("id") or "",
             "note": "AI-suggested scaffold from your chosen solution — edit, add, or remove freely."}
+
+
+# ── new-signal → proposed task (a signal attached to the chosen solution DURING Act) ──────────────────
+_STOP = {"the", "and", "for", "with", "this", "that", "from", "into", "your", "you", "are", "was", "will",
+         "task", "add", "new", "fix", "change", "update", "improve", "solution", "promo", "code", "codes",
+         "before", "charge", "checkout", "validate", "server", "side"}
+
+
+def _kw(s):
+    return {w for w in re.findall(r"[a-z0-9]{3,}", (s or "").lower()) if w not in _STOP}
+
+
+def is_duplicate(title, existing):
+    """The AI dedup check the user asked for: does a near-identical task already exist? Returns the matching
+    task_ref or ''. `existing` = [{title, ref}]. Keyword-Jaccard ≥0.5 (or strong subset) = duplicate."""
+    a = _kw(title)
+    if not a:
+        return ""
+    for et in existing:
+        b = _kw(et.get("title"))
+        if not b:
+            continue
+        inter = len(a & b)
+        if inter == 0:
+            continue
+        union = len(a | b) or 1
+        if inter / union >= 0.5 or (inter >= 2 and inter / len(a) >= 0.6):
+            return et.get("ref") or ""
+    return ""
+
+
+def draft_from_signal(initiative, solution, attachment, *, llm=None):
+    """Draft ONE actionable task from a signal attached to the chosen solution. Grounded in the signal's real
+    text; flow auto-detected. `llm` is an OPEN SEAM (unused in v1)."""
+    label = (attachment.get("label") or attachment.get("how") or "").strip()
+    snap = initiative.get("snapshot") if isinstance(initiative.get("snapshot"), dict) else {}
+    n_int = len(snap.get("integrations") or [])
+    blob = f"{label} {(solution or {}).get('statement', '')}"
+    flow = "tech" if _TECH_HINT.search(blob) else ("design" if _DESIGN_HINT.search(blob) else "nontech")
+    h, m = _hours_meta(flow, n_int)
+    base = label[:90] or "Address the new signal"
+    title = base if base[:1].isupper() else base[:1].upper() + base[1:]
+    return {"title": title[:200], "flow": flow, "dev_hours": h, "dev_hours_meta": m,
+            "rationale": f"From a new signal attached to the solution: “{label[:120]}”",
+            "from_signal_id": attachment.get("signal_id") or ""}

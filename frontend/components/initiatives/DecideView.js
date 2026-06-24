@@ -11,6 +11,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getSolutions, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
+import { addSolutionTask } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 
 // ── data colours (kept hardcoded per the theme rule — the worth scale + relation) ──
@@ -64,7 +65,7 @@ function relTimeShort(ts) {
   return d.toLocaleDateString();
 }
 
-function Attachment({ a, onDelete, busy }) {
+function Attachment({ a, onDelete, busy, onAddToAct, addBusy }) {
   const w = WORTH[a.worth] || WORTH.grey;
   const rel = RELATION[a.relation] || RELATION.neither;
   const src = SRC[a.source] || SRC.chat;
@@ -81,6 +82,14 @@ function Attachment({ a, onDelete, busy }) {
           {a.count > 1 && <span className="iv-dec-att-count" title={`${a.count} signals folded into this solution cluster`}>×{a.count}</span>}
           <span className="iv-dec-att-rel" style={{ color: rel.color, borderColor: `${rel.color}55` }}>{rel.label}</span>
           <span className="iv-dec-worth" title={w.label} style={{ color: w.color }}>{w.label}</span>
+          {onAddToAct && (
+            <button type="button" className="iv-dec-att-toact" onClick={onAddToAct} disabled={addBusy}
+              title="Add this signal as a task in the Act phase"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto', background: 'var(--accent)',
+                color: '#fff', border: 0, borderRadius: 6, padding: '3px 9px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+              <Ic k="arrow" size={12} /> {addBusy ? 'Adding…' : 'Add to Act'}
+            </button>
+          )}
         </div>
         {a.how && <div className="iv-dec-att-how">{a.how}</div>}
         {canExpand && (
@@ -110,7 +119,7 @@ function Attachment({ a, onDelete, busy }) {
   );
 }
 
-function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, attBusy, busy }) {
+function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig, attBusy, busy }) {
   const atts = sol.attachments || [];
   const hasDetail = !!(sol.detail || atts.length);
   const removable = sol.origin === 'signal';   // carried signal-clusters can be dismissed; defaults can't
@@ -166,7 +175,8 @@ function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, at
               <div className="iv-dec-atts">
                 {atts.map((a, i) => (
                   <Attachment key={a.signal_id || i} a={a}
-                    onDelete={onDeleteAtt ? () => onDeleteAtt(a) : null} busy={attBusy === a.signal_id} />
+                    onDelete={onDeleteAtt ? () => onDeleteAtt(a) : null} busy={attBusy === a.signal_id}
+                    onAddToAct={onAddSignal ? () => onAddSignal(a) : null} addBusy={addBusySig === a.signal_id} />
                 ))}
               </div>
             </div>
@@ -183,6 +193,7 @@ export default function DecideView({ iid }) {
   const [err, setErr] = useState(null);
   const [openId, setOpenId] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [addBusyId, setAddBusyId] = useState(null);
   const mounted = useRef(true);
   // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
   // which would otherwise drop the select's setData on the re-mount).
@@ -198,6 +209,22 @@ export default function DecideView({ iid }) {
   }, [iid]);
 
   useEffect(() => load(), [load]);
+
+  // push ONE attached signal/cluster into the Act phase as its own task (the per-attachment "Add to Act" button)
+  const addSignalToAct = async (sol, a) => {
+    if (addBusyId) return;
+    setAddBusyId(a.signal_id);
+    try {
+      const res = await addSolutionTask(iid, { solution_id: sol.id, signal_id: a.signal_id, statement: a.label, detail: a.how });
+      if (!mounted.current) return;
+      if (res && res.ok) toast(res.already ? `Already in Act as ${res.task?.task_ref || 'a task'}.` : `Added to Act as ${res.task?.task_ref || 'a new task'}.`);
+      else toast(res?.error === 'not_found' ? 'Open the Act tab once to start it, then try again.' : 'Could not add to Act.');
+    } catch (e) {
+      if (mounted.current) toast(e.message || 'Could not add to Act.');
+    } finally {
+      if (mounted.current) setAddBusyId(null);
+    }
+  };
 
   const makeCurrent = async (sol) => {
     if (busyId || sol.is_current) return;
@@ -292,6 +319,7 @@ export default function DecideView({ iid }) {
         <div className="iv-dec-list">
           {sols.map((s) => (
             <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id} attBusy={attBusy}
+              onAddSignal={(a) => addSignalToAct(s, a)} addBusySig={addBusyId}
               onToggle={() => setOpenId(openId === s.id ? null : s.id)}
               onSelect={() => makeCurrent(s)} onRemove={() => remove(s)} onDeleteAtt={(a) => deleteAtt(s, a)} />
           ))}

@@ -251,11 +251,13 @@ def upsert_meta(iid, patch, target=None):
             "rollup": existing.get("rollup") if isinstance(existing.get("rollup"), dict) else {},
             "current_solution_id": existing.get("current_solution_id") or "",
             "solution": existing.get("solution") if isinstance(existing.get("solution"), dict) else {},
+            # signal_ids the PM dismissed as proposals (so a declined new-signal task isn't re-proposed)
+            "dismissed_signals": existing.get("dismissed_signals") if isinstance(existing.get("dismissed_signals"), list) else [],
             "created_at": existing.get("created_at") or now,
             "updated_at": now,
         }
         for k in ("priority", "label", "version", "target_date", "timebox", "plan_status",
-                  "build_step", "schedule_status", "rollup", "current_solution_id", "solution"):
+                  "build_step", "schedule_status", "rollup", "current_solution_id", "solution", "dismissed_signals"):
             if k in patch and patch[k] is not None:
                 doc[k] = patch[k]
         try:
@@ -306,6 +308,9 @@ def new_task_doc(iid, fields, target=None):
         "sched": fields.get("sched") if isinstance(fields.get("sched"), dict) else _empty_sched(),
         "state_log": fields.get("state_log") if isinstance(fields.get("state_log"), list) else [],
         "rationale": (fields.get("rationale") or "").strip()[:600],
+        # the signal/attachment this task was born from (a Decide solution attachment that came in DURING Act) —
+        # so a proposed task is never re-proposed once created. "" for the original scaffold tasks.
+        "from_signal_id": (fields.get("from_signal_id") or "").strip()[:60],
         "position": fields.get("position") or _seq(),
         "created_at": now, "updated_at": now,
     }

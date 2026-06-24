@@ -111,6 +111,44 @@ class HookIn(BaseModel):
     payload: dict = {}
 
 
+class ApproveProposalIn(BaseModel):
+    title: str | None = None       # optional owner edits before approving
+    flow: str | None = None
+    dev_hours: float | None = None
+
+
+class SolutionTaskIn(BaseModel):
+    solution_id: str | None = None   # the Decide solution the attachment belongs to (context)
+    signal_id: str | None = None     # the ATTACHED signal/cluster to push into Act (idempotency key)
+    statement: str | None = None     # the task title (the attachment's text)
+    detail: str | None = None
+
+
+def _proposals(iid, it=None, sol=None, tasks=None, meta=None):
+    """New-signal → proposed-task proposals: signals ATTACHED to the chosen solution that don't yet have a task
+    (and weren't dismissed). The AI drafts each + dedups against existing tasks. The user approves before any
+    task is created."""
+    it = it or store.read_initiative(iid) or {}
+    sol = sol if sol is not None else store.chosen_solution(iid)
+    if not sol:
+        return []
+    tasks = tasks if tasks is not None else store.list_tasks(iid)
+    meta = meta if meta is not None else (store.get_meta(iid) or {})
+    tasked = {t.get("from_signal_id") for t in tasks if t.get("from_signal_id")}
+    dismissed = set(meta.get("dismissed_signals") or [])
+    existing = [{"title": t.get("title"), "ref": t.get("task_ref")} for t in tasks]
+    out = []
+    for a in (sol.get("attachments") or []):
+        sid = a.get("signal_id")
+        if not sid or sid in tasked or sid in dismissed:
+            continue
+        draft = drafting.draft_from_signal(it, sol, a)
+        out.append({"signal_id": sid, "label": a.get("label") or "", "worth": a.get("worth") or "",
+                    "worth_score": a.get("worth_score"), "source": a.get("source") or "",
+                    "proposed": draft, "duplicate_of": drafting.is_duplicate(draft["title"], existing)})
+    return out
+
+
 def _cockpit(iid):
     it = store.read_initiative(iid)
     if not it:
@@ -121,12 +159,14 @@ def _cockpit(iid):
     rollup = (meta or {}).get("rollup") or {}
     person_ids = [(t.get("assignee") or {}).get("id") for t in tasks if (t.get("assignee") or {}).get("id")]
     warn = availability.region_warning(person_ids) if tasks else ""
+    # proposals panel was removed from the Act UI — pushing a signal to Act is now an explicit per-attachment
+    # "Add to Act" button in Decide. The /proposals endpoints remain (dormant) but the cockpit doesn't compute them.
     return {
         "ok": True,
         "initiative": {"id": it["id"], "name": it["name"], "stage": it["stage"],
                        "confidence_pct": it.get("confidence_pct")},
         "meta": meta, "tasks": tasks, "solution": sol, "rollup": rollup,
-        "flows": flows.flow_spec(), "region_warning": warn,
+        "flows": flows.flow_spec(), "region_warning": warn, "proposals": [],
         "started": bool(meta),
     }
 
@@ -194,6 +234,73 @@ def register(app):
     @app.get("/api/act/{iid}/tasks")
     def act_list_tasks(iid: str):
         return {"ok": True, "tasks": store.list_tasks(iid)}
+
+    # ── new-signal proposals (a signal attached to the chosen solution during Act → a proposed task) ──
+    @app.get("/api/act/{iid}/proposals")
+    def act_proposals(iid: str):
+        return {"ok": True, "proposals": _proposals(iid)}
+
+    @app.post("/api/act/{iid}/proposals/{sid}/approve")
+    def act_approve_proposal(iid: str, sid: str, req: ApproveProposalIn):
+        # find the live proposal for this signal (re-derive so it's fresh + still un-tasked)
+        prop = next((p for p in _proposals(iid) if p["signal_id"] == sid), None)
+        if not prop:
+            return {"ok": False, "error": "no_proposal"}
+        meta = store.get_meta(iid) or store.upsert_meta(iid, {})
+        d = prop["proposed"]
+        fields = {
+            "title": (req.title or d["title"]), "flow": (req.flow if req.flow in store.FLOWS else d["flow"]),
+            "dev_hours": req.dev_hours if req.dev_hours is not None else d["dev_hours"],
+            "dev_hours_meta": d.get("dev_hours_meta") or {}, "rationale": d.get("rationale") or "",
+            "from_signal_id": sid,
+            "priority": meta.get("priority"), "label": meta.get("label"), "version": meta.get("version"),
+        }
+        task = store.create_task(iid, fields)
+        engine.recompute(iid)
+        _log("act.proposal_approved", title=f"Approved a new-signal task: {fields['title'][:60]}",
+             target_type="initiative", target_id=iid)
+        return {"ok": bool(task), "task": task, "tasks": store.list_tasks(iid)}
+
+    @app.post("/api/act/{iid}/solution-task")
+    def act_solution_task(iid: str, req: SolutionTaskIn):
+        """Push a DECIDE solution straight into the running Act as a new task (the 'Add to Act' button on the
+        Decide solution card). Idempotent per solution — clicking twice never duplicates."""
+        it = store.read_initiative(iid)
+        if not it:
+            return {"ok": False, "error": "not_found"}
+        sol = store.chosen_solution(iid) or {}
+        # the idempotency / from_signal key = the ATTACHED signal (preferred) else the solution
+        sid = (req.signal_id or req.solution_id or sol.get("id") or "S").strip()
+        statement = (req.statement or sol.get("statement") or it.get("name") or "").strip()
+        if not statement:
+            return {"ok": False, "error": "empty"}
+        # idempotent: this exact solution already pushed → return the existing task, don't duplicate
+        existing = next((t for t in store.list_tasks(iid) if t.get("from_signal_id") == sid), None)
+        if existing:
+            return {"ok": True, "task": existing, "already": True}
+        meta = store.get_meta(iid) or store.upsert_meta(iid, {
+            "current_solution_id": sid, "solution": sol,
+            "priority": {"high": "high", "medium": "medium", "low": "low"}.get(it.get("impact"), "medium"),
+            "label": (it.get("category") or "").replace("_", " ")})
+        draft = drafting.draft_from_signal(it, sol, {"signal_id": sid, "label": statement,
+                                                     "detail": req.detail or sol.get("detail")})
+        task = store.create_task(iid, {**draft, "from_signal_id": sid, "priority": meta.get("priority"),
+                                       "label": meta.get("label"), "version": meta.get("version")})
+        store.set_initiative_stage(iid, "act")
+        engine.recompute(iid)
+        _log("act.solution_task_added", title=f"Added solution as an Act task: {statement[:60]}",
+             target_type="initiative", target_id=iid)
+        return {"ok": bool(task), "task": task}
+
+    @app.post("/api/act/{iid}/proposals/{sid}/dismiss")
+    def act_dismiss_proposal(iid: str, sid: str):
+        meta = store.get_meta(iid) or store.upsert_meta(iid, {})
+        dn = [d for d in (meta.get("dismissed_signals") or []) if isinstance(d, str)]
+        if sid not in dn:
+            dn.append(sid)
+        store.upsert_meta(iid, {"dismissed_signals": dn})
+        _log("act.proposal_dismissed", title="Dismissed a new-signal proposal", target_type="initiative", target_id=iid)
+        return {"ok": True, "proposals": _proposals(iid)}
 
     @app.post("/api/act/{iid}/tasks")
     def act_create_tasks(iid: str, req: BulkTasksIn):

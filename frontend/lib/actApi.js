@@ -112,6 +112,26 @@ export async function getGantt(iid) {
   return call(`/api/act/${encodeURIComponent(iid)}/gantt`);
 }
 
+// Push a Decide solution straight into the running Act as a new task (the "Add to Act" button in Decide).
+// Idempotent per solution. Returns { ok, task, already? }.
+export async function addSolutionTask(iid, body = {}) {
+  return call(`/api/act/${encodeURIComponent(iid)}/solution-task`, { method: 'POST', body });
+}
+
+// New-signal proposals: signals attached to the chosen solution that the AI proposes as tasks (deduped).
+export async function getProposals(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/proposals`);
+}
+
+// Approve a proposal → the AI-drafted task is created and added to Act (optional title/flow/hours overrides).
+export async function approveProposal(iid, sid, overrides = {}) {
+  return call(`/api/act/${encodeURIComponent(iid)}/proposals/${encodeURIComponent(sid)}/approve`, { method: 'POST', body: overrides });
+}
+
+export async function dismissProposal(iid, sid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/proposals/${encodeURIComponent(sid)}/dismiss`, { method: 'POST' });
+}
+
 // Loose, unrouted bugs (triage queue — bugs only).
 export async function getTriage() {
   return call('/api/act/triage');
@@ -125,5 +145,5 @@ export async function hook(kind, payload) {
 export default {
   getCockpit, startAct, setActMeta, launchAct, draftTasks, listTasks, createTasks, updateTask, deleteTask,
   setBlockedBy, transitionTask, verifyTask, fileBug, listComments, addComment, rankPeople, earliestStart,
-  schedule, getGantt, getTriage, hook,
+  schedule, getGantt, getTriage, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,
 };

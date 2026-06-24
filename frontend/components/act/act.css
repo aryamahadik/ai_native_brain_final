@@ -475,3 +475,43 @@
 
 /* explicit: the filter bar lays out horizontally (something upstream computed column) */
 .act-toolbar--sub .act-filters, .act-filters { flex-direction: row; align-items: center; }
+
+/* ── new-signal proposals (a signal attached to the chosen solution during Act → proposed task) ── */
+.act-props { border: 1px solid color-mix(in oklab, var(--accent), var(--canvas) 55%); border-radius: 12px;
+  background: linear-gradient(100deg, var(--accent-weak), color-mix(in oklab, var(--accent-weak), var(--canvas) 45%));
+  padding: 14px 16px; animation: act-pop .3s ease; }
+.act-props-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.act-props-badge { display: inline-flex; align-items: center; gap: 5px; background: var(--accent); color: #fff;
+  font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+.act-props-title { font-family: var(--font-display); font-size: 15px; font-weight: 600; color: var(--ink); }
+.act-props-sub { font-size: 12px; color: var(--ink-3); }
+.act-props-list { display: flex; flex-direction: column; gap: 9px; }
+.act-prop { background: var(--canvas); border: 1px solid var(--hairline); border-radius: 10px; padding: 11px 13px;
+  display: flex; flex-direction: column; gap: 9px; }
+.act-prop--dup { border-color: color-mix(in oklab, var(--warning), var(--canvas) 55%); }
+.act-prop-signal { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); }
+.act-prop-signal > svg { color: var(--accent); }
+.act-prop-label { flex: 1; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-prop-worth { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 5px; text-transform: capitalize;
+  background: var(--sunken); color: var(--ink-2); }
+.act-prop-worth--worth, .act-prop-worth--high { background: color-mix(in oklab, var(--success), var(--canvas) 80%); color: var(--success); }
+.act-prop-worth--neutral { background: color-mix(in oklab, var(--warning), var(--canvas) 82%); color: var(--warning); }
+.act-prop-src { font-size: 10.5px; color: var(--ink-4); text-transform: capitalize; }
+.act-prop-task { display: flex; align-items: center; gap: 8px; }
+.act-prop-arrow { color: var(--ink-4); display: inline-flex; }
+.act-prop-flowdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.act-prop-in { flex: 1; min-width: 0; background: var(--sunken); border: 1px solid var(--hairline); border-radius: 7px;
+  padding: 7px 10px; font-size: 13px; font-weight: 500; color: var(--ink); }
+.act-prop-in:focus { border-color: var(--accent); outline: none; }
+.act-prop-hrs { font-size: 11.5px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+.act-prop-dupwarn { font-size: 11.5px; color: var(--warning); display: flex; align-items: center; gap: 6px; }
+.act-prop-dupwarn b { color: var(--ink); }
+.act-prop-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.act-prop-dismiss { background: none; border: 1px solid var(--hairline); border-radius: 7px; padding: 6px 13px;
+  font-size: 12.5px; font-weight: 600; color: var(--ink-3); cursor: pointer; }
+.act-prop-dismiss:hover { background: var(--sunken); }
+.act-prop-approve { display: inline-flex; align-items: center; gap: 5px; background: var(--accent); color: #fff;
+  border: 0; border-radius: 7px; padding: 6px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.act-prop-approve:hover { filter: brightness(1.07); }
+.act-prop-approve--warn { background: var(--warning); }
+.act-prop-approve:disabled, .act-prop-dismiss:disabled { opacity: .5; cursor: default; }
