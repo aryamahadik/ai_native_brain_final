@@ -1,0 +1,515 @@
+"""storage.store — ArcadeDB client + schema + the workspace file registry (virtual file system).
+
+Self-contained (loads .env so import order vs server.py never matters). Every read/write targets the
+ACTIVE workspace's DB (auth.context contextvar), falling back to global atmos when unscoped — the
+same pattern as activity.store / meetings.store.
+
+TWO document types, NO indexes (reads scan + sort; the per-workspace registry is small and capped):
+  • storage_folders — the folder tree. id · name · parent_id · kind · auto · icon · seq · created_at.
+  • storage_items   — one registered file. id · name · ext · mime · file_kind · source · source_id ·
+                      folder_id · size_bytes (VIRTUAL — reported size, no bytes on disk) · content_ref
+                      (pointer to where the real content lives: an initiative file id, a page id, a
+                      chat message id, a URL …) · preview (optional tiny text) · starred · deleted
+                      (soft-delete) · created_by* (actor) · seq · created_at · updated_at · meta(json).
+
+PROTOTYPE SAFETY: we NEVER write the original bytes. `size_bytes` is virtual; a hard cap
+(STORAGE_PREVIEW_CAP) bounds the only inline text we keep (a preview), so the DB itself stays tiny.
+"""
+import os
+import json
+import time
+import uuid
+import threading
+from pathlib import Path
+from datetime import datetime, timezone
+
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
+ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
+ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+
+try:
+    from auth import context as _ws_context
+except Exception:  # pragma: no cover — storage is best-effort
+    _ws_context = None
+
+STORAGE_ENABLED = os.environ.get("STORAGE_ENABLED", "1") != "0"
+_ITEMS = "storage_items"
+_FOLDERS = "storage_folders"
+_READ_CAP = int(os.environ.get("STORAGE_READ_CAP", "5000"))
+_PREVIEW_CAP = int(os.environ.get("STORAGE_PREVIEW_CAP", "1200"))   # max chars of inline preview text
+
+# ── source → the auto-created top-level system folder it lives under ──────────
+# (name, kind, icon). `kind` doubles as the folder's stable slug so re-registration is idempotent.
+SYSTEM_FOLDERS = {
+    "recording":  ("Recordings",        "recordings", "i-play"),
+    "initiative": ("Initiatives",       "initiatives", "i-star"),
+    "report":     ("Reports",           "reports",     "i-chart"),
+    "chat":       ("Chat attachments",  "chat",        "i-spark"),
+    "page":       ("Pages",             "pages",       "i-file"),
+    "scrape":     ("Web scrapes",       "scrapes",     "i-layers"),
+    "transcript": ("Recordings",        "recordings",  "i-play"),
+    "upload":     ("Uploads",           "uploads",     "i-upload"),
+}
+
+# coarse file_kind from an extension/mime (drives the icon + the usage breakdown)
+_KIND_BY_EXT = {
+    "pdf": "pdf", "doc": "doc", "docx": "doc", "txt": "doc", "md": "doc", "rtf": "doc", "odt": "doc",
+    "csv": "sheet", "xls": "sheet", "xlsx": "sheet", "tsv": "sheet",
+    "ppt": "slides", "pptx": "slides", "key": "slides",
+    "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "svg": "image", "heic": "image",
+    "mp4": "video", "mov": "video", "webm": "video", "mkv": "video", "avi": "video",
+    "mp3": "audio", "wav": "audio", "m4a": "audio", "aac": "audio", "ogg": "audio", "flac": "audio",
+    "zip": "archive", "tar": "archive", "gz": "archive", "rar": "archive", "7z": "archive",
+    "json": "code", "js": "code", "ts": "code", "py": "code", "html": "code", "css": "code", "xml": "code", "yaml": "code", "yml": "code",
+}
+
+
+def _active_db():
+    try:
+        return _ws_context.active_db() if _ws_context else None
+    except Exception:
+        return None
+
+
+def _active_user():
+    try:
+        return _ws_context.active_user() if _ws_context else None
+    except Exception:
+        return None
+
+
+def _active_ws_id():
+    try:
+        return (_ws_context.active_workspace_id() if _ws_context else "") or ""
+    except Exception:
+        return ""
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _arcade(sql, params, target, kind="query"):
+    body = {"command": sql, "language": "sql"}
+    if params:
+        body["params"] = params
+    verb = "command" if kind == "command" else "query"
+    r = httpx.post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body, auth=ARCADE_AUTH, timeout=20)
+    r.raise_for_status()
+    return r.json().get("result", [])
+
+
+# ── schema (idempotent, tracked per target DB; no index) ──────────────────────
+_ready = set()
+_lock = threading.Lock()
+
+
+def ensure_schema(target=None):
+    target = target or _active_db() or ARCADE_DB
+    if target in _ready:
+        return target
+    with _lock:
+        if target in _ready:
+            return target
+        try:
+            _arcade(f"CREATE DOCUMENT TYPE {_FOLDERS} IF NOT EXISTS", None, target, kind="command")
+            _arcade(f"CREATE DOCUMENT TYPE {_ITEMS} IF NOT EXISTS", None, target, kind="command")
+            _ready.add(target)
+        except Exception as e:
+            print("[storage] ensure_schema failed:", e)
+    return target
+
+
+def _ext_of(name):
+    n = (name or "").strip()
+    if "." in n and not n.endswith("."):
+        return n.rsplit(".", 1)[1].lower()[:12]
+    return ""
+
+
+def _file_kind(ext, mime):
+    if ext and ext in _KIND_BY_EXT:
+        return _KIND_BY_EXT[ext]
+    m = (mime or "").lower()
+    for head, k in (("image/", "image"), ("video/", "video"), ("audio/", "audio"), ("text/", "doc")):
+        if m.startswith(head):
+            return k
+    if "pdf" in m:
+        return "pdf"
+    if "sheet" in m or "excel" in m or "csv" in m:
+        return "sheet"
+    if "presentation" in m or "powerpoint" in m:
+        return "slides"
+    return "file"
+
+
+def _actor():
+    a = _active_user() or {}
+    email = (a.get("email") or "").strip()
+    return {
+        "id": a.get("id") or a.get("user_id") or "",
+        "name": (a.get("name") or "").strip() or (email.split("@")[0] if email else "Someone"),
+        "email": email,
+        "avatar": a.get("avatar") or "",
+    }
+
+
+# ── folders ───────────────────────────────────────────────────────────────────
+def _find_folder(target, parent_id, name=None, kind=None):
+    where = ["parent_id = :pid"]
+    params = {"pid": parent_id or ""}
+    if kind:
+        where.append("kind = :k")
+        params["k"] = kind
+    elif name is not None:
+        where.append("name = :nm")
+        params["nm"] = name
+    try:
+        rows = _arcade(f"SELECT FROM {_FOLDERS} WHERE {' AND '.join(where)} LIMIT 1", params, target)
+        return rows[0] if rows else None
+    except Exception:
+        return None
+
+
+def ensure_folder(target, name, *, parent_id="", kind=None, auto=True, icon="i-folder"):
+    """Idempotently get-or-create a folder. Keyed by (parent_id, kind) when a kind is given (so the
+    system folders are stable), else by (parent_id, name). Returns the folder id."""
+    existing = _find_folder(target, parent_id, name=name, kind=kind)
+    if existing:
+        return existing.get("id")
+    fid = "fld_" + uuid.uuid4().hex[:14]
+    doc = {
+        "id": fid, "name": (name or "Folder")[:160], "parent_id": parent_id or "",
+        "kind": kind or "user", "auto": bool(auto), "icon": icon or "i-folder",
+        "seq": int(time.time() * 1_000_000), "created_at": _now(),
+    }
+    try:
+        _arcade(f"INSERT INTO {_FOLDERS} CONTENT :doc", {"doc": doc}, target, kind="command")
+    except Exception as e:
+        print("[storage] ensure_folder failed:", e)
+        return ""
+    return fid
+
+
+def _system_folder(target, source):
+    name, kind, icon = SYSTEM_FOLDERS.get(source, ("Uploads", "uploads", "i-upload"))
+    return ensure_folder(target, name, parent_id="", kind=kind, auto=True, icon=icon)
+
+
+def _resolve_folder_path(target, source, folder_path):
+    """Resolve [<sub1>, <sub2>, …] under the source's system folder; auto-creating each level.
+    Returns the leaf folder id (the system folder itself when folder_path is empty)."""
+    parent = _system_folder(target, source)
+    for seg in (folder_path or []):
+        seg = (seg or "").strip()
+        if not seg:
+            continue
+        parent = ensure_folder(target, seg, parent_id=parent, kind="user", auto=True, icon="i-folder")
+    return parent
+
+
+# ── register (the fire-and-forget write other packages call) ──────────────────
+def _insert_item(target, doc):
+    try:
+        ensure_schema(target)
+        _arcade(f"INSERT INTO {_ITEMS} CONTENT :doc", {"doc": doc}, target, kind="command")
+    except Exception as e:
+        print("[storage] insert item failed:", e)
+
+
+def register(name, *, source="upload", source_id="", size_bytes=0, mime="", content_ref="",
+             preview="", folder_path=None, starred=False, meta=None, db=None, sync=False):
+    """Register ONE file in the workspace registry. FIRE-AND-FORGET (best-effort; resolves the actor +
+    target DB in the caller's request context, then inserts on a daemon thread). Never raises.
+
+    name        — display filename (carries the extension).
+    source      — chat | initiative | report | recording | transcript | page | scrape | upload.
+    source_id   — id of the underlying object (initiative file id, page id, chat msg id, meeting id …).
+    size_bytes  — the file's REPORTED size (virtual; no bytes stored).
+    content_ref — a pointer to where the real content lives (id / url / path-string). NOT bytes.
+    preview     — optional tiny text snippet (hard-capped) for the Quick Look panel.
+    folder_path — optional sub-folder names under the source's system folder (auto-created).
+
+    Returns the item id when sync=True, else "" (the write is async).
+    """
+    if not STORAGE_ENABLED:
+        return ""
+    try:
+        target = db or _active_db() or ARCADE_DB
+        ext = _ext_of(name)
+        actor = _actor()
+        iid = "fil_" + uuid.uuid4().hex[:16]
+        # Idempotency: a re-register of the same (source, source_id) updates rather than duplicates.
+        if source_id:
+            try:
+                ensure_schema(target)
+                _arcade(f"DELETE FROM {_ITEMS} WHERE source=:s AND source_id=:sid AND (deleted IS NULL OR deleted=false)",
+                        {"s": source, "sid": str(source_id)}, target, kind="command")
+            except Exception:
+                pass
+        folder_id = _resolve_folder_path(target, source, folder_path)
+        doc = {
+            "id": iid,
+            "name": (name or "Untitled")[:240],
+            "ext": ext,
+            "mime": (mime or "")[:120],
+            "file_kind": _file_kind(ext, mime),
+            "source": source,
+            "source_id": str(source_id or ""),
+            "folder_id": folder_id or "",
+            "size_bytes": max(0, int(size_bytes or 0)),
+            "content_ref": str(content_ref or "")[:600],
+            "preview": (preview or "")[:_PREVIEW_CAP],
+            "starred": bool(starred),
+            "deleted": False,
+            "created_by": actor,
+            "workspace_id": _active_ws_id(),
+            "seq": int(time.time() * 1_000_000),
+            "created_at": _now(),
+            "updated_at": _now(),
+            "meta": json.dumps(meta or {}),
+        }
+        if sync:
+            _insert_item(target, doc)
+            return iid
+        threading.Thread(target=_insert_item, args=(target, doc), daemon=True).start()
+        return iid
+    except Exception as e:
+        print("[storage] register failed:", e)
+        return ""
+
+
+def register_for(db, name, **kw):
+    """Register into a SPECIFIC workspace DB (e.g. a meeting recording into the meeting's own ws db)."""
+    kw["db"] = db
+    return register(name, **kw)
+
+
+def unregister_source(source, source_id, *, db=None):
+    """Soft-delete the registry item(s) for an underlying object that was deleted elsewhere."""
+    if not STORAGE_ENABLED or not source_id:
+        return
+    target = db or _active_db() or ARCADE_DB
+    try:
+        ensure_schema(target)
+        _arcade(f"UPDATE {_ITEMS} SET deleted=true, updated_at=:u WHERE source=:s AND source_id=:sid",
+                {"u": _now(), "s": source, "sid": str(source_id)}, target, kind="command")
+    except Exception as e:
+        print("[storage] unregister failed:", e)
+
+
+# ── reads (for the Storage section) ───────────────────────────────────────────
+def _shape_item(r):
+    meta = r.get("meta")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:
+            meta = {}
+    cb = r.get("created_by") or {}
+    if not isinstance(cb, dict):
+        cb = {}
+    return {
+        "id": r.get("id"),
+        "name": r.get("name") or "Untitled",
+        "ext": r.get("ext") or "",
+        "mime": r.get("mime") or "",
+        "file_kind": r.get("file_kind") or "file",
+        "source": r.get("source") or "upload",
+        "source_id": r.get("source_id") or "",
+        "folder_id": r.get("folder_id") or "",
+        "size_bytes": int(r.get("size_bytes") or 0),
+        "content_ref": r.get("content_ref") or "",
+        "preview": r.get("preview") or "",
+        "starred": bool(r.get("starred")),
+        "created_by": {"id": cb.get("id"), "name": cb.get("name"), "email": cb.get("email"), "avatar": cb.get("avatar") or ""},
+        "created_at": r.get("created_at"),
+        "updated_at": r.get("updated_at"),
+        "meta": meta or {},
+    }
+
+
+def _shape_folder(r):
+    return {
+        "id": r.get("id"),
+        "name": r.get("name") or "Folder",
+        "parent_id": r.get("parent_id") or "",
+        "kind": r.get("kind") or "user",
+        "auto": bool(r.get("auto")),
+        "icon": r.get("icon") or "i-folder",
+        "created_at": r.get("created_at"),
+    }
+
+
+def list_folders(target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_FOLDERS} ORDER BY seq ASC LIMIT {_READ_CAP}", None, target)
+        return [_shape_folder(r) for r in rows]
+    except Exception as e:
+        print("[storage] list_folders failed:", e)
+        return []
+
+
+def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=None,
+                sort="recent", page=1, page_size=60, target=None):
+    """One page of (non-deleted) items, filtered + sorted. Returns {rows,total,page,total_pages,has_more}."""
+    target = ensure_schema(target)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 60), 500))
+    where = ["(deleted IS NULL OR deleted = false)"]
+    params = {}
+    if folder_id:
+        where.append("folder_id = :fid")
+        params["fid"] = folder_id
+    if source and source != "all":
+        where.append("source = :src")
+        params["src"] = source
+    if file_kind and file_kind != "all":
+        where.append("file_kind = :fk")
+        params["fk"] = file_kind
+    if starred:
+        where.append("starred = true")
+    term = (q or "").strip()
+    if term:
+        params["q"] = f"%{term}%"
+        where.append("(name LIKE :q OR preview LIKE :q)")
+    clause = " WHERE " + " AND ".join(where)
+    order = {
+        "recent": "seq DESC", "oldest": "seq ASC",
+        "name": "name ASC", "name_desc": "name DESC",
+        "size": "size_bytes DESC", "size_asc": "size_bytes ASC",
+    }.get(sort, "seq DESC")
+
+    total = 0
+    try:
+        cr = _arcade(f"SELECT count(*) as c FROM {_ITEMS}{clause}", params, target)
+        total = int((cr[0] or {}).get("c", 0)) if cr else 0
+    except Exception as e:
+        print("[storage] count failed:", e)
+    rows = []
+    try:
+        skip = (page - 1) * page_size
+        rows = _arcade(
+            f"SELECT FROM {_ITEMS}{clause} ORDER BY {order} SKIP :skip LIMIT :lim",
+            {**params, "skip": skip, "lim": page_size}, target)
+    except Exception as e:
+        print("[storage] list_items failed:", e)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return {
+        "rows": [_shape_item(r) for r in rows],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": total_pages, "has_more": page < total_pages,
+    }
+
+
+def get_item(item_id, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_ITEMS} WHERE id = :id LIMIT 1", {"id": item_id}, target)
+        return _shape_item(rows[0]) if rows else None
+    except Exception:
+        return None
+
+
+def usage_bytes(target=None):
+    """Total virtual bytes used in this workspace (non-deleted)."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT sum(size_bytes) as s FROM {_ITEMS} WHERE (deleted IS NULL OR deleted=false)", None, target)
+        return int((rows[0] or {}).get("s") or 0) if rows else 0
+    except Exception:
+        return 0
+
+
+def stats(target=None):
+    """Usage breakdown for the quota meter: total bytes + counts/bytes by source and by file_kind."""
+    target = ensure_schema(target)
+    out = {"total_bytes": 0, "total_items": 0, "by_source": {}, "by_kind": {}}
+    try:
+        rows = _arcade(
+            f"SELECT source, file_kind, size_bytes FROM {_ITEMS} WHERE (deleted IS NULL OR deleted=false) LIMIT 200000",
+            None, target)
+        for r in rows:
+            sz = int(r.get("size_bytes") or 0)
+            out["total_bytes"] += sz
+            out["total_items"] += 1
+            s = r.get("source") or "upload"
+            k = r.get("file_kind") or "file"
+            bs = out["by_source"].setdefault(s, {"count": 0, "bytes": 0})
+            bs["count"] += 1; bs["bytes"] += sz
+            bk = out["by_kind"].setdefault(k, {"count": 0, "bytes": 0})
+            bk["count"] += 1; bk["bytes"] += sz
+    except Exception as e:
+        print("[storage] stats failed:", e)
+    return out
+
+
+# ── mutations (rename / move / star / soft-delete; folder CRUD) ───────────────
+def update_item(item_id, *, name=None, folder_id=None, starred=None, target=None):
+    target = ensure_schema(target)
+    sets, params = ["updated_at = :u"], {"u": _now(), "id": item_id}
+    if name is not None:
+        sets.append("name = :p_name"); params["p_name"] = name[:240]
+    if folder_id is not None:
+        sets.append("folder_id = :p_folder"); params["p_folder"] = folder_id
+    if starred is not None:
+        sets.append("starred = :p_star"); params["p_star"] = bool(starred)
+    try:
+        _arcade(f"UPDATE {_ITEMS} SET {', '.join(sets)} WHERE id = :id", params, target, kind="command")
+        return True
+    except Exception as e:
+        print("[storage] update_item failed:", e)
+        return False
+
+
+def delete_item(item_id, *, hard=False, target=None):
+    target = ensure_schema(target)
+    try:
+        if hard:
+            _arcade(f"DELETE FROM {_ITEMS} WHERE id = :id", {"id": item_id}, target, kind="command")
+        else:
+            _arcade(f"UPDATE {_ITEMS} SET deleted=true, updated_at=:u WHERE id = :id",
+                    {"u": _now(), "id": item_id}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[storage] delete_item failed:", e)
+        return False
+
+
+def create_folder(name, parent_id="", target=None):
+    target = ensure_schema(target)
+    return ensure_folder(target, name, parent_id=parent_id or "", kind="user", auto=False, icon="i-folder")
+
+
+def rename_folder(folder_id, name, target=None):
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_FOLDERS} SET name = :p_name WHERE id = :id",
+                {"p_name": (name or "Folder")[:160], "id": folder_id}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[storage] rename_folder failed:", e)
+        return False
+
+
+def delete_folder(folder_id, target=None):
+    """Delete a (non-system) folder; its items fall back to their source system folder (folder_id cleared)."""
+    target = ensure_schema(target)
+    try:
+        row = _arcade(f"SELECT kind FROM {_FOLDERS} WHERE id=:id LIMIT 1", {"id": folder_id}, target)
+        if row and (row[0] or {}).get("kind") not in ("user", None, ""):
+            return False  # never delete an auto system folder
+        _arcade(f"UPDATE {_ITEMS} SET folder_id='' , updated_at=:u WHERE folder_id = :fid",
+                {"u": _now(), "fid": folder_id}, target, kind="command")
+        _arcade(f"UPDATE {_FOLDERS} SET parent_id='' WHERE parent_id = :fid", {"fid": folder_id}, target, kind="command")
+        _arcade(f"DELETE FROM {_FOLDERS} WHERE id = :id", {"id": folder_id}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[storage] delete_folder failed:", e)
+        return False

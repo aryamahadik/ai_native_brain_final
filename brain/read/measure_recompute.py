@@ -1,0 +1,77 @@
+"""Measure snapshot recompute — re-run a LOCKED tracking metric's recipe over a window to
+produce ONE growth reading. Runs in a workspace-scoped subprocess (BRAIN_DB set by the server,
+exactly like investigate_all) so it reads the right workspace's signal_clean.
+
+Pure evidence_tools SQL — NO LLM, NO embedder. Deterministic + byte-faithful to the baseline
+method: breakdown by the stored canonical dim, sum the stored event values. The metric's
+per-side `recipe` ({integration, dim, values, method}) is the contract written at derivation
+time (brain/read/metric.py); this replays it over a fresh window.
+
+Usage:  echo '{"metric": <locked metric def>, "window": ["isoLo","isoHi"]}' | python3 -m brain.read.measure_recompute
+  window is optional → defaults to the metric's own baseline ('after') window (a faithful
+  reproduction; an automated hourly reading passes a CURRENT window instead).
+Prints ONE json line: {ok, value, numerator, denominator, window, computed_at} | {ok:false, error}.
+"""
+import json
+import sys
+import time
+
+from . import evidence_tools as et
+from .. import config
+
+
+def _count_recipe(recipe, window):
+    integ = recipe.get("integration")
+    dim = recipe.get("dim")
+    values = [str(v) for v in (recipe.get("values") or [])]
+    if not (integ and dim and values):
+        return None
+    flt = {"integrations": [integ]}
+    if window and window[0] and window[1]:
+        flt["time_from"], flt["time_to"] = window[0], window[1]
+    bd = et.breakdown(flt, by=dim, top_n=int(getattr(config, "EVIDENCE_CLASSIFY_TOP", 500)))
+    counts = {str(k): int(v) for k, v in (bd.get("rows") or [])}
+    total = sum(counts.get(v, 0) for v in values)
+    return {"count": total, "dim": dim, "integration": integ, "values": values,
+            "capped": bool(bd.get("capped")), "rows_scanned": bd.get("rows_scanned"),
+            "matched": {v: counts.get(v, 0) for v in values}}
+
+
+def recompute(metric, window=None):
+    typ = metric.get("type")
+    num_r = (metric.get("numerator") or {}).get("recipe") or {}
+    num = _count_recipe(num_r, window)
+    if not num:
+        return {"ok": False, "error": "numerator recipe missing"}
+    out = {"ok": True, "type": typ, "numerator": num, "window": window,
+           "computed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    if typ == "count" or not metric.get("denominator"):
+        out["denominator"] = None
+        out["value"] = num["count"]
+        return out
+    den_r = (metric.get("denominator") or {}).get("recipe") or {}
+    den = _count_recipe(den_r, window)
+    if not den:
+        return {"ok": False, "error": "denominator recipe missing"}
+    out["denominator"] = den
+    out["value"] = round(num["count"] / den["count"], 4) if den["count"] else None
+    return out
+
+
+def main():
+    try:
+        req = json.loads(sys.stdin.read() or "{}")
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": f"bad input: {e}"}))
+        return
+    metric = req.get("metric") or {}
+    window = req.get("window") or ((metric.get("window") or {}).get("after"))
+    try:
+        res = recompute(metric, window)
+    except Exception as e:
+        res = {"ok": False, "error": str(e)[:200]}
+    print(json.dumps(res, default=str))
+
+
+if __name__ == "__main__":
+    main()

@@ -228,7 +228,34 @@ def create_file(initiative_id, payload, target=None):
         "created_at": _now(),
     }
     _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
+    _register_in_storage(doc, target)
     return _shape(doc)
+
+
+def _register_in_storage(doc, target):
+    """Mirror an initiative file into the central Storage registry (metadata only). A meeting transcript
+    (kind='transcript') lands in Recordings; a live-chat tag (kind='chat') in Chat attachments; an
+    ordinary upload in Initiatives. Best-effort — never breaks the upload."""
+    try:
+        from storage import store as _sstore
+    except Exception:
+        return
+    try:
+        k = (doc.get("kind") or "file")
+        source = {"transcript": "recording", "chat": "chat"}.get(k, "initiative")
+        _sstore.register(
+            doc.get("name") or "attachment",
+            source=source, source_id=doc.get("id"),
+            size_bytes=int(doc.get("size_bytes") or 0),
+            mime=doc.get("mime") or "",
+            content_ref=f"initiative_file:{doc.get('initiative_id')}:{doc.get('id')}",
+            preview=doc.get("excerpt") or "",
+            db=target,
+            meta={"initiative_id": doc.get("initiative_id"), "engine": doc.get("engine"),
+                  "chars": doc.get("chars"), "kind": k},
+        )
+    except Exception as e:
+        print("[initiatives] storage register failed:", e)
 
 
 # project only the lean-shape columns (NOT the multi-MB `blocks` payload) + cap — list_files runs on every

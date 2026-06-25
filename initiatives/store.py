@@ -367,6 +367,9 @@ def _shape(r, detail=False):
         out["removed_signal_ids"] = r.get("removed_signal_ids") if isinstance(r.get("removed_signal_ids"), list) else []
         out["corr_backfill_v"] = _int(r.get("corr_backfill_v"))
         out["file_insights"] = r.get("file_insights") if isinstance(r.get("file_insights"), list) else []
+        # Measure: the derived North-Star metric (candidate, with math) + the locked state.
+        out["tracking_metric"] = r.get("tracking_metric") if isinstance(r.get("tracking_metric"), dict) else {}
+        out["measure"] = r.get("measure") if isinstance(r.get("measure"), dict) else {}
     return out
 
 
@@ -433,6 +436,11 @@ def create_from_investigation(payload, target=None):
         "signals_list": ident.get("signals_list") or [],
         "source_mix": ident.get("source_mix") or [],
         "signals_total": ident.get("signals_total") or 0,
+        # R-Metric: the North-Star tracking metric the investigation DERIVED at query time
+        # (full math + the value computed then = the candidate Measure baseline). Schemaless;
+        # rides verbatim from result → initiative → the Measure lock. {} when none was derivable.
+        "tracking_metric": result.get("tracking_metric") if isinstance(result.get("tracking_metric"), dict) else {},
+        "measure": {},   # populated when the PM LOCKS the metric (baseline + snapshot series live here)
         "created_at": now,
         "updated_at": now,
     }
@@ -572,6 +580,103 @@ def refresh_identify(iid, ident, clusters, validate, target=None):
         print("[initiatives] refresh_identify failed:", e)
         return None
     return get_initiative(iid, target, detail=True)
+
+
+# ── Measure: lock the investigation-derived North-Star metric + track its growth ──────
+# The metric was DERIVED + COMPUTED during the investigation (brain/read/metric.py) and
+# rides on the initiative as `tracking_metric`. Locking copies that frozen definition + the
+# value-at-investigation-time (the natural baseline) into `measure`; snapshots are appended
+# over time. All writes are single-field nested-object SETs (proven pattern, neutral params).
+_MEASURE_STATUSES = ("tracking", "shipped", "rolled_back", "paused")
+
+
+def _write_measure(iid, measure, target):
+    now = _now()
+    _arcade(f"UPDATE {_TYPE} SET measure=:pm, updated_at=:pup WHERE id=:id",
+            {"pm": measure, "pup": now, "id": iid}, target, kind="command")
+    return get_initiative(iid, target, detail=True)
+
+
+def lock_measure(iid, target=None):
+    """Lock the derived tracking metric as the initiative's Measure baseline. The value computed
+    AT INVESTIGATION TIME is the baseline — no recompute, no prose re-parse."""
+    target = ensure_schema(target)
+    it = get_initiative(iid, target, detail=True)
+    if not it:
+        return {"ok": False, "error": "not found"}
+    tm = it.get("tracking_metric") if isinstance(it.get("tracking_metric"), dict) else {}
+    if not tm or (tm.get("value") is None and tm.get("type") != "count"):
+        return {"ok": False, "error": "no derivable metric to lock"}
+    now = _now()
+    baseline = {
+        "value": tm.get("value"),
+        "value_display": tm.get("value_display"),
+        "numerator_count": (tm.get("numerator") or {}).get("count"),
+        "denominator_count": (tm.get("denominator") or {}).get("count") if tm.get("denominator") else None,
+        "window": tm.get("window") or {},
+        "derived_at": tm.get("derived_at"),
+        "locked_at": now,
+    }
+    measure = {
+        "locked": True, "locked_at": now, "status": "tracking",
+        "metric": tm,            # the FROZEN definition (formula + per-side recipes) at lock time
+        "baseline": baseline,    # the immutable anchor
+        "snapshots": [],         # the growth series (appended by readings): [{at, hour_bucket, value, ...}]
+    }
+    try:
+        return {"ok": True, "initiative": _write_measure(iid, measure, target)}
+    except Exception as e:
+        print("[initiatives] lock_measure failed:", e)
+        return {"ok": False, "error": str(e)}
+
+
+def unlock_measure(iid, target=None):
+    """Clear the Measure lock (the derived tracking_metric stays; only the lock/baseline reset)."""
+    target = ensure_schema(target)
+    try:
+        return {"ok": True, "initiative": _write_measure(iid, {}, target)}
+    except Exception as e:
+        print("[initiatives] unlock_measure failed:", e)
+        return {"ok": False, "error": str(e)}
+
+
+def set_measure_status(iid, status, target=None):
+    """tracking → shipped | rolled_back | paused. Tracking continues passively either way."""
+    target = ensure_schema(target)
+    it = get_initiative(iid, target, detail=True)
+    measure = it.get("measure") if it and isinstance(it.get("measure"), dict) else {}
+    if not measure.get("locked"):
+        return {"ok": False, "error": "metric not locked"}
+    measure = {**measure, "status": status if status in _MEASURE_STATUSES else "tracking"}
+    try:
+        return {"ok": True, "initiative": _write_measure(iid, measure, target)}
+    except Exception as e:
+        print("[initiatives] set_measure_status failed:", e)
+        return {"ok": False, "error": str(e)}
+
+
+def add_measure_snapshot(iid, snapshot, target=None, cap=2000):
+    """Append a reading to the growth series (idempotent per `hour_bucket`: a retry/double-run
+    upserts the same bucket, never duplicates)."""
+    target = ensure_schema(target)
+    it = get_initiative(iid, target, detail=True)
+    measure = it.get("measure") if it and isinstance(it.get("measure"), dict) else {}
+    if not measure.get("locked"):
+        return {"ok": False, "error": "metric not locked"}
+    if not isinstance(snapshot, dict):
+        return {"ok": False, "error": "bad snapshot"}
+    snaps = [s for s in (measure.get("snapshots") or []) if isinstance(s, dict)]
+    bucket = snapshot.get("hour_bucket")
+    if bucket:
+        snaps = [s for s in snaps if s.get("hour_bucket") != bucket]
+    snaps.append(snapshot)
+    snaps = sorted(snaps, key=lambda s: str(s.get("at") or s.get("hour_bucket") or ""))[-cap:]
+    measure = {**measure, "snapshots": snaps}
+    try:
+        return {"ok": True, "initiative": _write_measure(iid, measure, target)}
+    except Exception as e:
+        print("[initiatives] add_measure_snapshot failed:", e)
+        return {"ok": False, "error": str(e)}
 
 
 def set_hypotheses(iid, hyps, target=None, touch=False, version=None, polish=None):

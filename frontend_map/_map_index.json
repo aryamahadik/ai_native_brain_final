@@ -1,0 +1,1572 @@
+[
+ {
+  "section": "shell",
+  "file": "_shell.html",
+  "title": "App shell \u2014 left nav (MasterPanel) + TopBar + routing",
+  "realState": "built",
+  "innerSections": [
+   "MasterPanel rail (brand lockup + collapse)",
+   "Workspace switcher dropdown (switch/add/delete/leave)",
+   "4 nav groups: Pinned / Work / Knowledge / Setup (19 items)",
+   "Account row + presence-status popover",
+   "TopBar (command search + Quick add + bell + theme toggle)",
+   "Content area routing (mock section mounts)",
+   "What-this-page-does docs panel"
+  ],
+  "keyActions": [
+   {
+    "control": "Nav item (\u00d719)",
+    "does": "onSectionChange(id) \u2192 sets activeSection; content area mounts that section's component (chat\u2192ChatWorkspace, graph\u2192GraphPage, etc.); 4 placeholders (dashboard/launches/reports/help)"
+   },
+   {
+    "control": "Workspace trigger/chevron",
+    "does": "Opens switcher dropdown; collapsed rail expands instead"
+   },
+   {
+    "control": "Workspace row",
+    "does": "onSwitchWorkspace(id) \u2192 workspaceApi.switch \u2192 POST /api/workspaces/{id}/switch; remounts shell content keyed by workspace id"
+   },
+   {
+    "control": "Create or join workspace",
+    "does": "onAddWorkspace() \u2192 opens Onboarding overlay (workspaceApi.create/.join)"
+   },
+   {
+    "control": "Delete / Leave workspace",
+    "does": "confirm \u2192 DELETE /api/workspaces/{id} (owner, drops DB pair) or POST /api/workspaces/{id}/leave (member)"
+   },
+   {
+    "control": "Account avatar status dot",
+    "does": "Opens presence menu; setPresence(online/away/dnd/in_call/invisible) + custom status \u2192 lib/presence (Live chat WS + notification dispatcher; DND mutes)"
+   },
+   {
+    "control": "Account row",
+    "does": "onOpenAccount() \u2192 openSettings('profile') \u2192 Settings \u00b7 Profile pane"
+   },
+   {
+    "control": "Collapse button",
+    "does": "setCollapsed + localStorage 'masterCollapsed'; rail 248px \u2192 64px icon-only"
+   },
+   {
+    "control": "Inbox badge",
+    "does": "Live count from inboxUnread() \u2192 /api/meetings/inbox (polled on focus + 45s)"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "setTheme + localStorage 'theme' (dark default)"
+   },
+   {
+    "control": "TopBar search / Quick add / bell",
+    "does": "UI-only in the real TopBar (not wired yet) \u2014 show toasts here"
+   }
+  ],
+  "dataSources": [
+   "lib/authApi (me/login/logout/confirmEmailChange)",
+   "lib/workspaceApi (create/join/switch/leave/remove/acceptInvite)",
+   "lib/meetingsApi.inboxUnread \u2192 /api/meetings/inbox",
+   "lib/presence (getPresence/setPresence/custom status/heartbeat)",
+   "lib/apiFetch (cookie-credentialed fetch patch)",
+   "/api/integrations, /api/chat/threads, /api/data/facets (prefetchWorkspaceData gate)"
+  ],
+  "graphs": [
+   "Presence dot glyphs (online solid / away crescent / dnd minus-bar / in_call center / offline hollow) hand-rolled in CSS",
+   "Workspace + account avatar tiles"
+  ],
+  "notes": "Faithfully reproduces MasterPanel.js/.css + TopBar.js/.css + StatusDot.css. Full 19-item NAV_GROUPS, real class semantics (master-nav-item--active boxy left-marker, accent-weak wash, collapsed 64px rail with centered icon hit-areas). Workspace switcher dropdown with created/joined badges + owner Delete vs member Leave. Presence popover with all 5 statuses + 12 quick-emoji custom-status form, collapsed-rail fixed-position pop-out. Auth/onboarding gate order (AuthFlow \u2192 PlanSelection/Onboarding \u2192 ProfileSetup \u2192 WorkspaceSelect \u2192 shell) documented in the collapsible panel. Theme toggle added for the map (real theme lives in app/page.js). Section content shows mounted component name + built/placeholder badge + endpoints, and remounts on workspace switch. All vanilla JS, offline-openable, theme inlined verbatim."
+ },
+ {
+  "section": "auth",
+  "file": "auth.html",
+  "title": "Auth gate + onboarding flow",
+  "realState": "built",
+  "innerSections": [
+   "AuthFlow (login/signup/forgot/reset + Google)",
+   "PlanSelection (4-tier plan cards)",
+   "ProfileSetup (name/title/bio/avatar)",
+   "Onboarding (create-or-join workspace)",
+   "WorkspaceSelect (workspace picker)"
+  ],
+  "keyActions": [
+   {
+    "control": "Sign in (AuthFlow submit)",
+    "does": "authApi.login \u2192 POST /api/auth/login (Argon2id + httpOnly session cookie) \u2192 onAuthed(payload) routes to Plans/Profile/shell"
+   },
+   {
+    "control": "Create account",
+    "does": "authApi.signup \u2192 POST /api/auth/signup; client checks passwords match first"
+   },
+   {
+    "control": "Forgot password? / Send reset link",
+    "does": "mode forgot \u2192 authApi.forgot \u2192 POST /api/auth/forgot (no-enumeration; dev returns dev_reset_link)"
+   },
+   {
+    "control": "Update password (reset mode)",
+    "does": "authApi.reset(token,pw) \u2192 POST /api/auth/reset \u2192 revokes sessions, back to login (opened via ?reset_token=)"
+   },
+   {
+    "control": "Continue with Google",
+    "does": "full-page redirect to authApi.googleLoginUrl() = GET /api/auth/google/login (OAuth2 Authorization-Code + PKCE)"
+   },
+   {
+    "control": "Choose <plan> card",
+    "does": "billingApi.selectPlan(key) \u2192 POST /api/billing/select (MOCK checkout, no Stripe) \u2192 refreshed session \u2192 advance"
+   },
+   {
+    "control": "ProfileSetup Continue",
+    "does": "authApi.onboard({name,title,bio,avatar}) \u2192 POST /api/auth/onboard (marks users.onboarded) \u2192 workspace step"
+   },
+   {
+    "control": "Onboarding Create workspace",
+    "does": "onSubmit{mode:create,name,logo,avatar} \u2192 POST /api/workspaces \u2192 CREATE DATABASE ws_<slug> + ws_<slug>_kg (blank clone), tag created"
+   },
+   {
+    "control": "Onboarding Join workspace",
+    "does": "onSubmit{mode:join,code} \u2192 POST /api/workspaces/join \u2192 joined as a seat, tag joined"
+   },
+   {
+    "control": "create/join choice tabs",
+    "does": "toggles the Onboarding form between create and join branches"
+   },
+   {
+    "control": "IdentityGrid Shuffle / Default / tile",
+    "does": "picks a random/auto/explicit avatar (AVATAR_IDS) or pixel logo (LOGO_IDS); saved to users.avatar / workspaces.logo"
+   },
+   {
+    "control": "WorkspaceSelect card",
+    "does": "onEnter(id) \u2192 POST /api/workspaces/switch \u2192 set active workspace contextvar \u2192 enter shell remounted by workspace id"
+   },
+   {
+    "control": "Create or join a workspace",
+    "does": "onCreate() reveals the Onboarding form"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "flips data-theme on <html> (app default dark)"
+   },
+   {
+    "control": "Top segmented switcher",
+    "does": "flips between the 5 pre-app gate screens"
+   }
+  ],
+  "dataSources": [
+   "/api/auth/providers",
+   "/api/auth/login",
+   "/api/auth/signup",
+   "/api/auth/forgot",
+   "/api/auth/reset",
+   "/api/auth/google/login",
+   "/api/auth/onboard",
+   "/api/auth/logout",
+   "/api/billing/plans",
+   "/api/billing/select",
+   "/api/workspaces (create)",
+   "/api/workspaces/join",
+   "/api/workspaces/switch",
+   "lib/authApi.js",
+   "lib/billingApi.js",
+   "lib/workspaceApi.js",
+   "lib/avatars.js",
+   "lib/workspaceLogos.js"
+  ],
+  "graphs": [
+   "brand-panel grid + live investigation-trace console motif (decorative SVG)",
+   "IdentityGrid swatch grids \u2014 hand-rolled deterministic SVG avatars/pixel-logos standing in for DiceBear/pixel art"
+  ],
+  "notes": "Single self-contained file, file:// openable, vanilla JS + inline theme (verbatim _theme.css), default dark with working light toggle. All 5 gate screens recreated as a top segmented switcher over MOCK in-memory state: AuthFlow 4-mode card (per-mode fields swap, Google + divider only on login/signup, dev reset-link surfaced), PlanSelection 4 cards with featured badge + feature on/off ticks, ProfileSetup live-preview header + always-open avatar grid (Continue gated on name), Onboarding create/join choice cards + collapsible logo/avatar IdentityGrid pickers (Esc closes), WorkspaceSelect list with role/created-joined tags. Creating/joining in Onboarding appends to the WorkspaceSelect list. Every meaningful control has a title= tooltip with its real endpoint + a toast on action, plus a collapsible \"What this page does\" docs panel mapping every button to its endpoint and listing data sources. Identity art is a stand-in (real app uses 100 DiceBear avatars / 100 pixel logos); used 36 representative ids each."
+ },
+ {
+  "section": "Chat (AI workspace)",
+  "file": "chat.html",
+  "title": "Atmos \u2014 Chat (AI workspace) page map",
+  "realState": "built",
+  "innerSections": [
+   "Thread panel (New chat \u00b7 search-filter \u00b7 Recents list \u00b7 per-thread \u22ef Rename/Delete menu \u00b7 collapse toggle)",
+   "Conversation view (user bubbles w/ edit \u00b7 assistant turns)",
+   "Master ThinkingBlock (shimmer Thinking\u2026 \u2192 Thought for Xs \u00b7 lane tag; body = router-thought \u2192 tool timeline \u2192 reasoning)",
+   "Step timeline (step icons \u00b7 web-source cards \u00b7 web-read \u00b7 deep-research plan \u00b7 RJR investigation stages)",
+   "Answer (markdown \u00b7 citations \u00b7 tables) + inline investigation charts ([[CHART:impact]] SVG bars, [[CHART:graph]] node graph)",
+   "Embedded dashboard widget (KPI tiles + bar chart, sandboxed-iframe in real app)",
+   "Elicit option cards (scrape config wizard stepper + paid Include/Skip)",
+   "Message actions (copy \u00b7 \ud83d\udc4d/\ud83d\udc4e \u00b7 regenerate \u00b7 Generate initiative \u00b7 N-sources pill)",
+   "Right-side Sources panel (slide-in)",
+   "Composer (model picker \u00b7 + tools menu \u00b7 / slash palette \u00b7 tool chips \u00b7 ContextMeter ring \u00b7 Send/Stop)",
+   "ContextMeter popover (Usage breakdown + Prompts tab)",
+   "ScrapeDock background-task chip",
+   "Home/new-chat greeting + starter cards",
+   "What this page does (actions & data flow) panel"
+  ],
+  "keyActions": [
+   {
+    "control": "New chat",
+    "does": "POST /api/chat/threads \u2014 creates an empty thread (AI-names it on first turn)"
+   },
+   {
+    "control": "Send",
+    "does": "router decides lane \u2192 POST /api/chat/complete (SSE) for chat/lookup/web, or escalates to POST /api/investigate (SSE RJR) for investigation"
+   },
+   {
+    "control": "Demo lane chips (chat/lookup/web/investigation/scrape/dashboard)",
+    "does": "injects a worked example turn showing each of the 4 router lanes + scrape wizard + show_widget dashboard"
+   },
+   {
+    "control": "Model picker",
+    "does": "sets model (GPT-OSS/GLM/Kimi/Gemini/MiniMax/Step) + per-model thinking effort/on-off for the next /api/chat/complete request"
+   },
+   {
+    "control": "/ slash palette",
+    "does": "attaches one-shot directive chip: /investigate /lookup /web force lane, /scrape scrape flow, /research deep web, /initiatives prefix, /help canned message"
+   },
+   {
+    "control": "+ tools menu (Attach / force-lanes / Deep research / AI Web scraping)",
+    "does": "forces the router lane (one at a time) past the auto-router; Attach \u2192 POST /api/chat/extract"
+   },
+   {
+    "control": "Scrape wizard elicit cards",
+    "does": "pages\u2192intensity then paid Include/Skip \u2192 POST /api/webscrape/search then /start; ScrapeDock chip counts live items"
+   },
+   {
+    "control": "N sources pill",
+    "does": "opens the right-side Sources panel listing every web page the turn read; cards link out"
+   },
+   {
+    "control": "Generate initiative",
+    "does": "POST /api/initiatives \u2014 builds an initiative from the investigation case file"
+   },
+   {
+    "control": "\u22ef Rename / Delete",
+    "does": "POST /api/chat/threads/{id}/rename \u00b7 DELETE /api/chat/threads/{id}"
+   },
+   {
+    "control": "ContextMeter ring",
+    "does": "opens popover; Usage tab = per-category window breakdown (GET /api/chat/tokens), Prompts tab = system prompts (GET /api/chat/prompts)"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "flips data-theme dark/light"
+   }
+  ],
+  "dataSources": [
+   "/api/chat/complete (SSE \u2014 router + chat/lookup/web/agent lanes)",
+   "/api/investigate (SSE \u2014 RJR R0\u2192R11 investigation)",
+   "/api/chat/threads* (list/create/rename/delete/messages)",
+   "/api/chat/tokens",
+   "/api/chat/prompts",
+   "/api/chat/extract (attachment OCR)",
+   "/api/webscrape/search \u00b7 /api/webscrape/start \u00b7 /api/webscrape/status",
+   "/api/initiatives",
+   "lib/chatComplete.js",
+   "lib/investigateStream.js",
+   "lib/chatThreadsApi.js",
+   "lib/chatMeta.js",
+   "lib/chatFiles.js",
+   "lib/chatModels.js",
+   "brain/read/kg_worker.py (kg_count/kg_breakdown/kg_classify tools for lookup)"
+  ],
+  "graphs": [
+   "Investigation 'Measured impact' \u2014 hand-rolled inline SVG horizontal bar chart (animated widths)",
+   "Investigation subgraph \u2014 hand-rolled inline SVG node/force graph w/ hover titles (SHARED_ENTITY nodes)",
+   "Embedded dashboard widget \u2014 KPI tiles + hand-rolled bar chart (Stripe charges by status)",
+   "ContextMeter \u2014 stroke-dasharray SVG ring + segmented usage bar"
+  ],
+  "notes": "Faithful recreation of ChatView.js/ChatThreadPanel.js/ContextMeter.js/ScrapeDock.js/ChatWorkspace.js structure with original cw-* class semantics and theme tokens. All 4 router lanes (chat/lookup/web/investigation) are selectable demo turns, plus the scrape config wizard and a show_widget dashboard. Vanilla JS over mock domain data (Stripe/Jira/Mixpanel/Zendesk/Sentry, v2.2.1/PromoValidationError entities). Inline JS verified to parse. Real-app embedded widgets use a sandboxed iframe; here drawn inline for offline file:// rendering. SourcesPanel uses a scrim+Esc close (real app: portal + Esc/\u2715, no scrim) \u2014 minor divergence noted."
+ },
+ {
+  "section": "Inbox",
+  "file": "inbox.html",
+  "title": "Inbox \u2014 meeting notification center",
+  "realState": "built",
+  "innerSections": [
+   "Left list column (header + unread pill + Refresh/Mark-all-read + search + filter tabs + day-grouped row list)",
+   "All / Unread / Meetings filter tabs",
+   "Right detail pane (actor head, title, body)",
+   "Meeting card (state pill + attendees RSVP list + Join/Open actions)",
+   "Empty states (select-a-notification, all-caught-up, nothing-here)",
+   "Loading skeleton rows"
+  ],
+  "keyActions": [
+   {
+    "control": "Refresh icon button",
+    "does": "listInbox() \u2192 GET /api/inbox; spinner + toast; real app also auto-polls every 20s"
+   },
+   {
+    "control": "Mark all read",
+    "does": "markInboxRead() \u2192 POST /api/inbox/read {ids:[]} (empty = all); clears unread badges; disabled when none unread"
+   },
+   {
+    "control": "Click a notification row",
+    "does": "selects it, opens detail pane, optimistically marks read + markInboxRead([id]) \u2192 POST /api/inbox/read"
+   },
+   {
+    "control": "Search input",
+    "does": "client-side filter over title+body+actor name+meeting title"
+   },
+   {
+    "control": "Filter tabs (All/Unread/Meetings)",
+    "does": "client-side narrows the loaded list; Meetings = ready/live/overtime/invite/time_changed kinds"
+   },
+   {
+    "control": "Join now",
+    "does": "openMeeting(meeting_id) \u2192 dispatches global atmos-join-meeting event \u2192 MeetingHost opens meeting popup (only when joinable)"
+   },
+   {
+    "control": "Open in calendar",
+    "does": "dispatches global atmos-open-calendar-event \u2192 switches to Calendar and opens the event"
+   },
+   {
+    "control": "Back (mobile)",
+    "does": "slides detail pane back to reveal the list"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "flips html data-theme dark/light (map chrome only)"
+   }
+  ],
+  "dataSources": [
+   "lib/meetingsApi.js: listInbox() \u2192 GET /api/inbox",
+   "inboxUnread() \u2192 GET /api/inbox/unread (drives the topbar Inbox badge)",
+   "markInboxRead(ids) \u2192 POST /api/inbox/read",
+   "openMeeting(eid) \u2192 dispatches atmos-join-meeting CustomEvent",
+   "items enriched server-side with actor, joinable, meeting{organizer,attendees[status],meeting_state,ended_reason}"
+  ],
+  "graphs": [],
+  "notes": "Faithful recreation of components/inbox/InboxPage.js + inbox.css (CSS pasted verbatim). Two-pane shell, per-kind icon/badge/tint system (KIND map), day-bucketing, relative time, system-vs-person avatar logic (Atmos 'A' mark for meeting_ready/overtime, initials tile for unresolved people, colored disc mocking a chosen avatar), pulsing live-dot, RSVP badges. 10 domain-realistic mock notifications spanning all kinds (live war-room, sprint reminder, invite, RSVP going/declined, time changed, proposal, proposal declined, overtime, OOO) referencing Stripe/Linear/PostHog/Mixpanel/Amplitude/Sentry/Datadog/Zendesk/GitHub/Salesforce/HubSpot/Notion. No charts in the real page (avatar/timeline composition is the visual layer). Standalone file:// artifact, not a preview route \u2014 verified by inspection."
+ },
+ {
+  "section": "Products",
+  "file": "products.html",
+  "title": "Products \u2014 PM workspace product catalog (master-detail)",
+  "realState": "built",
+  "innerSections": [
+   "Left rail product navigator (Catalog + search + add)",
+   "Detail header (badge, area, status pill, title, description, owner/signals/initiatives meta, Edit/Delete)",
+   "Overview tab (KPI strip + Recent signals + Active initiatives + Integration coverage grid)",
+   "Signals tab (filterable internal signals table)",
+   "Web signals tab (external mention cards + Scrape the web)",
+   "Initiatives tab (investigation-generated initiatives list)",
+   "New/Edit product modal (name/area/owner/description/status dropdown/color swatches)"
+  ],
+  "keyActions": [
+   {
+    "control": "+ Add product (rail) / Add product (blank state)",
+    "does": "Opens New product modal \u2192 on submit POST /api/products (createProduct); product starts unlinked"
+   },
+   {
+    "control": "Edit (header)",
+    "does": "Opens modal pre-filled \u2192 POST /api/products/{id} (updateProduct, POST not PATCH)"
+   },
+   {
+    "control": "Delete (trash)",
+    "does": "confirmDialog \u2192 DELETE /api/products/{id} (deleteProduct), optimistic remove + revert-on-failure"
+   },
+   {
+    "control": "Product row (rail)",
+    "does": "Selects product, resets detail to Overview tab (local state)"
+   },
+   {
+    "control": "Search products",
+    "does": "Local filter over name/area/description"
+   },
+   {
+    "control": "Detail tabs / KPI tiles",
+    "does": "Switch active detail tab (local tab state)"
+   },
+   {
+    "control": "Integration coverage toggle",
+    "does": "Toggle ON/OFF whether each of 18 integrations feeds this product's KG traversal (real app: ProductAccessTab on integration's Products tab; POST coverage)"
+   },
+   {
+    "control": "Filter signals",
+    "does": "Local filter over the Signals table"
+   },
+   {
+    "control": "Scrape the web",
+    "does": "Kicks the web-scrape flow for this product (placeholder wiring)"
+   },
+   {
+    "control": "Status dropdown / color swatches (modal)",
+    "does": "Set product status (themed Dropdown, never raw select) and categorical color"
+   }
+  ],
+  "dataSources": [
+   "lib/productsApi.js \u2192 /api/products (listProducts/createProduct/updateProduct/deleteProduct, POST not PATCH, workspace-scoped)",
+   "lib/initiativesApi.js \u2192 /api/initiatives (listInitiatives(product.id), filters archived)",
+   "lib/notify.js \u2192 confirmDialog",
+   "components/ui/Dropdown.js (themed status select)",
+   "lib/avatars.js (DiceBear owner avatar)",
+   "Iconify logos: brand logos",
+   "Google s2 favicons (web signals)"
+  ],
+  "graphs": [
+   "Hand-rolled inline-SVG donut coverage ring (linked-integration % share)",
+   "Hairline-ruled KPI strip",
+   "Inline brand-logo / initial avatar tiles"
+  ],
+  "notes": "Faithful to the current real component: tabs are Overview/Signals/Web signals/Initiatives (no separate coverage tab in source \u2014 coverage is managed integration-side via ProductAccessTab). Per the page-specific guidance I added the integration coverage grid (18 brand-logo toggles + donut ring) to the Overview so the requested per-integration KG-coverage toggles are present and wired. All interactivity works over in-memory mock data: create/edit/delete (with in-app confirmDialog), rail + signal search filters, tab switching, KPI click-through, coverage toggling, themed status dropdown, color swatches, toasts, Esc-to-close, light/dark toggle. Domain-realistic mock (Stripe/Jira/Sentry/Amplitude/Mixpanel/Zendesk/Datadog/Slack checkout incident etc.). Collapsible 'What this page does' docs panel at the bottom. Single self-contained file, theme inlined verbatim, dark default."
+ },
+ {
+  "section": "Initiatives",
+  "file": "initiatives.html",
+  "title": "Initiatives \u2014 PM workflow workspace (Identify \u2192 Validate \u2192 Decide \u2192 Act \u2192 Files)",
+  "realState": "built",
+  "innerSections": [
+   "List header + dual filter rows (Type/Category/Impact/Accuracy chips, Product/Stage/Owner dropdowns, search, Has-validation toggle, archived bin)",
+   "Table view (13 columns: name, type, category, impact, product, stage, signals, confidence bar, TC snapshot mini-bars, owner/assignee avatars, updated, row \u22ef menu)",
+   "Kanban view (5 stage columns)",
+   "Graph view (empty-state placeholder, matches real app)",
+   "New-initiative modal",
+   "Initiative detail header + 9 phase tabs (Overview/Identify/Validate/Decide/Act/Measure/Discussion/Files/Activity)",
+   "Identify: AI problem statement + investigation signal clusters + \ud83c\udfaf captured-signal clusters (Related/Unrelated) + paginated cluster-records table + record drawer",
+   "Validate: confidence half-gauge + force-directed correlation graph + node panel + confidence-factor rail + sub-tabs",
+   "Validate\u2192Correlations (R/10 evidence scoring, mark-as-evidence)",
+   "Validate\u2192Hypotheses (confidence gauges, anchor, solution-alignment flow board)",
+   "Decide (solution cards, make-current, attached worth-verdict signals, Move/Add to Act)",
+   "Act cockpit: red banner, meta bar, Plan table, Board kanban, self-computing Gantt, RollupRail, TaskDrawer",
+   "Files (Notion-like attached docs)",
+   "What-this-page collapsible panel"
+  ],
+  "keyActions": [
+   {
+    "control": "New initiative button \u2192 modal submit",
+    "does": "Adds an initiative to mock state; annotated POST /api/initiatives (createInitiative)"
+   },
+   {
+    "control": "Table/Kanban/Graph view toggle",
+    "does": "Switches the list view client-side"
+   },
+   {
+    "control": "Filter chips + Product/Stage/Owner dropdowns + search + Has-validation toggle",
+    "does": "Live-filters the mock initiative list"
+   },
+   {
+    "control": "Row \u22ef menu (Open/Advance/Reassign/Archive/Delete)",
+    "does": "Mutates mock state; annotated PATCH/DELETE /api/initiatives/{id}"
+   },
+   {
+    "control": "Initiative name / Kanban card",
+    "does": "Opens the per-initiative detail workspace (GET /api/initiatives/{id})"
+   },
+   {
+    "control": "Phase tabs",
+    "does": "Switch between Identify/Validate/Decide/Act/Files panes"
+   },
+   {
+    "control": "Identify cluster 'View all'",
+    "does": "Opens the paginated records table; rows open a signal record drawer"
+   },
+   {
+    "control": "Validate sub-tabs + graph node click",
+    "does": "Switch Graph/Correlations/Hypotheses; click a graph node highlights neighbors + opens the node panel"
+   },
+   {
+    "control": "Hypotheses Anchor / Correlations Mark-as-evidence",
+    "does": "Toggles state + toast; POST /api/initiatives/{id}/hypotheses/{hid}/anchor and /evidence/{fid}/mark"
+   },
+   {
+    "control": "Decide Make current / Move to Act / Add to Act",
+    "does": "Sets current solution and jumps to Act; POST /api/initiatives/{id}/decide, moveToAct, addSolutionTask"
+   },
+   {
+    "control": "Act view tabs + Gantt zoom + Compute schedule",
+    "does": "Switch Plan/Board/Gantt/Triage, change Gantt day/week/sprint zoom; POST /api/act/schedule"
+   },
+   {
+    "control": "Gantt bar / Board card click",
+    "does": "Selects (highlights blockers) and opens the TaskDrawer"
+   },
+   {
+    "control": "TaskDrawer transitions / flags / simulate-event / verify gate / delete",
+    "does": "Advances task status, toggles blocked flags, drives git/Sentry seam; POST /api/act/tasks/{id}/transition, /verify, /hooks, DELETE /api/act/tasks/{id}"
+   },
+   {
+    "control": "RollupRail Ship button",
+    "does": "Disabled until all tasks done; POST /api/act/launch/{id}"
+   },
+   {
+    "control": "Files upload zone",
+    "does": "Toast simulating POST /api/initiatives/{id}/files (PP-OCRv5 read + fresh-evidence judging)"
+   },
+   {
+    "control": "Theme toggle (top bar)",
+    "does": "Flips html data-theme dark/light"
+   }
+  ],
+  "dataSources": [
+   "/api/initiatives (listInitiatives)",
+   "/api/initiatives/{id} (getInitiative, updateInitiative, deleteInitiative, createInitiative)",
+   "/api/initiatives/{id}/clusters/{idx} (getClusterRecords)",
+   "/api/initiatives/{id}/hypotheses (getHypotheses, anchorHypothesis, removeHypothesis)",
+   "/api/initiatives/{id}/evidence (getEvidence, markEvidence)",
+   "/api/initiatives/{id}/solutions (getSolutions, selectSolution, moveSolutionSignal)",
+   "/api/initiatives/{id}/files (getInitiativeFiles, uploadInitiativeFile)",
+   "/api/act/cockpit/{id} (getCockpit)",
+   "/api/act/tasks + /transition + /verify (createTasks, transitionTask, verifyTask)",
+   "/api/act/schedule (schedule)",
+   "/api/act/hooks (hook)",
+   "/api/act/launch + /api/act/move + addSolutionTask (launchAct, moveToAct)",
+   "lib/productsApi.js (listProducts)",
+   "lib/teamApi.js (members/assignees)",
+   "lib/avatars.js"
+  ],
+  "graphs": [
+   "Validate force-directed correlation graph \u2014 hand-rolled inline SVG (radial layout: problem center \u2192 clusters/entities/live-signals ring \u2192 KG signals ring; grounded edges colored by kind; click-to-highlight neighbors)",
+   "Confidence half-gauges \u2014 inline SVG arcs (Validate overall + per-hypothesis)",
+   "Act Gantt \u2014 hand-rolled SVG/HTML schedule: month band, day columns, weekend/today markers, assignee swimlanes, dependency arrows (markerEnd), color-state bars (blocked=hatch, contention=dots), hover tooltip",
+   "RollupRail progress ring (SVG stroke-dashoffset)",
+   "TC-snapshot mini bar trio, source-mix stacked bar, correlation R strength bars, dual sparklines"
+  ],
+  "notes": "Single self-contained file (~188KB) opens via file://, no build/deps except the Google Fonts link. Full _theme.css inlined; dark default + working theme toggle. All five phases recreated faithfully from the React sources incl. the Jira-like Act cockpit (Plan/Board/Gantt/Triage, TaskDrawer, RollupRail, red critical-chain banner). Every interactive control is wired over mock state with title-tooltip endpoint annotations and a bottom 'What this page does' panel. Vanilla JS parses cleanly. Click-to-move stands in for the real drag-and-drop (board columns, decide signal reassignment) since no drag lib; noted in the panel. Graph and Gantt are hand-rolled SVG so they render offline."
+ },
+ {
+  "section": "livechat",
+  "file": "livechat.html",
+  "title": "Live chat (Discord-style)",
+  "realState": "built",
+  "innerSections": [
+   "Server rail (server/DM mode switch)",
+   "ServerSidebar (collapsible categories + public/private/announcement channels, unread dots + mention badges, admin create/delete)",
+   "DirectSidebar (DM/group rooms + Members list to start a DM)",
+   "ChatArea header (channel icon/title/topic/E2EE badge + search + pins popover + members toggle)",
+   "Message list (day dividers, grouped messages, reply refs, reactions, tagged-initiative chips, GIF/sticker)",
+   "Hover message toolbar (quick-react, add-reaction, reply, edit, pin, forward, delete)",
+   "Composer (attach, autogrow textarea, ExpressionPicker emoji/GIF/sticker tabs, send)",
+   "MemberList (Online/Offline presence groups + owner crown)",
+   "Modals: CreateChannel, NewConversation, ForwardMessage",
+   "Pinned-messages popover + search-results popover",
+   "What this page does (actions & data flow) panel"
+  ],
+  "keyActions": [
+   {
+    "control": "Server rail DM / workspace buttons",
+    "does": "Switch mode between 'server' (channels) and 'dm' (DirectSidebar); opens the first channel/room"
+   },
+   {
+    "control": "Channel / DM row",
+    "does": "openChannel/openRoom \u2192 GET /api/livechat/messages?scope&parent_id&limit=80 (listMessages) + markRead; clears unread"
+   },
+   {
+    "control": "Category header chevron",
+    "does": "Collapse/expand a channel category (local collapsed Set)"
+   },
+   {
+    "control": "Send (Enter / send icon)",
+    "does": "Optimistic append + POST /api/livechat/messages (sendMessage); WS echo replaces the temp by nonce"
+   },
+   {
+    "control": "Quick-react / Add reaction picker",
+    "does": "POST /api/livechat/messages/{id}/react or /unreact (addReaction/removeReaction); toggles the reaction pill"
+   },
+   {
+    "control": "Reply / Edit / Pin / Delete / Forward (hover toolbar)",
+    "does": "Set reply_to; POST \u2026/edit; POST \u2026/pin; DELETE \u2026; Forward opens ForwardModal (2+ people \u2192 POST /api/livechat/groups)"
+   },
+   {
+    "control": "Header search input",
+    "does": "GET /api/livechat/search (searchMessages) \u2192 results popover with Jump"
+   },
+   {
+    "control": "Pins button",
+    "does": "GET /api/livechat/pins (listPins) \u2192 pinned-messages popover"
+   },
+   {
+    "control": "Members toggle",
+    "does": "Local membersOpen state shows/hides MemberList (channels only)"
+   },
+   {
+    "control": "Create channel (admin +)",
+    "does": "CreateChannelModal \u2192 POST /api/livechat/channels (createChannel); private channels carry member_ids"
+   },
+   {
+    "control": "New conversation (DM +)",
+    "does": "NewConversationModal \u2192 1 person POST /api/livechat/dm (openDM), 2+ POST /api/livechat/groups (createGroup)"
+   },
+   {
+    "control": "Composer + attach / \ud83d\ude42 picker",
+    "does": "POST /api/livechat/upload (uploadFile); ExpressionPicker Emoji + GIF (GET /api/livechat/gifs) + Stickers"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "Flips data-theme dark/light on <html> (shared token system)"
+   }
+  ],
+  "dataSources": [
+   "/api/livechat/bootstrap",
+   "/api/livechat/messages (list/send)",
+   "/api/livechat/messages/{id}/edit|pin|react|unreact",
+   "DELETE /api/livechat/messages/{id}",
+   "/api/livechat/channels (POST/DELETE)",
+   "/api/livechat/categories",
+   "/api/livechat/dm",
+   "/api/livechat/groups",
+   "/api/livechat/pins",
+   "/api/livechat/search",
+   "/api/livechat/messages-read (unread/markRead)",
+   "/api/livechat/upload",
+   "/api/livechat/gifs",
+   "/api/livechat/devices (E2EE register/get)",
+   "/api/livechat/ws (native WebSocket realtime)",
+   "lib/livechatApi.js",
+   "lib/livechatSocket.js",
+   "lib/presence.js",
+   "lib/notifications.js",
+   "lib/e2ee.js",
+   "lib/initiativesApi.js",
+   "lib/userProfile.js"
+  ],
+  "graphs": [
+   "Hand-rolled inline-SVG GIF tiles (placeholder GIF results in the picker, rendered as data-URI SVGs)",
+   "Presence dots (online/idle/dnd/offline) drawn as colored avatar overlays",
+   "Animated typing-indicator dots"
+  ],
+  "notes": "Single self-contained file (file://), theme inlined verbatim, dark default + working light/dark toggle. Faithfully reproduces livechat.css class semantics (lc- prefix, color-mix derived tokens). All interactivity wired over in-memory mock data: switching channels/DMs, sending text (appends), GIF/sticker send, reactions (toggle add/remove), reply, edit (prompt), delete, pin/unpin, channel delete, all three modals (create-channel with private member-picker, new-conversation single\u2192DM / multi\u2192group, forward), pins & search popovers with Jump, member-list presence groups, collapsible categories, emoji picker with category rail + search, autocomplete-style autogrow composer. Esc closes modal/popover/picker; outside-click closes picker. Icons reproduced as inline SVG from icons.js. JS validated (parses OK). Mock domain data references the 18 integrations (Stripe/Datadog/Sentry/Mixpanel/Jira/GitHub) via the checkout-funnel incident thread."
+ },
+ {
+  "section": "Pages (Notion-grade docs)",
+  "file": "pages.html",
+  "title": "Pages \u2014 Notion-grade documentation workspace",
+  "realState": "built",
+  "innerSections": [
+   "Left rail page tree (nested folders + sub-pages, twisties, drag-and-drop)",
+   "New \u25be template menu (folder + 5 templates: Blank/PRD/Meeting/Retro/Tracker)",
+   "Search + visibility/state filter dropdown",
+   "Pinned \ud83c\udfaf Initiatives folder (add-initiative picker \u2192 dashboard page)",
+   "Pinned \ud83c\udf99\ufe0f Transcript folder",
+   "Document editor (PageEditor): breadcrumbs, word count, save status, cover, title+icon",
+   "Block editor (20 block types: text/H1-3/list/todo/toggle/callout/code/quote/subpage/database/table/toc/equation/image/bookmark/divider)",
+   "Slash / block menu + block hover handle menu (Ask AI / Turn into / Color / Duplicate / Move / Delete)",
+   "Inline DATABASE block with 4 views (Table/Board-Kanban/Gallery/List) + column menu + calculate footer",
+   "Initiative dashboard block (hand-rolled bar charts by integration/outcome/cluster)",
+   "Comments drawer (resolve/reopen/delete + Linked-from backlinks)",
+   "Tag-to-initiative modal",
+   "Top tools: AI \u25be, Tag, Comments, Verify, Lock, Public/Private, Import"
+  ],
+  "keyActions": [
+   {
+    "control": "New \u25be menu",
+    "does": "POST /api/pages \u2014 creates folder/blank/template page; template blocks via POST /api/pages/{id}/blocks"
+   },
+   {
+    "control": "Page tree row click / twisty",
+    "does": "opens a page in the editor or expands/collapses a folder (local state)"
+   },
+   {
+    "control": "Drag a page onto a folder",
+    "does": "POST /api/pages/{id}/move \u2014 reparents (cycle-safe; pinned folders locked)"
+   },
+   {
+    "control": "Row \u22ef / right-click menu",
+    "does": "new inside, change icon (emoji picker \u2192 PATCH /api/pages/{id}), inline rename, make folder public/private (cascades), recursive delete (DELETE /api/pages/{id})"
+   },
+   {
+    "control": "Add-an-initiative (pinned folder)",
+    "does": "GET /api/initiatives \u2192 createPage + saveBlocks an initiative_view dashboard block"
+   },
+   {
+    "control": "Slash / in a block",
+    "does": "opens block-type menu; inserting database/table/callout/etc converts the block in place"
+   },
+   {
+    "control": "Block handle \u283f menu",
+    "does": "Ask AI rewrite (POST /api/pages/{id}/ai), Turn into, Color, Duplicate, Move up/down, Delete"
+   },
+   {
+    "control": "AI \u25be (page)",
+    "does": "Summarize page / Extract action items \u2014 POST /api/pages/{id}/ai, prepends/appends blocks"
+   },
+   {
+    "control": "\ud83c\udfaf Tag",
+    "does": "opens modal \u2192 POST /api/pages/{id}/tag-initiatives (sends whole page as a signal)"
+   },
+   {
+    "control": "\ud83d\udcac Comments",
+    "does": "opens right drawer \u2014 GET/POST /api/pages/{id}/comments, resolve/delete (PATCH/DELETE /api/pages/comments/{cid}), backlinks (GET /api/pages/{id}/backlinks)"
+   },
+   {
+    "control": "\u2714 Verify / \ud83d\udd12 Lock / \ud83c\udf10 Public-Private",
+    "does": "toggles page meta \u2014 PATCH /api/pages/{id} (lock makes read-only, private cascades)"
+   },
+   {
+    "control": "\u2b06 Import",
+    "does": "PDF/Word/Excel/PPT/CSV/HTML \u2192 MarkItDown \u2192 page blocks"
+   },
+   {
+    "control": "Database view segmented control",
+    "does": "switches Table / Board (Kanban) / Gallery / List view of the same rows"
+   },
+   {
+    "control": "Database column header menu",
+    "does": "edit/type, sort, filter, group, Calculate (footer aggregate), AI-autofill, freeze, insert, duplicate, hide, delete"
+   },
+   {
+    "control": "Board card drag",
+    "does": "drops a card into another Status column \u2192 changes the group property value"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "flips html[data-theme] dark/light using the shared theme tokens"
+   }
+  ],
+  "dataSources": [
+   "/api/pages (listPages/createPage/deletePage/updatePageMeta/movePage)",
+   "/api/pages/{id}/blocks (saveBlocks, rev-based optimistic save)",
+   "/api/pages/{id}/ai (block + page AI actions)",
+   "/api/pages/{id}/comments + /api/pages/comments/{cid}",
+   "/api/pages/{id}/backlinks",
+   "/api/pages/{id}/tag-initiatives",
+   "/api/pages/db/autofill",
+   "/api/pages/transcript-folder + /api/pages/initiatives-folder",
+   "/api/initiatives + /api/initiatives/{id}/summary",
+   "lib/pagesApi.js",
+   "lib/initiativesApi.js"
+  ],
+  "graphs": [
+   "Initiative dashboard block \u2014 KPI stat tiles + horizontal bar charts (by integration / by outcome / by cluster), hand-rolled with theme-token bars",
+   "Database Board (Kanban) \u2014 drag-to-reorder columns by Status/Select option",
+   "Database Gallery \u2014 card grid; Database Table \u2014 typed cells with a calculate footer (Sum/Avg/Min/Max/Count)"
+  ],
+  "notes": "Faithfully recreates PagesPage + PageEditor + PageDatabase + PageComments + pageTemplates + InitiativeView. All interactivity is wired over mock in-memory data with no backend: tree CRUD, drag-drop reparenting, twisties, New\u25be templates, slash menu inserting any of 20 block types, the block handle menu (Ask AI/Turn into/Color/dup/move/delete), 4 database views with a working column menu + calculate footer + Kanban card drag, comments drawer (resolve/delete/backlinks), tag-initiative modal, and the initiative dashboard charts. Every meaningful control carries a title= tooltip naming its real endpoint/effect, plus a collapsible 'What this page does' panel at the bottom. Inline JS validated clean (1352 lines). Theme CSS inlined verbatim, dark by default with a working light/dark toggle."
+ },
+ {
+  "section": "Calendar",
+  "file": "calendar.html",
+  "title": "Calendar \u2014 Google-Calendar-style scheduling workspace",
+  "realState": "built",
+  "innerSections": [
+   "Header (Today \u00b7 prev/next nav \u00b7 range label \u00b7 notifications bell \u00b7 Month/Week/Day segment)",
+   "Left sidebar: Create button + type menu (Event/Video meeting/Focus/Out of office)",
+   "Left sidebar: MiniMonth navigator",
+   "Left sidebar: 'Meet with' people picker (overlay/compare up to 8 calendars)",
+   "Left sidebar: InlineScheduler form (title, custom date popover, time dropdowns, all-day, repeat, video-meeting+initiative, location, color, busy/free, notifications, description, AvailabilityPanel)",
+   "Main: MonthView (42-cell month grid with event chips + '+N more')",
+   "Main: TimeGrid (Week 7-col / Day 1-col, 24h column, all-day strip, now-line, teams day-columns)",
+   "Compare legend bar",
+   "EventPopover card (details, RSVP Going?, proposals, Join, Edit/Delete, guests)",
+   "DayPopover (month +N more agenda)",
+   "AvailabilityPanel (per-person busy bars + AI suggested times)",
+   "MeetingRoom overlay (video tiles + mic/cam/share/react/hand/record/chat/leave)"
+  ],
+  "keyActions": [
+   {
+    "control": "Today / prev / next",
+    "does": "setCursor \u2014 recomputes visible range and re-renders the grid"
+   },
+   {
+    "control": "Month/Week/Day segment",
+    "does": "setView \u2014 switches grid layout (month / week time-grid / day time-grid)"
+   },
+   {
+    "control": "Create \u25b8 (Event/Video meeting/Focus/Out of office)",
+    "does": "openScheduler(kind) \u2014 opens the in-panel InlineScheduler with that preset"
+   },
+   {
+    "control": "Click a month cell / day header / empty time slot",
+    "does": "onSlot \u2014 opens the scheduler at that time, or sets the time while scheduling (dbl-click in browse)"
+   },
+   {
+    "control": "Save (scheduler)",
+    "does": "POST /api/calendar/events (createEvent) or POST /api/calendar/events/{id} (updateEvent \u2014 POST not PATCH) \u2014 renders a block + toast"
+   },
+   {
+    "control": "Delete (scheduler / card)",
+    "does": "DELETE /api/calendar/events/{id} (deleteEvent)"
+   },
+   {
+    "control": "Drag an event block (your own, non-recurring)",
+    "does": "rescheduleEvent \u2192 updateEvent (optimistic snap, then reload)"
+   },
+   {
+    "control": "Event block / chip click",
+    "does": "openDetail \u2192 EventPopover card"
+   },
+   {
+    "control": "Going? Yes/No/Maybe",
+    "does": "rsvpMeeting(eid,status) \u2014 optimistic recolor + reload"
+   },
+   {
+    "control": "Propose a new time (guest) / Accept (organizer)",
+    "does": "proposeTime / acceptProposal\u00b7declineProposal (accept reschedules for everyone)"
+   },
+   {
+    "control": "Join meeting",
+    "does": "openMeeting(eid) \u2014 opens the MeetingRoom overlay"
+   },
+   {
+    "control": "Meet with \u25b8 add/remove/eye person",
+    "does": "addPerson/removePerson/togglePerson \u2014 overlays that member's calendar in their color (max 8)"
+   },
+   {
+    "control": "Custom date pill + time dropdowns",
+    "does": "in-app DateField popover + 15-min TIME_OPTS selects (NOT native OS pickers)"
+   },
+   {
+    "control": "Color picker / busy-free / notifications add-remove",
+    "does": "mutate the draft event before save"
+   },
+   {
+    "control": "AI 'Suggested times' chip",
+    "does": "applies a conflict-free slot to the event"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "flips data-theme dark/light (map only)"
+   }
+  ],
+  "dataSources": [
+   "/api/calendar/events (GET/POST/DELETE)",
+   "lib/calendarApi.js (listEvents/createEvent/updateEvent/deleteEvent)",
+   "lib/meetingsApi.js (listWorkspaceMembers/rsvpMeeting/proposeTime/acceptProposal/declineProposal/openMeeting)",
+   "lib/initiativesApi.js (listInitiatives)",
+   "calevents/ backend package (per-workspace ArcadeDB)"
+  ],
+  "graphs": [
+   "42-cell month grid with per-day event chips",
+   "Week/Day 24-hour time grid (absolute-positioned blocks, interval laning, all-day strip, now-line, teams person-columns)",
+   "Availability timeline (per-person busy bars + proposed-slot band + AI suggestion chips)",
+   "MeetingRoom speaker-grid video tiles with control bar"
+  ],
+  "notes": "Single self-contained file (107 KB), inlines the full _theme.css, dark default + working theme toggle, vanilla JS over realistic mock data (domain events: checkout funnel sync, Sentry triage, Stripe disputes, Datadog/Jira/GitHub/Amplitude/Zendesk; 6 workspace members). Faithfully reproduces cal-* class structure from CalendarPage.js + CalendarSidebar/MiniMonth/InlineScheduler/EventPopover/AvailabilityPanel/MeetingRoom. All tabs switch, search filters the people list, scheduler creates/edits/deletes events that render as blocks, RSVP/propose/accept mutate state, drag-position scheduling, custom (non-OS) date/time pickers, month/week/day grids all hand-rolled, meeting room overlay interactive. Collapsible 'What this page does' doc panel at bottom-right lists endpoints + data flow + visualizations. Tooltips annotate the real backend action on every meaningful control. Recurrence is single-occurrence in this map (real app expands client-side); simplified drag is click/dbl-click slot placement."
+ },
+ {
+  "section": "sources",
+  "file": "sources.html",
+  "title": "Sources &amp; scrapes (web scraping)",
+  "realState": "built",
+  "innerSections": [
+   "Hero band (query input + Search depth Quick/Standard/Deep + Pages-per-site stepper + Include-paid toggle + Start/Stop)",
+   "Status strip (animated dot + idle/running/done/stopped/error label + live item\u00b7page counts)",
+   "URL discovery (public vs paid/API-gated source lists with favicon + domain rows)",
+   "Live log column (status mini-widget Items\u00b7Pages\u00b7Sources\u00b7Elapsed + terminal-style streaming log + Recent-activity table)",
+   "Extracted data column (structured result cards + corpus search/sort bar)",
+   "What this page does (collapsible actions & data-flow docs panel)"
+  ],
+  "keyActions": [
+   {
+    "control": "Start scrape button",
+    "does": "POST /api/webscrape/start {query,max_pages,intensity} \u2192 spawns ai_web_scraper.py (SearXNG+DuckDuckGo search \u2192 stealth Chrome per URL \u2192 Mistral extraction); mock flips to running and ticks items page-by-page via setInterval"
+   },
+   {
+    "control": "Stop button",
+    "does": "POST /api/webscrape/stop \u2014 halts background task; status \u2192 stopped"
+   },
+   {
+    "control": "Search depth segmented control",
+    "does": "sets intensity (low/med/high) sent on start; persisted to localStorage['atmos_scrape_form']; switches active segment"
+   },
+   {
+    "control": "Pages-per-site stepper (\u2212 / +)",
+    "does": "sets max_pages 1\u201330 sent on start"
+   },
+   {
+    "control": "Include-paid toggle",
+    "does": "sets include_paid \u2014 also crawls paid/API-gated sources; dims/un-dims the paid discovery list"
+   },
+   {
+    "control": "Corpus search input + sort select",
+    "does": "client-side filter/reorder of loaded result cards (live app also has GET /api/webscrape/lookup?q=)"
+   },
+   {
+    "control": "Load example results (map helper)",
+    "does": "loads a finished mock corpus to explore the discovery + result-card + recent-activity UI offline"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "flips html[data-theme] light/dark (map only)"
+   }
+  ],
+  "dataSources": [
+   "POST /api/webscrape/start",
+   "POST /api/webscrape/stop",
+   "GET /api/webscrape/status",
+   "GET /api/webscrape/result",
+   "POST /api/webscrape/search",
+   "GET /api/webscrape/lookup",
+   "lib/webscrapeApi.js",
+   "ai_web_scraper.py pipeline",
+   "external_scrape_sources corpus"
+  ],
+  "graphs": [
+   "Live status mini-widget (Items \u00b7 Pages \u00b7 Sources \u00b7 Elapsed KPI tiles)",
+   "Hand-rolled favicon/domain URL-discovery lists (public vs paid)",
+   "Recent-activity table with per-site ok/skip status dots",
+   "Terminal-style streaming log with colored tags"
+  ],
+  "notes": "Real SourcesPage.js is a 2-column query\u2192live-log + extracted-data layout with a poll loop (start/stop, 1.8s polling of /status+/result, restore-on-mount from localStorage). The map faithfully reproduces the hero band, segmented depth control, pages stepper, status strip, terminal log, and structured result cards verbatim (class names matched), then enriches with the page-guidance affordances the backend supports: an include-paid toggle, public-vs-paid URL discovery, a running status mini-widget, a recent-activity table, and a corpus search/sort bar. A working start\u2192running\u2192done simulation (setInterval ticks items/pages, recent rows, elapsed) plus stop. Fixed one malformed ternary in the log line; inline JS validated with node Function parse. Theme inlined verbatim, dark default, working light/dark toggle. All controls annotated with title tooltips naming the real endpoint/effect; full data-flow docs panel at bottom.\""
+ },
+ {
+  "section": "Data (KG node browser)",
+  "file": "data.html",
+  "title": "Data browser \u2014 full-width knowledge-graph node table",
+  "realState": "built",
+  "innerSections": [
+   "Dark command band (eyebrow + display title + tabular stat strip: Records/Signals/Entities/Topics)",
+   "Command bar (debounced search + node-type tabs with counts + Sort dropdown)",
+   "Filter rail (contextual checkbox groups: Integration / Entity type / Stream / Lane, with color dots + counts + show-more + Clear)",
+   "Result bar (mono count caption + filtered marker + active query)",
+   "Adaptive result table (columns change per tab, 50/page, sticky mono header, categorical row dot)",
+   "Pagination footer (Showing X\u2013Y of N, Prev/Next, page/total)",
+   "Detail drawer (meta grid + signal text + source payload KV + resolved-from/keywords chips + facts + clickable neighbors + raw payload)",
+   "What this page does collapsible panel"
+  ],
+  "keyActions": [
+   {
+    "control": "Node-type tabs (All/Signals/Entities/Topics)",
+    "does": "switchTab() sets node_type, resets page, drops irrelevant filters, swaps COLS \u2192 GET /api/data"
+   },
+   {
+    "control": "Search input",
+    "does": "debounced 280ms \u2192 searchQ \u2192 GET /api/data?q= (server LIKE on label.toLowerCase())"
+   },
+   {
+    "control": "Sort dropdown",
+    "does": "GET /api/data?sort= = label | recent | sources"
+   },
+   {
+    "control": "Filter checkboxes (integration/entity_type/stream/route)",
+    "does": "toggle filter arrays \u2192 GET /api/data with col IN [...] WHERE; updates Clear(N)"
+   },
+   {
+    "control": "Show N more / Show less",
+    "does": "expands a filter group beyond its max cap"
+   },
+   {
+    "control": "Clear (N)",
+    "does": "clearFilters() empties all four filter arrays"
+   },
+   {
+    "control": "Prev / Next",
+    "does": "setPage() \u2192 GET /api/data?page=&page_size=50 (count(*) + SKIP/LIMIT)"
+   },
+   {
+    "control": "Row click",
+    "does": "openRow(id) \u2192 GET /api/graph/node/{id} (getGraphNode) \u2192 opens detail drawer"
+   },
+   {
+    "control": "Neighbor button (drawer)",
+    "does": "onOpen(e.id) re-runs GET /api/graph/node/{id} to chase the graph"
+   },
+   {
+    "control": "Drawer \u2715 / scrim / Esc",
+    "does": "closeDetail() closes the drawer"
+   },
+   {
+    "control": "Theme toggle / '/' key",
+    "does": "flips light/dark (UI-only); '/' focuses search"
+   }
+  ],
+  "dataSources": [
+   "GET /api/data/facets (node_types/integrations/entity_types/streams/routes counts + totals)",
+   "GET /api/data (paginated rows: ?node_type&integration&entity_type&stream&route&q&page&page_size&sort \u2192 {rows,total,total_pages,has_more})",
+   "GET /api/graph/node/{id} (full node detail: payload, normalized_text, facts, inbound/outbound neighbors)",
+   "lib/dataApi.js (getDataFacets, getDataRows, getGraphNode)"
+  ],
+  "graphs": [
+   "No charts \u2014 dense data table; drawer reuses Graph explorer color maps (golden-angle integration colors, entity-type colors) for visual consistency"
+  ],
+  "notes": "Faithful recreation of components/data/DataPage.js + data.css (Cohere-enterprise dark-band aesthetic, data- prefix preserved). All interactivity wired over realistic mock KG data: 18 integrations, signals/entities/topics duplicated to ~140+ nodes so pagination is real. Tabs adapt columns (COLS map), filters/search/sort all live-query the mock store mirroring the real server query, drawer mirrors getGraphNode shape with mock detail (normalized_text, payload, facts, neighbors). Every meaningful control has a title= tooltip naming its endpoint/effect, plus annotation chips and a bottom actions panel. Theme toggle defaults dark."
+ },
+ {
+  "section": "graph",
+  "file": "graph.html",
+  "title": "Validation graph (KG explorer)",
+  "realState": "built",
+  "innerSections": [
+   "Filter rail (eyebrow + Knowledge graph title + 3-up stat strip nodes/edges/facts)",
+   "Node search box (with clear button)",
+   "Filter group: Node type (entity/signal/topic/umbrella checkboxes + counts)",
+   "Filter group: Integrations (18 slugs, scrollable, color dots + counts)",
+   "Filter group: Entity type (13 types, scrollable, color dots + counts)",
+   "Filter group: Edge type (MENTIONS/SHARED_ENTITY/REL_*/HAS_TOPIC/... mono labels + counts)",
+   "Max-nodes slider + hint",
+   "Clear filters button (conditional)",
+   "Canvas toolbar band (Live view eyebrow + live node/edge count + 'Top by connectivity' truncation badge + theme/color-by/fit actions)",
+   "Force-directed SVG node graph (hand-rolled simulation)",
+   "Glass legend (Topics / Entities / Signals-by-integration, click-to-filter)",
+   "Node-detail side sheet (type kicker, title, metric strip, signal text, source summary, resolved-from chips, facts, inbound/outbound neighbors, raw payload toggle)",
+   "Collapsible 'What this page does' panel"
+  ],
+  "keyActions": [
+   {
+    "control": "Node search input",
+    "does": "Sets search= param (debounced 250ms) \u2192 GET /api/graph; client filters node labels + 1-hop neighbors"
+   },
+   {
+    "control": "Node-type / Integration / Entity-type / Edge-type checkboxes",
+    "does": "Toggle query-param arrays on GET /api/graph; integration filter neighbor-expands (seed signals + 1-hop) \u2014 re-renders subgraph"
+   },
+   {
+    "control": "Max-nodes slider",
+    "does": "limit= param; sorts subgraph by connectivity, keeps top-N; shows 'Top by connectivity' badge when truncated"
+   },
+   {
+    "control": "Clear filters",
+    "does": "Resets all client filter state and re-fetches the default view"
+   },
+   {
+    "control": "Click a node",
+    "does": "Highlights 1-hop neighborhood (dims rest) + GET /api/graph/node/{id} \u2192 opens detail sheet"
+   },
+   {
+    "control": "Neighbor edge rows in sheet",
+    "does": "navTo(id) \u2014 re-fetches that node's detail and refocuses the graph"
+   },
+   {
+    "control": "Theme button",
+    "does": "Flips data-theme on <html>; canvas resolves concrete colors from the THEME map per theme"
+   },
+   {
+    "control": "Color-by button",
+    "does": "Re-runs nodeColor() to color nodes by entity-type vs integration"
+   },
+   {
+    "control": "Fit button",
+    "does": "zoomToFit() \u2014 recenters/refits the viewport"
+   },
+   {
+    "control": "Legend item click",
+    "does": "Toggles the matching integration / entity-type filter"
+   },
+   {
+    "control": "Raw payload <details>",
+    "does": "Expands verbatim integration_raw JSON for the signal"
+   },
+   {
+    "control": "Pan / wheel-zoom / node drag",
+    "does": "Navigate the canvas (mirrors react-force-graph interactions)"
+   }
+  ],
+  "dataSources": [
+   "lib/graphApi.js \u2192 getGraph()/getGraphMeta()/getGraphNode(id)",
+   "GET /api/graph?integrations&nodeTypes&entityTypes&edgeTypes&search&limit \u2192 {nodes,links,truncated}",
+   "GET /api/graph/meta \u2192 totals + per-filter counts",
+   "GET /api/graph/node/{id} \u2192 {source,facts,inbound,outbound,resolved_from}",
+   "server.py via arcade_kg \u2192 atmos_kg (ArcadeDB; edge endpoints need outV()/inV())"
+  ],
+  "graphs": [
+   "Force-directed node-link graph: real app uses react-force-graph-2d (canvas); here hand-rolled inline-SVG force simulation (charge repulsion + spring links + collision + centering). Node color = entity_type/integration, node radius = degree, edge color by type (MENTIONS grey, SHARED_ENTITY blue, REL_* green, focused neighborhood bright blue). Interactive: hover tooltip, click neighbor-highlight + detail, pan/zoom/drag."
+  ],
+  "notes": "Single self-contained file, opens via file://, no build/frameworks. Theme CSS inlined verbatim; data-theme=dark default with working light/dark toggle. ~25-node mock checkout-incident KG slice (jira/github/sentry/stripe/zendesk/slack/amplitude/mixpanel/datadog/posthog/notion/confluence/linear/intercom/figma/gitlab/teams/gdrive signals + entities + topics/umbrella). Meta stat strip shows realistic full-brain totals (3663 nodes) while the canvas shows the slice \u2014 mirrors how the real page scopes. Inline JS validated to parse OK. Every control has a title= tooltip naming the real endpoint/effect."
+ },
+ {
+  "section": "Team (members + roles)",
+  "file": "team.html",
+  "title": "Team \u2014 workspace members, roles & permissions",
+  "realState": "built",
+  "innerSections": [
+   "Header (eyebrow/title/sub + Invite people)",
+   "Workspace identity band (member/seat/role stats)",
+   "Tabs: Members | Roles & permissions",
+   "Members: Plan & seats budget meter",
+   "Members: Invite by email panel",
+   "Members: Share an invite link panel (defaults + super-invite + code line)",
+   "Members: Pending invitations list",
+   "Members: roster table",
+   "Roles: five role cards",
+   "Roles: editable permission matrix (9-key catalog grouped Administration/Work/Data)"
+  ],
+  "keyActions": [
+   {
+    "control": "Members/Roles tabs",
+    "does": "local setTab() \u2014 switches the two panes, no request"
+   },
+   {
+    "control": "Invite people (header)",
+    "does": "focusInvite() \u2014 scrolls to + focuses the email field"
+   },
+   {
+    "control": "Send invite",
+    "does": "teamApi.invite(email,role,seat) \u2192 POST /api/team/invite; adds a pending invitation, returns refreshed payload (+dev_invite_link)"
+   },
+   {
+    "control": "Member Role dropdown (owner only)",
+    "does": "teamApi.setMemberRole(uid,role) \u2192 POST /api/team/members/{uid}/role"
+   },
+   {
+    "control": "Member Seat dropdown",
+    "does": "teamApi.setSeatType(uid,seat) \u2192 POST /api/team/members/{uid}/seat (Max=AI chat / Power=data only)"
+   },
+   {
+    "control": "Remove (trash, owner only)",
+    "does": "confirmDialog then teamApi.removeMember(uid) \u2192 DELETE /api/team/members/{uid}"
+   },
+   {
+    "control": "Permission cell toggle (owner only, owner col locked-on)",
+    "does": "teamApi.setRolePermissions(role,perms) \u2192 POST /api/team/roles/{role}/permissions; persists matrix on workspaces.role_permissions, shows Saved badge"
+   },
+   {
+    "control": "Join-defaults Save",
+    "does": "teamApi.setJoinDefault(seat,role) \u2192 POST /api/team/join-default"
+   },
+   {
+    "control": "Super invite switch",
+    "does": "teamApi.setOpenInvite(on) \u2192 POST /api/team/open-invite (any email may join, overrides domain lock)"
+   },
+   {
+    "control": "Copy code",
+    "does": "navigator.clipboard.writeText(invite_code)"
+   },
+   {
+    "control": "Regenerate",
+    "does": "workspaceApi.regenerateInvite(wsId) \u2192 POST /api/workspaces/{id}/regenerate-invite, reloads"
+   },
+   {
+    "control": "Revoke (pending)",
+    "does": "teamApi.revokeInvite(id) \u2192 DELETE /api/team/invitations/{id}"
+   },
+   {
+    "control": "Avatar click",
+    "does": "openUserProfile() \u2014 opens the member profile card"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "flips data-theme dark/light (map chrome only)"
+   }
+  ],
+  "dataSources": [
+   "GET /api/team (lib/teamApi.js)",
+   "lib/workspaceApi.js (regenerateInvite)",
+   "POST /api/team/invite",
+   "POST /api/team/members/{uid}/role",
+   "POST /api/team/members/{uid}/seat",
+   "DELETE /api/team/members/{uid}",
+   "POST /api/team/roles/{role}/permissions",
+   "POST /api/team/join-default",
+   "POST /api/team/open-invite",
+   "DELETE /api/team/invitations/{id}",
+   "POST /api/workspaces/{id}/regenerate-invite",
+   "auth/routes.py _team_payload + owner-gated endpoints",
+   "auth/roles.py (role + 9-key permission catalog)",
+   "lib/avatars, components/StatusDot, lib/userProfile, lib/notify, components/ui/Dropdown"
+  ],
+  "graphs": [
+   "Seat-budget meter (segmented pips \u226412 seats / slim bar larger / unlimited pill) \u2014 hand-rolled",
+   "Editable color-coded permission matrix (toggleable check cells tinted per role)"
+  ],
+  "notes": "Recreated both tabs faithfully from TeamPage.js with full tm- class semantics and team.css inlined. All interactivity wired over mock data (5 members, 2 pending invites, 5 roles, 9 permissions): tab switch, owner-only role/seat dropdowns (themed Dropdown recreated), permission-cell toggles with owner column locked-on and Saved badge, invite-by-email form, super-invite switch with note swap, copy/regenerate/save-defaults, revoke, remove with confirm. Every action carries a title= tooltip naming the real endpoint, plus a collapsible actions/data-flow panel. Static doc recreation \u2014 confirmDialog/clipboard simulated, no backend. SeatMeter rendered as the small-plan pip variant (5/10)."
+ },
+ {
+  "section": "activity",
+  "file": "activity.html",
+  "title": "Activity log",
+  "realState": "built",
+  "innerSections": [
+   "Header (eyebrow + carved display title + live total + Refresh button)",
+   "Full-width debounced search bar with clear button",
+   "Main column: day-grouped timeline feed (Today/Yesterday/weekday/date, 1px rail, 34px brand-logo/mono-icon nodes, colored actor avatar, '<Actor> <action>' sentence, muted detail, lowercase meta chips, relative time)",
+   "Sticky right rail: Overview card (total events / distinct people / last-activity) + Filter-by-type vertical category list",
+   "Load-more pagination + 'reached the beginning' end marker",
+   "Skeleton, empty, and error states",
+   "Collapsible 'What this page does' annotation panel"
+  ],
+  "keyActions": [
+   {
+    "control": "Refresh button",
+    "does": "Re-fetches page 1 (GET /api/activity?limit=40&offset=0&category=&q=); spins icon, re-renders. Real app also auto-polls this every 30s while tab is visible."
+   },
+   {
+    "control": "Search input (280ms debounce)",
+    "does": "Sets qLive \u2192 GET /api/activity?q=\u2026; filters mock events by actor name, action title, and detail text. \u2715 / Esc clears."
+   },
+   {
+    "control": "Filter-by-type pills (All + each non-empty category)",
+    "does": "Sets cat \u2192 GET /api/activity?category=\u2026 ; re-renders feed scoped to chat/investigation/scrape/data/integration/team/workspace/account/other, with per-category counts."
+   },
+   {
+    "control": "Load more button",
+    "does": "Paginates GET /api/activity?offset={events.length}; appends next 40 events and shows a toast."
+   },
+   {
+    "control": "Theme toggle (page-map chrome)",
+    "does": "Flips data-theme dark/light to mirror the app's appearance setting."
+   },
+   {
+    "control": "Row timestamp (hover)",
+    "does": "title= shows the absolute date/time; the visible label is relative (just now / N min ago / yesterday / date)."
+   }
+  ],
+  "dataSources": [
+   "lib/activityApi.js \u2192 getActivity({limit, offset, category, q})",
+   "GET /api/activity (workspace-scoped via auth contextvar) \u2192 {events, counts, total, has_more}",
+   "activity/store.py \u2014 fire-and-forget activity.record(...) writes to active-workspace activity_events doc type (no index)",
+   "lib/avatars / UserAvatar (actor avatars)",
+   "Iconify logos: set keyed by target.id integration slug (brand-logo nodes)"
+  ],
+  "graphs": [
+   "Editorial day-grouped timeline (1px rail + node column) \u2014 the page's only visualization; no charts. Brand-logo nodes load real Iconify SVGs online with mono-icon fallback offline."
+  ],
+  "notes": "Faithfully reproduces ActivityLog.js: verbatim CATS/CAT_ORDER/ACTION_ICON/BRAND_ICON maps, avatar color hashing + initials, time helpers (relTime/absTime/dayKey/dayLabel), lowerFirst, the act-* class structure and the act-grid (1fr + 304px) layout. 38 domain-realistic mock events span ~11 days across all categories and all 18 integrations (Stripe/Jira/Sentry/Zendesk/GitHub/Slack/Notion/Amplitude/Mixpanel/Datadog/Figma/Linear/PostHog/Intercom/Salesforce/HubSpot/Confluence/GitLab) with chat-lane chips, scrape intensity/pages/incl-paid chips, role/permission changes, logins. activity.css inlined verbatim. Initial skeleton\u2192feed transition, 30s-style refresh, and Esc-to-clear all wired. Self-contained, opens via file://, only external resource is the Google Fonts link."
+ },
+ {
+  "section": "Integrations (connect & sync)",
+  "file": "integrations.html",
+  "title": "Integrations \u2014 Airbyte-style connect & sync lifecycle",
+  "realState": "built",
+  "innerSections": [
+   "Top tab switch (Connect & Sync / Run AI Brain)",
+   "Catalog (stat line + Sync all + Add integration + category-grouped connector cards)",
+   "Add-integration picker modal (searchable, all 18)",
+   "Detail header (crumb, base URL, health pill, Connect/Test/Sync/Pause/overflow-menu/Disconnect)",
+   "Detail tab bar (Overview \u00b7 Events \u00b7 Field mapping \u00b7 Products \u00b7 Webhooks \u00b7 Logs \u00b7 Permissions \u00b7 Settings)",
+   "Overview tab (KPI stats, sync-frequency dropdown, About-connection facts, 14d sync bar chart, recent-activity list, right rail)",
+   "Field mapping tab (stream list with toggles + recursive tri-state FieldSelector tree + sync bar)",
+   "Products tab (coverage toggles + add-product picker)",
+   "Connect credentials modal (data-driven form + collapsible setup guide)",
+   "Confirm dialogs (Disconnect / Purge)",
+   "Run AI Brain tab (hero + run button, KG/dedup stat tiles, live 15-stage progress, record-flow walkthrough, Sources grid)",
+   "Docs panel (actions & data flow)"
+  ],
+  "keyActions": [
+   {
+    "control": "Run AI Brain / \u2190 Integrations (topbar)",
+    "does": "Switches between the Connect&Sync pane and the Run-AI-Brain pane (local tab state, title flips)"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "Flips data-theme dark/light on <html>, swaps sun/moon icon"
+   },
+   {
+    "control": "Add integration",
+    "does": "Opens the searchable picker modal (catalog from GET /api/integrations/catalog); pick \u2192 opens that connection detail"
+   },
+   {
+    "control": "Sync all",
+    "does": "Mock-loops POST /api/integrations/{slug}/sync over every connected integration with live toasts"
+   },
+   {
+    "control": "Connector card click",
+    "does": "Opens the Detail workspace (GET /api/integrations/{slug}); builds streams + field schemas"
+   },
+   {
+    "control": "Connect (modal submit)",
+    "does": "POST /api/integrations/{slug}/connect \u2014 sets has_credentials, updates card/health, toast"
+   },
+   {
+    "control": "Test sync",
+    "does": "POST /api/integrations/{slug}/test \u2014 mock 700ms 'Live \u2713', updates last_test_at"
+   },
+   {
+    "control": "Sync now",
+    "does": "POST /api/integrations/{slug}/sync {dry_run:false} \u2014 adds a sync_run, bumps last_sync_at, toast"
+   },
+   {
+    "control": "Pause / Resume",
+    "does": "Toggles auto-sync state (Live/Paused pill), toast"
+   },
+   {
+    "control": "Sync frequency dropdown",
+    "does": "Persists the auto-sync interval on the connection"
+   },
+   {
+    "control": "Detail tabs",
+    "does": "Switch Overview / Field mapping / Products / placeholder panes"
+   },
+   {
+    "control": "Stream toggle",
+    "does": "Enables/disables a stream, flashes Saving\u2192Saved (POST .../streams/{stream}/selection)"
+   },
+   {
+    "control": "Field tri-state checkbox",
+    "does": "Toggles field + descendants in the selection set; All\u2192null, None\u2192[]; updates selected-field count + fill bars"
+   },
+   {
+    "control": "Field search / twirl",
+    "does": "Filters the field tree (force-open matches) / expand-collapse nested object fields"
+   },
+   {
+    "control": "Products toggle / remove / add",
+    "does": "Enable/disable/remove the integration\u2194product coverage; add-product picker creates/links products"
+   },
+   {
+    "control": "Overflow menu \u2192 Purge / Disconnect",
+    "does": "Confirm dialog \u2192 POST .../purge (deletes data, keeps connection) or POST .../disconnect (removes connection, keeps data)"
+   },
+   {
+    "control": "Run AI Brain button",
+    "does": "POST /api/brain/run \u2014 animates the 15-stage pipeline with per-stage real stats; status polled via GET /api/brain/status"
+   },
+   {
+    "control": "Another example (walkthrough)",
+    "does": "GET /api/brain/trace \u2014 re-picks a random record and re-renders its 9-stage journey"
+   }
+  ],
+  "dataSources": [
+   "GET /api/integrations/catalog",
+   "GET /api/integrations/{slug}",
+   "GET /api/integrations/{slug}/streams/{stream}/fields",
+   "POST /api/integrations/{slug}/streams/{stream}/selection",
+   "POST /api/integrations/{slug}/sync",
+   "GET /api/integrations/{slug}/sync (status)",
+   "POST /api/integrations/{slug}/connect",
+   "POST /api/integrations/{slug}/test",
+   "POST /api/integrations/{slug}/disconnect",
+   "POST /api/integrations/{slug}/purge",
+   "POST /api/brain/run",
+   "GET /api/brain/status",
+   "GET /api/brain/trace",
+   "lib/integrationsApi.js",
+   "lib/chatApi.js (getIntegrations/runBrain/getBrainStatus/getBrainTrace)",
+   "lib/productsApi.js",
+   "lib/integrationDocs.js"
+  ],
+  "graphs": [
+   "14-day sync-activity bar chart (inline divs, hover tooltips, ok/none/fail colors, bucketed from sync_runs)",
+   "Per-field fill-rate bars in the FieldSelector tree",
+   "Live 15-stage brain pipeline timeline (animated, per-stage real stats)",
+   "Record-flow walkthrough cards (9 stages, feeds-next connectors)"
+  ],
+  "notes": "Single self-contained file, no backend; theme CSS inlined verbatim; dark default + working theme toggle. All 18 integrations as domain-realistic mock catalog (Stripe/Jira/Sentry/Zendesk/GitHub/Slack/Notion/Amplitude/Mixpanel/Datadog/Figma/Linear/PostHog/Intercom/Salesforce/HubSpot/Confluence/GitLab). Recursive tri-state FieldSelector with nested object/array fields, id/cursor/doc badges, fill bars, edge-case drawer. Data-driven Connect modal (auth_fields per auth_type \u2192 password for secrets) with collapsible setup guide. Modals/drawers close on backdrop, \u2715, and Esc. Mock sync shows progress + adds activity rows. Inline JS validated (parses cleanly via node Function check). Every meaningful control carries a title= tooltip with its real endpoint/effect, plus the bottom collapsible 'What this page does' panel."
+ },
+ {
+  "section": "settings",
+  "file": "settings.html",
+  "title": "Settings (9 panes)",
+  "realState": "built",
+  "innerSections": [
+   "Left rail (Account / Workspace / Preferences groups)",
+   "Dark control-center band (group + crumb + workspace identity)",
+   "Profile pane",
+   "Login & security pane",
+   "Notifications pane",
+   "Workspace General pane",
+   "Members & roles pane (embedded TeamPage)",
+   "Invitations pane",
+   "Plan & usage pane",
+   "Appearance pane",
+   "Chat & AI pane",
+   "Delete-account modal",
+   "What this page does (docs) panel"
+  ],
+  "keyActions": [
+   {
+    "control": "Left-rail item (9)",
+    "does": "Switches the active pane (cat state); updates the band group/crumb. Active item gets the accent bar + chevron."
+   },
+   {
+    "control": "Profile \u00b7 Save name",
+    "does": "POST /api/auth/profile \u2014 authApi.updateProfile(name); enabled only when dirty, shows toast + re-renders."
+   },
+   {
+    "control": "Profile \u00b7 Change avatar / grid tile",
+    "does": "Toggles IdentityGrid picker; tile click = POST /api/auth/avatar (updateAvatar)."
+   },
+   {
+    "control": "Profile \u00b7 Change email \u2192 Send confirmation link",
+    "does": "POST /api/auth/request-email-change (email + current password); dev returns the link inline. 2-step form."
+   },
+   {
+    "control": "Profile \u00b7 Delete account",
+    "does": "Opens modal; requires password + typing DELETE \u2192 DELETE /api/auth/account (drops owned workspace DBs) then logout."
+   },
+   {
+    "control": "Security \u00b7 Update password",
+    "does": "POST /api/auth/change-password \u2014 validates match/length, revokes all other sessions (prunes the session list)."
+   },
+   {
+    "control": "Security \u00b7 revoke session / sign out all others",
+    "does": "DELETE /api/auth/sessions/{id} per device; POST /api/auth/sessions/revoke-others. Current device = logout."
+   },
+   {
+    "control": "Notifications \u00b7 Delivery + event toggles",
+    "does": "setNotifPref(id,v) \u2014 localStorage atmos_notif_prefs; status-policy card shows presence overrides (DND = Muted)."
+   },
+   {
+    "control": "Workspace \u00b7 Save changes",
+    "does": "POST /api/workspaces/{id} (NOT PATCH \u2014 CORS; neutral SQL params :wsname/:wsdesc) \u2014 rename + description; dirty-gated."
+   },
+   {
+    "control": "Workspace \u00b7 Switch / Create-or-join / Delete",
+    "does": "onSwitchWorkspace(id) remounts scoped to that DB; onAddWorkspace; onDeleteWorkspace(id) drops the DB pair."
+   },
+   {
+    "control": "Members \u00b7 role select / matrix cell",
+    "does": "POST /api/team/members/{uid}/role; POST /api/team/roles/{role}/permissions \u2014 toggle a cell (owner row locked)."
+   },
+   {
+    "control": "Invitations \u00b7 Copy / Regenerate / Manage",
+    "does": "clipboard copy; POST /api/workspaces/{id}/regenerate-invite (new code); onNavigate('team')."
+   },
+   {
+    "control": "Plan & usage \u00b7 Change plan",
+    "does": "GET /api/billing/summary \u2192 PlanSelection picker; usage bars = used/limit (red \u226590%); applies immediately (mock)."
+   },
+   {
+    "control": "Appearance \u00b7 theme cards / collapse toggle",
+    "does": "setTheme() flips html[data-theme] app-wide; localStorage masterCollapsed for the sidebar default."
+   },
+   {
+    "control": "Chat & AI \u00b7 model radio / thinking / effort",
+    "does": "localStorage atmos_chat_model / atmos_chat_thinking / atmos_chat_effort \u2014 defaults the ChatWorkspace reads."
+   },
+   {
+    "control": "Theme toggle (top-right, map-only)",
+    "does": "Flips light/dark; mirrors the Appearance setTheme behavior."
+   }
+  ],
+  "dataSources": [
+   "lib/authApi.js (profile, avatar, email change, password, sessions, delete account)",
+   "lib/workspaceApi.js (detail, update, leave, regenerate-invite)",
+   "lib/billingApi.js + components/billing/PlanSelection",
+   "lib/chatModels.js (CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL)",
+   "lib/notifications.js (NOTIF_SETTINGS, getNotifPrefs/setNotifPref)",
+   "lib/presence.js (PRESENCE_OPTIONS)",
+   "components/team/TeamPage (Members & roles, embedded)",
+   "components/identity/IdentityGrid, lib/avatars, lib/workspaceLogos",
+   "session payload from app/page.js (user/workspaces/active_workspace_id/billing)",
+   "POST /api/auth/profile|avatar|request-email-change|change-password",
+   "GET/DELETE /api/auth/sessions[/{id}], POST /api/auth/sessions/revoke-others",
+   "DELETE /api/auth/account",
+   "GET/POST /api/workspaces/{id}, POST /api/workspaces/{id}/regenerate-invite|leave",
+   "GET /api/billing/summary",
+   "POST /api/team/members/{uid}/role, POST /api/team/roles/{role}/permissions"
+  ],
+  "graphs": [
+   "Plan & usage usage bars (hand-rolled fill % = used/limit, red at \u226590%)",
+   "Roles & permissions matrix grid (toggleable cells per role, owner locked)",
+   "Theme preview cards (mini light/dark mockups)"
+  ],
+  "notes": "Single self-contained HTML, file:// openable, vanilla JS over mock state, theme inlined verbatim with working dark/light toggle (html[data-theme]). All 9 panes render via a rail-driven cat router; every control is functional: name/email/password forms, avatar+logo pickers, session revoke (prunes list), notification + reasoning toggles, workspace switcher (re-scopes the band identity), team members role selects + permission matrix, invite copy/regenerate, theme cards that actually flip data-theme. Delete-account modal with backdrop/Esc + DELETE-gating. Annotated every action with title= tooltips naming the real endpoint (incl. the POST-not-PATCH + :wsname/:wsdesc SQL-param gotchas) plus a collapsible docs panel. Avatars/logos are rendered as initial-tinted SVG-ish boxes (real app uses DiceBear/pixel-art via lib/avatars + lib/workspaceLogos). TeamPage is reproduced inline as the embedded Members/Roles tabs. Two confirm() calls used for workspace delete/regenerate (real app uses confirmDialog from lib/notify)."
+ },
+ {
+  "section": "billing",
+  "file": "billing.html",
+  "title": "Billing (plan &amp; usage)",
+  "realState": "built",
+  "innerSections": [
+   "Settings left rail (Account / Workspace / Preferences nav)",
+   "Plan & usage pane header (eyebrow + title + desc)",
+   "Render-branch segmented control (Owner / Member / Testing / Self-hosted)",
+   "Current-plan card (badge, name, blurb, price)",
+   "Usage meter grid (workspaces / seats / signals today / scrapes today)",
+   "Plan features list",
+   "PlanSelection 4-tier comparison overlay",
+   "Member 'Your seat' read-only card + seat toggle",
+   "What this page does (actions & data flow) panel"
+  ],
+  "keyActions": [
+   {
+    "control": "Change plan / Choose a plan button",
+    "does": "Opens the PlanSelection overlay; tier click \u2192 billingApi.selectPlan(key) \u2192 POST /api/billing/select (mock checkout) \u2192 refreshed session payload \u2192 applyPayload + reload summary"
+   },
+   {
+    "control": "Choose <Tier> card buttons",
+    "does": "Same POST /api/billing/select; current tier's button is disabled and labelled 'Current plan'"
+   },
+   {
+    "control": "Cancel (picker top bar) / backdrop / Esc",
+    "does": "onClose() \u2014 closes the picker without changing the plan"
+   },
+   {
+    "control": "Render-branch segmented control",
+    "does": "Switches between the 4 conditional BillingPane render branches (owner-metered / member-seat / bypass-testing / disabled-self-hosted)"
+   },
+   {
+    "control": "Seat toggle (member branch)",
+    "does": "Demo of billingApi.setSeatType / POST /api/billing/members/seat-type \u2014 Power vs Max seat view"
+   },
+   {
+    "control": "Usage meter bars",
+    "does": "Hand-rolled width=used/limit, turns red at >=90% (matches _pct()); Unlimited caps draw no bar"
+   },
+   {
+    "control": "Left rail items",
+    "does": "Navigate SettingsPage panes (only Plan & usage is mapped; others toast)"
+   },
+   {
+    "control": "Theme toggle",
+    "does": "Flips data-theme dark/light (local only)"
+   }
+  ],
+  "dataSources": [
+   "GET /api/billing/summary",
+   "GET /api/billing/plans",
+   "POST /api/billing/select",
+   "POST /api/billing/members/seat-type",
+   "lib/billingApi.js",
+   "session.billing fallback",
+   "billing/plans.py (tier catalog)",
+   "billing/entitlements.py (usage caps/metering)"
+  ],
+  "graphs": [
+   "4 inline usage meter bars (used/limit, red >=90%)",
+   "PlanSelection 4-column tier comparison grid with 'Most popular' badge"
+  ],
+  "notes": "Recreated the Billing nav item (SettingsPage on the 'billing' pane = BillingPane). All 4 real conditional render branches are reproduced via a segmented control: owner-metered (full plan card + 4 usage meters + features + Change-plan picker), member-seat (read-only seat card + Power/Max toggle), bypass-testing (Internal unlimited), and disabled-self-hosted ($0). Tier data, caps, overage, SLA/support all pulled verbatim from billing/plans.py. PlanSelection overlay faithfully reproduced (fmtCount/plural feature lists, featured badge, current-plan disabled state). Mock in-memory state, no backend; selectPlan mutates STATE and toasts the endpoint. Theme CSS inlined verbatim, dark default + working toggle."
+ },
+ {
+  "section": "placeholders",
+  "file": "dashboard.html",
+  "title": "Dashboard \u00b7 Launches \u00b7 Reports \u00b7 Help (placeholder nav items + ReportView)",
+  "realState": "mixed",
+  "innerSections": [
+   "Faithful 'Coming soon' placeholder-page (all four)",
+   "dashboard.html: KPI tiles+sparklines, signals-by-integration bar, route-mix donut, investigations line chart, activity feed",
+   "launches.html: kanban Board (draggable) + gantt Timeline + detail drawer + New launch",
+   "reports.html: ReportView reproduction \u2014 LEAD sections, 'Show full breakdown' appendix toggle, collapsible accordions, confidence pills, provenance chips, count labels, block registry, [n] citations, impact chart, coverage strip",
+   "help.html: search filter + doc category cards + accordion article list + contact CTAs",
+   "Bottom 'What this page does (actions & data flow)' panel on each"
+  ],
+  "keyActions": [
+   {
+    "control": "Light/dark theme toggle (all 4)",
+    "does": "Flips html[data-theme] \u2014 UI-only state in the map"
+   },
+   {
+    "control": "dashboard: 7d/30d/90d segmented",
+    "does": "Mock range switch (would re-query a metrics endpoint by range); re-renders mock charts"
+   },
+   {
+    "control": "dashboard: Filter activity / Refresh",
+    "does": "Client-side feed filter; Refresh reshuffles mock KPIs (would re-poll data sources)"
+   },
+   {
+    "control": "dashboard: bar click",
+    "does": "Mock 'drill in' toast (would scope Data/Graph)"
+   },
+   {
+    "control": "launches: Board/Timeline segmented",
+    "does": "Switches kanban vs gantt view"
+   },
+   {
+    "control": "launches: drag card to column",
+    "does": "Re-parents launch stage (would POST /api/launches/{id}/stage)"
+   },
+   {
+    "control": "launches: card click / +New launch",
+    "does": "Opens detail drawer (scrim+\u2715+Esc) / appends a mock launch (would POST /api/launches)"
+   },
+   {
+    "control": "reports: Show/hide full breakdown",
+    "does": "Toggles the appendix of non-LEAD sections (setShowBreakdown)"
+   },
+   {
+    "control": "reports: section accordion chevrons",
+    "does": "Expand/collapse layer-2/3 + timeline sections"
+   },
+   {
+    "control": "reports: [n] citation",
+    "does": "Opens CitationDetailPanel-style side panel \u2014 onOpenCitation(node_id, ref) with verbatim evidence span"
+   },
+   {
+    "control": "reports: section actions (Export/Create initiative/Dismiss)",
+    "does": "Stubs \u2014 handleAction is a no-op in the real app; toast here"
+   },
+   {
+    "control": "help: search box / category card / article row",
+    "does": "Live client-side article filter; scope to category; expand answer inline"
+   },
+   {
+    "control": "help: Live chat / Contact support",
+    "does": "Would open Live chat/Intercom / POST /api/support ticket"
+   }
+  ],
+  "dataSources": [
+   "NONE wired \u2014 dashboard/launches/help are placeholder-page in app/page.js with no endpoint",
+   "reports.html mirrors components/report/ReportView.js + SectionBlock.js, fed in-app by POST /api/investigate (SSE) via components/Investigation.js",
+   "Report spec produced by the read path brain/read/ (R10 cited synthesis)",
+   "Illustrative-only refs in the about panels: GET /api/activity, /api/graph/meta, /api/data/facets, /api/brain/status; lib activityApi.js / graphApi.js / dataApi.js"
+  ],
+  "graphs": [
+   "dashboard: hand-rolled SVG bar chart (signals by integration), donut (S/T/H route mix), line chart (investigations trend), KPI sparklines",
+   "launches: hand-rolled HTML/SVG gantt bars across a 6-month axis",
+   "reports: hand-rolled SVG impact chart (outcome bars + by-tool donut), 18-cell coverage strip"
+  ],
+  "notes": "Four separate HTML files written for the four placeholder nav ids, plus _placeholders_note.txt: dashboard.html, launches.html, reports.html, help.html (all under /Users/aryamahadik/Documents/final_ai_brain/frontend_map/). Each inlines _theme.css verbatim, defaults to dark with a working light/dark toggle, renders the EXACT app placeholder-page ('<NAV_LABEL>' h2 + 'Coming soon \u2014 this section isn't built yet.'), then a clearly-labeled 'representative mock \u2014 not in the real app yet' section below a dashed banner, and a collapsible bottom 'What this page does' panel marking each as a placeholder in app/page.js. reports.html additionally reproduces the real ReportView/SectionBlock structure (the one non-placeholder surface) since that component IS used inside investigations. All charts are hand-rolled inline SVG \u2014 fully offline, no chart CDN."
+ }
+]

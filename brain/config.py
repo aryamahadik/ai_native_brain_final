@@ -892,6 +892,19 @@ MEASURE_WINDOW_PAD_H = float(os.environ.get("READ_MEASURE_WINDOW_PAD_H", "24"))
 MEASURE_WINDOW_SPAN_D = float(os.environ.get("READ_MEASURE_WINDOW_SPAN_D", "14"))
 MEASURE_MAX_INTEGRATIONS = int(os.environ.get("READ_MEASURE_MAX_INTEGRATIONS", "6"))
 
+# ── R-Metric: tracking-metric (North-Star) derivation sidecar (additive; post-answer) ──
+# Runs AFTER em.answer_ready — derives ONE grounded North-Star metric for the diagnosed
+# problem (full math + the value computed at investigation time = the Measure baseline).
+# Reads only frozen outputs + live evidence_tools; touches no R0-R11 stage; cached on
+# (query, KG-sig, root_cause) so the same investigation yields the same metric.
+METRIC_DERIVE   = os.environ.get("READ_METRIC_DERIVE", "1") not in ("0", "false", "")   # master on/off
+METRIC_MODEL    = os.environ.get("READ_METRIC_MODEL", GPTOSS_MODEL)                     # the menu-locked picker
+METRIC_CACHE    = os.environ.get("READ_METRIC_CACHE", "1") not in ("0", "false", "")    # same investigation → same metric
+METRIC_LLM_TIMEOUT      = float(os.environ.get("READ_METRIC_LLM_TIMEOUT", "30"))        # picker wall-clock
+METRIC_MAX_TOKENS       = int(os.environ.get("READ_METRIC_MAX_TOKENS", "8000"))         # gpt-oss reasoning+answer (floored by GPTOSS_MIN_OUTPUT_TOKENS)
+METRIC_REASONING_EFFORT = os.environ.get("READ_METRIC_REASONING_EFFORT", "low")         # cheap pick — the grounding lock does the rigor
+METRIC_MIN_SAMPLE       = int(os.environ.get("READ_METRIC_MIN_SAMPLE", "10"))           # denom/count N floor for confidence≥medium → 'suitable'
+
 # ── Phase 4: legacy event-scan scale guard ──
 EVENTS_LEGACY = os.environ.get("READ_EVENTS_LEGACY", "1") == "1"
 EVENTS_INTELLIGENT = os.environ.get("READ_EVENTS_INTELLIGENT", "1") == "1"   # graph-grounded event retrieval (primary)

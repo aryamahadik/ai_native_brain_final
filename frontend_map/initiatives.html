@@ -1345,6 +1345,410 @@ function recDrawer(){
       <div class="iv-drawer-sec"><div class="iv-drawer-sec-lbl">Facts</div><div class="iv-kv"><div class="iv-kv-row"><span class="iv-kv-k">has_version</span><span class="iv-kv-v">v2.2.1</span></div><div class="iv-kv-row"><span class="iv-kv-k">affects</span><span class="iv-kv-v">SAVE20 promo</span></div></div></div>
     </div></aside></div>`;
 }
+
+/* ---- VALIDATE ---- */
+function gauge(p,th){ p=Math.max(0,Math.min(100,Math.round(p||0))); const r=52,cx=64,cy=62,circ=Math.PI*r; const col=p>=(th||60)?'#2f9e6b':p>=45?'#b8862f':'#c0492b'; const d=`M ${cx-r} ${cy} A ${r} ${r} 0 0 1 ${cx+r} ${cy}`;
+  return `<div class="iv-gauge"><svg viewBox="0 0 128 72" class="iv-gauge-svg"><path d="${d}" class="iv-gauge-track"/><path d="${d}" class="iv-gauge-fill" style="stroke:${col};stroke-dasharray:${circ};stroke-dashoffset:${circ*(1-p/100)}"/></svg><div class="iv-gauge-cen"><span class="iv-gauge-num" style="color:${col}">${p}</span><span class="iv-gauge-pct">%</span></div><div class="iv-gauge-cap">Confidence</div></div>`; }
+function renderValidate(){
+  const v=DETAIL.validate, g=v.graph, conf=v.confidence;
+  const sub=S.valSub;
+  let panel='';
+  if(sub==='Graph') panel=graphSVG(g)+`<div class="iv-graph-legend">
+    <span class="iv-leg"><i style="background:#1863dc"></i> Problem</span><span class="iv-leg"><i style="background:#5c6b8c"></i> Cluster</span><span class="iv-leg"><i style="background:#9d7fd6"></i> Shared entity</span>
+    <span class="iv-leg"><i style="background:conic-gradient(hsl(0 47% 62%),hsl(120 47% 62%),hsl(240 47% 62%),hsl(0 47% 62%))"></i> Signal · by source</span>
+    <span class="iv-leg"><i style="background:#0d9488;box-shadow:0 0 0 2px rgba(13,148,136,.3)"></i> Live signal · chat / meeting</span>
+    <span class="iv-leg iv-leg--edge"><i style="background:#2f9e6b"></i> Similarity</span><span class="iv-leg iv-leg--edge"><i style="background:#3b7dd8"></i> Shared entity</span></div>`;
+  else if(sub==='Correlations') panel=`<div style="padding:14px">${renderCorrelations()}</div>`;
+  else panel=`<div style="padding:14px">${renderHypotheses()}</div>`;
+  return `<div class="iv-validate">
+    <div class="iv-val-main">
+      <header class="iv-card iv-val-head"><div class="iv-val-head-l"><div class="iv-eyebrow">Problem statement</div><h2 class="iv-val-problem">${esc(DETAIL.problem_statement.what)}</h2></div><div class="iv-val-head-r">${gauge(conf.overall,conf.threshold)}</div></header>
+      <div class="iv-card iv-val-graphcard">
+        <div class="iv-val-gtop"><nav class="iv-subtabs">${['Graph','Correlations','Hypotheses'].map(s=>`<button class="iv-subtab${sub===s?' on':''}" data-valsub="${s}" title="${s==='Correlations'?'GET /api/initiatives/{id}/evidence':s==='Hypotheses'?'GET /api/initiatives/{id}/hypotheses':'Force-directed correlation graph'}">${s}</button>`).join('')}</nav>${sub==='Graph'?`<span class="iv-val-gcount">${g.shown_signals} of ${g.total_signals.toLocaleString()} signals · ${g.correlations} correlations</span>`:''}</div>
+        <div class="iv-val-gbody">${panel}</div>
+      </div>
+    </div>
+    <aside class="iv-val-rail">
+      ${S.valSel&&sub==='Graph'?valNodePanel(g.nodes.find(n=>n.id===S.valSel),g):`<section class="iv-card"><div class="iv-eyebrow" style="margin:0 0 4px">Confidence breakdown</div><p class="iv-rail-sub">How the ${conf.overall}% score is built up — each factor's earned score vs its max weight.</p><div class="iv-facs">${conf.factors.map(f=>`<div class="iv-fac"><div class="iv-fac-top"><span class="iv-fac-lbl">${f.label}</span><span class="iv-fac-num">${f.score}/${f.max}</span></div><div class="iv-fac-track"><span class="iv-fac-fill" style="width:${(f.score/f.max)*100}%"></span></div></div>`).join('')}</div></section>`}
+      <section class="iv-card"><div class="iv-eyebrow" style="margin:0 0 4px">How to read this</div><p class="iv-rail-sub">Click any node to trace its correlations. The center is the problem; lines are <b>grounded</b> correlations — shared entities and references from the knowledge graph plus measured embedding similarity. Nothing here is inferred.</p></section>
+    </aside>
+  </div>`;
+}
+function valNodePanel(node,g){
+  if(!node) return '';
+  const KIND={problem:'Problem',cluster:'Cluster',signal:'Signal',entity:'Shared entity'};
+  const rel=g.edges.filter(e=>e.source===node.id||e.target===node.id).map(e=>{const o=e.source===node.id?e.target:e.source;return {node:g.nodes.find(n=>n.id===o),kind:e.kind};}).filter(r=>r.node);
+  const EK={similar:'Similar (measured)',shared_entity:'Shared entity',references:'References',in_cluster:'In cluster',cluster_of:'Cluster',live_signal:'Live signal'};
+  const sg=s=>({chat:'💬',transcript:'🎙️'}[s]||'💬');
+  return `<section class="iv-card iv-vpanel"><div class="iv-vpanel-head"><span class="iv-eyebrow" style="margin:0">Selected · ${node.live?'Live signal':(KIND[node.kind]||node.kind)}</span><button class="iv-iconbtn" data-valclear>${ic('x',15)}</button></div>
+    <div class="iv-vpanel-name">${node.live?`<span>${sg(node.source)}</span>`:node.kind==='signal'?logo(node.integration,22):''}<span>${esc(node.label)}</span></div>
+    <div class="iv-vmeta">${node.kind==='signal'?`<div class="iv-vmeta-row"><span>Source</span><b>${INT_LABEL(node.integration)}${node.stream?' · '+node.stream:''}</b></div>`:''}${node.kind==='cluster'?`<div class="iv-vmeta-row"><span>Signals</span><b>${(node.count||0).toLocaleString()}</b></div>`:''}${node.kind==='entity'?`<div class="iv-vmeta-row"><span>Type</span><b>${node.entity_type||''}</b></div>`:''}${node.live&&typeof node.relation_score==='number'?`<div class="iv-vmeta-row"><span>Relation</span><b>${node.relation_score}/10</b></div>`:''}<div class="iv-vmeta-row"><span>Connections</span><b>${rel.length}</b></div></div>
+    ${rel.length?`<div class="iv-vrel"><div class="iv-vrel-lbl">Correlated with</div>${rel.slice(0,8).map(r=>`<div class="iv-vrel-row">${r.node.kind==='signal'?logo(r.node.integration,15):''}<span class="iv-vrel-name">${esc(r.node.label)}</span><span class="iv-vrel-kind">${EK[r.kind]||r.kind}</span></div>`).join('')}</div>`:''}</section>`;
+}
+// hand-rolled force-directed graph (static deterministic layout via radial + jitter)
+function graphSVG(g){
+  const W=720,H=440,cx=W/2,cy=H/2;
+  const pos={};
+  const problem=g.nodes.find(n=>n.kind==='problem'); pos[problem.id]=[cx,cy];
+  const ring1=g.nodes.filter(n=>n.kind==='cluster'||n.kind==='entity'||n.live);
+  ring1.forEach((n,i)=>{const a=(i/ring1.length)*2*Math.PI; pos[n.id]=[cx+Math.cos(a)*120,cy+Math.sin(a)*100];});
+  const sigs=g.nodes.filter(n=>n.kind==='signal'&&!n.live);
+  sigs.forEach((n,i)=>{const a=(i/sigs.length)*2*Math.PI+0.4; pos[n.id]=[cx+Math.cos(a)*200,cy+Math.sin(a)*165];});
+  const ECOL={similar:'#2f9e6b',shared_entity:'#3b7dd8',references:'#b8862f',live_signal:'#0d9488',in_cluster:'rgba(140,142,150,.3)',cluster_of:'rgba(140,142,150,.3)'};
+  const NCOL=n=>n.live?'#0d9488':n.kind==='problem'?'#1863dc':n.kind==='cluster'?'#5c6b8c':n.kind==='entity'?'#9d7fd6':({sentry:'#e8593f',stripe:'#635bff',github:'#999',amplitude:'#1e61f0',jira:'#2684ff',datadog:'#774aa4'}[n.integration]||'#8a8680');
+  const sel=S.valSel; const nb=sel?new Set([sel]):null; if(sel)g.edges.forEach(e=>{if(e.source===sel)nb.add(e.target);if(e.target===sel)nb.add(e.source);});
+  let svg=`<div class="iv-graph-canvas"><div class="iv-graph-tools"><button class="iv-gtool" title="Zoom (visual only)">${ic('plus',15)}</button><button class="iv-gtool">${ic('minus',15)}</button><button class="iv-gtool" title="Fit">${ic('fit',15)}</button></div>
+    <div class="iv-graph-insight"><div class="iv-gi-eyebrow">${ic('spark',12)} Root cause</div><div class="iv-gi-title">${esc(g.insight.title)}</div><div class="iv-gi-note">${esc(g.insight.note)}</div></div>
+    <svg class="iv-graph-svg" viewBox="0 0 ${W} ${H}">`;
+  g.edges.forEach(e=>{const a=pos[e.source],b=pos[e.target]; if(!a||!b)return; const focus=!nb||(nb.has(e.source)&&nb.has(e.target)); svg+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${focus?(ECOL[e.kind]||'rgba(140,142,150,.3)'):'rgba(140,142,150,.06)'}" stroke-width="${e.kind==='similar'||e.kind==='shared_entity'||e.kind==='references'?(focus?1.6:0.5):0.9}"/>`;});
+  g.nodes.forEach(n=>{const p=pos[n.id]; if(!p)return; const rad=Math.sqrt(n.val||3)*4; const dim=nb&&!nb.has(n.id); const col=dim?'rgba(140,142,150,.18)':NCOL(n);
+    svg+=`<g class="iv-graph-node" data-node="${n.id}" style="cursor:pointer"><circle cx="${p[0]}" cy="${p[1]}" r="${rad}" fill="${col}" ${n.kind==='problem'?'stroke="#1863dc" stroke-width="1.5" stroke-opacity=".4"':n.live?'stroke="#0d9488" stroke-width="1.6"':''}/>${(n.kind==='problem'||n.kind==='cluster'||n.kind==='entity'||n.live)&&!dim?`<text class="iv-graph-label" x="${p[0]}" y="${p[1]+rad+10}" text-anchor="middle">${esc((n.label||'').length>22?n.label.slice(0,22)+'…':n.label)}</text>`:''}</g>`;});
+  svg+=`</svg></div>`;
+  return svg;
+}
+
+/* ---- CORRELATIONS ---- */
+function corStrengthBar(score,band){ const c={high:'#2f9e6b',medium:'#b8862f',low:'#8a8478'}[band]; return `<span class="iv-cor-strength" title="Relationship score ${score}/10"><span class="iv-cor-strength-lbl">R</span><span class="iv-cor-strength-val" style="color:${c}">${score}</span><span class="iv-cor-strength-track"><span class="iv-cor-strength-fill" style="width:${(score/10)*100}%;background:${c}"></span></span></span>`; }
+function scoreBand(s){ return s>=8?'high':s>=5?'medium':'low'; }
+function renderCorrelations(){
+  const cor=DETAIL.correlations;
+  const sg=s=>({chat:'💬',transcript:'🎙️',file:'📄',page:'📃'}[s]||'💬');
+  const card=(sig,un)=>{
+    const score=sig.relation_score, band=scoreBand(score), open=S.expandCor===sig.id, pending=!sig.correlation_done;
+    const bandc={high:'#2f9e6b',medium:'#b8862f',low:'#8a8478'}[band];
+    const VERD={strong:{c:'#2f9e6b',t:'Strong relationship · safe to anchor'},moderate:{c:'#b8862f',t:'Moderate relationship · corroborate before anchoring'},weak:{c:'#8a8478',t:'Weak signal · directional only'}};
+    const verd=VERD[score>=8?'strong':score>=5?'moderate':'weak'];
+    const target=sig.target_label||(sig.target_hid?`Hypothesis ${sig.target_hid}`:'This initiative\'s problem');
+    return `<section class="iv-cor-card${open?' open':''}">
+      <button class="iv-cor-head" data-corexp="${sig.id}"><span class="iv-cor-pair"><span class="iv-cor-metric"><span class="iv-cor-logo iv-cor-logo--init">${sg(sig.source)}</span><span class="iv-cor-metric-lbl">${esc(sig.label)}</span></span><span class="iv-cor-link">${ic('link',14)}</span><span class="iv-cor-metric"><span class="iv-cor-metric-lbl">${esc(target)}</span></span></span>
+        <span class="iv-cor-head-r">${sig.is_solution||sig.solution_count>1?`<span class="iv-cor-solpill${sig.is_solution?' is-sol':''}">${sig.is_solution?'solution ':''}×${sig.solution_count||1}</span>`:''}${pending?'<span class="iv-cor-pending" style="font-size:11px;color:var(--ink-4)">scoring…</span>':un?'<span class="iv-cor-offtopic">off-topic</span>':corStrengthBar(score,band)}<span class="iv-cor-src-pill">${({chat:'chat',transcript:'meeting',file:'file',page:'page'}[sig.source])}</span>${!pending&&!un?`<span class="iv-cor-band" style="color:${bandc};border-color:${bandc}55;background:${bandc}14">${band}</span>`:''}<span class="iv-cor-chev">${ic('chev',15)}</span></span></button>
+      <div class="iv-cor-sum"><span>${esc(sig.why||(pending?'Scoring this signal against the initiative…':'No correlation detail.'))}</span>${un&&!pending?(sig.marked?`<button class="iv-cor-marked" data-cormark="${sig.id}" data-marked="0">${ic('check',12)} Evidence</button>`:`<button class="iv-cor-mark" data-cormark="${sig.id}" data-marked="1" title="POST /api/initiatives/{id}/evidence/{fid}/mark">${ic('check',12)} Mark as evidence</button>`):''}</div>
+      ${open?`<div class="iv-cor-body"><div class="iv-cor-grid">
+        <div class="iv-cor-sec"><div class="iv-cor-sec-lbl">${un?'Why it does not correlate':'How they relate'}</div><div class="iv-cor-sec-body">${esc(sig.why||'—')}</div></div>
+        ${sig.hypothesis_impact?`<div class="iv-cor-sec"><div class="iv-cor-sec-lbl">Mechanism</div><div class="iv-cor-sec-body">${esc(sig.hypothesis_impact)}${sig.target_label?' — '+esc(sig.target_label):''}</div></div>`:''}
+        <div class="iv-cor-sec"><div class="iv-cor-sec-lbl">Signal detail</div><div class="iv-cor-detail"><div class="iv-cor-detail-row">${ic('dot',13,true)} ${({chat:'Live-chat message',transcript:'Meeting transcript'}[sig.source])||'Live-chat message'}${sig.by?.name?' · '+esc(sig.by.name):''}</div>${sig.time?`<div class="iv-cor-detail-row">${ic('spark',13)} Captured ${relTime(sig.time)}</div>`:''}</div></div>
+        <div class="iv-cor-sec"><div class="iv-cor-sec-lbl">Coverage</div><div class="iv-cor-cov">${un?'Off-topic for this initiative — R applies only to related signals.':`GLM relationship score ${score}/10 — grounded in the signal text vs the initiative's problem and hypotheses.`}</div></div>
+      </div>${!pending?`<div class="iv-cor-verdict" style="color:${verd.c};border-color:${verd.c}40;background:${verd.c}10">${ic('check',14)} ${verd.t}</div>`:''}</div>`:''}
+    </section>`;
+  };
+  return `<div class="iv-cor"><p class="iv-cor-intro">The <b>solution clusters</b> from this initiative's <b>live-chat tags</b> &amp; <b>meeting transcripts</b> — each a proposed solution scored against the problem &amp; hypotheses (<b>R</b> 0-10). <b>Click a row to see how it relates.</b><span class="iv-cor-intro-meta"> · scoring 1 new signal…</span></p>
+    <section class="iv-cor-sigsec"><div class="iv-cor-sigsec-head"><span class="iv-cor-sigsec-title"><i class="iv-cor-sigbullet rel"></i> Correlated solutions</span><span class="iv-cor-sigsec-meta">${cor.correlated.count} signals · avg R ${cor.correlated.avg_score}/10</span></div><p class="iv-cor-sigsec-sub">Proposed solutions tied to this initiative — each scored R/10. These carry into Decide.</p><div class="iv-cor-list">${cor.correlated.signals.map(s=>card(s,false)).join('')}</div></section>
+    <section class="iv-cor-sigsec"><div class="iv-cor-sigsec-head"><span class="iv-cor-sigsec-title"><i class="iv-cor-sigbullet un"></i> No-correlation solutions</span><span class="iv-cor-sigsec-meta">${cor.uncorrelated.count} signals</span></div><p class="iv-cor-sigsec-sub">Proposed solutions judged off-topic. Mark one as evidence to carry it into Decide.</p><div class="iv-cor-list">${cor.uncorrelated.signals.map(s=>card(s,true)).join('')}</div></section>
+  </div>`;
+}
+
+/* ---- HYPOTHESES ---- */
+function renderHypotheses(){
+  const H=DETAIL.hypotheses, intro=H.intro;
+  const BAND={high:'#2f9e6b',medium:'#b8862f',low:'#8a8478'};
+  const VERDICT={high:'Strong support in the investigation · safe to anchor',medium:'Plausible · corroborate before anchoring',low:'Thin evidence · directional only'};
+  const hypGauge=(p,c)=>{p=Math.round(p);const r=44,cx=54,cy=52,circ=Math.PI*r;const d=`M ${cx-r} ${cy} A ${r} ${r} 0 0 1 ${cx+r} ${cy}`;return `<div class="iv-hyp-gauge"><svg viewBox="0 0 108 62" class="iv-hyp-gauge-svg"><path d="${d}" class="iv-hyp-gauge-track"/><path d="${d}" class="iv-hyp-gauge-fill" style="stroke:${c};stroke-dasharray:${circ};stroke-dashoffset:${circ*(1-p/100)}"/></svg><div class="iv-hyp-gauge-cen"><span class="iv-hyp-gauge-num" style="color:${c}">${p}</span><span class="iv-hyp-gauge-pct">%</span></div><div class="iv-hyp-gauge-cap">Confidence</div></div>`;};
+  const flow=H.solution_flow, byId=Object.fromEntries(H.hypotheses.map(h=>[h.id,h]));
+  const flowHtml=`<div class="iv-hyp-flow"><div class="iv-hyp-flow-head"><span class="iv-hyp-flow-title">${ic('spark',15)} Solution alignment</span><span class="iv-hyp-flow-sub">${flow.length} solution clusters · 1 aligned · 1 created new</span></div>
+    <div class="iv-hyp-flow-cols"><span class="iv-hyp-flow-coltag">Incoming solutions</span><span class="iv-hyp-flow-coltag iv-hyp-flow-coltag--r">Hypothesis it lands on</span></div>
+    <div class="iv-hyp-flow-rows">${flow.map(f=>{const h=byId[f.fit_hid];const band=h?BAND[h.band]:(f.is_new?'#5b54c9':BAND.low);return `<div class="iv-hyp-flow-row"><div class="iv-hyp-flow-sol"><span>${({chat:'💬',transcript:'🎙️'}[f.source])}</span><span class="iv-hyp-flow-sol-txt"><span class="iv-hyp-flow-sol-stmt">${esc(f.statement)}</span><span class="iv-hyp-flow-sol-meta">${f.count} signal${f.count!==1?'s':''}${f.member_count>1?' · '+f.member_count+' merged':''}</span></span><span class="iv-hyp-flow-sol-x">×${f.count}</span></div>
+      <div class="iv-hyp-flow-conn"><span class="iv-hyp-flow-rel${f.is_new?' is-new':''}">${f.is_new?'creates new':'aligns to'}</span><span class="iv-hyp-flow-arrow">→</span></div>
+      <div class="iv-hyp-flow-hyp" style="border-color:${band}66;background:${band}0d"><span class="iv-hyp-flow-hyp-top"><span class="iv-hyp-flow-hyp-id">${f.fit_hid||'NEW'}</span>${h?`<span class="iv-hyp-flow-hyp-conf" style="color:${band}">${h.confidence_pct}% ↑</span>`:''}</span><span class="iv-hyp-flow-hyp-stmt">${esc(h?h.statement:(f.fit_statement||'A new hypothesis'))}</span></div></div>`;}).join('')}</div></div>`;
+  const cards=H.hypotheses.map(h=>{
+    const anchored=S.anchored[h.id]!=null?S.anchored[h.id]:h.anchored;
+    const band=BAND[h.band], open=S.expandHyp===h.id;
+    const sols=h.solution_clusters||[];
+    return `<section class="iv-hyp-card${open?' open':''}${anchored?' anchored':''}"><div class="iv-hyp-main"><div class="iv-hyp-l">
+      <div class="iv-hyp-badges">${anchored?`<span class="iv-hyp-badge">${ic('anchor',12)} ANCHORED</span>`:''}${h.origin==='signal'?`<span class="iv-hyp-badge iv-hyp-badge--ai">${ic('spark',11)} AI-SUGGESTED</span>`:''}</div>
+      <div class="iv-hyp-headline"><span class="iv-hyp-id">${h.id}</span><p class="iv-hyp-stmt">${esc(h.statement)}</p></div>
+      <div class="iv-hyp-meta"><span class="iv-hyp-status" style="color:${band}"><i style="background:${band}"></i> ${h.status}</span>${h.evidence_count?`<span class="iv-hyp-mi">${h.evidence_count} evidence</span>`:''}${h.counter_count?`<span class="iv-hyp-mi iv-hyp-mi--counter">${h.counter_count} counter</span>`:''}${h.signal_count?`<span class="iv-hyp-mi iv-hyp-mi--signal">${h.signal_count} signal${h.signal_count!==1?'s':''}</span>`:''}<span class="iv-hyp-mi">${(h.assessment||'').replace('_',' ')}</span>${h.primary?`<span class="iv-hyp-mi iv-hyp-mi--primary">primary</span>`:''}</div>
+      <button class="iv-hyp-expand" data-hypexp="${h.id}">${open?'Hide reasoning':'Why this & evidence'} ${ic('chev',13)}</button></div>
+      <div class="iv-hyp-r">${hypGauge(h.confidence_pct,band)}${h.confidence_boost?`<span class="iv-hyp-boost">${ic('spark',11)} +${h.confidence_boost} from solutions</span>`:''}
+        <div class="iv-hyp-actions"><button class="iv-hyp-anchor${anchored?' on':''}" data-hypanchor="${h.id}" title="POST /api/initiatives/{id}/hypotheses/{hid}/anchor">${ic('anchor',13)} ${anchored?'Un-anchor':'Anchor'}</button>${h.origin==='signal'?`<button class="iv-hyp-remove" data-hyprm="${h.id}" title="Delete AI-suggested hypothesis">${ic('trash',13)}</button>`:''}</div></div></div>
+      ${open?`<div class="iv-hyp-body">${h.rationale?`<div class="iv-hyp-sec"><div class="iv-hyp-sec-lbl">Why the investigation rates it this way</div><div class="iv-hyp-sec-body">${esc(h.rationale)}</div></div>`:''}
+        <div class="iv-hyp-sec"><div class="iv-hyp-sec-lbl">Evidence balance</div><div class="iv-hyp-ev"><span class="iv-hyp-ev-pill iv-hyp-ev-pill--for">${ic('plus',12)} ${h.evidence_count} supporting</span><span class="iv-hyp-ev-pill iv-hyp-ev-pill--against">${ic('minus',12)} ${h.counter_count} against</span><span class="iv-hyp-ev-note">from the investigation's cited evidence</span></div></div>
+        ${h.statement_raw?`<div class="iv-hyp-sec"><div class="iv-hyp-sec-lbl">As the investigation stated it</div><div class="iv-hyp-sec-body iv-hyp-raw">${esc(h.statement_raw)}</div></div>`:''}
+        <div class="iv-hyp-verdict" style="color:${band};border-color:${band}40;background:${band}10">${ic('check',14)} ${VERDICT[h.band]}</div></div>`:''}
+    </section>`;
+  }).join('');
+  return `<div class="iv-hyp"><p class="iv-hyp-intro">The investigation's own hypotheses, lightly refined for readability. Every confidence is <b>anchored to the investigation's measured confidence</b> (${intro.overall}%) and scaled by each hypothesis's strength. <b>Anchor</b> one to pin it as a leading explanation.<span class="iv-hyp-intro-meta"> · ${intro.count} hypotheses · ${intro.solution_clusters} solution clusters routed here</span></p>${flowHtml}<div class="iv-hyp-list">${cards}</div></div>`;
+}
+
+/* ---- DECIDE ---- */
+function renderDecide(){
+  const D=DETAIL.solutions, intro=D.intro;
+  const WORTH={green:{color:'#2f9e6b',label:'worth it'},yellow:{color:'#b8862f',label:'a little worth it'},grey:{color:'#8a8478',label:'neutral'},red:{color:'#c0492b',label:'not worth it'}};
+  const REL={aligns:{label:'aligns',color:'#2f9e6b'},contradicts:{label:'contradicts',color:'#c0492b'},neither:{label:'related',color:'#8a8478'}};
+  const SRC={chat:'💬',transcript:'🎙️',meeting:'🎙️',file:'📄',page:'📃'};
+  const cards=D.solutions.map(sol=>{
+    const cur=S.decCurrent[sol.id]!=null?S.decCurrent[sol.id]:sol.is_current;
+    const open=S.decExpand===sol.id, atts=sol.attachments||[];
+    const hasDetail=!!(sol.detail||atts.length||sol.origin==='signal');
+    return `<section class="iv-dec-card${open?' open':''}${cur?' current':''}"><div class="iv-dec-main"><div class="iv-dec-l">
+      <div class="iv-dec-badges">${cur?`<span class="iv-dec-badge iv-dec-badge--cur">${ic('pin',11)} CURRENT</span>`:''}${sol.origin==='signal'?`<span class="iv-dec-badge iv-dec-badge--sig">${ic('spark',11)} FROM SIGNAL</span>`:''}</div>
+      <div class="iv-dec-headline"><span class="iv-dec-id">${sol.id}</span><p class="iv-dec-stmt">${esc(sol.statement)}</p></div>
+      <div class="iv-dec-meta"><span class="iv-dec-mi">${ic('link',12)} ${atts.length} signal${atts.length!==1?'s':''}</span>${sol.support?`<span class="iv-dec-mi iv-dec-mi--sup">${sol.support} support</span>`:''}<span class="iv-dec-mi">${sol.origin==='signal'?'signal-born':'default'}</span></div>
+      ${hasDetail?`<button class="iv-dec-expand" data-decexp="${sol.id}">${open?'Hide detail':'Detail & attached signals'} ${ic('chev',13)}</button>`:''}</div>
+      <div class="iv-dec-r">${cur?`<span class="iv-dec-cur-pill">${ic('check',13)} Current</span><button class="iv-dec-select" data-decact="${sol.id}" style="background:var(--accent);color:#fff;border:0" title="POST /api/act/move — turn into Act tasks">${ic('arrowR',13)} Move to Act</button>`:`<button class="iv-dec-select" data-deccur="${sol.id}" title="POST /api/initiatives/{id}/decide — make current">${ic('pin',13)} Make current</button>`}</div></div>
+      ${open&&hasDetail?`<div class="iv-dec-body">${sol.detail?`<div class="iv-dec-sec"><div class="iv-dec-sec-lbl">The solution</div><div class="iv-dec-sec-body">${esc(sol.detail)}</div></div>`:''}
+        <div class="iv-dec-sec"><div class="iv-dec-sec-lbl">Attached signals · ${atts.length}</div>${atts.length?`<div class="iv-dec-atts">${atts.map(a=>{const w=WORTH[a.worth],rel=REL[a.relation];return `<div class="iv-dec-att" draggable="true" style="border-left-color:${w.color}" title="Drag onto another solution to move this signal"><span class="iv-dec-att-dot" style="background:${w.color}"></span><span class="iv-dec-att-src">${SRC[a.source]||'💬'}</span><div class="iv-dec-att-main"><div class="iv-dec-att-top"><span class="iv-dec-att-label">${esc(a.label)}</span>${a.count>1?`<span class="iv-dec-att-count">×${a.count}</span>`:''}<span class="iv-dec-att-rel" style="color:${rel.color};border-color:${rel.color}55">${rel.label}</span><span class="iv-dec-worth" style="color:${w.color}">${w.label}</span>${cur?`<button class="iv-dec-att-toact" data-decaddact="${a.signal_id}" title="POST /api/act/tasks — add this signal as an Act task">${ic('arrowR',12)} Add to Act</button>`:''}</div>${a.how?`<div class="iv-dec-att-how">${esc(a.how)}</div>`:''}</div>${sol.origin==='signal'?`<button class="iv-dec-att-del">${ic('trash',13)}</button>`:''}</div>`;}).join('')}</div>`:`<div class="iv-dec-dropzone" style="border:1.5px dashed var(--hairline);border-radius:9px;padding:14px;text-align:center;font-size:12.5px;color:var(--ink-3)">No signals here — <b>drag a signal cluster onto this card</b> to add one.</div>`}</div></div>`:''}
+    </section>`;
+  }).join('');
+  return `<div class="iv-dec"><p class="iv-dec-intro">The strongest <b>solutions</b> for this initiative — the default set generated from the investigation, plus validated solution clusters that <b>auto-map in</b> from Correlations. <b>Pick the one you'll pursue</b>; each attached signal carries a <b>worth verdict</b>.<span class="iv-dec-intro-meta"> · ${intro.count} solutions · ${intro.attached} attached signals</span></p>
+    <div class="iv-dec-legend">${['green','yellow','grey','red'].map(k=>`<span class="iv-dec-leg"><span class="iv-dec-worth-dot" style="background:${WORTH[k].color}"></span> ${WORTH[k].label}</span>`).join('')}</div>
+    <div class="iv-dec-list">${cards}</div></div>`;
+}
+
+/* ---- FILES ---- */
+function renderFiles(){
+  return `<div class="iv-dec"><p class="iv-dec-intro">Attach a file regarding the investigation that created this initiative. The whole file is read (PP-OCRv5 / Kreuzberg) on the server, stored as a <b>Notion-like page</b>, and an LLM judges whether it brings fresh evidence — if so it <b>auto-updates</b> this initiative.</p>
+    <div style="border:1.5px dashed var(--hairline-strong);border-radius:var(--r-lg);padding:30px;text-align:center;color:var(--ink-3);margin-bottom:18px;cursor:pointer" data-fileup title="POST /api/initiatives/{id}/files (uploadInitiativeFile)">${ic('download',24)}<div style="font-weight:600;color:var(--ink);margin-top:10px">Drop a file or click to upload</div><div style="font-size:12.5px;margin-top:4px">PDF · DOCX · images · sheets — read in full, judged for fresh evidence</div></div>
+    <div class="iv-clusters">
+      ${[['QA audit — promo failures.pdf','PP-OCRv5','2.1 MB',true],['Checkout sync notes.docx','Kreuzberg','48 KB',false]].map(([n,eng,sz,upd])=>`<section class="iv-cluster"><div class="iv-cluster-head" style="cursor:default"><span class="iv-cluster-name">${ic('external',16)} ${esc(n)}${upd?`<span class="iv-tsx-upd">updated initiative</span>`:''}</span><span class="iv-cluster-n">${eng} · ${sz}</span></div><div class="iv-sigs"><div class="iv-sig" style="border-top:none"><span class="iv-sig-label" style="color:var(--ink-3)">${upd?'Confidence 66% → 74% · added insight on the v2.2.1 rounding regression':'No fresh evidence — stored for reference'}</span></div></div></section>`).join('')}
+    </div></div>`;
+}
+
+/* ---- ACT (cockpit: meta bar · views · gantt/board/plan · rollup rail · task drawer) ---- */
+function renderAct(){
+  const cock=ACT, rl=cock.rollup, tasks=cock.tasks;
+  const VIEWS=[['plan','Plan','edit'],['board','Board','board'],['gantt','Gantt','gantt'],['triage','Triage','bug']];
+  let viewBody='';
+  if(S.actView==='plan') viewBody=renderPlanTable(tasks);
+  else if(S.actView==='board') viewBody=renderBoard(tasks);
+  else if(S.actView==='gantt') viewBody=renderGantt(tasks,rl);
+  else viewBody=`<div class="iv-empty" style="padding:50px"><div class="iv-empty-ic">${ic('bug',20)}</div><div class="iv-empty-title">Triage</div><p>Incoming git / Sentry events land here. Drive them from a task drawer's "Simulate incoming events" controls.</p></div>`;
+  return `<div class="act-shell">
+    ${rl.state==='red'?`<div class="act-banner act-banner--red">${ic('warn',16)}<div class="act-banner-txt"><b>${rl.overrun_days} days past target.</b> Critical chain: ${rl.critical_chain.map(c=>c.ref).join(' → ')}</div><button class="act-banner-act" data-actview="gantt">See the Gantt</button></div>`:''}
+    <div class="act-metabar"><span class="act-metabar-item">${ic('rocket',13)} <b>Acting</b> · solution: ${esc(cock.solution.statement)}</span><span class="act-metabar-item">Plan <b>computed</b></span><span class="act-metabar-item">Auto-bug loop <b>on</b></span></div>
+    <div class="act-cockpit"><div class="act-main">
+      <div class="act-toolbar"><div class="act-views">${VIEWS.map(v=>`<button class="act-vtab${S.actView===v[0]?' on':''}" data-actview="${v[0]}" title="${v[1]} view · GET /api/act/cockpit/{id}">${ic(v[2],14)} ${v[1]}</button>`).join('')}</div><span class="act-tb-spacer"></span><button class="act-add" data-actadd title="POST /api/act/tasks — add a task">${ic('plus',14)} Task</button></div>
+      ${(S.actView==='board'||S.actView==='gantt')?`<div class="act-toolbar act-toolbar--sub">${S.actView==='board'?`<div class="act-flowsel">${Object.keys(FLOW_META).map(ff=>`<button class="act-flowtab${S.actFlow===ff?' on':''}" data-actflow="${ff}" style="${S.actFlow===ff?`color:${FLOW_META[ff].color};border-color:${FLOW_META[ff].color}`:''}">${FLOW_META[ff].label}</button>`).join('')}</div>`:''}</div>`:''}
+      <div class="act-viewbody">${viewBody}</div></div>
+      ${renderRollupRail(rl,tasks,cock.meta)}
+    </div></div>`;
+}
+function renderPlanTable(tasks){
+  const top=tasks.filter(t=>!t.parent_id);
+  const totalHours=top.reduce((a,t)=>a+(t.dev_hours||0),0);
+  return `<div class="act-plan"><div class="act-plan-head"><span class="act-eyebrow">Plan the work — set hours, dependencies & owners, then compute</span><button class="act-primary" data-actcompute title="POST /api/act/schedule/{id} — self-computing Gantt">${ic('gantt',14)} Compute schedule</button></div>
+    <table class="act-plan-tbl"><thead><tr><th>Task</th><th>Flow</th><th>Hours</th><th>Blocked by</th><th>Assignee</th></tr></thead><tbody>
+      ${top.map(t=>{const fm=FLOW_META[t.flow];return `<tr><td><span class="act-plan-ref">${t.task_ref}</span> ${esc(t.title)}</td><td><span class="act-chip" style="color:${fm.color};border-color:${fm.color}">${fm.label}</span></td>
+        <td><input class="act-plan-hrs" type="number" value="${t.dev_hours||0}" title="PATCH /api/act/tasks/{id} {dev_hours}"/><span class="act-plan-hmeta">${(t.dev_hours_meta||{}).overridden?'you':'n='+((t.dev_hours_meta||{}).n_similar||0)}</span></td>
+        <td><div class="act-plan-blk">${(t.blocked_by||[]).map(b=>{const bt=tasks.find(x=>x.id===b);return `<span class="act-blk-chip">${bt?.task_ref||b}<button>${ic('x',10)}</button></span>`;}).join('')}<button class="act-plan-asgbtn" style="padding:3px 8px">+</button></div></td>
+        <td><button class="act-plan-asgbtn">${t.assignee?avatar(t.assignee,20)+' '+esc(t.assignee.name):'<span class="act-muted">Assign…</span>'} ${ic('chevron',13)}</button></td></tr>`;}).join('')}
+    </tbody></table><div class="act-plan-foot">Total estimate: <b>${totalHours}h</b> across ${top.length} tasks</div></div>`;
+}
+function renderBoard(tasks){
+  const flow=S.actFlow, cols=FLOW_COLUMNS[flow], auto=AUTO_COLUMNS[flow]||new Set();
+  const top=tasks.filter(t=>!t.parent_id&&t.flow===flow);
+  const byCol={}; cols.forEach(c=>byCol[c]=[]); top.forEach(t=>{const k=byCol[t.status]?t.status:'todo';byCol[k].push(t);});
+  return `${flow==='tech'?`<div class="act-board-hint">${ic('branch',13)} Tech tasks advance from git — drag only To Do / Cancel; the rest are automatic.</div>`:''}
+    <div class="act-board-cols">${cols.map(c=>`<div class="act-col${auto.has(c)?' act-col--auto':''}" data-actcol="${c}"><div class="act-col-head"><span class="act-col-name">${STATUS_LABEL[c]}</span><span class="act-col-count">${(byCol[c]||[]).length}</span>${auto.has(c)?'<span class="act-col-auto">AUTO</span>':''}</div>
+      <div class="act-col-body">${(byCol[c]||[]).map(t=>boardCard(t,tasks)).join('')||'<div class="act-col-empty">—</div>'}</div></div>`).join('')}</div>`;
+}
+function boardCard(t,tasks){
+  const fm=FLOW_META[t.flow], pm=PRIORITY_META[t.priority];
+  const openBugs=childrenOf(t.id,tasks).filter(k=>k.kind==='subbug'&&!isClosed(k)).length;
+  const blocked=(t.cross_flags||[]).includes('blocked_in_progress')||(t.blocked_by||[]).length>0;
+  return `<div class="act-card${blocked?' act-card--blocked':''}" data-acttask="${t.id}" style="--prio:${pm.color}"><div class="act-card-edge" style="background:${pm.color}"></div>
+    <div class="act-card-top"><span class="act-card-ref">${t.task_ref}</span><span class="act-card-prio" style="color:${pm.color}" title="${pm.label} priority">${ic('flag',11,true)}</span></div>
+    <div class="act-card-title">${esc(t.title)}</div>
+    <div class="act-card-meta"><span class="act-chip" style="color:${fm.color};border-color:${fm.color}">${fm.label}</span>${t.dev_hours?`<span class="act-chip act-chip--ghost">${ic('clock',10)} ${t.dev_hours}h</span>`:''}${blocked?`<span class="act-chip act-chip--block">${ic('link',10)} blocked</span>`:''}${openBugs?`<span class="act-chip act-chip--bug">${ic('bug',10)} ${openBugs}</span>`:''}<span class="act-card-spacer"></span>${t.assignee?avatar(t.assignee,22):'<span class="act-av-empty"></span>'}</div></div>`;
+}
+function renderGantt(tasks,rl){
+  const ZOOMS={day:46,week:17,sprint:10}, dayW=ZOOMS[S.ganttZoom], GUTTER=240, ROW_H=40, LANE_HDR=26, DAY=86400000;
+  const parse=s=>s?new Date(s.length<=10?s+'T00:00:00':s):null;
+  const sched=tasks.filter(t=>(t.sched||{}).planned_starts_at);
+  // lanes by assignee
+  const laneMap={}; const lanes=[];
+  sched.sort((a,b)=>(a.position||0)-(b.position||0)).forEach(t=>{const k=t.assignee?.id||'__un';if(!laneMap[k]){laneMap[k]={key:k,person:t.assignee,items:[]};lanes.push(laneMap[k]);}laneMap[k].items.push(t);});
+  // range
+  let ds=[]; sched.forEach(t=>{const s=parse(t.sched.planned_starts_at),e=parse(t.sched.planned_ends_at);if(s)ds.push(s);if(e)ds.push(e);}); ds.push(new Date());
+  let min=new Date(Math.min(...ds)),max=new Date(Math.max(...ds)); min=new Date(min.getFullYear(),min.getMonth(),min.getDate()-1); max=new Date(max.getFullYear(),max.getMonth(),max.getDate()+2);
+  const days=Math.max(7,Math.ceil((max-min)/DAY)+1), trackW=days*dayW;
+  const xOf=dt=>Math.max(0,((parse(dt)-min)/DAY)*dayW);
+  // y positions
+  const yOf={}; let yy=0; lanes.forEach(ln=>{yy+=LANE_HDR;ln.items.forEach(it=>{yOf[it.id]=yy+ROW_H/2;yy+=ROW_H;});yy+=10;}); const totalH=yy;
+  // cols + months
+  const cols=[],months=[]; const now=new Date();
+  for(let i=0;i<days;i++){const d=new Date(min.getTime()+i*DAY);cols.push({i,d,weekend:d.getDay()===0||d.getDay()===6,today:d.toDateString()===now.toDateString()});if(d.getDate()===1||i===0)months.push({i,label:MONTHS[d.getMonth()]});}
+  months.forEach((m,k)=>m.w=((months[k+1]?.i??days)-m.i)*dayW);
+  const nowX=(now>=min&&(now-min)/DAY<=days)?xOf(now.toISOString()):null;
+  const hl=S.ganttSel?new Set([S.ganttSel,...(tasks.find(t=>t.id===S.ganttSel)?.blocked_by||[]),...tasks.filter(t=>(t.blocked_by||[]).includes(S.ganttSel)).map(t=>t.id)]):null;
+  // arrows
+  let arrows=''; sched.forEach(t=>(t.blocked_by||[]).forEach(b=>{const bt=tasks.find(x=>x.id===b);if(!bt?.sched?.planned_ends_at||yOf[bt.id]==null||yOf[t.id]==null)return;const x1=xOf(bt.sched.planned_ends_at),y1=yOf[bt.id],x2=xOf(t.sched.planned_starts_at),y2=yOf[t.id],mx=Math.max(x1+12,(x1+x2)/2);arrows+=`<path class="act-g-arrow" d="M${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2-7} ${y2}" marker-end="url(#act-arr)"/>`;}));
+  // bars
+  let lanesHtml='';
+  lanes.forEach(ln=>{
+    lanesHtml+=`<div class="act-g-lane"><div class="act-g-lanehdr" style="width:${GUTTER+trackW}px">${ln.person?avatar(ln.person,18):'<span class="act-av-empty act-av-empty--sm"></span>'}<span class="act-g-lanename">${ln.person?esc(ln.person.name):'Unassigned'}</span><span class="act-g-lanecount">${ln.items.length}</span></div>`;
+    ln.items.forEach(t=>{const left=xOf(t.sched.planned_starts_at),w=Math.max(10,xOf(t.sched.planned_ends_at)-left),dim=hl&&!hl.has(t.id);
+      const s=t.sched,stripes=s.split&&s.split.length?s.split:[{rule:s.color||'neutral'}],closed=isClosed(t),prog=closed?1:0;
+      lanesHtml+=`<div class="act-g-row" style="height:${ROW_H}px"><div class="act-g-gutter" style="width:${GUTTER}px" data-acttask="${t.id}" title="${esc(t.title)}"><span class="act-g-flowdot act-g-flowdot--${t.flow}"></span><span class="act-g-ref">${t.task_ref}</span><span class="act-g-name">${esc(t.title)}</span></div>
+        <div class="act-g-track" style="width:${trackW}px"><div class="act-bar${dim?' dim':''}${S.ganttSel===t.id?' sel':''}" style="left:${left}px;width:${w}px" data-ganttbar="${t.id}" title="${t.task_ref} · ${fmtDate(s.planned_starts_at)} → ${fmtDate(s.planned_ends_at)} · ${t.dev_hours||0}h · ${STATUS_LABEL[t.status]}${s.split?' · '+(COLOR_META[s.split[0].rule]||{}).label:''}">
+          <div class="act-bar-stripes">${stripes.map(st=>{const m=COLOR_META[st.rule]||COLOR_META.neutral;return `<span class="act-bar-seg pat-${m.pat}" style="background:${m.c}"></span>`;}).join('')}</div>${prog>0?`<div class="act-bar-prog" style="width:${prog*100}%"></div>`:''}${w>50?`<span class="act-bar-face">${t.assignee?avatar(t.assignee,17):''}${t.dev_hours?`<span class="act-bar-h">${t.dev_hours}h</span>`:''}</span>`:''}</div></div></div>`;
+    });
+    lanesHtml+=`</div>`;
+  });
+  return `<div class="act-gantt"><div class="act-gantt-bar"><div class="act-zoom">${Object.keys(ZOOMS).map(z=>`<button class="act-zoom-b${S.ganttZoom===z?' on':''}" data-ganttzoom="${z}">${z[0].toUpperCase()+z.slice(1)}</button>`).join('')}</div>
+    <div class="act-g-legend">${['neutral','green','red','blue','red_blocked','red_contention','orange'].map(k=>{const m=COLOR_META[k];return `<span class="act-g-leg"><i class="pat-${m.pat}" style="background:${m.c}"></i> ${m.label}</span>`;}).join('')}</div></div>
+    ${ACT.region_warning?`<div class="act-warn-chip">${ic('warn',13)} ${esc(ACT.region_warning)}</div>`:''}
+    <div class="act-gantt-scroll"><div class="act-gantt-inner" style="width:${GUTTER+trackW}px">
+      <div class="act-g-months" style="height:22px"><div class="act-g-gutter act-g-gutter--mon" style="width:${GUTTER}px"></div><div class="act-g-track" style="width:${trackW}px">${months.map(m=>`<span class="act-g-mon" style="left:${m.i*dayW}px;width:${m.w}px">${m.label}</span>`).join('')}</div></div>
+      <div class="act-g-headrow" style="height:28px"><div class="act-g-gutter act-g-gutter--head" style="width:${GUTTER}px">Task · ${sched.length}</div><div class="act-g-track" style="width:${trackW}px">${cols.map(c=>`<div class="act-g-daycol${c.weekend?' wknd':''}${c.today?' today':''}" style="left:${c.i*dayW}px;width:${dayW}px"><span class="act-g-dnum">${c.d.getDate()}</span></div>`).join('')}</div></div>
+      <div class="act-g-body" style="height:${totalH}px">
+        <div class="act-g-bands" style="left:${GUTTER}px;width:${trackW}px;height:${totalH}px">${cols.filter(c=>c.weekend).map(c=>`<div class="act-g-band" style="left:${c.i*dayW}px;width:${dayW}px"></div>`).join('')}${nowX!=null?`<div class="act-g-now" style="left:${nowX}px"><span class="act-g-now-pin">Today</span></div>`:''}</div>
+        <svg class="act-g-arrows" style="left:${GUTTER}px;width:${trackW}px;height:${totalH}px">${arrows}<defs><marker id="act-arr" markerWidth="8" markerHeight="8" refX="6" refY="3.6" orient="auto"><path d="M0 0L7 3.6L0 7Z" fill="var(--ink-4)"/></marker></defs></svg>
+        ${lanesHtml}
+      </div></div></div></div>`;
+}
+function renderRollupRail(rl,tasks,meta){
+  const counts=rl.counts||{}, verifying=counts.verifying||0, done=counts.done||0, total=rl.total||tasks.length, openBugs=rl.open_bugs||0;
+  const pct=total?Math.round((done/total)*100):0, red=rl.state==='red', allDone=total>0&&done===total&&openBugs===0;
+  const r=18,c=2*Math.PI*r,off=c*(1-pct/100);
+  return `<aside class="act-rail">
+    <section class="act-card act-rollup act-rollup--${rl.state}"><div class="act-rollup-head"><svg class="act-ring" width="46" height="46" viewBox="0 0 46 46"><circle cx="23" cy="23" r="${r}" class="act-ring-bg"/><circle cx="23" cy="23" r="${r}" class="act-ring-fg${red?' red':''}" stroke-dasharray="${c}" stroke-dashoffset="${off}" transform="rotate(-90 23 23)"/><text x="23" y="27" text-anchor="middle" class="act-ring-txt">${pct}%</text></svg><div><div class="act-rollup-state">${red?rl.overrun_days+' days late':'On track'}</div><div class="act-rollup-sub">${done}/${total} done · ${openBugs} open bug${openBugs===1?'':'s'}</div></div></div>
+      <div class="act-rollup-dates"><div><span>Finish</span><b>${fmtDate(rl.computed_completion)||'—'}</b></div><div><span>Target</span><b>${fmtDate(rl.target_date)||'not set'}</b></div></div></section>
+    ${red&&(rl.critical_chain||[]).length?`<section class="act-card act-chain"><div class="act-eyebrow">${ic('warn',13)} What broke the deadline</div><ol class="act-chain-list">${rl.critical_chain.map(cc=>`<li data-actview="gantt"><span class="act-chain-ref">${cc.ref}</span><span class="act-chain-title">${esc(cc.title)}</span><span class="act-chain-why">${({latest:'longest path',blocked:'blocked',contention:'contention'}[cc.reason]||cc.reason)} · ${cc.assignee}</span></li>`).join('')}</ol></section>`:''}
+    <section class="act-card act-gates-card"><div class="act-eyebrow">Gates</div><div class="act-gates-stat"><span>${ic('shield',13)} Verifying</span><b>${verifying}</b></div><div class="act-gates-stat"><span>${ic('bug',13)} Bounced</span><b>0</b></div></section>
+    <button class="act-launch" ${allDone?'':'disabled'} data-actlaunch title="${allDone?'POST /api/act/launch/{id} — ship & move to Measure':'Finish all tasks + close every bug first'}">${ic('rocket',15)} ${allDone?'Ship → Measure':'Ship when complete'}</button>
+  </aside>`;
+}
+function renderTaskDrawer(){
+  const t=ACT.tasks.find(x=>x.id===S.actTask); if(!t)return '';
+  const fm=FLOW_META[t.flow], pm=PRIORITY_META[t.priority];
+  const LEGAL={tech:{todo:['in_progress','canceled'],in_progress:['in_review','todo','canceled'],in_review:['merged','in_progress','canceled'],merged:['verifying'],verifying:['done','in_progress'],done:['verifying']},nontech:{todo:['in_progress','canceled'],in_progress:['done','todo','canceled'],done:['in_progress']},design:{todo:['in_progress','canceled'],in_progress:['in_review','todo','canceled'],in_review:['approved','in_progress','canceled'],approved:['done','in_review'],done:['approved']}};
+  const legal=(LEGAL[t.flow]||LEGAL.tech)[t.status]||[];
+  const kids=childrenOf(t.id,ACT.tasks);
+  const ca=t.code_analysis;
+  return `<div class="act-scrim" data-actclose></div><aside class="act-drawer">
+    <div class="act-dr-head"><div class="act-dr-head-l"><span class="act-card-ref">${t.task_ref}</span>${t.kind==='subbug'?`<span class="act-chip act-chip--bug">${ic('bug',11)} sub-bug</span>`:''}<span class="act-chip" style="color:${fm.color};border-color:${fm.color}">${fm.label}</span></div><button class="act-iconbtn" data-actclose>${ic('x',18)}</button></div>
+    <div class="act-dr-body">
+      <h2 class="act-dr-title">${esc(t.title)}</h2>
+      <div class="act-dr-statusrow"><span class="act-status act-status--${t.status}">${STATUS_LABEL[t.status]}</span><span class="act-dr-prio" style="color:${pm.color}">${ic('flag',12,true)} ${pm.label}</span></div>
+      ${legal.length?`<div class="act-dr-moves">${legal.map(to=>`<button class="act-move${to==='done'?' act-move--done':to==='canceled'?' act-move--cancel':''}" data-actmove="${to}" title="POST /api/act/tasks/{id}/transition {${to}}">${to==='canceled'?'Cancel':'→ '+STATUS_LABEL[to]}</button>`).join('')}</div>`:''}
+      <div class="act-dr-flags"><button class="act-flagtog${(t.cross_flags||[]).includes('blocked')?' on':''}" data-actflag="blocked">${ic('link',12)} Blocked</button><button class="act-flagtog${(t.cross_flags||[]).includes('blocked_in_progress')?' on':''}" data-actflag="blocked_in_progress">${ic('link',12)} In progress but blocked</button></div>
+      <section class="act-dr-sec"><div class="act-dr-seclbl">People</div><div class="act-dr-field"><span class="act-dr-fl">Assignee</span><div class="act-dr-fv"><span class="act-plan-asgbtn">${t.assignee?avatar(t.assignee,20)+' '+esc(t.assignee.name):'Unassigned'} ${ic('chevron',13)}</span></div></div><div class="act-dr-field"><span class="act-dr-fl">Reporter</span><div class="act-dr-fv"><span class="act-dr-person">${t.reporter?.name||'—'}</span></div></div></section>
+      <section class="act-dr-sec"><div class="act-dr-seclbl">Estimate</div><div class="act-hours"><div class="act-hours-row"><button class="act-step">−</button><input class="act-hours-in" type="number" value="${t.dev_hours||0}"/><span class="act-hours-u">hours</span><button class="act-step">+</button></div><div class="act-hours-meta">${(t.dev_hours_meta||{}).overridden?'You set this estimate':(t.dev_hours_meta||{}).label||'Estimate'}</div></div></section>
+      <section class="act-dr-sec"><div class="act-dr-seclbl">Dependencies</div><div class="act-blk"><div class="act-blk-chips">${(t.blocked_by||[]).length?(t.blocked_by||[]).map(b=>{const bt=ACT.tasks.find(x=>x.id===b);return `<span class="act-blk-chip">${ic('link',11)} ${bt?.task_ref} · ${esc((bt?.title||'').slice(0,26))}<button>${ic('x',11)}</button></span>`;}).join(''):'<span class="act-muted">Nothing blocking this task.</span>'}</div></div></section>
+      ${t.flow==='tech'&&ca&&ca.status==='done'?`<section class="act-dr-sec"><div class="act-dr-seclbl">Code analysis</div><div class="act-dr-field"><span class="act-dr-fl">Grounded issues</span><div class="act-dr-fv"><ul style="margin:0;padding-left:18px;font-size:12.5px">${ca.grounded_issues.map(g=>`<li>${esc(g)}</li>`).join('')}</ul></div></div><div class="act-dr-field"><span class="act-dr-fl">Located code</span><div class="act-dr-fv">${ca.located.map(l=>`<div style="font-size:12px"><code style="font-family:var(--font-mono);background:var(--sunken);padding:1px 5px;border-radius:3px">${esc(l.file)}:${l.line}</code> · ${esc(l.symbol)} — ${esc(l.why)}</div>`).join('')}</div></div></section>`:''}
+      ${t.flow==='tech'?`<section class="act-dr-sec"><div class="act-dr-seclbl">Git & auto-state</div><div class="act-git">${t.git?.branch?`<div class="act-git-row">${ic('branch',13)} ${t.git.branch}</div>`:'<div class="act-muted">No git activity linked.</div>'}${t.git?.pr_state?`<div class="act-git-row">${ic('link',13)} PR ${t.git.pr_state}</div>`:''}</div>
+        <div class="act-seam"><span class="act-seam-lbl">Simulate incoming events (data wire — open)</span><div class="act-seam-btns">${t.status==='todo'?'<button data-actseam="branch">Branch pushed</button>':''}${t.status==='in_progress'?'<button data-actseam="pr_open">PR opened</button>':''}${t.status==='in_review'?'<button data-actseam="pr_merge">PR merged</button>':''}${t.status==='verifying'?'<button class="act-seam-bug" data-actseam="sentry">Sentry fires</button>':''}</div></div></section>`:''}
+      ${t.flow==='tech'&&t.status==='verifying'?`<section class="act-dr-sec"><div class="act-dr-seclbl">Verifying gate</div><div class="act-gate"><div class="act-gate-row"><span class="act-gate-dot act-gate-dot--ok"></span><b>CI</b><span>pass</span></div><div class="act-gate-row"><span class="act-gate-dot act-gate-dot--wait"></span><b>Error window</b><span>watching · until ${t.gate.window_until}</span></div><div class="act-gate-row"><span class="act-gate-dot act-gate-dot--wait"></span><b>QA</b><span>awaiting tester</span></div></div><div class="act-gate-acts"><button class="act-gate-pass" data-actgate title="POST /api/act/tasks/{id}/verify">Mark clear → Done</button><button class="act-gate-fail">QA Fail → bug</button><button class="act-gate-recheck">Recheck</button></div></section>`:''}
+      <section class="act-dr-sec"><div class="act-dr-seclbl">Sub-bugs${kids.length?' · '+kids.length:''}</div><div class="act-subtree">${kids.length?kids.map(k=>`<div class="act-bugnode-row">${ic('bug',12)}<span class="act-bugnode-ref">${k.task_ref}</span><span class="act-bugnode-title">${esc(k.title)}</span><span class="act-status act-status--mini act-status--${k.status}">${STATUS_LABEL[k.status]}</span></div>`).join(''):'<span class="act-muted">No sub-bugs. A regression in Verifying auto-files one here.</span>'}${t.flow==='tech'?`<button class="act-addbug" data-actfilebug>${ic('bug',13)} File a bug</button>`:''}</div></section>
+      <section class="act-dr-sec"><div class="act-dr-seclbl">Comments</div><div class="act-cmts"><div class="act-cmt act-cmt--sys"><span class="act-cmt-author">Act</span><span class="act-cmt-body">Task scheduled into lane via self-computing Gantt.</span></div></div><div class="act-cmt-add"><input placeholder="Add a comment…"/><button>${ic('arrowR',14)}</button></div></section>
+      <div class="act-dr-foot"><button class="act-del" data-actdel title="DELETE /api/act/tasks/{id}">${ic('trash',14)} Delete</button></div>
+    </div></aside>`;
+}
+
+/* =========================================================================
+   WIRE DETAIL EVENTS
+   ========================================================================= */
+function wireDetail(){
+  // identify clusters
+  app.querySelectorAll('[data-cluster]').forEach(b=>b.onclick=()=>{ const [kind,idx]=b.dataset.cluster.split('-'); S.openCluster=kind==='sig'?{kind:'signal',idx:+idx,title:DETAIL.signal_clusters[+idx].title}:{kind:'inv',idx:+idx,title:DETAIL.clusters[+idx].title}; render(); });
+  const cb=app.querySelector('[data-clusterback]'); if(cb)cb.onclick=()=>{S.openCluster=null;render();};
+  app.querySelectorAll('[data-rec]').forEach(b=>b.onclick=()=>{ const oc=S.openCluster; const r=DETAIL.clusters[oc.idx].sample.concat(DETAIL.clusters[oc.idx].sample,DETAIL.clusters[oc.idx].sample).slice(0,8).map((s,i)=>({...s,id:'r'+i,route:({sentry:'T',stripe:'S',amplitude:'S',github:'H',jira:'H',datadog:'S'})[s.integration]||'T',external_id:s.integration.slice(0,3).toUpperCase()+'-'+(8800+i)})).find(x=>x.id===b.dataset.rec); S.recDrawer=r; render(); });
+  app.querySelectorAll('[data-recclose]').forEach(b=>b.onclick=(e)=>{if(e.target===b||e.currentTarget===b){S.recDrawer=null;render();}});
+  // validate
+  app.querySelectorAll('[data-valsub]').forEach(b=>b.onclick=()=>{S.valSub=b.dataset.valsub;S.valSel=null;render();});
+  app.querySelectorAll('[data-node]').forEach(g=>g.onclick=()=>{S.valSel=S.valSel===g.dataset.node?null:g.dataset.node;render();});
+  const vc=app.querySelector('[data-valclear]'); if(vc)vc.onclick=()=>{S.valSel=null;render();};
+  // correlations
+  app.querySelectorAll('[data-corexp]').forEach(b=>b.onclick=()=>{S.expandCor=S.expandCor===b.dataset.corexp?null:b.dataset.corexp;render();});
+  app.querySelectorAll('[data-cormark]').forEach(b=>b.onclick=(e)=>{e.stopPropagation();const id=b.dataset.cormark,marked=b.dataset.marked==='1';[...DETAIL.correlations.uncorrelated.signals].forEach(s=>{if(s.id===id)s.marked=marked;});toast(marked?'Marked as evidence (POST /api/initiatives/{id}/evidence/'+id+'/mark)':'Removed from evidence');render();});
+  // hypotheses
+  app.querySelectorAll('[data-hypexp]').forEach(b=>b.onclick=()=>{S.expandHyp=S.expandHyp===b.dataset.hypexp?null:b.dataset.hypexp;render();});
+  app.querySelectorAll('[data-hypanchor]').forEach(b=>b.onclick=()=>{const id=b.dataset.hypanchor;const h=DETAIL.hypotheses.hypotheses.find(x=>x.id===id);const cur=S.anchored[id]!=null?S.anchored[id]:h.anchored;S.anchored[id]=!cur;toast((!cur?'Anchored ':'Un-anchored ')+id+' (POST /api/initiatives/{id}/hypotheses/'+id+'/anchor)');render();});
+  app.querySelectorAll('[data-hyprm]').forEach(b=>b.onclick=()=>{if(confirm('Delete this AI-suggested hypothesis?')){DETAIL.hypotheses.hypotheses=DETAIL.hypotheses.hypotheses.filter(x=>x.id!==b.dataset.hyprm);toast('Hypothesis deleted');render();}});
+  // decide
+  app.querySelectorAll('[data-decexp]').forEach(b=>b.onclick=()=>{S.decExpand=S.decExpand===b.dataset.decexp?null:b.dataset.decexp;render();});
+  app.querySelectorAll('[data-deccur]').forEach(b=>b.onclick=()=>{const id=b.dataset.deccur;DETAIL.solutions.solutions.forEach(s=>s.is_current=s.id===id);S.decCurrent={};toast('Made current (POST /api/initiatives/{id}/decide)');render();});
+  app.querySelectorAll('[data-decact]').forEach(b=>b.onclick=()=>{toast('Moved to Act — AI planning tasks (POST /api/act/move)');S.detailTab='Act';render();});
+  app.querySelectorAll('[data-decaddact]').forEach(b=>b.onclick=()=>toast('Added to Act as a task (POST /api/act/tasks)'));
+  const fu=app.querySelector('[data-fileup]'); if(fu)fu.onclick=()=>toast('File uploaded → read (PP-OCRv5) → judged for fresh evidence (POST /api/initiatives/{id}/files)');
+  // act
+  app.querySelectorAll('[data-actview]').forEach(b=>b.onclick=()=>{S.actView=b.dataset.actview;render();});
+  app.querySelectorAll('[data-actflow]').forEach(b=>b.onclick=()=>{S.actFlow=b.dataset.actflow;render();});
+  app.querySelectorAll('[data-actadd]').forEach(b=>b.onclick=()=>toast('Task created (POST /api/act/tasks)'));
+  app.querySelectorAll('[data-actcompute]').forEach(b=>b.onclick=()=>{toast('Schedule computed (POST /api/act/schedule)');S.actView='gantt';render();});
+  app.querySelectorAll('[data-acttask]').forEach(b=>b.onclick=()=>{S.actTask=b.dataset.acttask;render();});
+  app.querySelectorAll('[data-ganttbar]').forEach(b=>b.onclick=(e)=>{e.stopPropagation();S.ganttSel=S.ganttSel===b.dataset.ganttbar?null:b.dataset.ganttbar;S.actTask=b.dataset.ganttbar;render();});
+  app.querySelectorAll('[data-ganttzoom]').forEach(b=>b.onclick=()=>{S.ganttZoom=b.dataset.ganttzoom;render();});
+  app.querySelectorAll('[data-actcol]').forEach(col=>{col.ondragover=e=>e.preventDefault();});
+  app.querySelectorAll('[data-actlaunch]').forEach(b=>b.onclick=()=>toast('Finish all tasks + close every bug first',{tone:'error'}));
+  // board: click card column-cycle (click-to-move since no drag)
+  app.querySelectorAll('.act-card').forEach(c=>{ c.onclick=()=>{S.actTask=c.dataset.acttask;render();}; });
+  // task drawer
+  app.querySelectorAll('[data-actclose]').forEach(b=>b.onclick=()=>{S.actTask=null;render();});
+  app.querySelectorAll('[data-actmove]').forEach(b=>b.onclick=()=>{const to=b.dataset.actmove;const t=ACT.tasks.find(x=>x.id===S.actTask);if(to==='canceled'){if(!confirm('Cancel this task?'))return;t.cross_flags=[...(t.cross_flags||[]),'canceled'];}else t.status=to;toast('Transitioned → '+(STATUS_LABEL[to]||to)+' (POST /api/act/tasks/{id}/transition)');render();});
+  app.querySelectorAll('[data-actflag]').forEach(b=>b.onclick=()=>{const f=b.dataset.actflag;const t=ACT.tasks.find(x=>x.id===S.actTask);const has=(t.cross_flags||[]).includes(f);t.cross_flags=has?(t.cross_flags||[]).filter(x=>x!==f):[...(t.cross_flags||[]).filter(x=>x!=='blocked'&&x!=='blocked_in_progress'),f];render();});
+  app.querySelectorAll('[data-actseam]').forEach(b=>b.onclick=()=>{const t=ACT.tasks.find(x=>x.id===S.actTask);const k=b.dataset.actseam;const map={branch:'in_progress',pr_open:'in_review',pr_merge:'verifying'};if(map[k])t.status=map[k];if(k==='sentry')toast('Sentry fired — sub-bug filed, parent bounced',{tone:'error'});else toast('Incoming event applied (POST /api/act/hooks)');render();});
+  app.querySelectorAll('[data-actgate]').forEach(b=>b.onclick=()=>{const t=ACT.tasks.find(x=>x.id===S.actTask);t.status='done';toast('Gate cleared → Done (POST /api/act/tasks/{id}/verify)');render();});
+  app.querySelectorAll('[data-actfilebug]').forEach(b=>b.onclick=()=>toast('Sub-bug filed — parent bounced (POST /api/act/tasks/{id}/bug)'));
+  app.querySelectorAll('[data-actdel]').forEach(b=>b.onclick=()=>{if(confirm('Delete this task and its sub-bugs?')){ACT.tasks=ACT.tasks.filter(x=>x.id!==S.actTask&&x.parent_id!==S.actTask);S.actTask=null;toast('Task deleted');render();}});
+}
+
+/* =========================================================================
+   RENDER DISPATCHER + WHAT-THIS-PAGE PANEL
+   ========================================================================= */
+function render(){
+  if(S.openId){ renderDetail(); if(S.actTask){ const d=document.createElement('div'); d.innerHTML=renderTaskDrawer(); while(d.firstChild)app.appendChild(d.firstChild); wireDrawerOnly(); } }
+  else { renderList(); }
+  renderWhatPanel();
+}
+function wireDrawerOnly(){
+  app.querySelectorAll('[data-actclose]').forEach(b=>b.onclick=()=>{S.actTask=null;render();});
+  app.querySelectorAll('[data-actmove]').forEach(b=>b.onclick=()=>{const to=b.dataset.actmove;const t=ACT.tasks.find(x=>x.id===S.actTask);if(to==='canceled'){if(!confirm('Cancel this task?'))return;t.cross_flags=[...(t.cross_flags||[]),'canceled'];}else t.status=to;toast('Transitioned → '+(STATUS_LABEL[to]||to)+' (POST /api/act/tasks/{id}/transition)');render();});
+  app.querySelectorAll('[data-actflag]').forEach(b=>b.onclick=()=>{const f=b.dataset.actflag;const t=ACT.tasks.find(x=>x.id===S.actTask);const has=(t.cross_flags||[]).includes(f);t.cross_flags=has?(t.cross_flags||[]).filter(x=>x!==f):[...(t.cross_flags||[]).filter(x=>x!=='blocked'&&x!=='blocked_in_progress'),f];render();});
+  app.querySelectorAll('[data-actseam]').forEach(b=>b.onclick=()=>{const t=ACT.tasks.find(x=>x.id===S.actTask);const k=b.dataset.actseam;const map={branch:'in_progress',pr_open:'in_review',pr_merge:'verifying'};if(map[k])t.status=map[k];if(k==='sentry')toast('Sentry fired — sub-bug filed',{tone:'error'});else toast('Incoming event applied (POST /api/act/hooks)');render();});
+  app.querySelectorAll('[data-actgate]').forEach(b=>b.onclick=()=>{const t=ACT.tasks.find(x=>x.id===S.actTask);t.status='done';toast('Gate cleared → Done');render();});
+  app.querySelectorAll('[data-actfilebug]').forEach(b=>b.onclick=()=>toast('Sub-bug filed — parent bounced'));
+  app.querySelectorAll('[data-actdel]').forEach(b=>b.onclick=()=>{if(confirm('Delete this task and its sub-bugs?')){ACT.tasks=ACT.tasks.filter(x=>x.id!==S.actTask&&x.parent_id!==S.actTask);S.actTask=null;toast('Task deleted');render();}});
+}
+function renderWhatPanel(){
+  let p=document.getElementById('whatPanel'); if(p)p.remove();
+  p=document.createElement('details'); p.id='whatPanel'; p.className='wt-panel';
+  p.innerHTML=`<summary class="wt-sum">${ic('spark',16)} What this page does (actions &amp; data flow)</summary>
+  <div class="wt-body">
+    <p>The <b>Initiatives</b> page is the PM workflow surface: a filterable master list of initiatives (each created from a completed investigation via chat's "Generate initiative"), opening into a per-initiative <b>Identify → Validate → Decide → Act → Measure → Files</b> workspace.</p>
+    <h4>Inner sections</h4>
+    <ul>
+      <li><b>List</b> — Table / Kanban / Graph views; filter chips (Type, Category, Impact, Accuracy), Product/Stage/Owner dropdowns, search, "Has validation" toggle, archived bin, CSV Export, New-initiative modal.</li>
+      <li><b>Identify</b> — AI-drafted problem statement (Who/What/When/Impact) + signal clusters (KG investigation clusters with a source-mix bar) + "🎯 Captured signals" (chat tags / transcripts / pages, AI-split Related vs Unrelated). Click a cluster → paginated records table + record drawer.</li>
+      <li><b>Validate</b> — confidence half-gauge + a force-directed correlation <b>graph</b> (problem → clusters → shared entities → signals, with live chat/meeting signals), a confidence-factor breakdown rail, plus sub-tabs <b>Correlations</b> (R/10 evidence scoring, mark-as-evidence) and <b>Hypotheses</b> (confidence gauges, anchor, solution-alignment flow board).</li>
+      <li><b>Decide</b> — choose the current solution; each carries worth-verdict signals; "Make current" / "Move to Act" / "Add to Act".</li>
+      <li><b>Act</b> — the Jira-like execution cockpit: red overrun banner, meta bar, Plan table (set hours/deps/owners → Compute), <b>Board</b> kanban (Tech git-auto columns), self-computing <b>Gantt</b> (swimlanes, dependency arrows, color-state bars, hover popover), <b>RollupRail</b> (progress ring, critical chain, gates, Ship), and the <b>TaskDrawer</b> (transitions, git/verify gate, sub-bugs, simulate-incoming-event seam).</li>
+      <li><b>Files</b> — Notion-like attached docs read with PP-OCRv5/Kreuzberg; an LLM judges fresh evidence and auto-updates the initiative.</li>
+    </ul>
+    <h4>Key buttons → real effect</h4>
+    <ul>
+      <li><b>New initiative</b> → <code>POST /api/initiatives</code> (createInitiative).</li>
+      <li><b>Row menu · Advance / Archive / Assign</b> → <code>PATCH /api/initiatives/{id}</code>; <b>Delete</b> → <code>DELETE /api/initiatives/{id}</code>.</li>
+      <li><b>Open cluster → records</b> → <code>GET /api/initiatives/{id}/clusters/{idx}</code> (getClusterRecords); row delete → <code>deleteInitiativeSignal</code>.</li>
+      <li><b>Validate Hypotheses · Anchor</b> → <code>POST /api/initiatives/{id}/hypotheses/{hid}/anchor</code>; <b>Correlations · Mark as evidence</b> → <code>POST /api/initiatives/{id}/evidence/{fid}/mark</code>.</li>
+      <li><b>Decide · Make current</b> → <code>POST /api/initiatives/{id}/decide</code> (selectSolution); <b>Move to Act</b> → <code>moveToAct</code>; <b>Add to Act</b> → <code>addSolutionTask</code>.</li>
+      <li><b>Act · Compute schedule</b> → <code>POST /api/act/schedule/{id}</code>; <b>Task transition</b> → <code>POST /api/act/tasks/{id}/transition</code>; <b>Verify gate</b> → <code>/api/act/tasks/{id}/verify</code>; <b>Simulate event</b> → <code>POST /api/act/hooks</code>; <b>Ship</b> → <code>POST /api/act/launch/{id}</code>.</li>
+      <li><b>Files · Upload</b> → <code>POST /api/initiatives/{id}/files</code> (uploadInitiativeFile).</li>
+    </ul>
+    <h4>Data sources</h4>
+    <ul>
+      <li><code>lib/initiativesApi.js</code> — listInitiatives · getInitiative · getClusterRecords · getHypotheses/anchorHypothesis · getEvidence/markEvidence · getSolutions/selectSolution · getInitiativeFiles/uploadInitiativeFile.</li>
+      <li><code>lib/actApi.js</code> — getCockpit · createTasks · schedule · transitionTask · verifyTask · hook · launchAct · moveToAct · addSolutionTask.</li>
+      <li><code>lib/productsApi.js</code> (products), <code>lib/teamApi.js</code> (members/assignees), <code>lib/avatars.js</code>.</li>
+    </ul>
+    <h4>Graphs / visualizations</h4>
+    <ul>
+      <li><b>Validate force-graph</b> — react-force-graph-2d in the real app; here hand-rolled inline SVG (radial layout, click-to-highlight neighbors).</li>
+      <li><b>Confidence gauges</b> — inline SVG half-rings (overall + per-hypothesis).</li>
+      <li><b>Act Gantt</b> — hand-rolled day/month grid with swimlanes, dependency arrows, color-state bars (blocked = hatch, contention = dots), today marker, hover tooltip.</li>
+      <li><b>RollupRail progress ring</b>, <b>TC snapshot</b> mini-bars, <b>source-mix</b> + <b>correlation R</b> strength bars, <b>dual sparklines</b>.</li>
+    </ul>
+  </div>`;
+  app.appendChild(p);
+}
+
+/* theme toggle */
+const themeTog=document.getElementById('themeTog');
+themeTog.onclick=()=>{ const cur=document.documentElement.getAttribute('data-theme'); const next=cur==='dark'?'light':'dark'; document.documentElement.setAttribute('data-theme',next); document.getElementById('themeLbl').textContent=next==='dark'?'Light':'Dark'; };
+document.getElementById('themeLbl').textContent='Light';
+
+/* init */
+render();
 </script>
 </body>
 </html>

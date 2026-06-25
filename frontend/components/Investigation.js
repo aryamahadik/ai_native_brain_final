@@ -1056,11 +1056,42 @@ export function LiveThinking({ stages = [], startedAt, onFlowComplete }) {
 
 // The grounded supporting evidence, rendered FLAT (no card). Lives inside the Thought
 // dropdown. Every clickable record opens its detail INLINE (a dropdown), not a modal.
+// Tracking metric (North-Star) — derived by the post-answer sidecar with the FULL math
+// (formula + grounded num/den counts + the value computed at investigation time). Read-only
+// preview here; the PM locks + tracks it in the initiative's Measure tab.
+function MetricMini({ m }) {
+  if (!m || !m.metric_name) return null;
+  const lower = m.direction === 'lower_better';
+  const suit = m.suitability?.level;
+  return (
+    <div className="inv-tm">
+      <div className="inv-tm-head">
+        <span className="inv-tm-name">{m.metric_name}</span>
+        <span className={`inv-tm-val${lower ? ' lower' : ''}`}>{m.value_display}</span>
+      </div>
+      {m.definition && <p className="inv-p inv-tm-def">{m.definition}</p>}
+      <div className="inv-tm-formula"><code>{m.formula}</code></div>
+      <div className="inv-tm-sides">
+        <span className="inv-tm-side"><b>Numerator</b> {m.numerator?.count} <i>{(m.numerator?.events || []).join(' + ')}</i></span>
+        {m.denominator && <span className="inv-tm-side"><b>Denominator</b> {m.denominator?.count} <i>{(m.denominator?.events || []).join(' + ')}</i></span>}
+      </div>
+      {m.derivation_reasoning && <p className="inv-p inv-tm-why">{m.derivation_reasoning}</p>}
+      <div className="inv-tm-tags">
+        {suit && <span className={`inv-tm-suit ${suit}`}>{suit.replace('_', ' ')}</span>}
+        {m.confidence && <span className="inv-tm-tag">{m.confidence} confidence</span>}
+        {(m.scope_integrations || []).map((s) => <span key={s} className="inv-tm-tag">{s}</span>)}
+        <span className="inv-tm-tag">→ lock &amp; track in Measure</span>
+      </div>
+    </div>
+  );
+}
+
 export function RjrDetails({ result }) {
   if (!result) return null;
+  const tm = result.tracking_metric && result.tracking_metric.metric_name ? result.tracking_metric : null;
   const hasAny = result.evidence_chain?.length || (result.events && result.events.total_events) ||
     result.agent?.summary || result.hypotheses?.length || result.ruled_out?.length ||
-    result.missing_data || result.subgraph?.nodes?.length || result.hits?.length;
+    result.missing_data || result.subgraph?.nodes?.length || result.hits?.length || tm;
   if (!hasAny && !(result.grounding && result.grounding.checked > 0)) return null;
 
   return (
@@ -1081,6 +1112,12 @@ export function RjrDetails({ result }) {
         <Section title="Measured impact (telemetry)"
           count={`${result.events.failure_events} failed · ${result.events.distinct_actors} users`}>
           <EventBreakdown ev={result.events} />
+        </Section>
+      )}
+
+      {tm && (
+        <Section title="Tracking metric (North-Star)" count={tm.value_display}>
+          <MetricMini m={tm} />
         </Section>
       )}
 

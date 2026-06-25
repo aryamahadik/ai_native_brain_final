@@ -543,6 +543,19 @@ except Exception as _e:
     _tb_act.print_exc()
     print("act routes NOT registered:", _e)
 
+# Storage — the per-workspace file registry + virtual file system (the Setup → Storage section). A
+# CENTRAL index of every user file across the app (chat/initiative/page/report attachments, meeting
+# recordings, scraped sources, direct uploads). Metadata-only (no bytes) → quota metered against the
+# plan's storage GB. Workspace-scoped via the same auth contextvar.
+try:
+    from storage import api_routes as _storage_routes
+    _storage_routes.register(app)
+    print("storage API routes registered")
+except Exception as _e:
+    import traceback as _tb_st
+    _tb_st.print_exc()
+    print("storage routes NOT registered:", _e)
+
 # Chat durability at boot: own the schema + reconstruct any threads orphaned by an out-of-band wipe
 # of the chat_conversations type (rows vanish while chat_messages survive). The list_threads drift
 # guard catches any wipe that happens while the server is already up.
@@ -2122,6 +2135,25 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
             ref_kind = "initiative" if iid else "page"
             ref_id = iid if iid else (pid or "")
             meetings.store.record_transcript(eid, ref_kind, ref_id, target=db)
+            # 4) index the meeting RECORDING into central Storage (Recordings folder). When the meeting is
+            # linked to an initiative, create_file already registered the transcript as a recording — so we
+            # only register here for the page-only (unlinked) case, to avoid a double count. Metadata only.
+            if ref_kind == "page":
+                try:
+                    import storage as _storage
+                    _date = _meeting_transcript_date(ev)
+                    _sz = 0
+                    try:
+                        _sz = sum(len((b.get("text") or "").encode("utf-8")) for b in (body_blocks or []) if isinstance(b, dict))
+                    except Exception:
+                        _sz = 0
+                    _storage.register_for(
+                        db, f"{title} — {_date}.transcript", source="recording", source_id=str(eid),
+                        size_bytes=_sz, mime="text/vtt", content_ref=f"page:{pid}",
+                        preview=(" ".join((b.get("text") or "") for b in (body_blocks or [])[:3] if isinstance(b, dict)))[:600],
+                        meta={"event_id": eid, "page_id": pid, "kind": "recording"})
+                except Exception as e:                                # noqa: BLE001
+                    print("recording storage register failed:", e)
             return {"ok": True, "routed": ref_kind, "initiative_id": iid, "page_id": pid,
                     "applied": bool((applied or {}).get("updated"))}
         except Exception as e:                                    # noqa: BLE001
@@ -3131,6 +3163,142 @@ def delete_initiative_ep(iid: str):
     activity.record("initiative.deleted", title="Deleted an initiative", detail=label,
                     target_type="initiative", target_id=iid, target_label=label)
     return {"ok": True}
+
+
+# ── Measure: lock the investigation-derived North-Star metric + track its growth ────────────
+# The metric is DERIVED + COMPUTED during the investigation (brain/read/metric.py, the post-answer
+# sidecar) and rides on the initiative as `tracking_metric`. Lock copies that frozen definition +
+# the value-at-investigation-time (the natural baseline). A "reading" replays the SAME recipe over
+# a window in a workspace-scoped subprocess (pure SQL, no LLM) and appends a snapshot to the series.
+class MeasureStatusReq(BaseModel):
+    status: str = "tracking"
+
+
+class MeasureReadingReq(BaseModel):
+    window: list | None = None     # [isoLo, isoHi] override; else derived from `current`/baseline
+    current: bool = False          # True → measure over [now - baseline span, now]
+
+
+def _measure_reading_window(metric, req):
+    """Resolve the window for a reading → (window_list_or_None, source_label)."""
+    from datetime import datetime, timedelta, timezone
+    if isinstance(req.window, list) and len(req.window) == 2 and req.window[0] and req.window[1]:
+        return [str(req.window[0]), str(req.window[1])], "custom"
+    if req.current:
+        span = float(((metric.get("config_snapshot") or {}).get("MEASURE_WINDOW_SPAN_D")) or 14)
+        hi = datetime.now(timezone.utc)
+        lo = hi - timedelta(days=span)
+        return [lo.isoformat(), hi.isoformat()], "current"
+    after = (metric.get("window") or {}).get("after")
+    return (after if isinstance(after, list) and len(after) == 2 else None), "baseline_window"
+
+
+def _measure_value_display(metric_type, value):
+    if value is None:
+        return "—"
+    if metric_type in ("rate", "percentage") and isinstance(value, (int, float)):
+        return f"{round(value * 100, 1)}%"
+    if metric_type == "ratio" and isinstance(value, (int, float)):
+        return f"{round(value, 3)}"
+    return f"{value}"
+
+
+@app.post("/api/initiatives/{iid}/measure/lock")
+def measure_lock_ep(iid: str):
+    try:
+        res = initiatives.lock_measure(iid)
+    except Exception as e:
+        print("measure_lock failed:", e)
+        return {"ok": False, "error": str(e)}
+    if res.get("ok"):
+        tm = ((res.get("initiative") or {}).get("measure") or {}).get("metric") or {}
+        activity.record("initiative.metric_locked", title="Locked a tracking metric",
+                        detail=tm.get("metric_name") or "", target_type="initiative", target_id=iid,
+                        meta={"value": tm.get("value_display"), "type": tm.get("type")})
+    return res
+
+
+@app.post("/api/initiatives/{iid}/measure/unlock")
+def measure_unlock_ep(iid: str):
+    try:
+        return initiatives.unlock_measure(iid)
+    except Exception as e:
+        print("measure_unlock failed:", e)
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/initiatives/{iid}/measure/status")
+def measure_status_ep(iid: str, req: MeasureStatusReq):
+    try:
+        res = initiatives.set_measure_status(iid, (req.status or "tracking").strip())
+    except Exception as e:
+        print("measure_status failed:", e)
+        return {"ok": False, "error": str(e)}
+    if res.get("ok"):
+        activity.record("initiative.metric_status", title="Updated metric status",
+                        detail=(req.status or ""), target_type="initiative", target_id=iid)
+    return res
+
+
+@app.post("/api/initiatives/{iid}/measure/reading")
+def measure_reading_ep(iid: str, req: MeasureReadingReq):
+    """Recompute the locked metric over a window (workspace-scoped subprocess, pure SQL) and append
+    a snapshot to the growth series. Manual now; the same module is what an hourly job would call."""
+    it = initiatives.get_initiative(iid, detail=True)
+    measure = (it or {}).get("measure") or {}
+    metric = measure.get("metric") or {}
+    if not measure.get("locked") or not metric:
+        return {"ok": False, "error": "metric not locked"}
+    window, source = _measure_reading_window(metric, req)
+    kgdb = _active_kg_db_name()
+    try:
+        proc = subprocess.run(
+            [BRAIN_PYTHON, "-u", "-m", "brain.read.measure_recompute"],
+            input=json.dumps({"metric": metric, "window": window}),
+            capture_output=True, text=True, timeout=180,
+            env={**os.environ, "BRAIN_DB": kgdb, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"})
+    except Exception as e:
+        print("measure_reading spawn failed:", e)
+        return {"ok": False, "error": f"recompute failed to start ({e})"}
+    res = None
+    for ln in reversed((proc.stdout or "").splitlines()):
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            parsed = json.loads(ln)
+        except Exception:
+            continue
+        if isinstance(parsed, dict) and "ok" in parsed:
+            res = parsed
+            break
+    if not res or not res.get("ok"):
+        err = (res or {}).get("error") or (proc.stderr or "")[-200:] or "recompute returned nothing"
+        return {"ok": False, "error": err}
+    from datetime import datetime, timezone
+    nowi = datetime.now(timezone.utc).isoformat()
+    snap = {
+        "at": nowi,
+        "hour_bucket": nowi[:13],   # YYYY-MM-DDTHH — idempotency key (upsert per hour)
+        "value": res.get("value"),
+        "value_display": _measure_value_display(metric.get("type"), res.get("value")),
+        "numerator": (res.get("numerator") or {}).get("count"),
+        "denominator": (res.get("denominator") or {}).get("count") if res.get("denominator") else None,
+        "window": window, "source": source,
+        "capped": bool((res.get("numerator") or {}).get("capped")
+                       or (res.get("denominator") or {}).get("capped")),
+    }
+    base = (measure.get("baseline") or {}).get("value")
+    if isinstance(snap["value"], (int, float)) and isinstance(base, (int, float)):
+        snap["delta_from_baseline"] = round(snap["value"] - base, 4)
+    try:
+        out = initiatives.add_measure_snapshot(iid, snap)
+    except Exception as e:
+        print("measure_reading append failed:", e)
+        return {"ok": False, "error": str(e)}
+    if isinstance(out, dict):
+        out["reading"] = snap
+    return out
 
 
 # ── Validate → Hypotheses: the investigation's OWN hypotheses, lightly AI-touched, anchorable ──
@@ -5874,6 +6042,15 @@ async def upload_page_doc_ep(pid: str, file: UploadFile = File(...)):
     saved = pages_store.save_blocks(pid, merged, rev=page.get("rev"))
     if not saved.get("ok"):
         return {"ok": False, "error": saved.get("error") or "save failed", **saved}
+    # Register the imported page doc into the central Storage registry (metadata only; best-effort).
+    try:
+        import storage as _storage
+        _storage.register(fname, source="page", source_id=f"page:{pid}:{fname}",
+                          size_bytes=len(data or b""), mime="", content_ref=f"page:{pid}",
+                          preview=(res.get("text") or "")[:600],
+                          meta={"page_id": pid, "engine": res.get("engine")})
+    except Exception as e:                                    # noqa: BLE001
+        print("page-upload storage register failed:", e)
     return {"ok": True, "blocks": saved.get("blocks"), "rev": saved.get("rev"),
             "engine": res.get("engine"), "name": fname}
 
@@ -6886,6 +7063,21 @@ async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(defau
                     }
             except Exception as e:                            # noqa: BLE001
                 print("chat-attach initiative update failed:", e)
+        # Register a STANDALONE chat attachment (not routed to an initiative — that path's create_file
+        # already registers it) into the central Storage registry. Metadata only; best-effort.
+        if not (it and it.get("id")):
+            try:
+                import storage as _storage
+                _storage.register(
+                    file.filename or "attachment", source="chat",
+                    source_id=f"chat:{(thread_id or '').strip()}:{file.filename or ''}",
+                    size_bytes=len(data or b""), mime=res.get("mime") or "",
+                    content_ref=f"chat_thread:{(thread_id or '').strip()}",
+                    preview=(res.get("text") or "")[:600],
+                    meta={"thread_id": (thread_id or "").strip(), "engine": res.get("engine"), "chars": res.get("chars")},
+                )
+            except Exception as e:                            # noqa: BLE001
+                print("chat-attach storage register failed:", e)
     return res
 
 
@@ -7943,6 +8135,17 @@ def _write_artifact_handler(args, trace):
         yield ("__result__", "[TOOL ERROR] could not save the artifact; report it wasn't saved.")
         return
     trace.append(("write_artifact", h))
+    # Index the report/artifact into central Storage (Reports folder). Metadata only; best-effort.
+    try:
+        import storage as _storage
+        _title = args.get("title") or "Untitled"
+        _content = args.get("content") or ""
+        _storage.register(f"{_title}.{(args.get('type') or 'report')}", source="report", source_id=str(h),
+                          size_bytes=len(_content.encode("utf-8")), mime="text/markdown",
+                          content_ref=f"artifact:{h}", preview=_content[:600],
+                          meta={"artifact": h, "type": args.get("type") or "report"})
+    except Exception as _se:                                          # noqa: BLE001
+        print("report storage register failed:", _se)
     yield ("__result__", f"Saved the artifact '{args.get('title')}' (handle {h}). You can re-open it later "
                          f"with read_artifact('{h}').")
 
@@ -10324,6 +10527,31 @@ def _webscrape_persist():
         print(f"[scrape] state persist failed: {e}")
 
 
+def _webscrape_register_storage():
+    """Index a COMPLETED scrape as ONE Storage item (Web scrapes folder). Idempotent per scrape id (the
+    register() dedup by (source, source_id) + a guard flag). Metadata only; best-effort."""
+    try:
+        if _WEBSCRAPE.get("status") != "done":
+            return
+        sid = _WEBSCRAPE.get("id") or ""
+        if not sid or _WEBSCRAPE.get("storage_done_id") == sid:
+            return
+        items = _webscrape_items()
+        if not items:
+            return
+        sz = sum(len((it.get("text") or "").encode("utf-8")) + len((it.get("title") or "").encode("utf-8")) for it in items)
+        qy = (_WEBSCRAPE.get("query") or "scrape").strip()
+        import storage as _storage
+        _storage.register(
+            f"Web scrape · {qy}.dataset", source="scrape", source_id=sid,
+            size_bytes=sz, mime="application/json", content_ref=f"scrape:{sid}",
+            preview=(f"{len(items)} sources scraped for “{qy}”. " + (items[0].get("title") or ""))[:600],
+            meta={"scrape_id": sid, "query": qy, "item_count": len(items)})
+        _WEBSCRAPE["storage_done_id"] = sid
+    except Exception as e:                                            # noqa: BLE001
+        print("scrape storage register failed:", e)
+
+
 def _webscrape_reconcile():
     """Resolve a detached scrape's CURRENT status. The subprocess owns the truth, and it writes its done-file
     BEFORE exiting — so CHECK THE DONE-FILE FIRST (it's authoritative and immune to PID reuse), and only treat
@@ -10345,6 +10573,7 @@ def _webscrape_reconcile():
         elif _WEBSCRAPE.get("status") == "running":
             _WEBSCRAPE["status"] = "done" if _webscrape_items() else "stopped"
         _WEBSCRAPE["pid"] = None
+        _webscrape_register_storage()
         _webscrape_persist()
         return
     # 2) no done-file yet → a live PID means it's still running; a dead PID (crash/SIGKILL) → infer
@@ -10354,6 +10583,7 @@ def _webscrape_reconcile():
     if _WEBSCRAPE.get("status") == "running":
         _WEBSCRAPE["status"] = "done" if _webscrape_items() else "stopped"
     _WEBSCRAPE["pid"] = None
+    _webscrape_register_storage()
     _webscrape_persist()
 
 

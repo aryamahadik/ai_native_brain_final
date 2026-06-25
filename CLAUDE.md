@@ -265,6 +265,55 @@ still PURE-LLM — no hardcoded routing words):
   type' scope) — the cache makes it deterministic WITHIN a conversation; a hosted non-deterministic
   model can't be byte-perfect on a real coin-flip without hardcoding (which the user rejected).
 
+## 0af. TRACKING METRIC (North-Star) — derived at investigation, locked + tracked in Measure (BUILT 2026-06-24)
+
+The investigation now DERIVES a single North-Star **tracking metric** for the diagnosed problem,
+with the FULL math + the value computed at investigation time, which the PM can LOCK onto the
+initiative as a baseline and watch grow in the **Measure** tab (5th phase: identify→validate→
+decide→act→**measure**). Implements the §13/§4 "metric derived during investigation" idea — a
+**PURELY ADDITIVE post-answer SIDECAR**; NO R0-R11 stage is touched.
+
+- **`brain/read/metric.py`** (`derive_tracking_metric`) — runs in `investigate_all.py` right AFTER
+  `em.answer_ready` (line ~976), gated by `config.METRIC_DERIVE` (default ON), wrapped in try/except
+  like viz so a failure NEVER loses a finished answer. Three phases: **ENUMERATE** a CLOSED MENU of
+  real events (`evidence_tools.classify_events` over the measure window → per-value grounded counts —
+  the anti-hallucination lock; the LLM can only pick events FieldIndex actually found) → **PICK** one
+  menu-locked metric (gpt-oss, temp=0 + seed, `METRIC_*` knobs; off-menu/unreachable → a deterministic
+  grounded fallback = success-rate of the highest-volume integration) → **COMPUTE** num/den by SUMMING
+  the menu counts (NOT a canonical-dim filter — that misses the real field key) → SCORE suitability →
+  CACHE on `(query, KG-sig, root_cause)` (same investigation → same metric, §0l doctrine). The metric
+  object carries name/definition/type/direction/**formula**/numerator+denominator (events·count·recipe)/
+  value/value_display/derivation_reasoning/suitability/window — the receipt for "see the math".
+  **Scope = the EVENT-bearing integrations from `event_scan.by_integration_outcome` (real telemetry —
+  mixpanel/stripe/posthog/sentry — highest-volume first), NOT the survivor `evidence_frame.integrations`**
+  (which are doc/ticket tools like confluence/jira that merely DESCRIBE the incident; their "events" are
+  wiki-page titles the outcome regex happens to classify). Frame integrations are the fallback only when
+  the investigation surfaced no telemetry. Verified E2E on atmos_kg: "why are checkouts dropping" →
+  `count(PromoValidationError)=56` (sentry) / `checkout_failed/(checkout_failed+conversion)=42/49` (posthog).
+- **Ride-through:** written into `partial["tracking_metric"]` → lands in `result` → persisted by
+  `store_case_file` (no change) + streamed live as a `metric_derived` SSE event (the relay yields every
+  event; the stream parser ignores unknowns safely). `create_from_investigation` copies it onto the
+  initiative doc (`tracking_metric`); `_shape(detail)` surfaces `tracking_metric`+`measure`.
+- **Measure store** (`initiatives/store.py`): `lock_measure` (copies the frozen metric + the
+  value-at-investigation-time as the immutable **baseline** — no recompute, no prose re-parse, killing
+  the old §Measure NLP risk) · `set_measure_status` (tracking|shipped|rolled_back|paused) ·
+  `add_measure_snapshot` (idempotent per `hour_bucket`) · `unlock_measure`. Endpoints
+  `POST /api/initiatives/{iid}/measure/{lock|unlock|status|reading}`.
+- **Snapshot recompute** (`brain/read/measure_recompute.py`): replays the stored per-side recipe
+  (`breakdown` by dim, sum the values) over a window in a **workspace-scoped subprocess**
+  (`BRAIN_DB=_active_kg_db_name()`, like investigate — pure SQL, no LLM/embedder). The reading endpoint
+  spawns it and appends a snapshot; same module is what an hourly job would call (daemon not yet wired).
+- **Frontend:** `components/initiatives/MeasureView.js` (the Measure tab — the math card with formula +
+  num/den receipts + derivation + suitability, a Lock-as-baseline bar, then baseline/latest stats + a
+  hand-rolled SVG growth trend + Take-a-reading + ship/rollback/unlock) + `iv-ms-*` CSS; wired into
+  `InitiativesPage` tab 'Measure'. `lib/initiativesApi.js` +lockMeasure/unlockMeasure/setMeasureStatus/
+  takeMeasureReading. Also a compact **inline preview** in the investigation result (`Investigation.js`
+  `MetricMini` in `RjrDetails`, `inv-tm-*` CSS) so the PM sees the math right after the investigation.
+- **Verified:** metric math + grounding-lock + fallback + cache-key determinism unit-tested (33/95=34.7%
+  suitable; off-menu→fallback 90/152); recompute math unit-tested; backend live with all 4 routes
+  registered (215 paths); frontend compiles clean in the Next bundle, app renders 0 errors. Knobs:
+  `READ_METRIC_DERIVE/_MODEL/_CACHE/_LLM_TIMEOUT/_MAX_TOKENS/_REASONING_EFFORT/_MIN_SAMPLE`.
+
 ## 0ae. DASH CLEANUP + MASTER PANEL REDESIGN (2026-06-21)
 
 User: "remove the '--' from everywhere" + dark-mode master panel icons invisible + collapsed rail's

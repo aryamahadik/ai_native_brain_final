@@ -13,6 +13,7 @@ import CorrelationsView from './CorrelationsView';
 import HypothesesView from './HypothesesView';
 import DecideView from './DecideView';
 import FilesView from './FilesView';
+import MeasureView from './MeasureView';
 import ActTab from '@/components/act/ActTab';
 import Dropdown from '@/components/ui/Dropdown';
 import './initiatives.css';
@@ -768,8 +769,9 @@ function InitiativeDetail({ id, onBack, onNavigate, members }) {
             {tab === 'Validate' && <ValidateTab data={data} />}
             {tab === 'Decide' && <DecideView iid={id} onGoToAct={() => setTab('Act')} />}
             {tab === 'Act' && <ActTab data={data} members={members} onInitiativeUpdated={setData} />}
+            {tab === 'Measure' && <MeasureView iid={id} data={data} onInitiativeUpdated={setData} />}
             {tab === 'Files' && <FilesView iid={id} onInitiativeUpdated={setData} />}
-            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && tab !== 'Decide' && tab !== 'Act' && tab !== 'Files' && <ComingSoon label={tab} />}
+            {tab !== 'Overview' && tab !== 'Identify' && tab !== 'Validate' && tab !== 'Decide' && tab !== 'Act' && tab !== 'Measure' && tab !== 'Files' && <ComingSoon label={tab} />}
           </div>
         </>
       )}

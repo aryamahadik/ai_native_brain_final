@@ -21,6 +21,9 @@ class Plan:
         self.signal_overage_per_m = kw.get("signal_overage_per_m")
         self.chat_seat_mo = kw.get("chat_seat_mo", 0)
         self.power_seat_mo = kw.get("power_seat_mo", 0)
+        # storage (GB included + per-GB overage; None = unlimited storage, never metered)
+        self.storage_included_gb = kw.get("storage_included_gb")
+        self.storage_overage_per_gb = kw.get("storage_overage_per_gb", 0)
         # feature flags
         self.scraping = kw.get("scraping", "payg")            # 'payg' | 'unlimited'
         self.custom_integrations = kw.get("custom_integrations", False)
@@ -50,6 +53,8 @@ class Plan:
             "signal_overage_per_m": self.signal_overage_per_m,
             "chat_seat_mo": self.chat_seat_mo,
             "power_seat_mo": self.power_seat_mo,
+            "storage_included_gb": lim(self.storage_included_gb),
+            "storage_overage_per_gb": self.storage_overage_per_gb,
             "scraping": self.scraping,
             "custom_integrations": self.custom_integrations,
             "sso": self.sso,
@@ -64,6 +69,7 @@ PLANS = {
         blurb="For a solo PM getting started.",
         max_workspaces=1, max_seats=1, signals_per_day=100_000,
         platform_fee=199, signal_overage_per_m=50, chat_seat_mo=0, power_seat_mo=0,
+        storage_included_gb=250, storage_overage_per_gb=0.25,
         scraping="payg", custom_integrations=False, sso=False,
         sla="Best effort", support="In-app · 24h", csm="None",
     ),
@@ -72,6 +78,7 @@ PLANS = {
         blurb="For a growing product team.",
         max_workspaces=2, max_seats=50, signals_per_day=1_000_000,
         platform_fee=899, signal_overage_per_m=40, chat_seat_mo=200, power_seat_mo=10,
+        storage_included_gb=500, storage_overage_per_gb=0.25,
         scraping="payg", custom_integrations=False, sso=False,
         sla="99%", support="Priority · 6h", csm="None", highlight=True,
     ),
@@ -80,6 +87,7 @@ PLANS = {
         blurb="For scaling orgs with multiple squads.",
         max_workspaces=3, max_seats=100, signals_per_day=5_000_000,
         platform_fee=2199, signal_overage_per_m=30, chat_seat_mo=200, power_seat_mo=10,
+        storage_included_gb=1500, storage_overage_per_gb=0.0,
         scraping="payg", custom_integrations=False, sso=False,
         sla="99.5%", support="Priority + CSM", csm="Dedicated",
     ),
@@ -88,6 +96,7 @@ PLANS = {
         blurb="Custom scale, security, and support.",
         max_workspaces=UNLIMITED, max_seats=UNLIMITED, signals_per_day=UNLIMITED,
         platform_fee=11000, signal_overage_per_m=None, chat_seat_mo=200, power_seat_mo=10,
+        storage_included_gb=4000, storage_overage_per_gb=0.0,
         scraping="unlimited", custom_integrations=True, sso=True,
         sla="99.9%+ credits", support="24/7 custom", csm="TAM",
     ),
@@ -98,6 +107,7 @@ PLANS = {
         blurb="Testing account — all limits bypassed.",
         max_workspaces=UNLIMITED, max_seats=UNLIMITED, signals_per_day=UNLIMITED,
         platform_fee=0, signal_overage_per_m=None, chat_seat_mo=0, power_seat_mo=0,
+        storage_included_gb=UNLIMITED, storage_overage_per_gb=0.0,
         scraping="unlimited", custom_integrations=True, sso=True,
         sla="—", support="—", csm="—",
         billable=False, selectable=False,

@@ -95,7 +95,7 @@ def _global_plan_dict(key):
 
 def _apply_account_overrides(merged, overrides):
     lim = (overrides or {}).get("limits") or {}
-    for k in ("max_workspaces", "max_seats", "signals_per_day"):
+    for k in ("max_workspaces", "max_seats", "signals_per_day", "storage_included_gb"):
         if k in lim:
             merged[k] = lim[k]
     feat = (overrides or {}).get("features") or {}
@@ -148,14 +148,43 @@ def needs_plan_selection(user_or_id):
     return plan_for(user) is None and _owns_or_brand_new(user.get("id"))
 
 
+_GB = 1024 ** 3
+
+
+def account_storage_bytes(user_id):
+    """Total virtual storage bytes across EVERY workspace this account owns (each in its own DB). The
+    storage registry is metadata-only (no real bytes), so this is the quota-accounting number."""
+    try:
+        from storage import store as _sstore
+    except Exception:
+        return 0
+    total = 0
+    try:
+        for wid in bstore.owned_workspace_ids(user_id):
+            ws = auth_store.get_workspace_by_id(wid)
+            dbn = (ws or {}).get("db_name")
+            if not dbn:
+                continue
+            try:
+                total += _sstore.usage_bytes(target=dbn)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return total
+
+
 # ── live usage ───────────────────────────────────────────────────────────────
 def usage_for(user_id):
+    storage_bytes = account_storage_bytes(user_id)
     return {
         "workspaces": bstore.count_owned_workspaces(user_id),
         "seats": bstore.count_account_seats(user_id),
         "signals_today": bstore.usage_sum(user_id, "signals"),
         "signals_month": bstore.usage_sum(user_id, "signals", month=bstore.month_prefix()),
         "scrapes_today": bstore.usage_sum(user_id, "scrape"),
+        "storage_bytes": storage_bytes,
+        "storage_gb": round(storage_bytes / _GB, 3),
     }
 
 
@@ -251,6 +280,19 @@ def entitlements_payload(user_id):
             "workspaces": _remaining(plan.max_workspaces, usage["workspaces"]),
             "seats": _remaining(plan.max_seats, usage["seats"]),
             "signals_today": _remaining(plan.signals_per_day, usage["signals_today"]),
+        }
+        inc_gb = getattr(plan, "storage_included_gb", None)
+        used_gb = usage.get("storage_gb", 0)
+        over_gb = max(0.0, used_gb - inc_gb) if inc_gb is not None else 0.0
+        out["storage"] = {
+            "used_gb": used_gb,
+            "used_bytes": usage.get("storage_bytes", 0),
+            "included_gb": inc_gb,
+            "overage_per_gb": getattr(plan, "storage_overage_per_gb", 0) or 0,
+            "over_gb": round(over_gb, 3),
+            "overage_cost": round(over_gb * (getattr(plan, "storage_overage_per_gb", 0) or 0), 2),
+            "pct": round(min((used_gb / inc_gb * 100.0) if inc_gb else 0, 999), 1),
+            "unlimited": inc_gb is None,
         }
     # Surface any admin-granted discount + credit balance so the user's billing pane can show it.
     try:

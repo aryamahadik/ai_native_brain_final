@@ -87,6 +87,11 @@ class Emitter:
         self._send({"type": "answer_ready", "result": result,
                     "t": round(time.time() - self.t0, 2)})
 
+    def metric_derived(self, metric):
+        """Live event for the post-answer tracking-metric sidecar (additive; never blocks)."""
+        self._send({"type": "metric_derived", "metric": metric,
+                    "t": round(time.time() - self.t0, 2)})
+
     def _send(self, ev):
         with self._lock:
             self.events.append(ev)
@@ -974,6 +979,26 @@ def _investigate(query, context, em):
     # Phase 4: answer_ready is the LIVE event — ship it without the bulky evidence
     # payload (final + persistence still carry everything).
     em.answer_ready({k: v for k, v in partial.items() if k != "evidence_payload"})
+
+    # R-Metric (ADDITIVE SIDECAR): the answer is already shipped above, so this can never
+    # perturb any R0-R11 stage or the verdict. It derives ONE grounded North-Star tracking
+    # metric for the diagnosed problem (full math + the value computed now = the Measure
+    # baseline) from a CLOSED menu of real events, and writes it into `partial` so it rides
+    # into `result` (line below) and persistence. Wrapped like viz — a failure NEVER loses a
+    # finished answer.
+    try:
+        if getattr(config, "METRIC_DERIVE", False):
+            from . import metric as _metric_mod
+            _pkm = r8.get("evidence_pack") or {}
+            tracking_metric = _metric_mod.derive_tracking_metric(
+                kg, query, partial, event_scan, cache_sig=_kg_sig,
+                measure_window=_pkm.get("measure_window"),
+                measured_receipts=_pkm.get("measure_receipts"))
+            if tracking_metric:
+                partial["tracking_metric"] = tracking_metric
+                em.metric_derived(tracking_metric)
+    except Exception as _me:
+        print("tracking-metric sidecar failed (non-fatal):", _me)
 
     _VIZ_META = {
         "viz_plan": ("Planning visual summaries", "share-nodes"),

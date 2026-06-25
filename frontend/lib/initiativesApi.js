@@ -226,10 +226,35 @@ export async function deleteInitiative(id) {
   return true;
 }
 
+// ── Measure: lock the investigation-derived North-Star metric + track its growth ──
+// Lock the candidate `tracking_metric` (value computed at investigation time = baseline).
+export async function lockMeasure(iid) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(iid)}/measure/lock`, { method: 'POST' });
+  if (!data?.ok) throw new Error(data?.error || 'Could not lock the metric');
+  return data.initiative;
+}
+export async function unlockMeasure(iid) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(iid)}/measure/unlock`, { method: 'POST' });
+  if (!data?.ok) throw new Error(data?.error || 'Could not unlock the metric');
+  return data.initiative;
+}
+export async function setMeasureStatus(iid, status) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(iid)}/measure/status`, { method: 'POST', body: { status } });
+  if (!data?.ok) throw new Error(data?.error || 'Could not update the status');
+  return data.initiative;
+}
+// Append a reading (recompute the recipe over a window). current=true → measure [now − span, now].
+export async function takeMeasureReading(iid, { current = true, window = null } = {}) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(iid)}/measure/reading`, { method: 'POST', body: { current, window } });
+  if (!data?.ok) throw new Error(data?.error || 'Could not take a reading');
+  return data;   // { ok, initiative, reading }
+}
+
 export default {
   listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
   getEvidence, markEvidence, removeHypothesis,
   getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, proceedDecide, removeSolution, removeSolutionSignal,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,
+  lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading,
 };

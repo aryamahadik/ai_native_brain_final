@@ -940,6 +940,7 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
     { label: 'Workspaces owned', used: usage.workspaces, limit: plan?.max_workspaces, icon: 'i-grid' },
     { label: 'Seats', used: usage.seats, limit: plan?.max_seats, icon: 'i-users' },
     { label: 'Signals today', used: usage.signals_today, limit: plan?.signals_per_day, icon: 'i-activity' },
+    { label: 'Storage', used: usage.storage_gb, limit: plan?.storage_included_gb, icon: 'i-folder', unit: 'GB' },
     { label: 'Scrapes today', used: usage.scrapes_today, limit: null, icon: 'i-globe' },
   ];
 
@@ -980,8 +981,8 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
           <div className="set-usage" key={u.label}>
             <span className="set-usage-ico"><Icon id={u.icon} /></span>
             <div className="set-usage-num">
-              {u.used == null ? '' : fmtNum(u.used)}
-              <span className="set-usage-of"> / {_limitLabel(u.limit)}</span>
+              {u.used == null ? '' : (u.unit === 'GB' ? Number(u.used || 0).toFixed(Number(u.used) < 10 ? 2 : 0) : fmtNum(u.used))}
+              <span className="set-usage-of"> / {_limitLabel(u.limit)}{u.unit ? ` ${u.unit}` : ''}</span>
             </div>
             <div className="set-usage-label">{u.label}</div>
             {u.limit != null && (
@@ -1000,6 +1001,8 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
           <Row label="Custom integrations"><span className="set-static">{plan.custom_integrations ? 'Included' : 'Enterprise only'}</span></Row>
           <Row label="SSO / SCIM"><span className="set-static">{plan.sso ? 'Included' : 'Enterprise only'}</span></Row>
           <Row label="Signal overage"><span className="set-static">{plan.signal_overage_per_m ? `$${plan.signal_overage_per_m} / million` : 'Negotiated'}</span></Row>
+          <Row label="Storage included"><span className="set-static">{plan.storage_included_gb == null ? 'Unlimited' : `${plan.storage_included_gb.toLocaleString()} GB`}</span></Row>
+          <Row label="Storage overage"><span className="set-static">{plan.storage_overage_per_gb ? `$${plan.storage_overage_per_gb} / GB` : 'No overage charge'}</span></Row>
           <Row label="Support"><span className="set-static">{plan.support} · SLA {plan.sla}</span></Row>
         </Card>
       )}

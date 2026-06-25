@@ -44,6 +44,7 @@ export const NAV_GROUPS = [
     { id: 'team',         label: 'Team',              icon: 'i-users' },
     { id: 'activity',     label: 'Activity log',      icon: 'i-bolt' },
     { id: 'integrations', label: 'Integrations',      icon: 'i-link' },
+    { id: 'storage',      label: 'Storage',           icon: 'i-folder' },
     { id: 'billing',      label: 'Billing',           icon: 'i-card' },
     { id: 'settings',     label: 'Settings',          icon: 'i-sliders' },
     { id: 'help',         label: 'Help & docs',       icon: 'i-help' },
