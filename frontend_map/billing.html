@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Atmos — Billing (plan &amp; usage) · page map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
+<style>
+/* ============================================================================
+   ATMOS frontend_map — SHARED THEME (verbatim from app/design-system.css)
+   ============================================================================ */
+:root{
+  --primary:#17171c; --on-primary:#ffffff; --cohere-black:#000; --deep-green:#003c33;
+  --navy:#071829; --coral:#ff7759; --coral-soft:#ffad9b;
+  --accent:#1863dc; --accent-bright:#4c6ee6; --accent-on-dark:#6f93ee;
+  --accent-weak:#f1f5ff; --accent-weak-line:#d8e2fb;
+  --user-bubble:#f1f5ff; --user-bubble-line:#dde7fb;
+  --success:#1d7a48; --success-weak:#edfce9; --warning:#b5781d; --warning-weak:#f6ecd9;
+  --danger:#b30000; --danger-weak:#fbe9e9; --info:var(--accent); --info-weak:var(--accent-weak);
+  --ink:#212121; --ink-2:#3d3d42; --ink-3:#616161; --ink-4:#93939f; --slate:#75758a; --ink-disabled:#b8b8c0;
+  --canvas:#ffffff; --parchment:#fafafa; --pearl:#f4f4f2; --stone:#eeece7;
+  --pale-green:#edfce9; --pale-blue:#f1f5ff; --sunken:#eeece7;
+  --hairline:#e5e7eb; --hairline-strong:#d9d9dd; --hairline-soft:rgba(0,0,0,.04); --card-border:#f2f2f2;
+  --tile-1:#17171c; --tile-2:#003c33; --tile-3:#071829; --void:#000; --on-dark:#fff; --on-dark-muted:#a9b0b8;
+  --shadow-product:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.06);
+  --shadow-pop:0 2px 10px -2px rgba(15,18,25,.10),0 1px 4px -2px rgba(15,18,25,.06);
+  --shadow-modal:0 24px 60px -12px rgba(10,14,22,.22),0 8px 22px -10px rgba(10,14,22,.14);
+  --ring:0 0 0 3px rgba(76,110,230,.30);
+  --r-xs:3px; --r-sm:6px; --r-md:8px; --r-lg:10px; --r-xl:12px; --r-pill:9999px;
+  --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px; --s-6:32px; --s-7:48px; --s-8:64px; --s-9:80px;
+  --font-sans:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"Space Mono","JetBrains Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --font-display:"Space Grotesk","Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --t-hero:56px; --t-display:40px; --t-title:28px; --t-subtitle:21px; --t-lead:19px;
+  --t-body:16px; --t-sm:14px; --t-xs:12px; --t-2xs:11px;
+  --ease:cubic-bezier(.4,0,.2,1); --ease-out:cubic-bezier(.16,1,.3,1); --ease-spring:cubic-bezier(.34,1.56,.64,1);
+  --dur-1:.12s; --dur-2:.2s; --dur-3:.32s; --dur-4:.5s;
+  --z-nav:100; --z-sticky:200; --z-dropdown:300; --z-tooltip:400; --z-modal:500; --z-toast:600; --z-palette:700;
+  color-scheme:light;
+}
+[data-theme="dark"]{
+  --primary:#ece9e2; --on-primary:#221f1b; --coral:#ff8a70;
+  --accent:#7ba0f0; --accent-bright:#97b3f6; --accent-on-dark:#97b3f6;
+  --accent-weak:#1f2a40; --accent-weak-line:#2d3b58; --user-bubble:#1f2a40; --user-bubble-line:#2d3b58;
+  --success-weak:#1a2a1f; --warning-weak:#2d2716; --danger-weak:#321c19;
+  --ink:#e7e4dd; --ink-2:#c2bfb6; --ink-3:#95918a; --ink-4:#6c6860; --slate:#837e76; --ink-disabled:#555149;
+  --canvas:#22211e; --parchment:#1c1b18; --pearl:#2a2824; --stone:#2a2824; --sunken:#1c1b18;
+  --hairline:#34312b; --hairline-strong:#453f38; --hairline-soft:rgba(255,251,244,.05); --card-border:#2c2924;
+  --shadow-pop:0 4px 16px -2px rgba(0,0,0,.42),0 2px 6px -2px rgba(0,0,0,.32);
+  --shadow-modal:0 24px 60px -12px rgba(0,0,0,.52),0 8px 22px -10px rgba(0,0,0,.42);
+  --ring:0 0 0 3px rgba(123,160,240,.32); color-scheme:dark;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{background:var(--canvas);color:var(--ink);font-family:var(--font-sans);font-size:var(--t-body);line-height:1.5;-webkit-font-smoothing:antialiased;}
+h1,h2,h3,h4{font-family:var(--font-display);color:var(--ink);margin:0;line-height:1.15;}
+a{color:var(--accent);text-decoration:none;}
+button{font-family:inherit;cursor:pointer;}
+.eyebrow{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--ink-4);}
+.btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink);padding:8px 14px;border-radius:var(--r-sm);font-size:var(--t-sm);font-weight:600;transition:background var(--dur-1),border-color var(--dur-1);}
+.btn:hover{background:var(--pearl);}
+.btn--primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary);}
+.btn--primary:hover{filter:brightness(1.06);}
+.btn--accent{background:var(--accent);color:#fff;border-color:var(--accent);}
+.btn--ghost{background:transparent;border-color:transparent;}
+.btn--ghost:hover{background:var(--pearl);}
+.btn--danger{color:var(--danger);border-color:var(--danger);}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--hairline);border-radius:var(--r-pill);font-size:var(--t-xs);color:var(--ink-3);background:var(--canvas);}
+.card{background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-lg);}
+.input{width:100%;padding:9px 12px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink);font-size:var(--t-sm);font-family:inherit;}
+.input:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring);}
+[data-fn]{position:relative;}
+.fn-note{font-family:var(--font-mono);font-size:10px;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-weak-line);border-radius:var(--r-xs);padding:1px 5px;}
+
+/* ============================================================================
+   Page-specific (Settings shell + Plan & usage pane + PlanSelection picker)
+   ============================================================================ */
+.app{min-height:100vh;display:flex;flex-direction:column;}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:12px 26px;border-bottom:1px solid var(--hairline);position:sticky;top:0;background:var(--canvas);z-index:var(--z-nav);}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--font-display);font-weight:600;font-size:16px;}
+.brand .dot{width:18px;height:18px;border-radius:5px;background:var(--accent);display:inline-block;}
+.topbar-right{display:flex;align-items:center;gap:10px;}
+
+/* Settings layout: left rail + content */
+.set-page{display:grid;grid-template-columns:236px 1fr;gap:0;flex:1;max-width:1180px;width:100%;margin:0 auto;}
+@media(max-width:840px){.set-page{grid-template-columns:1fr;}}
+.set-rail{border-right:1px solid var(--hairline);padding:22px 14px;}
+.set-rail-group{margin-bottom:18px;}
+.set-rail-eyebrow{font-family:var(--font-mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-4);padding:0 8px 8px;}
+.set-rail-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:none;background:transparent;
+  color:var(--ink-2);padding:8px 10px;border-radius:var(--r-sm);font-size:var(--t-sm);font-weight:500;}
+.set-rail-item:hover{background:var(--pearl);color:var(--ink);}
+.set-rail-item.is-active{background:var(--accent-weak);color:var(--accent);font-weight:600;}
+.set-rail-item .ri{width:16px;height:16px;flex:none;opacity:.85;}
+
+.set-content{padding:30px clamp(18px,4vw,48px) 80px;min-width:0;}
+.set-section{max-width:760px;}
+.pane-head{margin-bottom:22px;}
+.pane-eyebrow{font-family:var(--font-mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-4);}
+.pane-title{font-family:var(--font-display);font-weight:600;font-size:26px;letter-spacing:-.02em;margin:6px 0 6px;}
+.pane-desc{color:var(--ink-3);font-size:var(--t-sm);max-width:60ch;}
+
+.set-card{background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-lg);padding:18px 20px;margin-bottom:16px;}
+.set-card-title{font-family:var(--font-display);font-weight:600;font-size:15px;margin-bottom:2px;}
+.set-card-desc{color:var(--ink-3);font-size:var(--t-xs);margin-bottom:14px;}
+.set-card-action{margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline);}
+
+.set-plan{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;}
+.set-plan-left{min-width:0;}
+.set-plan-badge{display:inline-block;font-family:var(--font-mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-weak-line);padding:3px 8px;border-radius:5px;margin-bottom:10px;}
+.set-plan-name{font-family:var(--font-display);font-weight:600;font-size:21px;letter-spacing:-.02em;}
+.set-plan-desc{color:var(--ink-3);font-size:var(--t-sm);margin-top:6px;max-width:52ch;}
+.set-plan-price{display:flex;align-items:baseline;gap:4px;flex:none;}
+.set-plan-amount{font-family:var(--font-display);font-weight:600;font-size:30px;letter-spacing:-.02em;}
+.set-plan-cycle{color:var(--ink-4);font-size:var(--t-sm);}
+
+.set-btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink);
+  padding:8px 14px;border-radius:7px;font-size:var(--t-sm);font-weight:600;transition:border-color var(--dur-1),background var(--dur-1);}
+.set-btn:hover{border-color:var(--ink-4);}
+.set-btn--primary{background:var(--primary);color:var(--on-primary);border-color:transparent;}
+.set-btn--primary:hover{filter:brightness(1.12);}
+.set-btn--ghost{background:transparent;border-color:transparent;color:var(--ink-2);}
+.set-btn--ghost:hover{background:var(--pearl);}
+.set-static{font-size:var(--t-sm);color:var(--ink-2);}
+.set-static--muted{color:var(--ink-4);font-size:var(--t-xs);}
+
+.set-usage-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:4px 0 16px;}
+@media(max-width:680px){.set-usage-grid{grid-template-columns:repeat(2,1fr);}}
+.set-usage{background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-md);padding:14px;}
+.set-usage-ico{display:inline-flex;width:26px;height:26px;align-items:center;justify-content:center;border-radius:6px;
+  background:var(--pearl);color:var(--ink-3);margin-bottom:10px;}
+.set-usage-ico svg{width:15px;height:15px;}
+.set-usage-num{font-family:var(--font-display);font-weight:600;font-size:20px;letter-spacing:-.01em;}
+.set-usage-of{font-family:var(--font-sans);font-weight:500;font-size:var(--t-xs);color:var(--ink-4);}
+.set-usage-label{color:var(--ink-3);font-size:var(--t-xs);margin-top:2px;}
+
+.set-row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:11px 0;border-bottom:1px solid var(--hairline);}
+.set-row:last-child{border-bottom:none;}
+.set-row-l{display:flex;flex-direction:column;gap:2px;}
+.set-row-label{font-size:var(--t-sm);font-weight:500;}
+.set-row-help{font-size:var(--t-xs);color:var(--ink-4);}
+.set-hint{margin-top:12px;color:var(--ink-4);font-size:var(--t-xs);}
+
+/* Plan picker overlay (PlanSelection) */
+.plan-overlay{position:fixed;inset:0;z-index:1000;background:var(--canvas);overflow:auto;display:none;}
+.plan-overlay.is-open{display:block;}
+.plan-shell{min-height:100%;padding:clamp(20px,4vw,56px);display:flex;flex-direction:column;align-items:center;}
+.plan-topbar{width:100%;max-width:1120px;display:flex;align-items:center;justify-content:space-between;margin-bottom:clamp(20px,4vw,40px);}
+.plan-textbtn{background:none;border:none;cursor:pointer;font:inherit;font-size:var(--t-sm);font-weight:500;color:var(--ink-3);}
+.plan-textbtn:hover{color:var(--accent);text-decoration:underline;text-underline-offset:2px;}
+.plan-head{width:100%;max-width:1120px;margin-bottom:clamp(20px,3vw,32px);}
+.plan-eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:var(--t-xs);
+  letter-spacing:.05em;text-transform:uppercase;color:var(--ink-4);margin-bottom:var(--s-3);}
+.plan-eyebrow::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);}
+.plan-title{font-family:var(--font-display);font-weight:500;font-size:clamp(28px,4vw,40px);line-height:1.02;letter-spacing:-.03em;}
+.plan-sub{margin:12px 0 0;font-size:var(--t-body);color:var(--ink-3);max-width:60ch;}
+.plan-grid{width:100%;max-width:1120px;display:grid;grid-template-columns:repeat(4,1fr);gap:16px;}
+@media(max-width:1000px){.plan-grid{grid-template-columns:repeat(2,1fr);}}
+@media(max-width:560px){.plan-grid{grid-template-columns:1fr;}}
+.plan-card{position:relative;display:flex;flex-direction:column;background:var(--canvas);
+  border:1px solid var(--hairline-strong);border-radius:var(--r-lg);padding:22px 20px;transition:border-color var(--dur-2),box-shadow var(--dur-2);}
+.plan-card--featured{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset;}
+.plan-card--selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset;}
+.plan-badge{position:absolute;top:-10px;left:20px;background:var(--accent);color:#fff;
+  font-family:var(--font-mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;padding:4px 8px;border-radius:6px;}
+.plan-card-name{font-family:var(--font-display);font-weight:600;font-size:20px;}
+.plan-card-blurb{margin-top:4px;font-size:var(--t-xs);color:var(--ink-4);min-height:30px;}
+.plan-card-price{margin:12px 0 4px;display:flex;align-items:baseline;gap:4px;}
+.plan-card-amt{font-family:var(--font-display);font-weight:600;font-size:30px;letter-spacing:-.02em;}
+.plan-card-per{font-size:var(--t-sm);color:var(--ink-4);}
+.plan-feats{list-style:none;margin:14px 0 18px;padding:0;display:flex;flex-direction:column;gap:9px;flex:1;}
+.plan-feats li{font-size:var(--t-sm);color:var(--ink-2);padding-left:22px;position:relative;line-height:1.35;}
+.plan-feats li::before{content:"✓";position:absolute;left:0;top:0;color:var(--success);font-weight:700;font-size:12px;}
+.plan-feats li.is-off{color:var(--ink-4);}
+.plan-feats li.is-off::before{content:"—";color:var(--ink-4);font-weight:400;}
+.plan-feats li.plan-feat-muted{color:var(--ink-4);font-size:var(--t-xs);}
+.plan-feats li.plan-feat-muted::before{content:"";}
+.plan-cta{width:100%;height:42px;padding:0 14px;font:inherit;font-size:var(--t-sm);font-weight:600;cursor:pointer;
+  color:var(--ink);background:var(--canvas);border:1px solid var(--hairline-strong);border-radius:7px;
+  transition:border-color var(--dur-2),background var(--dur-2),filter var(--dur-2);}
+.plan-cta:hover:not(:disabled){border-color:var(--ink-4);}
+.plan-cta--primary{color:var(--on-primary);background:var(--primary);border-color:transparent;}
+.plan-cta--primary:hover:not(:disabled){filter:brightness(1.15);}
+.plan-cta:disabled{opacity:.55;cursor:default;}
+
+/* toast */
+.toast-wrap{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:var(--z-toast);display:flex;flex-direction:column;gap:8px;align-items:center;}
+.toast{background:var(--primary);color:var(--on-primary);padding:10px 16px;border-radius:var(--r-sm);font-size:var(--t-sm);font-weight:500;
+  box-shadow:var(--shadow-modal);animation:tin .25s var(--ease-out);}
+@keyframes tin{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
+
+/* actions panel */
+.actions-panel{max-width:760px;margin:36px 0 0;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
+.actions-summary{display:flex;align-items:center;gap:10px;padding:14px 18px;cursor:pointer;font-weight:600;font-size:var(--t-sm);list-style:none;}
+.actions-summary::-webkit-details-marker{display:none;}
+.actions-summary .tw{transition:transform var(--dur-2);}
+details[open] .actions-summary .tw{transform:rotate(90deg);}
+.actions-body{padding:0 18px 18px;font-size:var(--t-sm);color:var(--ink-2);}
+.actions-body h4{font-size:var(--t-xs);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-4);margin:16px 0 8px;}
+.actions-body ul{margin:0 0 8px;padding-left:18px;}
+.actions-body li{margin-bottom:6px;line-height:1.5;}
+.actions-body code{font-family:var(--font-mono);font-size:11px;background:var(--pearl);border:1px solid var(--hairline);border-radius:4px;padding:1px 5px;color:var(--accent);}
+.seg{display:inline-flex;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);overflow:hidden;}
+.seg button{border:none;background:transparent;color:var(--ink-3);padding:6px 12px;font-size:var(--t-xs);font-weight:600;}
+.seg button.is-active{background:var(--accent-weak);color:var(--accent);}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ───────── top bar ───────── -->
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span> Atmos <span class="eyebrow" style="margin-left:6px">Settings · Billing</span></div>
+    <div class="topbar-right">
+      <span class="chip" id="ws-chip" title="The workspace the plan & usage are scoped to. Owner manages billing.">⬡ Jiffy Shirts</span>
+      <button class="btn" id="theme-toggle" title="Toggle dark / light theme (local only)">🌙 Theme</button>
+    </div>
+  </header>
+
+  <!-- ───────── settings shell: left rail + content ───────── -->
+  <div class="set-page">
+    <!-- left rail (SettingsPage CATEGORIES) -->
+    <nav class="set-rail" aria-label="Settings sections">
+      <div class="set-rail-group">
+        <div class="set-rail-eyebrow">Account</div>
+        <button class="set-rail-item" data-pane="profile" title="Account → Profile pane (display name, email change, delete account)"><span class="ri">👤</span> Profile</button>
+        <button class="set-rail-item" data-pane="security" title="Login &amp; security pane — change password, active sessions"><span class="ri">🔒</span> Login &amp; security</button>
+        <button class="set-rail-item" data-pane="notifications" title="Notification preferences (localStorage)"><span class="ri">🔔</span> Notifications</button>
+      </div>
+      <div class="set-rail-group">
+        <div class="set-rail-eyebrow">Workspace</div>
+        <button class="set-rail-item" data-pane="workspace" title="Workspace → General (rename, description, switcher, leave/delete)"><span class="ri">▦</span> General</button>
+        <button class="set-rail-item" data-pane="members" title="Members &amp; roles — embeds TeamPage"><span class="ri">👥</span> Members &amp; roles</button>
+        <button class="set-rail-item" data-pane="invites" title="Invitations — invite code, regenerate"><span class="ri">✉</span> Invitations</button>
+        <button class="set-rail-item is-active" data-pane="billing" title="Plan &amp; usage — THIS PAGE (nav id: billing → SettingsPage on the billing pane)"><span class="ri">▭</span> Plan &amp; usage</button>
+      </div>
+      <div class="set-rail-group">
+        <div class="set-rail-eyebrow">Preferences</div>
+        <button class="set-rail-item" data-pane="appearance" title="Appearance — theme cards, sidebar default"><span class="ri">◑</span> Appearance</button>
+        <button class="set-rail-item" data-pane="chat" title="Chat &amp; AI — default model / thinking / effort"><span class="ri">✦</span> Chat &amp; AI</button>
+      </div>
+    </nav>
+
+    <!-- content -->
+    <main class="set-content">
+      <div class="set-section">
+        <div class="pane-head">
+          <div class="pane-eyebrow">Workspace</div>
+          <h1 class="pane-title" id="pane-title">Plan &amp; usage</h1>
+          <p class="pane-desc">Your plan and how much of Atmos you're using.</p>
+        </div>
+
+        <!-- account-mode segmented control (recreates the 4 render branches of BillingPane) -->
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:18px;flex-wrap:wrap">
+          <span class="set-static--muted" title="Demo control — recreates the 4 conditional render branches inside BillingPane (SettingsPage.js).">render branch:</span>
+          <div class="seg" id="mode-seg">
+            <button data-mode="owner" class="is-active" title="enabled + billing on + you OWN the workspace → the full plan + usage picker">Owner (metered)</button>
+            <button data-mode="member" title="enabled + billing on + you're a MEMBER → read-only 'Your seat' card">Member (seat)</button>
+            <button data-mode="bypass" title="summary.bypass — BILLING_BYPASS_EMAILS / internal test account → unlimited, no metering">Testing (bypass)</button>
+            <button data-mode="disabled" title="BILLING_ENABLED=0 self-hosted → original unlimited self-hosted card">Self-hosted (off)</button>
+          </div>
+        </div>
+
+        <div id="pane-root"><!-- BillingPane render slot --></div>
+
+        <p class="set-hint">Payments aren't wired yet — selecting a plan applies it immediately for testing. Stripe checkout drops in here later.</p>
+      </div>
+
+      <!-- What this page does -->
+      <details class="actions-panel">
+        <summary class="actions-summary"><span class="tw">▸</span> What this page does (actions &amp; data flow)</summary>
+        <div class="actions-body">
+          <p>The <b>Billing</b> nav item opens <code>SettingsPage</code> on the <code>billing</code> pane (the <code>BillingPane</code> component). It renders one of four conditional branches based on the account's billing state — toggle them above to compare.</p>
+
+          <h4>Inner sections / render branches</h4>
+          <ul>
+            <li><b>Owner · metered</b> — the full pane: current-plan card, 4 live usage meters (workspaces / seats / signals today / scrapes today) drawn as bars vs caps, a Plan-features list, and a <b>Change plan</b> button that opens the <code>PlanSelection</code> tier-comparison overlay.</li>
+            <li><b>Member · seat</b> — non-owners hold a seat (Max / Power), not a plan; a read-only seat card, no picker.</li>
+            <li><b>Testing · bypass</b> — internal accounts (<code>BILLING_BYPASS_EMAILS</code> / admin flag) bypass billing; "Internal · unlimited (test)" card, every limit waived, no Change-plan button.</li>
+            <li><b>Self-hosted · off</b> — <code>BILLING_ENABLED=0</code>; the original "Atmos · Self-hosted, $0/mo" card, unlimited &amp; unmetered.</li>
+          </ul>
+
+          <h4>Key buttons &amp; what they trigger</h4>
+          <ul>
+            <li><b>Change plan / Choose a plan</b> → opens <code>PlanSelection</code> overlay → on tier click calls <code>billingApi.selectPlan(key)</code> → <code>POST /api/billing/select {plan}</code> (MOCK checkout, no Stripe) → returns the refreshed session payload <code>{user, workspaces, active_workspace_id, billing}</code> → <code>applyPayload()</code> updates the app + the pane reloads its summary.</li>
+            <li><b>Choose &lt;Tier&gt;</b> (in the picker) → same <code>selectPlan</code>; the current plan's button is disabled and labelled "Current plan".</li>
+            <li><b>Cancel</b> (picker top bar) → <code>onClose()</code> closes the overlay without changing the plan.</li>
+            <li><b>Set seat type</b> (owner-only, on members elsewhere) → <code>billingApi.setSeatType(user_id, 'chat'|'power')</code> → <code>POST /api/billing/members/seat-type</code>.</li>
+          </ul>
+
+          <h4>Data sources</h4>
+          <ul>
+            <li><code>lib/billingApi.js</code> → <code>GET /api/billing/summary</code> (plan + live usage + can_manage_billing + is_workspace_owner + seat_type + enabled/bypass), <code>GET /api/billing/plans</code> (selectable tier catalog), <code>POST /api/billing/select</code>, <code>POST /api/billing/members/seat-type</code>.</li>
+            <li>Falls back to <code>session.billing</code> (the payload the app root already holds) before the summary loads.</li>
+            <li>Plan tiers come from the backend <code>billing/plans.py</code> (<code>starter / growth / build / enterprise</code> + the hidden <code>internal</code>). Usage caps &amp; metering live in <code>billing/entitlements.py</code> — workspaces / seats / signals_per_day are hard-capped (fail-closed); scrapes are metered with no cap.</li>
+          </ul>
+
+          <h4>Graphs / visualizations</h4>
+          <ul>
+            <li>4 inline <b>usage meter bars</b> (hand-rolled): <code>width = used/limit</code>, turns red ≥ 90% (matches <code>_pct()</code> in BillingPane). "Unlimited" caps draw no bar.</li>
+            <li>The <code>PlanSelection</code> overlay is a <b>4-column tier-comparison grid</b> with a "Most popular" badge on the highlighted tier.</li>
+          </ul>
+          <p style="color:var(--ink-4)"><b>Mock note:</b> all data here is in-memory. No Stripe — <code>selectPlan</code> just assigns the tier and returns a fresh session. This map is a faithful, clickable recreation of the real surface.</p>
+        </div>
+      </details>
+    </main>
+  </div>
+</div>
+
+<!-- ───────── PlanSelection overlay ───────── -->
+<div class="plan-overlay" id="plan-overlay" role="dialog" aria-modal="true" aria-label="Choose a plan">
+  <div class="plan-shell">
+    <div class="plan-topbar">
+      <div class="brand"><span class="dot"></span> Atmos</div>
+      <button class="plan-textbtn" id="plan-cancel" title="onClose() — close the picker without changing the plan">Cancel</button>
+    </div>
+    <header class="plan-head">
+      <span class="plan-eyebrow">Choose a plan</span>
+      <h1 class="plan-title">Change your plan</h1>
+      <p class="plan-sub">Switch tiers anytime. Downgrades keep your data — you just can't exceed the new limits.</p>
+    </header>
+    <div class="plan-grid" id="plan-grid"><!-- tier cards --></div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toast-wrap"></div>
+
+<script>
+/* ============================== MOCK DATA ============================== */
+// billing/plans.py tier catalog (the 4 selectable tiers).
+const PLANS = [
+  { key:'starter', name:'Starter', blurb:'For a solo PM getting started.',
+    platform_fee:199, max_workspaces:1, max_seats:1, signals_per_day:100000,
+    signal_overage_per_m:50, scraping:'payg', custom_integrations:false, sso:false,
+    sla:'Best effort', support:'In-app · 24h', highlight:false },
+  { key:'growth', name:'Growth', blurb:'For a growing product team.',
+    platform_fee:899, max_workspaces:2, max_seats:50, signals_per_day:1000000,
+    signal_overage_per_m:40, scraping:'payg', custom_integrations:false, sso:false,
+    sla:'99%', support:'Priority · 6h', highlight:true },
+  { key:'build', name:'Build', blurb:'For scaling orgs with multiple squads.',
+    platform_fee:2199, max_workspaces:3, max_seats:100, signals_per_day:5000000,
+    signal_overage_per_m:30, scraping:'payg', custom_integrations:false, sso:false,
+    sla:'99.5%', support:'Priority + CSM', highlight:false },
+  { key:'enterprise', name:'Enterprise', blurb:'Custom scale, security, and support.',
+    platform_fee:11000, max_workspaces:null, max_seats:null, signals_per_day:null,
+    signal_overage_per_m:null, scraping:'unlimited', custom_integrations:true, sso:true,
+    sla:'99.9%+ credits', support:'24/7 custom', highlight:false },
+];
+const INTERNAL_PLAN = { key:'internal', name:'Internal · unlimited (test)',
+  blurb:'Testing account — all limits bypassed.', platform_fee:0,
+  max_workspaces:null, max_seats:null, signals_per_day:null, signal_overage_per_m:null,
+  scraping:'unlimited', custom_integrations:true, sso:true, sla:'—', support:'—' };
+
+// session.billing-style state. Default account = OWNER on the Growth plan.
+let STATE = {
+  mode:'owner',            // owner | member | bypass | disabled
+  planKey:'growth',
+  seatType:'power',        // for member branch
+  usage:{ workspaces:1, seats:34, signals_today:742000, scrapes_today:18 },
+};
+
+/* ============================== HELPERS ============================== */
+function fmtNum(n){
+  if(n==null) return 'Unlimited';
+  if(n>=1000000) return (n/1000000)+'M';
+  if(n>=1000) return (n/1000).toLocaleString()+'K';
+  return n.toLocaleString();
+}
+function limitLabel(v){ return v==null ? 'Unlimited' : fmtNum(v); }
+function pct(used,limit){ if(limit==null||!limit) return 0; return Math.min(100, Math.round((Number(used||0)/limit)*100)); }
+function planByKey(k){ return PLANS.find(p=>p.key===k) || INTERNAL_PLAN; }
+function toast(msg){
+  const w=document.getElementById('toast-wrap');
+  const t=document.createElement('div'); t.className='toast'; t.textContent=msg;
+  w.appendChild(t); setTimeout(()=>t.remove(),2600);
+}
+function ico(name){
+  const P={
+    'i-grid':'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    'i-users':'<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 0 1 0 5.5"/><path d="M21 20c0-2.6-1.7-4.8-4-5.6"/>',
+    'i-activity':'<path d="M3 12h4l3 8 4-16 3 8h4"/>',
+    'i-globe':'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"/>',
+  };
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+(P[name]||'')+'</svg>';
+}
+
+/* ============================== RENDER: BillingPane ============================== */
+function render(){
+  const root=document.getElementById('pane-root');
+  const title=document.getElementById('pane-title');
+  const m=STATE.mode;
+
+  // ---- self-hosted (billing disabled) ----
+  if(m==='disabled'){
+    title.textContent='Plan & usage';
+    root.innerHTML = card(`
+      <div class="set-plan">
+        <div class="set-plan-left">
+          <span class="set-plan-badge">Current plan</span>
+          <div class="set-plan-name">Atmos · Self-hosted</div>
+          <p class="set-plan-desc">Billing is disabled on this deployment — all features are unlimited and unmetered.</p>
+        </div>
+        <div class="set-plan-price"><span class="set-plan-amount">$0</span><span class="set-plan-cycle">/ month</span></div>
+      </div>`);
+    return;
+  }
+
+  // ---- member (seat, not a plan) ----
+  if(m==='member'){
+    title.textContent='Your seat';
+    const power = STATE.seatType==='power';
+    root.innerHTML = card(`
+      <div class="set-plan">
+        <div class="set-plan-left">
+          <span class="set-plan-badge">Your seat</span>
+          <div class="set-plan-name">${power?'Power seat':'Max seat'}</div>
+          <p class="set-plan-desc">${power
+            ? 'Data, dashboards, and the knowledge graph. Your seat does not include AI chat or investigations — ask an owner or admin for a Max seat to unlock them.'
+            : 'Full access — AI chat, investigations, data, dashboards, and the knowledge graph.'}</p>
+        </div>
+      </div>`)
+      + `<div style="display:flex;gap:8px;align-items:center;margin:14px 0 0">
+           <span class="set-static--muted">demo seat toggle:</span>
+           <div class="seg" id="seat-seg">
+             <button data-seat="power" class="${power?'is-active':''}" title="Power seat — data/dashboards/KG only">Power</button>
+             <button data-seat="chat" class="${!power?'is-active':''}" title="Max seat — full access incl. AI chat &amp; investigations">Max</button>
+           </div>
+         </div>
+         <p class="set-hint">You're a member of this workspace — the owner manages the plan and billing. You hold a seat, with nothing to pay.</p>`;
+    document.getElementById('seat-seg').addEventListener('click',e=>{
+      const b=e.target.closest('button'); if(!b) return;
+      STATE.seatType=b.dataset.seat; render(); toast('Seat view → '+(STATE.seatType==='power'?'Power':'Max'));
+    });
+    return;
+  }
+
+  // ---- owner / bypass (the full pane) ----
+  title.textContent='Plan & usage';
+  const bypass = (m==='bypass');
+  const plan = bypass ? INTERNAL_PLAN : planByKey(STATE.planKey);
+  const usage = STATE.usage;
+
+  const rows = [
+    { label:'Workspaces owned', used:usage.workspaces, limit:bypass?null:plan.max_workspaces, icon:'i-grid' },
+    { label:'Seats',            used:usage.seats,       limit:bypass?null:plan.max_seats,      icon:'i-users' },
+    { label:'Signals today',    used:usage.signals_today, limit:bypass?null:plan.signals_per_day, icon:'i-activity' },
+    { label:'Scrapes today',    used:usage.scrapes_today, limit:null, icon:'i-globe' },
+  ];
+
+  let html = card(`
+    <div class="set-plan">
+      <div class="set-plan-left">
+        <span class="set-plan-badge">${bypass?'Testing account':'Current plan'}</span>
+        <div class="set-plan-name">${bypass?'Internal · unlimited (test)':'Atmos · '+plan.name}</div>
+        <p class="set-plan-desc">${bypass
+          ? 'This account bypasses billing — every limit is waived and nothing is metered or charged.'
+          : (plan.blurb||'Your current plan.')}</p>
+      </div>
+      <div class="set-plan-price">
+        <span class="set-plan-amount">$${(plan.platform_fee||0).toLocaleString()}</span>
+        <span class="set-plan-cycle">/ month</span>
+      </div>
+    </div>
+    ${bypass ? '' : `<div class="set-card-action">
+        <button class="set-btn set-btn--primary" id="change-plan-btn"
+          title="POST /api/billing/select via billingApi.selectPlan — opens the PlanSelection tier picker">${STATE.planKey?'Change plan':'Choose a plan'}</button>
+      </div>`}
+  `);
+
+  // usage meters
+  html += `<div class="set-usage-grid">` + rows.map(u=>{
+    const p = pct(u.used,u.limit);
+    const barColor = p>=90 ? 'var(--danger,#b30000)' : 'var(--accent)';
+    return `<div class="set-usage" title="${u.label}: ${u.used==null?'—':fmtNum(u.used)} of ${limitLabel(u.limit)}${u.limit!=null?' ('+p+'%)':''}">
+      <span class="set-usage-ico">${ico(u.icon)}</span>
+      <div class="set-usage-num">${u.used==null?'':fmtNum(u.used)}<span class="set-usage-of"> / ${limitLabel(u.limit)}</span></div>
+      <div class="set-usage-label">${u.label}</div>
+      ${u.limit!=null ? `<div style="height:5px;margin-top:8px;border-radius:4px;background:var(--hairline);overflow:hidden">
+        <div style="height:100%;width:${p}%;background:${barColor};transition:width .35s var(--ease-out)"></div></div>` : ''}
+    </div>`;
+  }).join('') + `</div>`;
+
+  // plan features (owner, non-bypass)
+  if(!bypass && plan){
+    html += `<div class="set-card">
+      <div class="set-card-title">Plan features</div>
+      <div class="set-card-desc">What's included on your current plan.</div>
+      ${featRow('Web scraping', plan.scraping==='unlimited'?'Unlimited':'Pay-as-you-go')}
+      ${featRow('Custom integrations', plan.custom_integrations?'Included':'Enterprise only')}
+      ${featRow('SSO / SCIM', plan.sso?'Included':'Enterprise only')}
+      ${featRow('Signal overage', plan.signal_overage_per_m?('$'+plan.signal_overage_per_m+' / million'):'Negotiated')}
+      ${featRow('Support', plan.support+' · SLA '+plan.sla)}
+    </div>`;
+  }
+
+  root.innerHTML = html;
+  const cb=document.getElementById('change-plan-btn');
+  if(cb) cb.addEventListener('click',openPicker);
+}
+function card(inner){ return `<div class="set-card">${inner}</div>`; }
+function featRow(label,val){
+  return `<div class="set-row"><div class="set-row-l"><span class="set-row-label">${label}</span></div>
+    <span class="set-static">${val}</span></div>`;
+}
+
+/* ============================== PlanSelection picker ============================== */
+function buildPicker(){
+  const grid=document.getElementById('plan-grid');
+  grid.innerHTML = PLANS.map(p=>{
+    const isCurrent = (STATE.planKey===p.key);
+    const feats = [
+      `<li><b>${p.max_workspaces==null?'Unlimited workspaces':p.max_workspaces+' workspace'+(p.max_workspaces===1?'':'s')}</b></li>`,
+      `<li>${p.max_seats==null?'Unlimited seats':p.max_seats+' seat'+(p.max_seats===1?'':'s')}</li>`,
+      `<li>${fmtNum(p.signals_per_day)} signals / day</li>`,
+      `<li>${p.signal_overage_per_m?('$'+p.signal_overage_per_m+'/M overage'):'Custom overage'}</li>`,
+      `<li>${p.scraping==='unlimited'?'Unlimited scraping':'Pay-as-you-go scraping'}</li>`,
+      `<li class="${p.custom_integrations?'is-on':'is-off'}">Custom integrations</li>`,
+      `<li class="${p.sso?'is-on':'is-off'}">SSO / SCIM</li>`,
+      `<li class="plan-feat-muted">${p.support}</li>`,
+    ].join('');
+    return `<div class="plan-card${p.highlight?' plan-card--featured':''}${isCurrent?' plan-card--selected':''}" data-plan="${p.key}">
+      ${p.highlight?'<div class="plan-badge">Most popular</div>':''}
+      <div class="plan-card-name">${p.name}</div>
+      <div class="plan-card-blurb">${p.blurb}</div>
+      <div class="plan-card-price"><span class="plan-card-amt">$${(p.platform_fee||0).toLocaleString()}</span><span class="plan-card-per">/mo</span></div>
+      <ul class="plan-feats">${feats}</ul>
+      <button class="plan-cta${p.highlight?' plan-cta--primary':''}" data-choose="${p.key}" ${isCurrent?'disabled':''}
+        title="billingApi.selectPlan('${p.key}') → POST /api/billing/select — assigns this tier (mock checkout)">
+        ${isCurrent?'Current plan':'Choose '+p.name}</button>
+    </div>`;
+  }).join('');
+  grid.querySelectorAll('[data-choose]').forEach(b=>{
+    b.addEventListener('click',()=>{
+      const key=b.dataset.choose;
+      b.textContent='Selecting…'; b.disabled=true;
+      // MOCK: billingApi.selectPlan(key) → POST /api/billing/select → refreshed session
+      setTimeout(()=>{
+        STATE.planKey=key;
+        closePicker();
+        render();
+        toast('Plan changed → '+planByKey(key).name+'  ·  POST /api/billing/select');
+      },480);
+    });
+  });
+}
+function openPicker(){
+  buildPicker();
+  document.getElementById('plan-overlay').classList.add('is-open');
+  document.body.style.overflow='hidden';
+}
+function closePicker(){
+  document.getElementById('plan-overlay').classList.remove('is-open');
+  document.body.style.overflow='';
+}
+document.getElementById('plan-cancel').addEventListener('click',closePicker);
+document.getElementById('plan-overlay').addEventListener('click',e=>{ if(e.target.id==='plan-overlay') closePicker(); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') closePicker(); });
+
+/* ============================== mode segmented control ============================== */
+document.getElementById('mode-seg').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  document.querySelectorAll('#mode-seg button').forEach(x=>x.classList.toggle('is-active', x===b));
+  STATE.mode=b.dataset.mode; render();
+  const labels={owner:'Owner (metered)',member:'Member (seat)',bypass:'Testing (bypass)',disabled:'Self-hosted (off)'};
+  toast('Render branch → '+labels[STATE.mode]);
+});
+
+/* ============================== left rail (decorative pane switch) ============================== */
+document.querySelectorAll('.set-rail-item').forEach(it=>{
+  it.addEventListener('click',()=>{
+    if(it.dataset.pane==='billing') return; // already here
+    toast('Real app: SettingsPage → "'+it.textContent.trim()+'" pane (this map covers only Plan & usage)');
+  });
+});
+
+/* ============================== theme toggle ============================== */
+document.getElementById('theme-toggle').addEventListener('click',()=>{
+  const html=document.documentElement;
+  const dark = html.getAttribute('data-theme')==='dark';
+  html.setAttribute('data-theme', dark?'light':'dark');
+  document.getElementById('theme-toggle').textContent = dark?'☀️ Theme':'🌙 Theme';
+});
+
+/* ============================== boot ============================== */
+render();
+</script>
+</body>
+</html>

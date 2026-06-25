@@ -190,6 +190,10 @@ def _decompose_fallback(sol):
              "rationale": "Build the chosen solution.", "dev_hours": h, "dev_hours_meta": hm}]
 
 
+_DRAFT_NOTE = ("The AI analysed the investigation evidence and your chosen solution, and proposed these tasks. "
+               "Edit, add, or remove — technical tasks will analyse the codebase once you create them.")
+
+
 def _decompose_solution(it, sol):
     """The MOVE-TO-ACT brain: ONE LLM call that sees the FULL initiative knowledge (the aggregated investigation
     METADATA — never raw rows — + hypotheses + the chosen solution + its sub-clusters/signals) and decomposes the
@@ -717,15 +721,26 @@ def register(app):
     @app.post("/api/act/{iid}/draft-tasks")
     def act_draft(iid: str):
         """The AI task plan for Move-to-Act: the LLM analyses the investigation metadata + the chosen solution +
-        its sub-clusters and decomposes it into the right set of TYPED tasks (variable count). For review."""
+        its sub-clusters and decomposes it into the right set of TYPED tasks (variable count). For review.
+        CACHED on the meta per chosen-solution so it is NOT recomputed on every window/tab re-mount — only
+        re-drafted when the chosen solution changes (the cache is cleared on a solution switch via reset_act)."""
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
         sol = store.chosen_solution(iid)
+        sid = (sol or {}).get("id") or ""
+        meta = store.get_meta(iid) or {}
+        cache = meta.get("draft_cache") if isinstance(meta.get("draft_cache"), dict) else {}
+        if cache.get("tasks") and cache.get("solution_id") == sid:     # same solution → serve the cached plan
+            return {"ok": True, "tasks": cache["tasks"], "from_solution": sid,
+                    "source": cache.get("source") or "cache", "cached": True, "note": _DRAFT_NOTE}
         tasks, source = _decompose_solution(it, sol)
-        return {"ok": True, "tasks": tasks, "from_solution": (sol or {}).get("id") or "", "source": source,
-                "note": "The AI analysed the investigation evidence and your chosen solution, and proposed these "
-                        "tasks. Edit, add, or remove — technical tasks will analyse the codebase once you create them."}
+        if meta:                                                       # cache it (Act is started → meta exists)
+            try:
+                store.upsert_meta(iid, {"draft_cache": {"solution_id": sid, "tasks": tasks, "source": source}})
+            except Exception as e:
+                print("[act] draft cache write failed:", e)
+        return {"ok": True, "tasks": tasks, "from_solution": sid, "source": source, "cached": False, "note": _DRAFT_NOTE}
 
     @app.get("/api/act/{iid}/tasks")
     def act_list_tasks(iid: str):

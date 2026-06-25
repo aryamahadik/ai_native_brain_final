@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Atmos · Help &amp; docs (placeholder map)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+<style>
+/* ===== inlined _theme.css (verbatim) ===== */
+:root{
+  --primary:#17171c; --on-primary:#ffffff; --cohere-black:#000; --deep-green:#003c33;
+  --navy:#071829; --coral:#ff7759; --coral-soft:#ffad9b;
+  --accent:#1863dc; --accent-bright:#4c6ee6; --accent-on-dark:#6f93ee;
+  --accent-weak:#f1f5ff; --accent-weak-line:#d8e2fb;
+  --user-bubble:#f1f5ff; --user-bubble-line:#dde7fb;
+  --success:#1d7a48; --success-weak:#edfce9; --warning:#b5781d; --warning-weak:#f6ecd9;
+  --danger:#b30000; --danger-weak:#fbe9e9; --info:var(--accent); --info-weak:var(--accent-weak);
+  --ink:#212121; --ink-2:#3d3d42; --ink-3:#616161; --ink-4:#93939f; --slate:#75758a; --ink-disabled:#b8b8c0;
+  --canvas:#ffffff; --parchment:#fafafa; --pearl:#f4f4f2; --stone:#eeece7;
+  --pale-green:#edfce9; --pale-blue:#f1f5ff; --sunken:#eeece7;
+  --hairline:#e5e7eb; --hairline-strong:#d9d9dd; --hairline-soft:rgba(0,0,0,.04); --card-border:#f2f2f2;
+  --tile-1:#17171c; --tile-2:#003c33; --tile-3:#071829; --void:#000; --on-dark:#fff; --on-dark-muted:#a9b0b8;
+  --shadow-product:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.06);
+  --shadow-pop:0 2px 10px -2px rgba(15,18,25,.10),0 1px 4px -2px rgba(15,18,25,.06);
+  --shadow-modal:0 24px 60px -12px rgba(10,14,22,.22),0 8px 22px -10px rgba(10,14,22,.14);
+  --ring:0 0 0 3px rgba(76,110,230,.30);
+  --r-xs:3px; --r-sm:6px; --r-md:8px; --r-lg:10px; --r-xl:12px; --r-pill:9999px;
+  --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px; --s-6:32px; --s-7:48px; --s-8:64px; --s-9:80px;
+  --font-sans:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"Space Mono","JetBrains Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --font-display:"Space Grotesk","Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --t-hero:56px; --t-display:40px; --t-title:28px; --t-subtitle:21px; --t-lead:19px;
+  --t-body:16px; --t-sm:14px; --t-xs:12px; --t-2xs:11px;
+  --ease:cubic-bezier(.4,0,.2,1); --ease-out:cubic-bezier(.16,1,.3,1); --ease-spring:cubic-bezier(.34,1.56,.64,1);
+  --dur-1:.12s; --dur-2:.2s; --dur-3:.32s; --dur-4:.5s;
+  --z-nav:100; --z-sticky:200; --z-dropdown:300; --z-tooltip:400; --z-modal:500; --z-toast:600; --z-palette:700;
+  color-scheme:light;
+}
+[data-theme="dark"]{
+  --primary:#ece9e2; --on-primary:#221f1b; --coral:#ff8a70;
+  --accent:#7ba0f0; --accent-bright:#97b3f6; --accent-on-dark:#97b3f6;
+  --accent-weak:#1f2a40; --accent-weak-line:#2d3b58; --user-bubble:#1f2a40; --user-bubble-line:#2d3b58;
+  --success-weak:#1a2a1f; --warning-weak:#2d2716; --danger-weak:#321c19;
+  --ink:#e7e4dd; --ink-2:#c2bfb6; --ink-3:#95918a; --ink-4:#6c6860; --slate:#837e76; --ink-disabled:#555149;
+  --canvas:#22211e; --parchment:#1c1b18; --pearl:#2a2824; --stone:#2a2824; --sunken:#1c1b18;
+  --hairline:#34312b; --hairline-strong:#453f38; --hairline-soft:rgba(255,251,244,.05); --card-border:#2c2924;
+  --shadow-pop:0 4px 16px -2px rgba(0,0,0,.42),0 2px 6px -2px rgba(0,0,0,.32);
+  --shadow-modal:0 24px 60px -12px rgba(0,0,0,.52),0 8px 22px -10px rgba(0,0,0,.42);
+  --ring:0 0 0 3px rgba(123,160,240,.32); color-scheme:dark;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{background:var(--canvas);color:var(--ink);font-family:var(--font-sans);font-size:var(--t-body);line-height:1.5;-webkit-font-smoothing:antialiased;}
+h1,h2,h3,h4{font-family:var(--font-display);color:var(--ink);margin:0;line-height:1.15;}
+a{color:var(--accent);text-decoration:none;}
+button{font-family:inherit;cursor:pointer;}
+.eyebrow{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--ink-4);}
+.btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink);padding:8px 14px;border-radius:var(--r-sm);font-size:var(--t-sm);font-weight:600;transition:background var(--dur-1),border-color var(--dur-1);}
+.btn:hover{background:var(--pearl);}
+.btn--primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary);}
+.btn--accent{background:var(--accent);color:#fff;border-color:var(--accent);}
+.btn--ghost{background:transparent;border-color:transparent;}
+.btn--ghost:hover{background:var(--pearl);}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--hairline);border-radius:var(--r-pill);font-size:var(--t-xs);color:var(--ink-3);background:var(--canvas);}
+.card{background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-lg);}
+.input{width:100%;padding:9px 12px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink);font-size:var(--t-sm);font-family:inherit;}
+.input:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring);}
+[data-fn]{position:relative;}
+.fn-note{font-family:var(--font-mono);font-size:10px;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-weak-line);border-radius:var(--r-xs);padding:1px 5px;}
+/* ===== page ===== */
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:12px 28px;border-bottom:1px solid var(--hairline);position:sticky;top:0;background:var(--canvas);z-index:var(--z-sticky);}
+.topbar .brand{font-family:var(--font-display);font-weight:600;font-size:15px;letter-spacing:-.01em;display:flex;gap:10px;align-items:center;}
+.topbar .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--accent);}
+.placeholder-page{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s-1);padding:var(--s-9) var(--s-6) var(--s-7);text-align:center;background:var(--canvas);animation:fadeUp var(--dur-3) var(--ease-out) both;}
+.placeholder-page h2{font-family:var(--font-display);font-size:var(--t-display);font-weight:500;letter-spacing:-.028em;line-height:1.02;color:var(--ink);}
+.placeholder-page p{margin-top:var(--s-2);font-size:var(--t-sm);line-height:1.55;color:var(--ink-3);max-width:34ch;}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:none;}}
+.mockwrap{max-width:980px;margin:0 auto;padding:0 28px 64px;}
+.mockbanner{display:flex;align-items:center;gap:12px;margin:8px 0 28px;padding:11px 16px;border:1px dashed var(--accent-weak-line);background:var(--accent-weak);border-radius:var(--r-md);font-size:var(--t-sm);color:var(--ink-2);}
+.mockbanner b{color:var(--ink);}
+.hero{text-align:center;padding:18px 0 6px;}
+.hero h1{font-size:var(--t-title);font-weight:600;letter-spacing:-.02em;}
+.hero .sub{color:var(--ink-3);font-size:var(--t-sm);margin-top:6px;}
+.searchbox{position:relative;max-width:520px;margin:18px auto 6px;}
+.searchbox input{padding-left:38px;font-size:15px;height:46px;}
+.searchbox .mag{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--ink-4);}
+.cats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:26px 0;}
+.cat{padding:18px;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--canvas);cursor:pointer;transition:border-color .15s,box-shadow .15s;}
+.cat:hover{border-color:var(--accent);box-shadow:var(--shadow-pop);}
+.cat.on{border-color:var(--accent);background:var(--accent-weak);}
+.cat .ico{font-size:22px;}
+.cat h3{font-size:15px;font-weight:600;margin:10px 0 4px;}
+.cat p{font-size:var(--t-xs);color:var(--ink-3);margin:0;}
+.cat .ct{font-family:var(--font-mono);font-size:10px;color:var(--ink-4);margin-top:8px;display:block;}
+.sechead{display:flex;align-items:center;gap:14px;margin:8px 0 14px;}
+.sechead::after{content:"";flex:1;height:1px;background:var(--hairline);}
+.alist{list-style:none;margin:0;padding:0;border:1px solid var(--hairline);border-radius:var(--r-lg);overflow:hidden;}
+.alist li{border-bottom:1px solid var(--hairline-soft);}
+.alist li:last-child{border:none;}
+.arow{display:flex;align-items:center;gap:12px;padding:13px 16px;cursor:pointer;}
+.arow:hover{background:var(--parchment);}
+.arow .tag{font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:.06em;padding:2px 7px;border-radius:var(--r-pill);border:1px solid var(--hairline);color:var(--ink-4);flex:none;}
+.arow .nm{font-size:var(--t-sm);font-weight:500;}
+.arow .ex{color:var(--ink-4);margin-left:auto;}
+.abody{padding:0 16px;max-height:0;overflow:hidden;transition:max-height .25s;font-size:var(--t-sm);color:var(--ink-2);line-height:1.6;}
+.alist li.open .abody{max-height:300px;padding:0 16px 14px;}
+.alist li.open .ex{transform:rotate(90deg);}
+.empty{text-align:center;color:var(--ink-4);padding:30px;font-size:var(--t-sm);}
+.contact{margin-top:26px;padding:20px;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;}
+.foot{max-width:980px;margin:10px auto 60px;padding:0 28px;}
+details.about{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
+details.about summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--t-sm);list-style:none;display:flex;align-items:center;gap:8px;}
+details.about summary::-webkit-details-marker{display:none;}
+details.about summary::before{content:"▸";color:var(--ink-4);}
+details.about[open] summary::before{content:"▾";}
+.about-body{padding:4px 18px 18px;font-size:var(--t-sm);color:var(--ink-2);line-height:1.6;}
+.about-body h4{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:16px 0 6px;}
+.about-body code{font-family:var(--font-mono);font-size:12px;background:var(--pearl);padding:1px 5px;border-radius:3px;color:var(--accent);}
+.about-body ul{margin:4px 0;padding-left:18px;}.about-body li{margin:4px 0;}
+@media(max-width:760px){.cats{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand"><span class="dot"></span>Atmos · <span style="color:var(--ink-3);font-weight:500;">Help &amp; docs</span></div>
+  <button class="btn" id="themeBtn" title="Toggle light/dark — UI-only state in this map">🌙 Theme</button>
+</div>
+
+<!-- ============ FAITHFUL placeholder ============ -->
+<div class="placeholder-page">
+  <h2>Help &amp; docs</h2>
+  <p>Coming soon — this section isn't built yet.</p>
+</div>
+
+<!-- ============ representative mock ============ -->
+<div class="mockwrap">
+  <div class="mockbanner">🧪 <span><b>Representative mock — not in the real app yet.</b> The Help &amp; docs nav id (label "Help &amp; docs") falls through to the generic <code style="font-family:var(--font-mono)">placeholder-page</code> in <code style="font-family:var(--font-mono)">app/page.js</code>. Below is an illustrative help center.</span></div>
+
+  <div class="hero">
+    <span class="eyebrow">Illustrative · support center</span>
+    <h1 style="margin-top:8px">How can we help?</h1>
+    <div class="sub">Search the docs or browse by category</div>
+    <div class="searchbox">
+      <span class="mag">🔎</span>
+      <input class="input" id="docSearch" placeholder="Search help articles…" title="Client-side filter across all mock articles"/>
+    </div>
+  </div>
+
+  <div class="cats" id="cats"></div>
+
+  <div class="sechead"><span class="eyebrow" id="listTitle">Popular articles</span></div>
+  <ul class="alist" id="articles"></ul>
+
+  <div class="contact">
+    <div>
+      <h3 style="font-size:15px">Still stuck?</h3>
+      <p style="color:var(--ink-3);font-size:13px;margin:4px 0 0">Reach the team or open a ticket — typically replies within a few hours.</p>
+    </div>
+    <div style="display:flex;gap:10px">
+      <button class="btn" title="Mock — would open Live chat / Intercom" onclick="t('Opening live chat (mock)')">💬 Live chat</button>
+      <button class="btn btn--accent" title="Mock — would POST a support ticket" onclick="t('Ticket drafted (mock POST /api/support)')">Contact support</button>
+    </div>
+  </div>
+</div>
+
+<div class="foot">
+  <details class="about">
+    <summary>What this page does (actions &amp; data flow)</summary>
+    <div class="about-body">
+      <p><b>Status:</b> <span class="fn-note">PLACEHOLDER</span> The <code>help</code> nav id (label "Help &amp; docs", icon <code>i-help</code>) has no dedicated component in <code>app/page.js</code> — it falls through to the generic <code>placeholder-page</code> ("Coming soon — this section isn't built yet."). The help center below is an illustrative mock.</p>
+      <h4>Inner sections (mock)</h4>
+      <ul>
+        <li><b>Search</b> — live client-side filter across all article titles + bodies.</li>
+        <li><b>Categories</b> — Getting started / Integrations / Investigations / Workspace &amp; team / Billing / Troubleshooting — clicking one filters the list.</li>
+        <li><b>Article list</b> — accordion rows that expand inline.</li>
+        <li><b>Contact</b> — live chat + support buttons.</li>
+      </ul>
+      <h4>Key controls (mock)</h4>
+      <ul>
+        <li><b>Search box</b> → filters articles client-side (would hit a docs search index / Algolia if built).</li>
+        <li><b>Category card</b> → scopes the article list to that category (toggle to clear).</li>
+        <li><b>Article row</b> → expands the answer inline.</li>
+        <li><b>Live chat</b> → would open the Live chat section / Intercom messenger.</li>
+        <li><b>Contact support</b> → would <code>POST /api/support</code> to open a ticket.</li>
+      </ul>
+      <h4>Data sources it WOULD use (if built)</h4>
+      <ul><li>A static docs/MDX content set or a help-desk API (Intercom / Zendesk). No endpoint exists yet — this is a placeholder.</li></ul>
+      <h4>Graphs</h4><ul><li>None — text-and-search help center.</li></ul>
+    </div>
+  </details>
+</div>
+
+<script>
+const html=document.documentElement, tb=document.getElementById('themeBtn');
+tb.onclick=()=>{const d=html.getAttribute('data-theme')==='dark';html.setAttribute('data-theme',d?'light':'dark');tb.textContent=d?'☀️ Theme':'🌙 Theme';};
+function t(m){const x=document.createElement('div');x.textContent=m;x.style.cssText='position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--primary);color:var(--on-primary);padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;z-index:600;box-shadow:var(--shadow-modal)';document.body.appendChild(x);setTimeout(()=>x.remove(),1700);}
+
+const CATS=[
+ {id:'start',ico:'🚀',nm:'Getting started',d:'Set up your workspace and connect tools'},
+ {id:'int',ico:'🔌',nm:'Integrations',d:'Connect & sync the 18 supported tools'},
+ {id:'inv',ico:'🔎',nm:'Investigations',d:'Ask "why" and read the cited case file'},
+ {id:'team',ico:'👥',nm:'Workspace & team',d:'Roles, seats, invites and isolation'},
+ {id:'bill',ico:'💳',nm:'Billing',d:'Plans, seats and usage'},
+ {id:'fix',ico:'🛠️',nm:'Troubleshooting',d:'Common issues and fixes'},
+];
+const ARTS=[
+ {c:'start',nm:'Create your first workspace',b:'Sign in, then on the onboarding screen choose Create a workspace. Each workspace is fully isolated — its own knowledge graph, chat and memory.'},
+ {c:'start',nm:'Run the AI Brain',b:'In Integrations, click Run AI Brain to build the knowledge graph from your synced data: dedup → embed → route → extract → verify → resolve → KG write → topics.'},
+ {c:'int',nm:'Connect Stripe',b:'Open the integration card, enter your API key, click Test for a live auth check, pick the fields to sync, then Sync. Credentials are stored encrypted and never echoed back.'},
+ {c:'int',nm:'Choose which fields to sync',b:'The field tree lets you select exactly which fields each stream pulls — primary keys and cursors are always kept. Fill-rate bars show how often each field is populated.'},
+ {c:'int',nm:'Purge an integration’s data',b:'Disconnect keeps your data; Purge fully forgets it across both databases while preserving the connection and shared cross-tool entities.'},
+ {c:'inv',nm:'Ask a "why" question',b:'In chat, ask e.g. "why are checkouts dropping?". The investigator scopes topics, recalls a bounded subgraph, debates hypotheses, and returns a cited root-cause report.'},
+ {c:'inv',nm:'Read citations & confidence',b:'Every claim carries a [n] citation to a verbatim evidence span and a confidence pill. Causality is derived at query time, never stored — that is why a causal verdict caps at medium.'},
+ {c:'team',nm:'Invite a teammate',b:'Share your workspace invite code from Settings → Invitations. Joiners default to the Engineer role; owners can change roles in Team.'},
+ {c:'team',nm:'Roles & permissions',b:'Owner / Admin / Manager / Engineer / Viewer each map to a 9-key permission catalog. The owner can toggle a role’s permissions in Team → Roles.'},
+ {c:'bill',nm:'Seat types',b:'A Max seat unlocks AI chat & investigations; a Power seat is data & dashboards only. Hard caps on workspaces/seats are enforced server-side.'},
+ {c:'fix',nm:'Brain says "nothing to process"',b:'Synced integration data is per-workspace and must land in the active workspace’s database. Sync inside the workspace, then run the brain there.'},
+ {c:'fix',nm:'A chart or section looks empty',b:'The Graph and Data sections read the active workspace’s KG, which is empty until the AI Brain runs in that workspace.'},
+];
+
+let activeCat=null, q='';
+function renderCats(){
+ document.getElementById('cats').innerHTML=CATS.map(c=>{const n=ARTS.filter(a=>a.c===c.id).length;return `<div class="cat ${activeCat===c.id?'on':''}" data-c="${c.id}"><div class="ico">${c.ico}</div><h3>${c.nm}</h3><p>${c.d}</p><span class="ct">${n} article${n>1?'s':''}</span></div>`;}).join('');
+ document.querySelectorAll('.cat').forEach(el=>el.onclick=()=>{activeCat=activeCat===el.dataset.c?null:el.dataset.c;renderCats();renderArts();});
+}
+function renderArts(){
+ let list=ARTS.filter(a=>(!activeCat||a.c===activeCat)&&(a.nm+a.b).toLowerCase().includes(q));
+ document.getElementById('listTitle').textContent=activeCat?CATS.find(c=>c.id===activeCat).nm:(q?'Search results':'Popular articles');
+ const ul=document.getElementById('articles');
+ if(!list.length){ul.innerHTML='<li class="empty">No articles match your search.</li>';return;}
+ ul.innerHTML=list.map((a,i)=>`<li data-i="${i}"><div class="arow"><span class="tag">${CATS.find(c=>c.id===a.c).nm}</span><span class="nm">${a.nm}</span><span class="ex">▸</span></div><div class="abody">${a.b}</div></li>`).join('');
+ ul.querySelectorAll('li').forEach(li=>{const row=li.querySelector('.arow');if(row)row.onclick=()=>li.classList.toggle('open');});
+}
+document.getElementById('docSearch').oninput=e=>{q=e.target.value.toLowerCase();renderArts();};
+renderCats();renderArts();
+</script>
+</body>
+</html>

@@ -3979,14 +3979,28 @@ def initiative_select_solution_ep(iid: str, sid: str, req: SolutionSelect):
     src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
     if req.select and not any(isinstance(s, dict) and s.get("id") == sid for s in src):
         return {"ok": False, "error": "solution not found"}
+    # CHANGING the main solution invalidates the Act work built from the previous one → wipe it (tasks + the
+    # cached AI draft) so the new solution's Act starts fresh. The frontend confirms with the PM first.
+    old_current = (it.get("current_solution_id") or "").strip()
+    changed = bool(req.select and sid and old_current and old_current != sid)
     initiatives.set_current_solution(iid, sid if req.select else "")
+    wiped_act = 0
+    if changed or (not req.select and old_current):
+        try:
+            from act import store as _act_store
+            wiped_act = _act_store.reset_act(iid)
+        except Exception as e:
+            print("reset_act on solution change failed:", e)
     it2 = initiatives.get_initiative(iid, detail=True) or it
     cards, _f = _current_solution_cards(it2)
     activity.record("initiative.solution_selected" if req.select else "initiative.solution_deselected",
                     title="Selected the current solution" if req.select else "Cleared the current solution",
                     detail=(next((s.get("statement") for s in src if isinstance(s, dict) and s.get("id") == sid), "") or "")[:160],
                     target_type="initiative", target_id=iid, target_label=it.get("name") or "", meta={"solution": sid})
-    return _sol_envelope(cards, it2)
+    env = _sol_envelope(cards, it2)
+    if wiped_act:
+        env["wiped_act"] = wiped_act
+    return env
 
 
 def _decide_ctx(it):

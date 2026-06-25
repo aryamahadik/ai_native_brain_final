@@ -1,0 +1,1598 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Atmos · Integrations (Connect & Sync) — page map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
+<style>
+/* ===== inlined _theme.css (verbatim) ===== */
+:root{
+  --primary:#17171c; --on-primary:#ffffff; --cohere-black:#000; --deep-green:#003c33;
+  --navy:#071829; --coral:#ff7759; --coral-soft:#ffad9b;
+  --accent:#1863dc; --accent-bright:#4c6ee6; --accent-on-dark:#6f93ee;
+  --accent-weak:#f1f5ff; --accent-weak-line:#d8e2fb;
+  --user-bubble:#f1f5ff; --user-bubble-line:#dde7fb;
+  --success:#1d7a48; --success-weak:#edfce9; --warning:#b5781d; --warning-weak:#f6ecd9;
+  --danger:#b30000; --danger-weak:#fbe9e9; --info:var(--accent); --info-weak:var(--accent-weak);
+  --ink:#212121; --ink-2:#3d3d42; --ink-3:#616161; --ink-4:#93939f; --slate:#75758a; --ink-disabled:#b8b8c0;
+  --canvas:#ffffff; --parchment:#fafafa; --pearl:#f4f4f2; --stone:#eeece7;
+  --pale-green:#edfce9; --pale-blue:#f1f5ff; --sunken:#eeece7;
+  --hairline:#e5e7eb; --hairline-strong:#d9d9dd; --hairline-soft:rgba(0,0,0,.04); --card-border:#f2f2f2;
+  --tile-1:#17171c; --tile-2:#003c33; --tile-3:#071829; --void:#000; --on-dark:#fff; --on-dark-muted:#a9b0b8;
+  --shadow-product:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.06);
+  --shadow-pop:0 2px 10px -2px rgba(15,18,25,.10),0 1px 4px -2px rgba(15,18,25,.06);
+  --shadow-modal:0 24px 60px -12px rgba(10,14,22,.22),0 8px 22px -10px rgba(10,14,22,.14);
+  --ring:0 0 0 3px rgba(76,110,230,.30);
+  --r-xs:3px; --r-sm:6px; --r-md:8px; --r-lg:10px; --r-xl:12px; --r-pill:9999px;
+  --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px; --s-6:32px; --s-7:48px; --s-8:64px; --s-9:80px;
+  --font-sans:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"Space Mono","JetBrains Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --font-display:"Space Grotesk","Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --t-hero:56px; --t-display:40px; --t-title:28px; --t-subtitle:21px; --t-lead:19px;
+  --t-body:16px; --t-sm:14px; --t-xs:12px; --t-2xs:11px;
+  --ease:cubic-bezier(.4,0,.2,1); --ease-out:cubic-bezier(.16,1,.3,1); --ease-spring:cubic-bezier(.34,1.56,.64,1);
+  --dur-1:.12s; --dur-2:.2s; --dur-3:.32s; --dur-4:.5s;
+  --z-nav:100; --z-sticky:200; --z-dropdown:300; --z-tooltip:400; --z-modal:500; --z-toast:600; --z-palette:700;
+  color-scheme:light;
+}
+[data-theme="dark"]{
+  --primary:#ece9e2; --on-primary:#221f1b; --coral:#ff8a70;
+  --accent:#7ba0f0; --accent-bright:#97b3f6; --accent-on-dark:#97b3f6;
+  --accent-weak:#1f2a40; --accent-weak-line:#2d3b58; --user-bubble:#1f2a40; --user-bubble-line:#2d3b58;
+  --success-weak:#1a2a1f; --warning-weak:#2d2716; --danger-weak:#321c19;
+  --ink:#e7e4dd; --ink-2:#c2bfb6; --ink-3:#95918a; --ink-4:#6c6860; --slate:#837e76; --ink-disabled:#555149;
+  --canvas:#22211e; --parchment:#1c1b18; --pearl:#2a2824; --stone:#2a2824; --sunken:#1c1b18;
+  --hairline:#34312b; --hairline-strong:#453f38; --hairline-soft:rgba(255,251,244,.05); --card-border:#2c2924;
+  --shadow-pop:0 4px 16px -2px rgba(0,0,0,.42),0 2px 6px -2px rgba(0,0,0,.32);
+  --shadow-modal:0 24px 60px -12px rgba(0,0,0,.52),0 8px 22px -10px rgba(0,0,0,.42);
+  --ring:0 0 0 3px rgba(123,160,240,.32); color-scheme:dark;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{background:var(--canvas);color:var(--ink);font-family:var(--font-sans);font-size:var(--t-body);line-height:1.5;-webkit-font-smoothing:antialiased;}
+h1,h2,h3,h4{font-family:var(--font-display);color:var(--ink);margin:0;line-height:1.15;}
+a{color:var(--accent);text-decoration:none;}
+button{font-family:inherit;cursor:pointer;}
+.eyebrow{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--ink-4);}
+.btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink);padding:8px 14px;border-radius:var(--r-sm);font-size:var(--t-sm);font-weight:600;transition:background var(--dur-1),border-color var(--dur-1);}
+.btn:hover{background:var(--pearl);}
+.btn--primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary);}
+.btn--primary:hover{filter:brightness(1.06);}
+.btn--accent{background:var(--accent);color:#fff;border-color:var(--accent);}
+.btn--ghost{background:transparent;border-color:transparent;}
+.btn--ghost:hover{background:var(--pearl);}
+.btn--danger{color:var(--danger);border-color:var(--danger);}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--hairline);border-radius:var(--r-pill);font-size:var(--t-xs);color:var(--ink-3);background:var(--canvas);}
+.card{background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-lg);}
+.input{width:100%;padding:9px 12px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink);font-size:var(--t-sm);font-family:inherit;}
+.input:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring);}
+[data-fn]{position:relative;}
+.fn-note{font-family:var(--font-mono);font-size:10px;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-weak-line);border-radius:var(--r-xs);padding:1px 5px;}
+
+/* ===== page-specific (mirrors IntegrationsPage.css / integrations.css semantics) ===== */
+.intg-page{min-height:100vh;display:flex;flex-direction:column;}
+.intg-topbar{position:sticky;top:0;z-index:var(--z-sticky);display:flex;align-items:center;justify-content:space-between;
+  padding:14px 28px;border-bottom:1px solid var(--hairline);background:color-mix(in oklab,var(--canvas) 88%,transparent);backdrop-filter:blur(8px);}
+.intg-topbar-title{font-family:var(--font-display);font-weight:600;font-size:var(--t-subtitle);}
+.intg-topbar-actions{display:flex;gap:10px;align-items:center;}
+.intg-brain-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink);
+  padding:8px 14px;border-radius:var(--r-sm);font-size:var(--t-sm);font-weight:600;}
+.intg-brain-btn:hover{background:var(--pearl);}
+.topbar-btn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:1px solid var(--hairline-strong);
+  background:var(--canvas);color:var(--ink);border-radius:var(--r-sm);}
+.topbar-btn:hover{background:var(--pearl);}
+.ic{width:16px;height:16px;display:inline-block;}
+.intg-scroll{flex:1;overflow:auto;}
+.intg-content{max-width:1240px;margin:0 auto;padding:28px;}
+
+/* catalog */
+.ig-landhead{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap;}
+.ig-statline{display:flex;align-items:center;gap:10px;font-size:var(--t-sm);color:var(--ink-3);}
+.ig-sm b{color:var(--ink);font-weight:700;}
+.ig-sm i{color:var(--ink-4);font-style:normal;}
+.ig-sm-dot{color:var(--ink-4);}
+.ig-landhead-btns{display:flex;gap:10px;}
+.ig-btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink);
+  padding:8px 14px;border-radius:var(--r-sm);font-size:var(--t-sm);font-weight:600;transition:background var(--dur-1),filter var(--dur-1);}
+.ig-btn:hover{background:var(--pearl);}
+.ig-btn:disabled{opacity:.55;cursor:not-allowed;}
+.ig-btn--primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary);}
+.ig-btn--primary:hover{filter:brightness(1.06);background:var(--primary);}
+.ig-btn--dark{background:var(--primary);color:var(--on-primary);border-color:var(--primary);}
+.ig-btn--dark:hover{filter:brightness(1.06);}
+.ig-btn--danger{color:#fff;background:var(--danger);border-color:var(--danger);}
+.ig-btn--dangerlink{color:var(--danger);border-color:transparent;background:transparent;}
+.ig-btn--dangerlink:hover{background:var(--danger-weak);}
+.ig-btn--icon{padding:8px 11px;font-weight:700;}
+.ig-btn--on{border-color:var(--accent);color:var(--accent);}
+.ig-ic{display:inline-block;vertical-align:-2px;}
+.ig-catsec{margin-bottom:30px;}
+.ig-cathead{display:flex;align-items:center;gap:9px;margin-bottom:13px;}
+.ig-cathead-name{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--ink-4);}
+.ig-cathead-n{font-family:var(--font-mono);font-size:10px;color:var(--ink-4);border:1px solid var(--hairline);border-radius:var(--r-pill);padding:1px 7px;}
+.ig-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(258px,1fr));gap:14px;}
+.ig-card{border:1px solid var(--hairline);background:var(--canvas);border-radius:var(--r-xl);padding:16px;cursor:pointer;
+  display:flex;flex-direction:column;gap:11px;transition:border-color var(--dur-1),transform var(--dur-1),box-shadow var(--dur-1);}
+.ig-card:hover{border-color:var(--hairline-strong);transform:translateY(-1px);box-shadow:var(--shadow-pop);}
+.ig-card--on{border-color:var(--accent-weak-line);}
+.ig-card-top{display:flex;align-items:flex-start;gap:11px;}
+.ig-logo{width:38px;height:38px;border-radius:var(--r-md);display:flex;align-items:center;justify-content:center;flex-shrink:0;
+  font-family:var(--font-display);font-weight:700;font-size:16px;color:#fff;}
+.ig-logo--init{}
+.ig-card-id{flex:1;min-width:0;}
+.ig-card-name{font-family:var(--font-display);font-weight:600;font-size:var(--t-body);}
+.ig-card-cat{font-size:var(--t-xs);color:var(--ink-4);margin-top:1px;}
+.ig-card-tick{width:22px;height:22px;border-radius:var(--r-pill);background:var(--success-weak);color:var(--success);display:inline-flex;align-items:center;justify-content:center;}
+[data-theme="dark"] .ig-card-tick{color:#7fd9a3;}
+.ig-card-add{width:22px;height:22px;border-radius:var(--r-pill);background:var(--pearl);color:var(--ink-4);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;}
+.ig-card-desc{font-size:var(--t-sm);color:var(--ink-3);line-height:1.45;flex:1;}
+.ig-card-foot{display:flex;align-items:center;justify-content:space-between;}
+.ig-card-meta{display:flex;align-items:center;gap:7px;font-size:var(--t-xs);color:var(--ink-4);}
+.ig-card-dotsep{color:var(--ink-4);}
+.ig-card-cta{font-size:var(--t-xs);font-weight:600;color:var(--ink-4);}
+.ig-card-cta--manage{color:var(--accent);}
+
+.ig-pill{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.06em;border-radius:var(--r-pill);padding:2px 8px;border:1px solid var(--hairline);}
+.ig-pill--connected,.ig-pill--active{background:var(--success-weak);color:var(--success);border-color:transparent;}
+[data-theme="dark"] .ig-pill--connected,[data-theme="dark"] .ig-pill--active{color:#7fd9a3;}
+.ig-pill--not_connected{background:var(--pearl);color:var(--ink-4);}
+
+/* empty state */
+.ig-empty{padding:40px;text-align:center;color:var(--ink-3);font-size:var(--t-sm);}
+.ig-empty--cta{border:1px dashed var(--hairline-strong);border-radius:var(--r-xl);}
+.ig-empty-title{font-family:var(--font-display);font-weight:600;font-size:var(--t-subtitle);color:var(--ink);margin-bottom:6px;}
+
+/* modal */
+.ig-modal-overlay{position:fixed;inset:0;z-index:var(--z-modal);background:rgba(10,12,18,.5);backdrop-filter:blur(3px);
+  display:flex;align-items:flex-start;justify-content:center;padding:64px 20px;overflow:auto;}
+.ig-modal{background:var(--canvas);border:1px solid var(--hairline-strong);border-radius:var(--r-xl);box-shadow:var(--shadow-modal);
+  width:100%;max-width:560px;}
+.ig-modal--wide{max-width:620px;}
+.ig-modal--picker{max-width:680px;}
+.ig-modal--sm{max-width:440px;}
+.ig-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 22px 14px;border-bottom:1px solid var(--hairline);}
+.ig-modal-title{font-family:var(--font-display);font-weight:600;font-size:var(--t-subtitle);}
+.ig-modal-sub{font-size:var(--t-sm);color:var(--ink-3);margin-top:4px;line-height:1.45;}
+.ig-modal-x{width:30px;height:30px;border:none;background:transparent;color:var(--ink-4);font-size:22px;line-height:1;border-radius:var(--r-sm);}
+.ig-modal-x:hover{background:var(--pearl);color:var(--ink);}
+.ig-modal-body{padding:18px 22px 22px;}
+.ig-modal-foot{display:flex;align-items:center;gap:9px;margin-top:18px;}
+.ig-confirm-body{font-size:var(--t-sm);color:var(--ink-3);line-height:1.55;margin:0;}
+
+/* connect modal guide + form */
+.ig-guide{margin:14px 22px 0;border:1px solid var(--hairline);border-radius:var(--r-md);background:var(--parchment);overflow:hidden;}
+.ig-guide-head{width:100%;display:flex;align-items:center;gap:8px;padding:11px 14px;background:transparent;border:none;color:var(--ink-2);
+  font-size:var(--t-sm);font-weight:600;text-align:left;}
+.ig-guide-chev{transition:transform var(--dur-2);flex-shrink:0;}
+.ig-guide-chev--open{transform:rotate(90deg);}
+.ig-guide-open{margin-left:auto;font-size:var(--t-xs);color:var(--accent);}
+.ig-guide-steps{margin:0;padding:4px 18px 14px 34px;font-size:var(--t-sm);color:var(--ink-3);line-height:1.7;}
+.ig-guide-note{margin:0 14px 14px;font-size:var(--t-xs);color:var(--warning);background:var(--warning-weak);border-radius:var(--r-sm);padding:8px 10px;}
+.ig-field-lbl{display:block;margin-bottom:14px;padding:0 22px;}
+.ig-field-lbl:first-child{margin-top:18px;}
+.ig-lbl-row{display:flex;align-items:center;gap:8px;font-size:var(--t-sm);font-weight:600;color:var(--ink-2);margin-bottom:6px;}
+.ig-lock{font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-4);border:1px solid var(--hairline);border-radius:var(--r-pill);padding:1px 6px;}
+.ig-input{width:100%;padding:9px 12px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink);font-size:var(--t-sm);font-family:inherit;}
+.ig-input:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring);}
+.ig-field-hint{display:block;font-size:var(--t-xs);color:var(--ink-4);margin-top:5px;}
+.ig-modal-body form,.ig-modal-foot{}
+form.ig-modal-body{padding-top:0;}
+.ig-modal-docs{font-size:var(--t-xs);color:var(--accent);}
+
+/* picker */
+.ig-picker-search{padding:14px 22px;border-bottom:1px solid var(--hairline);}
+.ig-search-wrap{position:relative;display:flex;align-items:center;}
+.ig-search-ico{position:absolute;left:11px;color:var(--ink-4);display:flex;}
+.ig-search-in{width:100%;padding:9px 34px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink);font-size:var(--t-sm);font-family:inherit;}
+.ig-search-in:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring);}
+.ig-search-clear{position:absolute;right:8px;border:none;background:transparent;color:var(--ink-4);font-size:18px;line-height:1;border-radius:var(--r-sm);width:24px;height:24px;}
+.ig-picker-body{max-height:50vh;overflow:auto;padding:8px 14px 16px;}
+.ig-picker-group{margin-top:10px;}
+.ig-picker-cat{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--ink-4);padding:8px 8px 4px;}
+.ig-picker-row{width:100%;display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:var(--r-md);background:transparent;border:1px solid transparent;text-align:left;}
+.ig-picker-row:hover{background:var(--pearl);border-color:var(--hairline);}
+.ig-picker-row:disabled{opacity:.6;cursor:default;}
+.ig-picker-row-id{flex:1;min-width:0;}
+.ig-picker-row-name{font-family:var(--font-display);font-weight:600;font-size:var(--t-sm);}
+.ig-picker-row-desc{font-size:var(--t-xs);color:var(--ink-4);}
+.ig-picker-tag{font-size:var(--t-xs);color:var(--success);display:inline-flex;gap:4px;align-items:center;}
+[data-theme="dark"] .ig-picker-tag{color:#7fd9a3;}
+.ig-picker-cta{font-size:var(--t-xs);font-weight:600;color:var(--accent);display:inline-flex;gap:4px;align-items:center;}
+
+/* detail header */
+.ig-back{display:inline-flex;align-items:center;gap:7px;border:none;background:transparent;color:var(--ink-3);font-size:var(--t-sm);font-weight:600;padding:0;margin-bottom:18px;}
+.ig-back:hover{color:var(--ink);}
+.ig-back-arr{transform:rotate(180deg);display:inline-flex;}
+.ig-dh{margin-bottom:6px;}
+.ig-dh-crumb{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);}
+.ig-dh-url{font-family:var(--font-mono);font-size:var(--t-xs);color:var(--ink-3);margin-top:4px;}
+.ig-dh-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:12px;flex-wrap:wrap;}
+.ig-dh-id{display:flex;align-items:center;gap:13px;}
+.ig-dh-name{font-family:var(--font-display);font-size:var(--t-title);font-weight:600;}
+.ig-health{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.06em;border-radius:var(--r-pill);padding:3px 9px;}
+.ig-health--ok{background:var(--success-weak);color:var(--success);}
+[data-theme="dark"] .ig-health--ok{color:#7fd9a3;}
+.ig-health--off{background:var(--pearl);color:var(--ink-4);}
+.ig-dh-actions{display:flex;align-items:center;gap:9px;position:relative;}
+.ig-menu-wrap{position:relative;}
+.ig-menu{position:absolute;right:0;top:calc(100% + 6px);background:var(--canvas);border:1px solid var(--hairline-strong);border-radius:var(--r-md);box-shadow:var(--shadow-pop);min-width:188px;padding:5px;z-index:var(--z-dropdown);}
+.ig-menu button{display:block;width:100%;text-align:left;border:none;background:transparent;color:var(--ink-2);font-size:var(--t-sm);padding:8px 10px;border-radius:var(--r-sm);}
+.ig-menu button:hover{background:var(--pearl);}
+.ig-menu-danger{color:var(--danger)!important;}
+
+/* tabs */
+.ig-tabs2{display:flex;gap:4px;border-bottom:1px solid var(--hairline);margin:18px 0 22px;overflow:auto;}
+.ig-tab2{border:none;background:transparent;color:var(--ink-4);font-size:var(--t-sm);font-weight:600;padding:9px 13px;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;}
+.ig-tab2:hover{color:var(--ink-2);}
+.ig-tab2.on{color:var(--ink);border-bottom-color:var(--primary);}
+
+/* overview */
+.ig-ov-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:22px;}
+.ig-ov-stat{border:1px solid var(--hairline);background:var(--canvas);border-radius:var(--r-lg);padding:14px 16px;}
+.ig-ov-k{font-size:var(--t-xs);color:var(--ink-4);}
+.ig-ov-v{font-family:var(--font-display);font-weight:600;font-size:var(--t-subtitle);margin-top:4px;}
+.ig-ov-sub{font-size:var(--t-xs);color:var(--ink-4);margin-top:2px;}
+.ig-ov-freqrow{display:flex;align-items:center;gap:10px;margin-top:8px;}
+.ig-dd{padding:6px 10px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink);font-size:var(--t-sm);font-family:inherit;}
+.ig-live{display:inline-flex;align-items:center;gap:4px;font-size:var(--t-xs);font-weight:600;color:var(--success);}
+[data-theme="dark"] .ig-live{color:#7fd9a3;}
+.ig-live--off{color:var(--ink-4);}
+.ig-ov-grid{display:grid;grid-template-columns:1fr 300px;gap:18px;}
+@media(max-width:920px){.ig-ov-grid{grid-template-columns:1fr;}}
+.ig-card2{border:1px solid var(--hairline);background:var(--canvas);border-radius:var(--r-xl);padding:18px 20px;margin-bottom:16px;}
+.ig-serif{font-family:var(--font-display);font-weight:600;font-size:var(--t-lead);margin-bottom:10px;}
+.ig-ov-desc{font-size:var(--t-sm);color:var(--ink-3);line-height:1.55;margin:0 0 14px;}
+.ig-ov-facts{display:grid;grid-template-columns:1fr 1fr;gap:0;}
+@media(max-width:560px){.ig-ov-facts{grid-template-columns:1fr;}}
+.ig-f2{display:flex;flex-direction:column;gap:2px;padding:9px 0;border-bottom:1px solid var(--hairline);}
+.ig-f2-k{font-size:var(--t-xs);color:var(--ink-4);}
+.ig-f2-v{font-size:var(--t-sm);color:var(--ink);display:flex;flex-wrap:wrap;align-items:baseline;gap:7px;}
+.ig-f2-v--mono{font-family:var(--font-mono);font-size:var(--t-xs);}
+.ig-f2-meta{font-size:var(--t-xs);color:var(--ink-4);font-family:var(--font-sans);}
+.ig-ov-cardhead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:12px;}
+.ig-ov-cardhead .ig-serif{margin:0;}
+.ig-ov-note{font-size:var(--t-xs);color:var(--ink-4);}
+/* chart */
+.ig-chart{}
+.ig-chart-bars{display:flex;align-items:flex-end;gap:4px;height:86px;}
+.ig-bar{flex:1;border-radius:3px 3px 0 0;min-height:3px;transition:opacity var(--dur-1);}
+.ig-bar:hover{opacity:.75;}
+.ig-bar--ok{background:var(--accent);}
+.ig-bar--none{background:var(--hairline-strong);}
+.ig-bar--fail{background:var(--danger);}
+.ig-chart-axis{display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10px;color:var(--ink-4);margin-top:7px;}
+/* activity */
+.ig-acts{display:flex;flex-direction:column;gap:2px;}
+.ig-act{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--hairline);}
+.ig-act:last-child{border-bottom:none;}
+.ig-act-dot{width:8px;height:8px;border-radius:var(--r-pill);flex-shrink:0;}
+.ig-act-dot--ok{background:var(--success);}
+.ig-act-dot--fail{background:var(--danger);}
+.ig-act-text{flex:1;font-size:var(--t-sm);color:var(--ink-2);}
+.ig-act-text b{font-weight:600;color:var(--ink);}
+.ig-act-time{font-family:var(--font-mono);font-size:var(--t-xs);color:var(--ink-4);}
+.ig-act-empty{font-size:var(--t-sm);color:var(--ink-4);padding:10px 0;}
+/* rail */
+.ig-ov-rail{display:flex;flex-direction:column;gap:18px;}
+.ig-rail-group{border:1px solid var(--hairline);border-radius:var(--r-lg);padding:14px;background:var(--canvas);}
+.ig-rail-title{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin-bottom:10px;}
+.ig-rail-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:none;background:transparent;color:var(--ink-2);font-size:var(--t-sm);padding:7px 6px;border-radius:var(--r-sm);}
+.ig-rail-item:hover{background:var(--pearl);color:var(--ink);}
+.ig-rail-item:disabled{opacity:.5;cursor:not-allowed;}
+.ig-rail-row{display:flex;align-items:center;gap:8px;font-size:var(--t-sm);color:var(--ink-2);padding:5px 0;}
+.ig-rail-dot{width:7px;height:7px;border-radius:var(--r-pill);background:var(--accent);}
+.ig-rail-row-name{flex:1;}
+.ig-rail-n{font-family:var(--font-mono);font-size:var(--t-xs);color:var(--ink-4);}
+
+/* field mapping */
+.ig-dbody{display:grid;grid-template-columns:288px 1fr;gap:18px;}
+@media(max-width:920px){.ig-dbody{grid-template-columns:1fr;}}
+.ig-panel{border:1px solid var(--hairline);border-radius:var(--r-xl);background:var(--canvas);padding:14px;}
+.ig-panel h3{font-family:var(--font-display);font-weight:600;font-size:var(--t-body);display:flex;align-items:center;gap:8px;margin-bottom:12px;}
+.ig-panel-n{font-family:var(--font-mono);font-size:10px;color:var(--ink-4);border:1px solid var(--hairline);border-radius:var(--r-pill);padding:1px 7px;}
+.ig-streams{display:flex;flex-direction:column;gap:3px;}
+.ig-stream-row{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:var(--r-md);border:1px solid transparent;cursor:pointer;}
+.ig-stream-row:hover{background:var(--pearl);}
+.ig-stream-row.active{background:var(--accent-weak);border-color:var(--accent-weak-line);}
+.ig-toggle{position:relative;width:34px;height:19px;border-radius:var(--r-pill);border:1px solid var(--hairline-strong);background:var(--pearl);flex-shrink:0;transition:background var(--dur-1),border-color var(--dur-1);}
+.ig-toggle::after{content:"";position:absolute;top:1px;left:1px;width:15px;height:15px;border-radius:var(--r-pill);background:var(--ink-4);transition:transform var(--dur-2),background var(--dur-1);}
+.ig-toggle.on{background:var(--accent);border-color:var(--accent);}
+.ig-toggle.on::after{transform:translateX(15px);background:#fff;}
+.ig-stream-info{flex:1;min-width:0;}
+.ig-stream-name{font-size:var(--t-sm);font-weight:600;}
+.ig-stream-sub{font-size:var(--t-xs);color:var(--ink-4);}
+.ig-stream-sel{font-family:var(--font-mono);font-size:10px;color:var(--accent);border:1px solid var(--accent-weak-line);border-radius:var(--r-pill);padding:1px 7px;}
+.ig-fieldpanel{border:1px solid var(--hairline);border-radius:var(--r-xl);background:var(--canvas);display:flex;flex-direction:column;overflow:hidden;}
+/* field selector */
+:root{--ig-accent:var(--accent);}
+.ig-fp-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:16px 18px;border-bottom:1px solid var(--hairline);flex-wrap:wrap;}
+.ig-fp-title{font-family:var(--font-display);font-weight:600;font-size:var(--t-lead);}
+.ig-fp-sub{font-size:var(--t-xs);color:var(--ink-4);margin-top:3px;}
+.ig-fp-sub b{color:var(--ink);}
+.ig-fp-tools{display:flex;align-items:center;gap:7px;}
+.ig-search{padding:7px 11px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink);font-size:var(--t-sm);font-family:inherit;width:160px;}
+.ig-search:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring);}
+.ig-linkbtn{border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink-2);font-size:var(--t-xs);font-weight:600;padding:7px 11px;border-radius:var(--r-sm);}
+.ig-linkbtn:hover{background:var(--pearl);}
+.ig-fp-body{padding:6px 0;max-height:480px;overflow:auto;}
+.ig-fp-cols{display:grid;grid-template-columns:28px 1fr 120px;gap:8px;padding:8px 18px 6px;font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-4);}
+.ig-field{display:flex;align-items:center;gap:8px;padding:7px 18px 7px 0;border-bottom:1px solid var(--hairline-soft);}
+.ig-field:hover{background:var(--pearl);}
+.ig-check{width:18px;height:18px;border:1.5px solid var(--hairline-strong);border-radius:var(--r-xs);display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0;cursor:pointer;background:var(--canvas);}
+.ig-check.on{background:var(--accent);border-color:var(--accent);}
+.ig-check.partial{border-color:var(--accent);}
+.ig-check svg{width:12px;height:12px;}
+.ig-field-main{flex:1;display:flex;align-items:center;gap:7px;min-width:0;}
+.ig-twirl{font-size:9px;color:var(--ink-4);cursor:pointer;transition:transform var(--dur-1);width:16px;flex-shrink:0;display:inline-flex;}
+.ig-twirl.open{transform:rotate(90deg);}
+.ig-fname{font-size:var(--t-sm);font-weight:500;color:var(--ink);font-family:var(--font-mono);}
+.ig-fname.unseen{color:var(--ink-4);font-style:italic;}
+.ig-ftype{font-family:var(--font-mono);font-size:10px;color:var(--ink-4);background:var(--pearl);border-radius:var(--r-xs);padding:1px 6px;}
+.ig-fdesc{font-size:var(--t-xs);color:var(--ink-4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ig-fmeta{display:flex;align-items:center;gap:7px;width:120px;justify-content:flex-end;flex-shrink:0;}
+.ig-badge{font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:.04em;border-radius:var(--r-xs);padding:1px 5px;}
+.ig-badge--id{background:var(--accent-weak);color:var(--accent);}
+.ig-badge--cursor{background:var(--warning-weak);color:var(--warning);}
+.ig-badge--unseen{background:var(--pearl);color:var(--ink-4);}
+.ig-fill{width:48px;height:6px;border-radius:var(--r-pill);background:var(--pearl);overflow:hidden;}
+.ig-fill i{display:block;height:100%;background:var(--success);border-radius:var(--r-pill);}
+[data-theme="dark"] .ig-fill i{background:#5cb27e;}
+.ig-fill--low i{background:var(--warning);}
+.ig-fill--zero i{background:var(--hairline-strong);}
+.ig-notes{margin:8px 18px 16px;font-size:var(--t-sm);}
+.ig-notes summary{cursor:pointer;color:var(--ink-3);font-size:var(--t-xs);}
+.ig-notes ul{margin:8px 0 0;padding-left:18px;color:var(--ink-3);font-size:var(--t-xs);line-height:1.6;}
+.ig-syncbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-top:1px solid var(--hairline);background:var(--parchment);}
+.ig-syncbar-info{font-size:var(--t-sm);color:var(--ink-3);}
+.ig-syncbar-info b{color:var(--ink);}
+.ig-saved{font-size:var(--t-xs);color:var(--success);opacity:0;transition:opacity var(--dur-2);}
+.ig-saved.show{opacity:1;}
+
+/* products tab */
+.ig-pa-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap;}
+.ig-pa-title{font-size:var(--t-subtitle);}
+.ig-pa-sub{font-size:var(--t-sm);color:var(--ink-3);max-width:560px;line-height:1.5;margin:6px 0 0;}
+.ig-pa-headright{display:flex;align-items:center;gap:11px;}
+.ig-pa-count{font-size:var(--t-xs);color:var(--ink-4);}
+.ig-pa-list{display:flex;flex-direction:column;gap:9px;}
+.ig-pa-row{display:flex;align-items:center;gap:13px;border:1px solid var(--hairline);border-radius:var(--r-lg);padding:13px 15px;background:var(--canvas);}
+.ig-pa-row.off{opacity:.62;}
+.ig-pa-swatch{width:34px;height:34px;border-radius:var(--r-md);color:#fff;display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-weight:700;font-size:13px;flex-shrink:0;}
+.ig-pa-info{flex:1;min-width:0;}
+.ig-pa-name{font-family:var(--font-display);font-weight:600;font-size:var(--t-sm);}
+.ig-pa-meta{font-size:var(--t-xs);color:var(--ink-4);}
+.ig-pa-actions{display:flex;align-items:center;gap:11px;}
+.ig-pa-del{border:none;background:transparent;color:var(--ink-4);font-size:18px;line-height:1;border-radius:var(--r-sm);width:28px;height:28px;}
+.ig-pa-del:hover{color:var(--danger);background:var(--danger-weak);}
+.ig-pa-add{display:flex;gap:8px;}
+.ig-pa-input{flex:1;padding:8px 11px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink);font-size:var(--t-sm);font-family:inherit;}
+
+/* placeholder tabs */
+.ig-tabph{text-align:center;padding:60px 20px;}
+.ig-tabph-ic{width:50px;height:50px;border-radius:var(--r-lg);background:var(--pearl);color:var(--ink-4);display:inline-flex;align-items:center;justify-content:center;margin-bottom:14px;}
+.ig-tabph-title{font-family:var(--font-display);font-weight:600;font-size:var(--t-subtitle);}
+.ig-tabph p{font-size:var(--t-sm);color:var(--ink-3);max-width:420px;margin:8px auto 14px;line-height:1.5;}
+.ig-tabph-soon{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);border:1px solid var(--hairline);border-radius:var(--r-pill);padding:3px 11px;}
+
+/* toast */
+.ig-toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:var(--z-toast);
+  background:var(--primary);color:var(--on-primary);font-size:var(--t-sm);font-weight:600;padding:11px 18px;border-radius:var(--r-pill);box-shadow:var(--shadow-modal);
+  opacity:0;pointer-events:none;transition:opacity var(--dur-2),transform var(--dur-2);}
+.ig-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+.ig-toast--err{background:var(--danger);color:#fff;}
+.ig-toast--warn{background:var(--warning);color:#221f1b;}
+
+/* spinner */
+.ig-spin,.intg-spinner{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;}
+.intg-spinner--sm{width:11px;height:11px;}
+@keyframes spin{to{transform:rotate(360deg);}}
+
+/* brain tab */
+.intg-hero{display:flex;align-items:center;justify-content:space-between;gap:24px;border:1px solid var(--hairline);border-radius:var(--r-xl);
+  background:var(--canvas);padding:26px 28px;margin-bottom:20px;flex-wrap:wrap;}
+.intg-hero-eyebrow{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--ink-4);}
+.intg-hero-title{font-family:var(--font-display);font-size:var(--t-title);font-weight:600;margin:6px 0 8px;}
+.intg-hero-desc{font-size:var(--t-sm);color:var(--ink-3);line-height:1.55;max-width:680px;margin:0;}
+.intg-hero-action{display:flex;flex-direction:column;align-items:flex-end;gap:8px;}
+.intg-run-btn{display:inline-flex;align-items:center;gap:9px;background:var(--accent);color:#fff;border:none;border-radius:var(--r-md);padding:12px 22px;font-size:var(--t-body);font-weight:600;}
+.intg-run-btn:hover{filter:brightness(1.06);}
+.intg-run-btn:disabled{opacity:.7;cursor:not-allowed;}
+.intg-hero-meta{font-size:var(--t-xs);color:var(--ink-4);}
+.intg-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px;}
+@media(max-width:680px){.intg-stats{grid-template-columns:repeat(2,1fr);}}
+.intg-stat{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--canvas);padding:16px;}
+.intg-stat--accent{border-color:var(--accent-weak-line);background:var(--accent-weak);}
+.intg-stat-value{font-family:var(--font-display);font-weight:600;font-size:var(--t-title);}
+.intg-stat-label{font-size:var(--t-xs);color:var(--ink-4);margin-top:3px;}
+.intg-result{border:1px solid var(--hairline);border-radius:var(--r-xl);background:var(--canvas);padding:18px 20px;margin-bottom:20px;}
+.intg-result--error{border-color:var(--danger);background:var(--danger-weak);}
+.intg-result-msg{font-size:var(--t-sm);color:var(--ink-2);margin-bottom:12px;}
+.intg-result-msg strong{color:var(--ink);}
+.intg-stages{display:flex;flex-direction:column;gap:2px;}
+.intg-stage{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--hairline-soft);}
+.intg-stage-num{width:24px;height:24px;border-radius:var(--r-pill);background:var(--pearl);color:var(--ink-4);display:flex;align-items:center;justify-content:center;font-family:var(--font-mono);font-size:11px;flex-shrink:0;}
+.intg-stage--done .intg-stage-num{background:var(--success-weak);color:var(--success);}
+.intg-stage--running .intg-stage-num{background:var(--accent-weak);color:var(--accent);}
+.intg-stage--failed .intg-stage-num{background:var(--danger-weak);color:var(--danger);}
+.intg-stage-label{flex:1;font-size:var(--t-sm);color:var(--ink-2);}
+.intg-stage-status{font-family:var(--font-mono);font-size:var(--t-xs);color:var(--ink-4);}
+.intg-stage--done .intg-stage-status{color:var(--ink-3);}
+.intg-section-head{display:flex;align-items:baseline;gap:10px;margin:24px 0 14px;}
+.intg-section-label{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--ink-4);}
+.intg-section-meta{font-size:var(--t-xs);color:var(--ink-4);}
+/* walkthrough */
+.wt{border:1px solid var(--hairline);border-radius:var(--r-xl);background:var(--canvas);padding:20px;margin-bottom:22px;}
+.wt-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px;}
+.wt-title{font-family:var(--font-display);font-weight:600;font-size:var(--t-lead);}
+.wt-sub{font-size:var(--t-sm);color:var(--ink-4);margin-top:3px;max-width:520px;}
+.wt-reroll{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink-2);font-size:var(--t-sm);font-weight:600;padding:7px 12px;border-radius:var(--r-sm);}
+.wt-reroll:hover{background:var(--pearl);}
+.wt-id{display:flex;align-items:center;gap:9px;margin-bottom:16px;flex-wrap:wrap;}
+.wt-id-int{font-family:var(--font-display);font-weight:600;font-size:var(--t-sm);background:var(--primary);color:var(--on-primary);border-radius:var(--r-sm);padding:3px 9px;}
+.wt-id-route{font-family:var(--font-mono);font-size:var(--t-xs);background:var(--accent-weak);color:var(--accent);border-radius:var(--r-sm);padding:3px 8px;}
+.wt-id-label{font-size:var(--t-sm);color:var(--ink-3);}
+.wt-stages{display:flex;flex-direction:column;gap:4px;}
+.wt-stage{}
+.wt-card{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);padding:13px 15px;}
+.wt-card-title{font-family:var(--font-mono);font-size:var(--t-xs);font-weight:700;color:var(--ink-2);margin-bottom:9px;}
+.wt-field{display:flex;gap:10px;padding:4px 0;}
+.wt-flabel{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;color:var(--ink-4);width:30px;flex-shrink:0;padding-top:2px;}
+.wt-fbody{flex:1;min-width:0;}
+.wt-val{font-size:var(--t-sm);color:var(--ink-2);}
+.wt-chips{display:flex;flex-wrap:wrap;gap:5px;}
+.wt-chip{font-family:var(--font-mono);font-size:var(--t-xs);background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-sm);padding:2px 7px;color:var(--ink-2);}
+.wt-muted{color:var(--ink-4);font-size:var(--t-sm);}
+.wt-note{font-size:var(--t-xs);color:var(--ink-4);font-style:italic;margin-top:7px;border-top:1px solid var(--hairline);padding-top:7px;}
+.wt-feed{text-align:center;font-size:10px;color:var(--ink-4);font-family:var(--font-mono);padding:3px 0;}
+
+.intg-card{display:flex;align-items:center;gap:11px;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--canvas);padding:12px 14px;}
+.intg-card-logo{width:32px;height:32px;border-radius:var(--r-sm);background:var(--primary);color:var(--on-primary);display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-weight:700;flex-shrink:0;}
+.intg-card-body{flex:1;display:flex;flex-direction:column;min-width:0;}
+.intg-card-name{font-size:var(--t-sm);font-weight:600;text-transform:capitalize;}
+.intg-card-count{font-size:var(--t-xs);color:var(--ink-4);}
+.intg-card-dot{width:8px;height:8px;border-radius:var(--r-pill);background:var(--success);flex-shrink:0;}
+
+/* docs panel at bottom */
+.doc-panel{max-width:1240px;margin:36px auto 60px;padding:0 28px;}
+.doc-panel details{border:1px solid var(--hairline);border-radius:var(--r-xl);background:var(--parchment);overflow:hidden;}
+.doc-panel summary{cursor:pointer;padding:16px 20px;font-family:var(--font-display);font-weight:600;font-size:var(--t-body);color:var(--ink);list-style:none;}
+.doc-panel summary::-webkit-details-marker{display:none;}
+.doc-panel summary::before{content:"▸ ";color:var(--accent);}
+.doc-panel details[open] summary::before{content:"▾ ";}
+.doc-body{padding:4px 22px 22px;font-size:var(--t-sm);color:var(--ink-3);line-height:1.6;}
+.doc-body h4{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:18px 0 8px;}
+.doc-body code{font-family:var(--font-mono);font-size:var(--t-xs);background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-xs);padding:1px 5px;color:var(--accent);}
+.doc-body ul{margin:0;padding-left:18px;}
+.doc-body li{margin-bottom:5px;}
+.fade{animation:fadein .35s var(--ease) both;}
+@keyframes fadein{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:translateY(0);}}
+</style>
+</head>
+<body>
+
+<div class="intg-page">
+  <div class="intg-topbar">
+    <span class="intg-topbar-title" id="topbar-title">Integrations</span>
+    <div class="intg-topbar-actions">
+      <button class="intg-brain-btn" id="brain-toggle-btn"
+        title="Switches to the Run-AI-Brain pane (local tab state). The button label flips to ← Integrations to return.">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        Run AI Brain
+      </button>
+      <button class="topbar-btn" id="theme-btn" title="Toggle light / dark theme (local UI state)">
+        <svg class="ic" id="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="intg-scroll">
+    <!-- ========== CONNECT & SYNC TAB ========== -->
+    <div class="intg-content" id="pane-connect"><div class="ig-root" id="ig-root"></div></div>
+
+    <!-- ========== RUN AI BRAIN TAB ========== -->
+    <div class="intg-content" id="pane-brain" style="display:none"></div>
+  </div>
+</div>
+
+<!-- modal / drawer host -->
+<div id="modal-host"></div>
+<div class="ig-toast" id="toast"></div>
+
+<!-- ===== docs panel ===== -->
+<div class="doc-panel">
+  <details>
+    <summary>What this page does (actions &amp; data flow)</summary>
+    <div class="doc-body">
+      <p>The <b>Integrations (Connect &amp; Sync)</b> page is an Airbyte-style connector lifecycle over all 18 SaaS sources. Two top-level tabs (local state): <b>Connect &amp; Sync</b> (the catalog + per-connection workspace) and <b>Run AI Brain</b> (the write-path pipeline runner). Component tree: <code>IntegrationsPage.js → IntegrationConnect.js → {Catalog, AddPicker, Detail, FieldSelector, ConnectModal, ProductAccessTab}</code>.</p>
+
+      <h4>Inner sections</h4>
+      <ul>
+        <li><b>Catalog</b> — stat line (connected/records/streams), <b>Sync all</b> + <b>Add integration</b>, integrations grouped by category as cards with brand logo, connected tick / + add, stream count.</li>
+        <li><b>Add picker (modal)</b> — searchable list of all 18 integrations; pick → opens that connection detail.</li>
+        <li><b>Detail</b> — header (crumb · base URL · health pill · action buttons), tab bar: Overview · Events · Field mapping · Products · Webhooks · Logs · Permissions · Settings.</li>
+        <li><b>Overview tab</b> — KPI stats (last sync, events today, uptime, latency, sync-frequency dropdown), About-connection facts grid, 14-day sync-activity bar chart, recent-activity list, right rail (quick actions / product access / docs).</li>
+        <li><b>Field mapping tab</b> — left stream list (toggle + selected-field count), right recursive tri-state <b>FieldSelector</b> tree (search, All/None, fill-rate bars, id/cursor/doc badges, edge-cases drawer), sync bar.</li>
+        <li><b>Products tab</b> — which workspace products this integration feeds (enable/disable/remove toggles, add-product picker).</li>
+        <li><b>Connect modal</b> — data-driven credentials form (one input per <code>auth_fields</code> entry, secret→password), collapsible "how to get these credentials" setup guide.</li>
+        <li><b>Run AI Brain tab</b> — hero + <b>Run AI Brain</b> button, KG/dedup stat tiles, live 15-stage progress, the "watch one record flow through the brain" walkthrough, Sources grid.</li>
+      </ul>
+
+      <h4>Key buttons → endpoints &amp; effects</h4>
+      <ul>
+        <li><b>Add integration / pick</b> → opens Detail (no call) · feeds from <code>GET /api/integrations/catalog</code>.</li>
+        <li><b>Connect</b> (modal submit) → <code>POST /api/integrations/{slug}/connect</code> — saves creds to <code>connections.auth_config</code>, seeds <code>connection_streams</code>.</li>
+        <li><b>Test sync</b> → <code>POST /api/integrations/{slug}/test</code> — one real authenticated GET to the API base; returns live / rejected.</li>
+        <li><b>Sync now</b> → <code>POST /api/integrations/{slug}/sync {dry_run:false}</code> — fetches live (or snapshot) records, projects to selected fields, loads <code>integration_raw</code>.</li>
+        <li><b>Sync all</b> → loops <code>POST .../sync</code> over every connected integration sequentially.</li>
+        <li><b>Pause / Resume</b> → toggles auto-sync (local UI state in this map; real app persists the interval).</li>
+        <li><b>Sync frequency dropdown</b> → persists the auto-sync interval on the connection.</li>
+        <li><b>Stream toggle</b> + <b>field checkboxes</b> → <code>POST /api/integrations/{slug}/streams/{stream}/selection</code> — persists <code>connection_streams.field_map</code>.</li>
+        <li><b>Disconnect</b> → <code>POST /api/integrations/{slug}/disconnect</code> — deletes the connection + selections (keeps data).</li>
+        <li><b>Purge synced data</b> → <code>POST /api/integrations/{slug}/purge</code> — deletes raw + signal + KG rows in both DBs (keeps connection).</li>
+        <li><b>Products toggle</b> → product↔integration coverage map (<code>POST /api/products/...</code>).</li>
+        <li><b>Run AI Brain</b> → <code>POST /api/brain/run</code> spawns <code>python3 -m brain.run_all</code>; progress polled via <code>GET /api/brain/status</code>; <b>Another example</b> → <code>GET /api/brain/trace</code>.</li>
+      </ul>
+
+      <h4>Data sources</h4>
+      <ul>
+        <li><code>lib/integrationsApi.js</code> → <code>getCatalog</code>, <code>getIntegrationDetail</code>, <code>getStreamFields</code>, <code>saveStreamSelection</code>, <code>syncIntegration</code>, <code>getSyncStatus</code>, <code>connectIntegration</code>, <code>testConnection</code>, <code>disconnectIntegration</code>, <code>purgeIntegrationData</code></li>
+        <li><code>lib/chatApi.js</code> → <code>getIntegrations</code>, <code>runBrain</code>, <code>getBrainStatus</code>, <code>getBrainTrace</code></li>
+        <li><code>lib/productsApi.js</code> → product list + coverage; <code>lib/integrationDocs.js</code> → per-integration setup guide</li>
+        <li>Backend: <code>ingest/api_routes.py</code> (lifecycle), <code>server.py</code> brain endpoints (<code>brain.run_all</code>, <code>brain_status</code> doc, <code>/api/brain/trace</code>)</li>
+      </ul>
+
+      <h4>Graphs / visualizations</h4>
+      <ul>
+        <li><b>Sync activity chart</b> — 14-day bar chart bucketed from real <code>sync_runs</code> (ok / none / fail color).</li>
+        <li><b>Fill-rate bars</b> — per-field population % in the FieldSelector.</li>
+        <li><b>Live brain pipeline</b> — 15-stage progress timeline with per-stage real stats; record-flow walkthrough cards.</li>
+      </ul>
+      <p style="margin-top:14px;font-size:var(--t-xs);color:var(--ink-4);">This standalone map runs entirely on in-memory mock data — no backend. Endpoints above are the real ones the live page calls.</p>
+    </div>
+  </details>
+</div>
+
+<script>
+/* ============================================================================
+   MOCK DATA — 18 integrations with realistic catalog + per-connection detail
+   ============================================================================ */
+const LOGO_COLORS = {
+  stripe:'#635bff', jira:'#2684ff', sentry:'#362d59', zendesk:'#03363d', github:'#1f2328',
+  slack:'#4a154b', notion:'#000000', amplitude:'#1f6fff', mixpanel:'#7856ff', datadog:'#632ca6',
+  figma:'#a259ff', linear:'#5e6ad2', posthog:'#f54e00', intercom:'#1f8ded', salesforce:'#00a1e0',
+  hubspot:'#ff7a59', confluence:'#0052cc', gitlab:'#fc6d26'
+};
+
+const INTEGRATIONS = [
+  mk('amplitude','Amplitude','Analytics','Product analytics events, charts & cohorts.','api_key',4,28100,['events','users','cohorts','charts']),
+  mk('mixpanel','Mixpanel','Analytics','Behavioral event tracking & funnels.','api_secret_key',5,31250,['events','engage','funnels','retention','annotations']),
+  mk('posthog','PostHog','Analytics','Product analytics, session replay, persons.','api_key',4,15400,['events','persons','cohorts','feature_flags']),
+  mk('github','GitHub','Dev','Repos, commits, issues & pull requests.','pat',6,9870,['repos','commits','issues','pull_requests','releases','workflow_runs']),
+  mk('gitlab','GitLab','Dev','Projects, merge requests, pipelines.','pat',5,4120,['projects','merge_requests','pipelines','commits','issues'],false),
+  mk('jira','Jira','Issue Tracking','Issues, sprints, boards & worklogs.','basic_token',5,11260,['issues','sprints','boards','projects','worklogs']),
+  mk('linear','Linear','Issue Tracking','Issues, cycles, projects & teams.','api_key',4,3340,['issues','cycles','projects','teams']),
+  mk('sentry','Sentry','Observability','Error & performance monitoring.','pat',3,8160,['issues','events','releases']),
+  mk('datadog','Datadog','Observability','Metrics, monitors, SLOs & logs.','api_app_key',5,21900,['monitors','slos','events','metrics','dashboards']),
+  mk('stripe','Stripe','Payments','Charges, customers, subscriptions & invoices.','api_secret_key',6,12480,['charges','customers','subscriptions','invoices','refunds','disputes']),
+  mk('zendesk','Zendesk','Support','Support tickets, users & metrics.','basic_token',5,7430,['tickets','ticket_metrics','users','organizations','satisfaction_ratings']),
+  mk('intercom','Intercom','Support','Conversations, contacts & companies.','pat',4,6210,['conversations','contacts','companies','tickets'],false),
+  mk('slack','Slack','Collaboration','Messages, channels & users.','oauth2',5,18640,['messages','channels','users','reactions','files']),
+  mk('notion','Notion','Collaboration','Pages, databases & blocks.','pat',3,2980,['pages','databases','blocks']),
+  mk('confluence','Confluence','Collaboration','Spaces, pages & comments.','basic_token',4,3760,['spaces','pages','comments','attachments'],false),
+  mk('figma','Figma','Design','Files, comments & components.','pat',3,1540,['files','comments','components']),
+  mk('salesforce','Salesforce','CRM','Accounts, opportunities, leads & cases.','oauth2',6,9120,['accounts','opportunities','leads','contacts','cases','tasks'],false),
+  mk('hubspot','HubSpot','CRM','Contacts, deals, companies & tickets.','api_key',5,8470,['contacts','deals','companies','tickets','engagements']),
+];
+
+function mk(slug,name,category,description,auth_type,stream_count,raw_count,streamNames,connected=true){
+  return {slug,name,category,description,auth_type,stream_count,raw_count,
+    has_credentials:connected, status:connected?'connected':'not_connected', dlt_source:slug, streamNames};
+}
+
+const CAT_ORDER = ['Analytics','Dev','Issue Tracking','Observability','Payments','Support','Collaboration','Design','CRM'];
+
+const AUTH_FIELDS = {
+  api_key:[{key:'api_key',label:'API key',secret:true,placeholder:'sk_...'}],
+  api_secret_key:[{key:'secret_key',label:'Secret key',secret:true,placeholder:'sk_live_...'}],
+  pat:[{key:'access_token',label:'Personal access token',secret:true,placeholder:'ghp_...'}],
+  basic_token:[{key:'email',label:'Account email',secret:false,placeholder:'you@company.com'},{key:'api_token',label:'API token',secret:true}],
+  oauth2:[{key:'client_id',label:'Client ID',secret:false},{key:'client_secret',label:'Client secret',secret:true}],
+  api_app_key:[{key:'api_key',label:'API key',secret:true},{key:'app_key',label:'Application key',secret:true}],
+};
+const AUTH_LABEL = {api_key:'API key',api_secret_key:'API secret key',pat:'Personal access token',basic_token:'Basic (email + token)',oauth2:'OAuth 2.0',api_app_key:'API + app key'};
+
+const SETUP_DOCS = {
+  stripe:{tagline:'Connect your Stripe account to sync charges, customers & subscriptions.',
+    steps:['Open the Stripe Dashboard → Developers → API keys.','Create a restricted key with read access to Charges, Customers, Subscriptions.','Paste the secret key below — it never leaves this connection.'],
+    fieldHelp:{secret_key:'Starts with sk_live_ (or sk_test_ for test mode).'}, note:'Use a restricted read-only key — never your default secret key.', setupUrl:'https://dashboard.stripe.com/apikeys'},
+  github:{tagline:'Sync repos, commits, issues & PRs from your org.',
+    steps:['GitHub → Settings → Developer settings → Personal access tokens (fine-grained).','Grant repo, issues and pull-request read scopes.','Paste the token below.'],
+    fieldHelp:{access_token:'Fine-grained PAT starting with github_pat_ or classic ghp_.'}, setupUrl:'https://github.com/settings/tokens'},
+  jira:{tagline:'Sync issues, sprints and boards from your Jira site.',
+    steps:['Atlassian → Account settings → Security → API tokens → Create.','Use the email of the account that owns the token.','Paste both below.'],
+    fieldHelp:{email:'The Atlassian account email tied to the token.',api_token:'Created at id.atlassian.com/manage/api-tokens.'}, setupUrl:'https://id.atlassian.com/manage/api-tokens'},
+};
+
+/* per-detail mock: streams with field schemas */
+function streamSchema(slug, stream, records){
+  // build a realistic field tree per stream (some nested)
+  const base = [
+    f('id','string',1.0,{is_id:true}),
+    f('created_at','datetime',0.99,{is_cursor:true}),
+  ];
+  const extra = STREAM_FIELDS[stream] || [
+    f('name','string',0.94), f('status','string',0.88), f('updated_at','datetime',0.97),
+  ];
+  const fields = [...base, ...extra];
+  // path stamping
+  fields.forEach(stamp);
+  return {stream, display_name:titleCase(stream.replace(/_/g,' ')), fields,
+    field_count: countPaths(fields), discovered_count: countPaths(fields)-1, documented_unseen_count:1,
+    total_records: records, curated_field_count: countPaths(fields),
+    edge_cases: EDGE_CASES[stream] || ['Cursor field advances on every sync; deletes are not captured (append-only).','Nested objects are flattened with dot-paths when projected.']};
+}
+const STREAM_FIELDS = {
+  charges:[f('amount','number',1.0),f('currency','string',1.0),f('status','string',1.0),f('paid','boolean',1.0),
+    f('customer','object',0.97,{children:[f('id','string',0.97),f('email','string',0.91),f('name','string',0.74)]}),
+    f('payment_method_details','object',0.96,{children:[f('type','string',0.96),f('card','object',0.93,{children:[f('brand','string',0.93),f('last4','string',0.93)]})]}),
+    f('metadata','object',0.55,{seen_in_data:false,children:[f('order_id','string',0.40),f('promo_code','string',0.22)]}),
+    f('description','string',0.61),f('refunded','boolean',1.0)],
+  issues:[f('key','string',1.0),f('summary','string',1.0),f('status','string',1.0),f('priority','string',0.96),
+    f('assignee','object',0.71,{children:[f('displayName','string',0.71),f('emailAddress','string',0.34)]}),
+    f('labels','array',0.58,{element:{type:'string',children:[]}}),f('resolution','string',0.43),f('story_points','number',0.29,{seen_in_data:false})],
+  events:[f('event_name','string',1.0),f('user_id','string',0.97),f('session_id','string',0.88),
+    f('properties','object',0.92,{children:[f('platform','string',0.92),f('app_version','string',0.86),f('country','string',0.71)]}),
+    f('amount','number',0.31),f('insert_id','string',1.0)],
+  tickets:[f('subject','string',1.0),f('status','string',1.0),f('priority','string',0.82),
+    f('requester','object',0.99,{children:[f('id','string',0.99),f('email','string',0.95)]}),
+    f('tags','array',0.66,{element:{type:'string',children:[]}}),f('satisfaction_rating','string',0.18,{seen_in_data:false})],
+  commits:[f('sha','string',1.0,{is_id:true}),f('message','string',1.0),f('author','object',0.98,{children:[f('name','string',0.98),f('email','string',0.93)]}),f('files_changed','number',0.81),f('additions','number',0.81),f('deletions','number',0.81)],
+  messages:[f('text','string',0.93),f('channel','string',1.0),f('user','string',0.99),f('ts','string',1.0,{is_cursor:true}),f('reactions','array',0.34,{element:{type:'object',children:[f('name','string',0.34),f('count','number',0.34)]}})],
+};
+const EDGE_CASES = {
+  charges:['amount is in the smallest currency unit (cents) — divide by 100 for USD.','metadata.promo_code is documented but only ~22% populated.','disputes are a separate stream, not nested.'],
+  issues:['key is the stable external id; id changes on project move.','story_points is documented in the schema but absent from sampled data.','custom fields appear as customfield_NNNNN.'],
+  events:['insert_id dedups re-sent events.','properties is a free-form bag — projected as dot-paths.','amount only on Purchase / charge events.'],
+};
+
+/* helper to make a field node */
+function f(name,type,fill_rate,opts={}){ return {name,type,fill_rate,...opts}; }
+function stamp(field,prefix=''){
+  field.path = prefix ? prefix+'.'+field.name : field.name;
+  (field.children||[]).forEach(c=>stamp(c,field.path));
+  if(field.element?.children) field.element.children.forEach(c=>stamp(c,field.path));
+}
+function countPaths(fields){ let n=0; const walk=(arr)=>arr.forEach(x=>{n++; (x.children||[]).forEach? (x.children||[]).length&&walk(x.children):0; if(x.children)walk(x.children); if(x.element?.children)walk(x.element.children);}); walk(fields); return n; }
+
+/* mock sync runs (14d) */
+function mockRuns(slug, n=10){
+  const out=[]; const now=Date.now();
+  for(let i=0;i<n;i++){
+    const dayAgo = i*1.3 + Math.random()*0.5;
+    const fail = Math.random()<0.12;
+    out.push({id:slug+'-r'+i, status: fail?'failed':'success', records_total: fail?0:Math.round(200+Math.random()*1400),
+      dry_run: i%5===3, started_at:new Date(now - dayAgo*86400000).toISOString()});
+  }
+  return out;
+}
+
+/* mock products */
+let PRODUCTS = [
+  {id:'p1',name:'Checkout',area:'Commerce',color:'#1863dc'},
+  {id:'p2',name:'Mobile App',area:'Growth',color:'#1d7a48'},
+  {id:'p3',name:'Billing',area:'Revenue',color:'#7856ff'},
+  {id:'p4',name:'Onboarding',area:'Activation',color:'#ff7a59'},
+];
+/* slug -> {productId: status} */
+const PRODUCT_COVERAGE = {
+  stripe:{p1:'enabled',p3:'enabled'}, jira:{p1:'enabled'}, sentry:{p1:'enabled',p2:'disabled'},
+  amplitude:{p2:'enabled',p4:'enabled'}, mixpanel:{p1:'enabled',p2:'enabled'},
+};
+
+/* ============================================================================
+   STATE + UTIL
+   ============================================================================ */
+const S = { tab:'connect', openSlug:null, picker:false, detail:null };
+function fmt(n){ if(n==null) return '…'; return n.toLocaleString(); }
+function titleCase(s){ return (s||'').replace(/(^|[\s_-])\w/g,m=>m.toUpperCase()).replace(/[_-]/g,' ').trim(); }
+function initials(s){ return (s||'?').split(/[\s_-]/).map(w=>w[0]).join('').slice(0,2).toUpperCase(); }
+function dateShort(iso){ if(!iso) return '—'; const d=new Date(iso); return d.toLocaleDateString(undefined,{month:'short',day:'numeric'}); }
+function dateTime(iso){ if(!iso) return '—'; const d=new Date(iso); return d.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); }
+function isConnected(it){ return it.has_credentials || it.status==='connected'; }
+function catRank(c){ const i=CAT_ORDER.indexOf(c||''); return i===-1?99:i; }
+function el(html){ const t=document.createElement('template'); t.innerHTML=html.trim(); return t.content.firstElementChild; }
+
+/* toast */
+let toastTimer;
+function toast(msg, kind='ok'){
+  const t=document.getElementById('toast');
+  t.className='ig-toast show ig-toast--'+kind; t.textContent=msg;
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>{ t.className='ig-toast ig-toast--'+kind; }, 2600);
+}
+
+/* logo */
+function logoHtml(it, size=38){
+  const col = LOGO_COLORS[it.slug] || '#888';
+  return `<div class="ig-logo" style="width:${size}px;height:${size}px;background:${col}">${initials(it.name)}</div>`;
+}
+
+/* ============================================================================
+   TAB SWITCH (Connect & Sync  vs  Run AI Brain)
+   ============================================================================ */
+function setTab(tab){
+  S.tab=tab;
+  document.getElementById('topbar-title').textContent = tab==='brain' ? 'Run AI Brain' : 'Integrations';
+  document.getElementById('pane-connect').style.display = tab==='connect'?'':'none';
+  document.getElementById('pane-brain').style.display = tab==='brain'?'':'none';
+  const btn=document.getElementById('brain-toggle-btn');
+  if(tab==='connect'){
+    btn.className='intg-brain-btn';
+    btn.innerHTML=`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg> Run AI Brain`;
+  } else {
+    btn.className='intg-brain-btn intg-brain-btn--back';
+    btn.innerHTML='← Integrations';
+    renderBrain();
+  }
+}
+document.getElementById('brain-toggle-btn').onclick=()=> setTab(S.tab==='brain'?'connect':'brain');
+
+/* theme toggle */
+document.getElementById('theme-btn').onclick=()=>{
+  const h=document.documentElement;
+  const dark = h.getAttribute('data-theme')==='dark';
+  h.setAttribute('data-theme', dark?'light':'dark');
+  document.getElementById('theme-ic').innerHTML = dark
+    ? '<path d="M21 12.8A9 9 0 1111.2 3 7 7 0 0021 12.8z"/>'
+    : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
+};
+
+/* ============================================================================
+   CATALOG
+   ============================================================================ */
+function catalogStats(){
+  const items=INTEGRATIONS;
+  return {
+    connected: items.filter(isConnected).length,
+    records: items.reduce((a,i)=>a+(i.raw_count||0),0),
+    streams: items.reduce((a,i)=>a+(i.stream_count||0),0),
+    total: items.length,
+  };
+}
+function groupByCategory(list){
+  const byCat={};
+  list.forEach(it=>{ const c=it.category||'Other'; (byCat[c]||=[]).push(it); });
+  return Object.entries(byCat).sort((a,b)=>catRank(a[0])-catRank(b[0]));
+}
+
+function renderCatalog(){
+  const root=document.getElementById('ig-root');
+  const st=catalogStats();
+  const connected=INTEGRATIONS.filter(isConnected);
+  const groups=groupByCategory(connected);
+  let html=`
+  <div class="ig-landhead">
+    <div class="ig-statline">
+      <span class="ig-sm"><b>${st.connected}</b><i>/${st.total}</i> connected</span>
+      <span class="ig-sm-dot">·</span>
+      <span class="ig-sm"><b>${fmt(st.records)}</b> records</span>
+      <span class="ig-sm-dot">·</span>
+      <span class="ig-sm"><b>${st.streams}</b> streams</span>
+    </div>
+    <div class="ig-landhead-btns">
+      <button class="ig-btn ig-syncall" id="sync-all-btn" title="POST /api/integrations/{slug}/sync for every connected integration, sequentially with live progress.">
+        ${icon('sync')} Sync all
+      </button>
+      <button class="ig-btn ig-btn--primary ig-addbtn" id="add-btn" title="Opens the Add-integration picker modal (catalog of all 18, from GET /api/integrations/catalog).">${icon('plus')} Add integration</button>
+    </div>
+  </div>`;
+
+  groups.forEach(([cat,rows])=>{
+    html+=`<section class="ig-catsec"><div class="ig-cathead"><span class="ig-cathead-name">${cat}</span><span class="ig-cathead-n">${rows.length}</span></div><div class="ig-grid">`;
+    rows.forEach(it=>{
+      const conn=isConnected(it);
+      html+=`<div class="ig-card ${conn?'ig-card--on':''}" data-slug="${it.slug}" tabindex="0"
+        title="Opens the connection workspace for ${it.name} (GET /api/integrations/${it.slug}).">
+        <div class="ig-card-top">
+          ${logoHtml(it)}
+          <div class="ig-card-id"><div class="ig-card-name">${it.name}</div><div class="ig-card-cat">${it.category}</div></div>
+          ${conn?`<span class="ig-card-tick" title="Connected">${icon('check',12)}</span>`:`<span class="ig-card-add" title="Not connected">+</span>`}
+        </div>
+        <div class="ig-card-desc">${it.description}</div>
+        <div class="ig-card-foot">
+          <div class="ig-card-meta"><span>${it.stream_count} streams</span><span class="ig-card-dotsep">·</span><span>${fmt(it.raw_count)} rows</span></div>
+          <span class="ig-card-cta ${conn?'ig-card-cta--manage':''}">${conn?'Manage →':'Connect →'}</span>
+        </div>
+      </div>`;
+    });
+    html+=`</div></section>`;
+  });
+  root.className='ig-root';
+  root.innerHTML=html;
+
+  document.getElementById('add-btn').onclick=openPicker;
+  document.getElementById('sync-all-btn').onclick=syncAll;
+  root.querySelectorAll('.ig-card').forEach(c=>{
+    c.onclick=()=>openDetail(c.dataset.slug);
+    c.onkeydown=(e)=>{ if(e.key==='Enter'||e.key===' '){e.preventDefault(); openDetail(c.dataset.slug);} };
+  });
+}
+
+let syncingAll=false;
+async function syncAll(){
+  if(syncingAll) return;
+  const connected=INTEGRATIONS.filter(isConnected);
+  syncingAll=true;
+  const btn=document.getElementById('sync-all-btn');
+  btn.disabled=true; btn.innerHTML=`<span class="ig-spin"></span> Syncing…`;
+  let records=0;
+  for(let n=0;n<connected.length;n++){
+    toast(`Syncing ${connected[n].name}… (${n+1}/${connected.length})`,'ok');
+    await sleep(260);
+    records += Math.round(200+Math.random()*900);
+  }
+  syncingAll=false;
+  btn.disabled=false; btn.innerHTML=`${icon('sync')} Sync all`;
+  toast(`Synced ${connected.length}/${connected.length} · ${fmt(records)} records`,'ok');
+}
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+
+/* icons (subset of the real I() set) */
+function icon(name,size=15){
+  const P={
+    sync:'<path d="M21 12a9 9 0 11-2.64-6.36M21 4v5h-5" />',
+    plus:'<path d="M12 5v14M5 12h14"/>',
+    check:'<path d="M20 6L9 17l-5-5"/>',
+    arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+    search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+    doc:'<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/>',
+    link:'<path d="M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1"/><path d="M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1"/>',
+    bolt:'<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    pulse:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+    play:'<polygon points="5 3 19 12 5 21 5 3"/>',
+    pause:'<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
+    plug:'<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 01-12 0z M12 18v4"/>',
+  };
+  return `<svg class="ig-ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[name]||''}</svg>`;
+}
+
+/* ============================================================================
+   ADD PICKER (modal)
+   ============================================================================ */
+function openPicker(){
+  const host=document.getElementById('modal-host');
+  let query='';
+  const render=()=>{
+    const q=query.toLowerCase();
+    const matches=INTEGRATIONS.filter(it=> !q || it.name.toLowerCase().includes(q) || it.category.toLowerCase().includes(q) || it.slug.includes(q));
+    const groups=groupByCategory(matches);
+    let body = matches.length===0
+      ? `<div class="ig-empty">No integrations match “${escapeHtml(query)}”.</div>`
+      : groups.map(([cat,rows])=>`<div class="ig-picker-group"><div class="ig-picker-cat">${cat}</div>${rows.map(it=>`
+        <button class="ig-picker-row" data-slug="${it.slug}" title="Opens the ${it.name} connection workspace.">
+          ${logoHtml(it,34)}
+          <div class="ig-picker-row-id"><div class="ig-picker-row-name">${it.name}</div><div class="ig-picker-row-desc">${it.description}</div></div>
+          ${isConnected(it)?`<span class="ig-picker-tag">${icon('check',12)} Connected</span>`:`<span class="ig-picker-cta">Connect ${icon('arrow',13)}</span>`}
+        </button>`).join('')}</div>`).join('');
+    return `
+    <div class="ig-modal-overlay" data-close>
+      <div class="ig-modal ig-modal--picker">
+        <div class="ig-modal-head">
+          <div><div class="ig-modal-title">Add an integration</div><div class="ig-modal-sub">Pick a tool to connect and sync into the company brain.</div></div>
+          <button class="ig-modal-x" data-close>×</button>
+        </div>
+        <div class="ig-picker-search"><div class="ig-search-wrap">
+          <span class="ig-search-ico">${icon('search',16)}</span>
+          <input class="ig-search-in" id="picker-search" placeholder="Search 18 integrations…" value="${escapeHtml(query)}" />
+          ${query?`<button class="ig-search-clear" id="picker-clear">×</button>`:''}
+        </div></div>
+        <div class="ig-picker-body">${body}</div>
+      </div>
+    </div>`;
+  };
+  const mount=()=>{
+    host.innerHTML=render();
+    const input=document.getElementById('picker-search');
+    input.focus(); input.setSelectionRange(query.length,query.length);
+    input.oninput=(e)=>{ query=e.target.value; mount(); };
+    const clr=document.getElementById('picker-clear'); if(clr) clr.onclick=()=>{ query=''; mount(); };
+    host.querySelectorAll('[data-close]').forEach(x=>x.onclick=(e)=>{ if(e.target.hasAttribute('data-close')) closeModal(); });
+    host.querySelectorAll('.ig-picker-row').forEach(r=>r.onclick=()=>{ closeModal(); openDetail(r.dataset.slug); });
+  };
+  mount();
+  escClose();
+}
+function escapeHtml(s){ return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function closeModal(){ document.getElementById('modal-host').innerHTML=''; document.removeEventListener('keydown',escHandler); }
+let escHandler;
+function escClose(){ escHandler=(e)=>{ if(e.key==='Escape') closeModal(); }; document.addEventListener('keydown',escHandler); }
+
+/* ============================================================================
+   DETAIL workspace
+   ============================================================================ */
+const DETAIL_TABS=['Overview','Events','Field mapping','Products','Webhooks','Logs','Permissions','Settings'];
+const TAB_BLURB={
+  Events:'Live event stream and recent ingested records for this connection.',
+  Webhooks:'Inbound webhooks and delivery history for real-time sync.',
+  Logs:'Detailed sync and API request logs.',
+  Permissions:'OAuth scopes and access this connection holds.',
+  Settings:'Connection name, sync behaviour and advanced options.',
+};
+
+function buildDetail(slug){
+  const it=INTEGRATIONS.find(i=>i.slug===slug);
+  const streams=(it.streamNames||['records']).map((st,i)=>{
+    const recs = i===0 ? Math.round(it.raw_count*0.5) : Math.round(it.raw_count*(0.4/Math.max(1,it.streamNames.length-1)));
+    return {stream:st, display_name:titleCase(st), total_records:recs, curated_field_count: (STREAM_FIELDS[st]?STREAM_FIELDS[st].length+2:5),
+      default_selected: i<3, endpoint:`/${st}`, selection:{enabled:i<3, selected_fields:null}};
+  });
+  return {
+    name:it.name, slug, category:it.category, dlt_source:it.slug,
+    api_base_url: API_BASE[slug]||`https://api.${slug}.com/v1`,
+    auth_type: it.auth_type, auth_fields: AUTH_FIELDS[it.auth_type]||AUTH_FIELDS.api_key,
+    docs_url:`https://docs.${slug}.com`, description: it.description+' This connection syncs the selected streams into integration_raw, where the brain dedups, embeds and routes them.',
+    streams,
+    connection:{ has_credentials: it.has_credentials, status: it.status,
+      last_sync_at: it.has_credentials? new Date(Date.now()-Math.random()*8*3600e3).toISOString():null,
+      last_test_at: it.has_credentials? new Date(Date.now()-Math.random()*30*3600e3).toISOString():null,
+      last_test_status: it.has_credentials?'live':null },
+    runs: it.has_credentials? mockRuns(slug):[],
+    _eventsToday: it.has_credentials? Math.round(40+Math.random()*900):0,
+    _uptime: it.has_credentials? 99.4+Math.random()*0.55:null,
+  };
+}
+const API_BASE={stripe:'https://api.stripe.com/v1',github:'https://api.github.com',jira:'https://acme.atlassian.net/rest/api/3',slack:'https://slack.com/api',datadog:'https://api.datadoghq.com/api/v1'};
+
+let D={}; // active detail working state
+
+function openDetail(slug){
+  S.openSlug=slug;
+  D = buildDetail(slug);
+  D.tab='Overview';
+  D.active = (D.streams.find(s=>s.total_records>0)||D.streams[0]).stream;
+  D.sel={}; D.streams.forEach(s=>{ D.sel[s.stream]=Object.assign({},s.selection); });
+  D.interval='off'; D.paused=false; D.menuOpen=false; D.syncing=false; D.testing=false; D.saved='';
+  renderDetail();
+}
+function backToCatalog(){ S.openSlug=null; renderCatalog(); }
+
+function renderDetail(){
+  const root=document.getElementById('ig-root');
+  const c=D.connection, connected=isConnected({has_credentials:c.has_credentials,status:c.status});
+  const totalRecords=D.streams.reduce((a,s)=>a+(s.total_records||0),0);
+  const enabledCount=Object.values(D.sel).filter(s=>s.enabled).length;
+  const endpoint=(D.streams.find(s=>s.endpoint)?.endpoint)||'';
+
+  let header=`
+  <button class="ig-back" id="back-btn"><span class="ig-back-arr">${icon('arrow',13)}</span> All integrations</button>
+  <header class="ig-dh">
+    <div class="ig-dh-crumb">Integrations · ${D.category||titleCase(S.openSlug)}</div>
+    ${D.api_base_url?`<div class="ig-dh-url">${D.api_base_url}</div>`:''}
+    <div class="ig-dh-bar">
+      <div class="ig-dh-id">${logoHtml({slug:S.openSlug,name:D.name},40)}<h2 class="ig-dh-name">${D.name}</h2>
+        <span class="ig-health ig-health--${connected?'ok':'off'}">${connected?'Healthy':'Not connected'}</span></div>
+      <div class="ig-dh-actions">`;
+  if(!connected){
+    header+=`<button class="ig-btn ig-btn--dark" id="act-connect" title="POST /api/integrations/${S.openSlug}/connect">${icon('plug')} Connect</button>
+      <button class="ig-btn" id="act-guide">Setup guide</button>`;
+  } else {
+    header+=`
+      <button class="ig-btn" id="act-test" title="POST /api/integrations/${S.openSlug}/test — one real authenticated GET to the API base." ${c.has_credentials?'':'disabled'}>${icon('pulse')}${D.testing?'Testing…':'Test sync'}</button>
+      <button class="ig-btn ig-btn--dark" id="act-sync" title="POST /api/integrations/${S.openSlug}/sync {dry_run:false} — pulls records, projects selected fields, loads integration_raw.">${D.syncing?'<span class=ig-spin></span>':icon('play')}${D.syncing?'Syncing…':'Sync now'}</button>
+      <button class="ig-btn ${D.paused?'ig-btn--on':''}" id="act-pause" title="Toggle auto-sync (persists the interval on the connection).">${icon('pause')}${D.paused?'Resume':'Pause'}</button>
+      <div class="ig-menu-wrap">
+        <button class="ig-btn ig-btn--icon" id="act-menu" aria-label="More actions">⋯</button>
+        ${D.menuOpen?`<div class="ig-menu" id="overflow-menu">
+          <button data-m="edit">Edit credentials</button>
+          <button data-m="fields">Edit field mapping</button>
+          <button class="ig-menu-danger" data-m="purge">Purge synced data</button>
+        </div>`:''}
+      </div>
+      <button class="ig-btn ig-btn--dangerlink" id="act-disconnect" title="POST /api/integrations/${S.openSlug}/disconnect — removes the connection + selections (data kept).">Disconnect</button>`;
+  }
+  header+=`</div></div></header>`;
+
+  let tabsBar=`<nav class="ig-tabs2" role="tablist">${DETAIL_TABS.map(t=>`<button class="ig-tab2 ${D.tab===t?'on':''}" data-tab="${t}">${t}</button>`).join('')}</nav>`;
+
+  let pane='';
+  if(D.tab==='Overview') pane=overviewPane(c,totalRecords,enabledCount,endpoint, connected);
+  else if(D.tab==='Field mapping') pane=fieldMapPane();
+  else if(D.tab==='Products') pane=productsPane();
+  else pane=`<div class="ig-tabph"><div class="ig-tabph-ic">${icon('doc',22)}</div><div class="ig-tabph-title">${D.tab}</div><p>${TAB_BLURB[D.tab]||''}</p><span class="ig-tabph-soon">Coming soon</span></div>`;
+
+  root.className='';
+  root.innerHTML=`<div class="fade">${header}${tabsBar}${pane}</div>`;
+  wireDetail(connected);
+}
+
+function overviewPane(c,totalRecords,enabledCount,endpoint,connected){
+  const eventsToday=D._eventsToday, uptime=D._uptime;
+  return `
+  <div class="ig-ov">
+    <div class="ig-ov-stats">
+      <div class="ig-ov-stat"><div class="ig-ov-k">Last sync</div><div class="ig-ov-v">${dateShort(c.last_sync_at)}</div><div class="ig-ov-sub">${c.last_sync_at?dateTime(c.last_sync_at):'never synced'}</div></div>
+      <div class="ig-ov-stat"><div class="ig-ov-k">Events today</div><div class="ig-ov-v">${fmt(eventsToday)}</div><div class="ig-ov-sub">ingested</div></div>
+      <div class="ig-ov-stat"><div class="ig-ov-k">Uptime 30d</div><div class="ig-ov-v">${uptime==null?'—':uptime.toFixed(2)+'%'}</div><div class="ig-ov-sub">availability</div></div>
+      <div class="ig-ov-stat"><div class="ig-ov-k">Latency p95</div><div class="ig-ov-v">${connected?(120+Math.round(Math.random()*180))+'ms':'—'}</div><div class="ig-ov-sub">response time</div></div>
+      <div class="ig-ov-stat ig-ov-stat--freq"><div class="ig-ov-k">Sync frequency</div>
+        <div class="ig-ov-freqrow">
+          <select class="ig-dd" id="freq-dd" title="Persists the auto-sync interval on the connection.">
+            ${[['off','Manual'],['15m','Every 15 min'],['1h','Every hour'],['6h','Every 6 hours'],['24h','Daily']].map(([v,l])=>`<option value="${v}" ${D.interval===v?'selected':''}>${l}</option>`).join('')}
+          </select>
+          <span class="ig-live ${D.paused?'ig-live--off':''}">${icon('bolt',11)}${D.paused?'Paused':'Live'}</span>
+        </div>
+      </div>
+    </div>
+    <div class="ig-ov-grid">
+      <div class="ig-ov-main">
+        <section class="ig-card2"><h3 class="ig-serif">About this connection</h3>
+          <p class="ig-ov-desc">${D.description}</p>
+          <div class="ig-ov-facts">
+            ${fact('Account', D.api_base_url, true)}
+            ${fact('DLT endpoint', endpoint||D.dlt_source, true)}
+            ${fact('Auth', AUTH_LABEL[D.auth_type]||titleCase(D.auth_type), false, c.has_credentials?'Installed':'Not installed')}
+            ${fact('Last test', c.last_test_status?(c.last_test_status==='live'?'Live':'Failed'):'—', false, c.last_test_at?dateShort(c.last_test_at):'')}
+            ${fact('Streams', `${enabledCount} of ${D.streams.length} enabled`, false, `${fmt(totalRecords)} records`)}
+            ${fact('Plan', `${catalogStats().connected} of ∞ integrations`, false)}
+          </div>
+        </section>
+        <section class="ig-card2"><div class="ig-ov-cardhead"><h3 class="ig-serif">Sync activity · 14d</h3><span class="ig-ov-note">Rows loaded from real sync runs</span></div>${syncChart(D.runs)}</section>
+        <section class="ig-card2"><h3 class="ig-serif">Recent activity</h3>${activityList(D.runs)}</section>
+      </div>
+      <aside class="ig-ov-rail">
+        <div class="ig-rail-group"><div class="ig-rail-title">Quick actions</div>
+          <button class="ig-rail-item" data-rail="test" ${c.has_credentials?'':'disabled'}>${icon('pulse',14)} Send test event</button>
+          <button class="ig-rail-item" data-rail="fields">${icon('link',14)} Edit field mapping</button>
+          <button class="ig-rail-item" data-rail="sync">${icon('bolt',14)} Sync now</button>
+          <button class="ig-rail-item" data-rail="logs">${icon('pulse',14)} Live event stream</button>
+        </div>
+        <div class="ig-rail-group"><div class="ig-rail-title">Product access</div>
+          <div class="ig-rail-row"><span class="ig-rail-dot"></span><span class="ig-rail-row-name">${D.name}</span><span class="ig-rail-n">${fmt(totalRecords)}</span></div>
+        </div>
+        <div class="ig-rail-group"><div class="ig-rail-title">Documentation</div>
+          <a class="ig-rail-item" href="${D.docs_url}" target="_blank" rel="noreferrer">${icon('doc',14)} Setup guide</a>
+          <button class="ig-rail-item" data-rail="fields">${icon('doc',14)} Field reference</button>
+          <a class="ig-rail-item" href="${D.docs_url}" target="_blank" rel="noreferrer">${icon('doc',14)} Troubleshooting</a>
+          <a class="ig-rail-item" href="${D.docs_url}" target="_blank" rel="noreferrer">${icon('doc',14)} API reference</a>
+        </div>
+      </aside>
+    </div>
+  </div>`;
+}
+function fact(k,v,mono,meta){ return `<div class="ig-f2"><span class="ig-f2-k">${k}</span><span class="ig-f2-v ${mono?'ig-f2-v--mono':''}">${v}${meta?`<span class="ig-f2-meta">${meta}</span>`:''}</span></div>`; }
+
+/* ---- sync chart (14-day buckets) ---- */
+function syncChart(runs){
+  const days=14, now=Date.now();
+  const buckets=[];
+  for(let i=days-1;i>=0;i--){ buckets.push({d:new Date(now-i*86400000), total:0, fail:false}); }
+  (runs||[]).forEach(r=>{
+    const t=new Date(r.started_at).getTime();
+    const idx = days-1-Math.floor((now-t)/86400000);
+    if(idx>=0&&idx<days){ buckets[idx].total += r.records_total||0; if(r.status==='failed') buckets[idx].fail=true; }
+  });
+  const max=Math.max(1,...buckets.map(b=>b.total));
+  const bars=buckets.map((b,i)=>{
+    const h=Math.round((b.total/max)*100);
+    const cls=b.fail?'fail':b.total===0?'none':'ok';
+    return `<div class="ig-bar ig-bar--${cls}" style="height:${b.total===0?6:Math.max(h,4)}%" title="${dateShort(b.d.toISOString())} · ${fmt(b.total)} rows${b.fail?' · failed':''}"></div>`;
+  }).join('');
+  return `<div class="ig-chart"><div class="ig-chart-bars">${bars}</div><div class="ig-chart-axis"><span>${dateShort(buckets[0].d.toISOString())}</span><span>${dateShort(buckets[days-1].d.toISOString())}</span></div></div>`;
+}
+function activityList(runs){
+  if(!runs||!runs.length) return `<div class="ig-act-empty">No sync runs yet — hit “Sync now” to pull data.</div>`;
+  return `<div class="ig-acts">${runs.slice(0,6).map(r=>{
+    const ok=r.status!=='failed';
+    return `<div class="ig-act"><span class="ig-act-dot ig-act-dot--${ok?'ok':'fail'}"></span><span class="ig-act-text"><b>${r.status}</b> · ${fmt(r.records_total||0)} loaded${r.dry_run?' · dry run':''}</span><span class="ig-act-time">${dateTime(r.started_at)}</span></div>`;
+  }).join('')}</div>`;
+}
+
+/* ---- field mapping pane ---- */
+function fieldMapPane(){
+  return `<div class="ig-dbody">
+    <aside class="ig-sidebar"><div class="ig-panel">
+      <h3>Streams <span class="ig-panel-n">${D.streams.length}</span></h3>
+      <div class="ig-streams" id="stream-list">
+        ${D.streams.map(st=>{
+          const s=D.sel[st.stream]||{};
+          const selFields=s.selected_fields;
+          return `<div class="ig-stream-row ${D.active===st.stream?'active':''}" data-stream="${st.stream}" tabindex="0">
+            <button class="ig-toggle ${s.enabled?'on':''}" data-toggle="${st.stream}" aria-pressed="${!!s.enabled}"></button>
+            <div class="ig-stream-info"><div class="ig-stream-name">${st.display_name}</div>
+              <div class="ig-stream-sub">${st.total_records?`${fmt(st.total_records)} records · ${st.curated_field_count} fields`:`${st.curated_field_count} fields · not synced`}</div></div>
+            ${s.enabled?`<span class="ig-stream-sel">${selFields==null?'all':selFields.length}</span>`:''}
+          </div>`;
+        }).join('')}
+      </div>
+    </div></aside>
+    <section class="ig-fieldpanel" id="field-panel">${fieldSelector()}
+      <div class="ig-syncbar">
+        <div class="ig-syncbar-info"><b>${titleCase(D.active)}</b> · ${D.sel[D.active]?.enabled?'enabled':'disabled'} · ${D.sel[D.active]?.selected_fields==null?'all fields':`${D.sel[D.active].selected_fields.length} fields`}
+          <span class="ig-saved ${D.saved==='saved'?'show':''}" id="saved-badge">${D.saved==='saving'?'Saving…':'✓ Saved'}</span></div>
+        <button class="ig-btn ig-btn--primary" id="fm-sync" title="POST /api/integrations/${S.openSlug}/sync">${D.syncing?'Syncing…':'Sync now'}</button>
+      </div>
+    </section>
+  </div>`;
+}
+
+/* ============================================================================
+   FIELD SELECTOR (tri-state tree) — mirrors FieldSelector.js
+   ============================================================================ */
+let FQ=''; // field search query
+function collectPaths(field,acc){ acc.push(field.path); (field.children||[]).forEach(c=>collectPaths(c,acc)); if(field.element?.children) field.element.children.forEach(c=>collectPaths(c,acc)); return acc; }
+function allPaths(fields){ const acc=[]; fields.forEach(f=>collectPaths(f,acc)); return acc; }
+
+function currentSchema(){ const st=D.streams.find(s=>s.stream===D.active); return streamSchema(S.openSlug, D.active, st?.total_records||0); }
+function selectedSet(){
+  const schema=currentSchema(); const every=allPaths(schema.fields);
+  const val=D.sel[D.active]?.selected_fields;
+  return new Set(val==null?every:val);
+}
+function fieldSelector(){
+  const schema=currentSchema();
+  const fields=schema.fields;
+  const every=allPaths(fields);
+  if(!fields.length) return `<div class="ig-empty">No fields discovered.</div>`;
+  const sel=selectedSet();
+  const selCount=every.filter(p=>sel.has(p)).length;
+
+  let rows='';
+  fields.forEach(f=>{ rows+=fieldRow(f,0,sel,!!FQ); });
+  return `
+    <div class="ig-fp-head">
+      <div><div class="ig-fp-title">${schema.display_name}</div>
+        <div class="ig-fp-sub"><b>${selCount}</b> of ${every.length} fields selected · ${schema.discovered_count} seen in data · ${schema.documented_unseen_count} documented · ${schema.total_records.toLocaleString()} records</div></div>
+      <div class="ig-fp-tools">
+        <input class="ig-search" id="field-search" placeholder="Search fields…" value="${escapeHtml(FQ)}" />
+        <button class="ig-linkbtn" id="sel-all" title="Select all fields (selected_fields → null = all).">All</button>
+        <button class="ig-linkbtn" id="sel-none" title="Deselect all (selected_fields → []).">None</button>
+      </div>
+    </div>
+    <div class="ig-fp-body" id="fp-body">
+      <div class="ig-fp-cols"><span></span><span>Field</span><span>Coverage</span></div>
+      ${rows}
+    </div>
+    ${schema.edge_cases?.length?`<details class="ig-notes"><summary>${schema.edge_cases.length} edge cases & gotchas for this stream</summary><ul>${schema.edge_cases.slice(0,12).map(e=>`<li>${e}</li>`).join('')}</ul></details>`:''}
+  `;
+}
+function fieldRow(field,depth,selected,forceOpen){
+  const kids=field.children||field.element?.children||[];
+  const hasKids=kids.length>0;
+  const descendants=hasKids?collectPaths(field,[]):[field.path];
+  const selCount=descendants.filter(p=>selected.has(p)).length;
+  const state=selCount===0?'off':selCount===descendants.length?'on':'partial';
+  const q=FQ.toLowerCase();
+  const matches=!q||field.name.toLowerCase().includes(q)||(field.description||'').toLowerCase().includes(q)||descendants.some(p=>p.toLowerCase().includes(q));
+  if(!matches) return '';
+  const open = forceOpen || (FOPEN[field.path]!==undefined?FOPEN[field.path]:depth<1);
+  let html=`<div class="ig-field" style="padding-left:${12+depth*18}px">
+    ${checkBox(state,field.path,state!=='on')}
+    <div class="ig-field-main">
+      ${hasKids?`<span class="ig-twirl ${open?'open':''}" data-twirl="${field.path}">▶</span>`:`<span style="width:16px;flex-shrink:0"></span>`}
+      <span class="ig-fname ${field.seen_in_data===false?'unseen':''}">${field.name}</span>
+      <span class="ig-ftype">${field.type}${field.element?'[]':''}</span>
+      ${field.description?`<span class="ig-fdesc">— ${field.description}</span>`:''}
+    </div>
+    <div class="ig-fmeta">
+      ${field.is_id?'<span class="ig-badge ig-badge--id">id</span>':''}
+      ${field.is_cursor?'<span class="ig-badge ig-badge--cursor">cursor</span>':''}
+      ${field.seen_in_data===false?'<span class="ig-badge ig-badge--unseen" title="Documented in the API schema but not seen in sampled data">doc</span>':fillBar(field.fill_rate)}
+    </div>
+  </div>`;
+  if(hasKids&&open) kids.forEach(c=>{ html+=fieldRow(c,depth+1,selected,forceOpen); });
+  return html;
+}
+const FOPEN={}; // path -> open bool
+function checkBox(state,path,turnOn){
+  const inner = state==='on'
+    ? '<svg viewBox="0 0 12 12" fill="none"><path d="M2.5 6.5l2.5 2.5 4.5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    : state==='partial' ? '<svg viewBox="0 0 12 12"><rect x="2.5" y="5.2" width="7" height="1.6" rx="0.8" fill="var(--ig-accent)"/></svg>' : '';
+  return `<div class="ig-check ${state==='on'?'on':state==='partial'?'partial':''}" data-check="${escapeHtml(path)}" data-on="${turnOn?1:0}" role="checkbox" aria-checked="${state==='on'}" tabindex="0">${inner}</div>`;
+}
+function fillBar(rate){
+  const pct=Math.round((rate||0)*100);
+  const cls=pct===0?'ig-fill--zero':pct<40?'ig-fill--low':'';
+  return `<div class="ig-fill ${cls}" title="${pct}% populated"><i style="width:${Math.max(pct,3)}%"></i></div>`;
+}
+function fieldByPath(fields,path){
+  for(const f of fields){ if(f.path===path) return f; if(f.children){ const r=fieldByPath(f.children,path); if(r)return r; } if(f.element?.children){ const r=fieldByPath(f.element.children,path); if(r)return r; } }
+  return null;
+}
+function onToggleField(path,turnOn){
+  const schema=currentSchema();
+  const field=fieldByPath(schema.fields,path);
+  const sel=selectedSet();
+  const paths=collectPaths(field,[]);
+  paths.forEach(p=> turnOn?sel.add(p):sel.delete(p));
+  const every=allPaths(schema.fields);
+  const arr=[...sel];
+  D.sel[D.active].selected_fields = (arr.length===every.length)?null:arr;
+  flashSaved();
+  reRenderFieldPanel();
+}
+function flashSaved(){ D.saved='saving'; setTimeout(()=>{ D.saved='saved'; const b=document.getElementById('saved-badge'); if(b){b.classList.add('show');b.textContent='✓ Saved';} },300); }
+
+function reRenderFieldPanel(){
+  // re-render only the field panel + sidebar selected counts
+  const panel=document.getElementById('field-panel');
+  if(!panel) return;
+  panel.innerHTML=fieldSelector()+panel.querySelector('.ig-syncbar')?.outerHTML
+    || (fieldSelector()+`<div class="ig-syncbar"><div class="ig-syncbar-info"><b>${titleCase(D.active)}</b></div><button class="ig-btn ig-btn--primary" id="fm-sync">Sync now</button></div>`);
+  // simpler: rebuild whole field map pane
+  const root=document.getElementById('ig-root');
+  const scroll=root.querySelector('#fp-body')?.scrollTop;
+  const fmp=document.querySelector('.ig-dbody');
+  if(fmp){ fmp.outerHTML=fieldMapPane(); wireFieldMap(); const body=document.getElementById('fp-body'); if(body&&scroll) body.scrollTop=scroll; }
+}
+
+/* ---- products pane ---- */
+function productsPane(){
+  const cov=PRODUCT_COVERAGE[S.openSlug]||{};
+  const added=PRODUCTS.filter(p=>cov[p.id]);
+  let body;
+  if(added.length===0){
+    body=`<div class="ig-tabph" style="min-height:200px"><div class="ig-tabph-ic">${icon('doc',22)}</div><div class="ig-tabph-title">No products added</div><p>Add a product so ${D.name}'s data feeds its investigations.</p></div>`;
+  } else {
+    body=`<div class="ig-pa-list">${added.map(p=>{
+      const on=cov[p.id]==='enabled';
+      return `<div class="ig-pa-row ${on?'on':'off'}">
+        <span class="ig-pa-swatch" style="background:${p.color}">${initials(p.name)}</span>
+        <div class="ig-pa-info"><div class="ig-pa-name">${p.name}</div><div class="ig-pa-meta">${on?`${D.name} feeds this product`:`Disabled — ${D.name} paused`}</div></div>
+        <div class="ig-pa-actions">
+          <button class="ig-toggle ${on?'on':''}" data-prodtoggle="${p.id}" title="POST /api/products/${p.id}/coverage — enable/disable this integration for the product."></button>
+          <button class="ig-pa-del" data-proddel="${p.id}" title="Remove ${D.name} from this product.">×</button>
+        </div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+  return `<div class="ig-pa">
+    <div class="ig-pa-head">
+      <div><h3 class="ig-serif ig-pa-title">Products</h3><p class="ig-pa-sub">The products ${D.name} feeds. Enable a product and its investigations pull from ${D.name}; disable to pause it, or delete to remove it from this integration.</p></div>
+      <div class="ig-pa-headright"><span class="ig-pa-count">${added.length} added</span><button class="ig-btn ig-btn--dark" id="add-product" title="Open the add-product picker.">${icon('plus',13)} Add product</button></div>
+    </div>
+    ${body}
+  </div>`;
+}
+
+/* ---- wire detail interactions ---- */
+function wireDetail(connected){
+  document.getElementById('back-btn').onclick=backToCatalog;
+  document.querySelectorAll('.ig-tab2').forEach(b=>b.onclick=()=>{ D.tab=b.dataset.tab; D.menuOpen=false; renderDetail(); });
+
+  const byId=(id)=>document.getElementById(id);
+  if(byId('act-connect')) byId('act-connect').onclick=openConnectModal;
+  if(byId('act-guide')) byId('act-guide').onclick=openConnectModal;
+  if(byId('act-test')) byId('act-test').onclick=doTest;
+  if(byId('act-sync')) byId('act-sync').onclick=doSync;
+  if(byId('act-pause')) byId('act-pause').onclick=()=>{ D.paused=!D.paused; toast(D.paused?'Auto-sync paused':'Auto-sync resumed','ok'); renderDetail(); };
+  if(byId('act-menu')) byId('act-menu').onclick=()=>{ D.menuOpen=!D.menuOpen; renderDetail(); };
+  if(byId('act-disconnect')) byId('act-disconnect').onclick=()=>confirmDialog('disconnect');
+  const menu=byId('overflow-menu');
+  if(menu){ menu.querySelectorAll('button').forEach(b=>b.onclick=()=>{ D.menuOpen=false; const m=b.dataset.m;
+    if(m==='edit') openConnectModal(); else if(m==='fields'){ D.tab='Field mapping'; renderDetail(); } else if(m==='purge') confirmDialog('purge'); }); }
+
+  if(D.tab==='Overview'){
+    const dd=byId('freq-dd'); if(dd) dd.onchange=(e)=>{ D.interval=e.target.value; toast(`Auto-sync set: ${e.target.selectedOptions[0].text}`,'ok'); };
+    document.querySelectorAll('[data-rail]').forEach(b=>b.onclick=()=>{ const r=b.dataset.rail;
+      if(r==='test') doTest(); else if(r==='sync') doSync(); else if(r==='fields'){ D.tab='Field mapping'; renderDetail(); } else if(r==='logs'){ D.tab='Logs'; renderDetail(); } });
+  }
+  if(D.tab==='Field mapping') wireFieldMap();
+  if(D.tab==='Products') wireProducts();
+}
+
+function wireFieldMap(){
+  document.querySelectorAll('#stream-list .ig-stream-row').forEach(r=>{
+    r.onclick=(e)=>{ if(e.target.closest('[data-toggle]'))return; D.active=r.dataset.stream; FQ=''; renderDetail(); };
+    r.onkeydown=(e)=>{ if(e.key==='Enter'||e.key===' '){e.preventDefault(); D.active=r.dataset.stream; renderDetail();} };
+  });
+  document.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=(e)=>{ e.stopPropagation();
+    const st=b.dataset.toggle; D.sel[st].enabled=!D.sel[st].enabled; flashSaved(); renderDetail(); });
+  const fs=document.getElementById('field-search'); if(fs){ fs.oninput=(e)=>{ FQ=e.target.value; reRenderFieldPanel(); document.getElementById('field-search')?.focus(); document.getElementById('field-search')?.setSelectionRange(FQ.length,FQ.length); }; }
+  const sa=document.getElementById('sel-all'); if(sa) sa.onclick=()=>{ D.sel[D.active].selected_fields=null; flashSaved(); reRenderFieldPanel(); };
+  const sn=document.getElementById('sel-none'); if(sn) sn.onclick=()=>{ D.sel[D.active].selected_fields=[]; flashSaved(); reRenderFieldPanel(); };
+  document.querySelectorAll('[data-check]').forEach(c=>c.onclick=(e)=>{ e.stopPropagation(); onToggleField(c.dataset.check, c.dataset.on==='1'); });
+  document.querySelectorAll('[data-twirl]').forEach(t=>t.onclick=()=>{ const p=t.dataset.twirl; FOPEN[p]=!(FOPEN[p]!==undefined?FOPEN[p]:true); reRenderFieldPanel(); });
+  const fmSync=document.getElementById('fm-sync'); if(fmSync) fmSync.onclick=doSync;
+}
+function wireProducts(){
+  const cov=PRODUCT_COVERAGE[S.openSlug]||(PRODUCT_COVERAGE[S.openSlug]={});
+  document.querySelectorAll('[data-prodtoggle]').forEach(b=>b.onclick=()=>{ const id=b.dataset.prodtoggle;
+    cov[id]=cov[id]==='enabled'?'disabled':'enabled'; toast(cov[id]==='enabled'?'Product enabled':'Product paused','ok'); renderDetail(); });
+  document.querySelectorAll('[data-proddel]').forEach(b=>b.onclick=()=>{ delete cov[b.dataset.proddel]; toast('Removed from product','ok'); renderDetail(); });
+  const ap=document.getElementById('add-product'); if(ap) ap.onclick=openProductPicker;
+}
+
+/* ---- detail actions ---- */
+async function doTest(){
+  D.testing=true; renderDetail();
+  await sleep(700);
+  D.testing=false; D.connection.last_test_at=new Date().toISOString(); D.connection.last_test_status='live';
+  renderDetail();
+  toast('Live ✓ — connection ok','ok');
+}
+async function doSync(){
+  D.syncing=true; renderDetail();
+  await sleep(900);
+  const records=Math.round(300+Math.random()*1500); const streamsSynced=Object.values(D.sel).filter(s=>s.enabled).length;
+  D.syncing=false; D.connection.last_sync_at=new Date().toISOString();
+  D.runs.unshift({id:'new'+Date.now(),status:'success',records_total:records,dry_run:false,started_at:new Date().toISOString()});
+  renderDetail();
+  toast(`Synced ${fmt(records)} records across ${streamsSynced} streams · live`,'ok');
+}
+
+/* connect modal */
+function openConnectModal(){
+  const host=document.getElementById('modal-host');
+  const fields=D.auth_fields||AUTH_FIELDS.api_key;
+  const doc=SETUP_DOCS[S.openSlug];
+  let showGuide=true;
+  const vals=Object.fromEntries(fields.map(f=>[f.key,'']));
+  const render=()=>`
+  <div class="ig-modal-overlay" data-close>
+    <div class="ig-modal ig-modal--wide">
+      <div class="ig-modal-head">
+        <div><div class="ig-modal-title">Connect ${D.name}</div>
+          <div class="ig-modal-sub">${doc?.tagline||`Enter your ${(AUTH_LABEL[D.auth_type]||'').toLowerCase()} credentials.`} They're stored on the connection and used to sync.</div></div>
+        <button class="ig-modal-x" data-close>×</button>
+      </div>
+      ${doc?`<div class="ig-guide">
+        <button type="button" class="ig-guide-head" id="guide-head">
+          <svg class="ig-guide-chev ${showGuide?'ig-guide-chev--open':''}" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 4 4 4-4 4"/></svg>
+          <span>How to get these credentials</span>
+          ${doc.setupUrl?`<a href="${doc.setupUrl}" target="_blank" rel="noreferrer" class="ig-guide-open" data-stop>Open setup page ↗</a>`:''}
+        </button>
+        ${showGuide?`<ol class="ig-guide-steps">${(doc.steps||[]).map(s=>`<li>${s}</li>`).join('')}</ol>${doc.note?`<div class="ig-guide-note">⚠️ ${doc.note}</div>`:''}`:''}
+      </div>`:''}
+      <form class="ig-modal-body" id="connect-form">
+        ${fields.map((f,i)=>`<label class="ig-field-lbl">
+          <span class="ig-lbl-row">${f.label||f.key}${f.secret?'<span class="ig-lock">secret</span>':''}</span>
+          <input class="ig-input" type="${f.secret?'password':'text'}" placeholder="${f.placeholder||''}" autocomplete="off" data-field="${f.key}" ${i===0?'id="first-field"':''} value="${vals[f.key]||''}" />
+          ${doc?.fieldHelp?.[f.key]?`<span class="ig-field-hint">${doc.fieldHelp[f.key]}</span>`:''}
+        </label>`).join('')}
+        <div class="ig-modal-foot" style="padding:0 22px;">
+          ${doc?.setupUrl?`<a href="${doc.setupUrl}" target="_blank" rel="noreferrer" class="ig-modal-docs">Open setup page ↗</a>`:''}
+          <div style="flex:1"></div>
+          <button type="button" class="ig-btn" data-close>Cancel</button>
+          <button type="submit" class="ig-btn ig-btn--primary" id="connect-submit" disabled>Connect</button>
+        </div>
+      </form>
+    </div>
+  </div>`;
+  const mount=()=>{
+    host.innerHTML=render();
+    host.querySelectorAll('[data-close]').forEach(x=>x.onclick=(e)=>{ if(e.target.closest('[data-stop]'))return; closeModal(); });
+    const gh=document.getElementById('guide-head'); if(gh) gh.onclick=(e)=>{ if(e.target.closest('[data-stop]'))return; showGuide=!showGuide; mount(); };
+    const inputs=host.querySelectorAll('[data-field]');
+    inputs.forEach(inp=>inp.oninput=()=>{ vals[inp.dataset.field]=inp.value;
+      document.getElementById('connect-submit').disabled = !Object.values(vals).some(v=>v.trim()); });
+    document.getElementById('first-field')?.focus();
+    document.getElementById('connect-form').onsubmit=(e)=>{ e.preventDefault();
+      if(!Object.values(vals).some(v=>v.trim())) return;
+      closeModal();
+      // mock connect
+      const it=INTEGRATIONS.find(i=>i.slug===S.openSlug);
+      it.has_credentials=true; it.status='connected';
+      D.connection.has_credentials=true; D.connection.status='connected';
+      toast('Connected ✓ — now test or sync','ok');
+      renderDetail();
+    };
+  };
+  mount();
+  escClose();
+}
+
+/* product picker modal */
+function openProductPicker(){
+  const host=document.getElementById('modal-host');
+  const cov=PRODUCT_COVERAGE[S.openSlug]||(PRODUCT_COVERAGE[S.openSlug]={});
+  let q='', draft='';
+  const render=()=>{
+    const ql=q.toLowerCase();
+    const list=PRODUCTS.filter(p=> !ql || p.name.toLowerCase().includes(ql) || (p.area||'').toLowerCase().includes(ql));
+    return `<div class="ig-modal-overlay" data-close><div class="ig-modal ig-modal--picker">
+      <div class="ig-modal-head"><div><div class="ig-modal-title">Add a product</div><div class="ig-modal-sub">Choose which products ${D.name}'s data feeds, or create a new one.</div></div><button class="ig-modal-x" data-close>×</button></div>
+      <div class="ig-picker-search">
+        <div class="ig-pa-add" style="margin-bottom:10px"><input class="ig-pa-input" id="prod-draft" placeholder="Create a new product…" value="${escapeHtml(draft)}" /><button class="ig-btn ig-btn--primary" id="prod-create" ${draft.trim()?'':'disabled'}>Create</button></div>
+        <div class="ig-search-wrap"><span class="ig-search-ico">${icon('search',16)}</span><input class="ig-search-in" id="prod-search" placeholder="Search your products…" value="${escapeHtml(q)}" />${q?'<button class="ig-search-clear" id="prod-clear">×</button>':''}</div>
+      </div>
+      <div class="ig-picker-body">${list.length===0?`<div class="ig-empty">No products match “${escapeHtml(q)}”.</div>`:list.map(p=>{
+        const added=!!cov[p.id];
+        return `<button class="ig-picker-row" data-prod="${p.id}" ${added?'disabled':''}>
+          <span class="ig-pa-swatch" style="background:${p.color}">${initials(p.name)}</span>
+          <div class="ig-picker-row-id"><div class="ig-picker-row-name">${p.name}</div><div class="ig-picker-row-desc">${p.area||'No area'}</div></div>
+          ${added?`<span class="ig-picker-tag">${icon('check',12)} Added</span>`:`<span class="ig-picker-cta">Add ${icon('plus',13)}</span>`}
+        </button>`;
+      }).join('')}</div>
+    </div></div>`;
+  };
+  const mount=()=>{
+    host.innerHTML=render();
+    host.querySelectorAll('[data-close]').forEach(x=>x.onclick=(e)=>{ if(e.target.hasAttribute('data-close')||e.target.classList.contains('ig-modal-x')) closeModal(); });
+    const ps=document.getElementById('prod-search'); ps.oninput=(e)=>{q=e.target.value;mount();};
+    const pc=document.getElementById('prod-clear'); if(pc)pc.onclick=()=>{q='';mount();};
+    const pd=document.getElementById('prod-draft'); pd.oninput=(e)=>{draft=e.target.value;mount();};
+    document.getElementById('prod-create').onclick=()=>{ if(!draft.trim())return;
+      const np={id:'p'+(PRODUCTS.length+1),name:draft.trim(),area:'New',color:'#1863dc'}; PRODUCTS.push(np); cov[np.id]='enabled'; closeModal(); toast('Product created & added','ok'); renderDetail(); };
+    host.querySelectorAll('[data-prod]').forEach(b=>b.onclick=()=>{ if(b.disabled)return; cov[b.dataset.prod]='enabled'; closeModal(); toast('Product added','ok'); renderDetail(); });
+  };
+  mount(); escClose();
+}
+
+/* confirm dialog */
+function confirmDialog(kind){
+  const host=document.getElementById('modal-host');
+  const cfg = kind==='disconnect'
+    ? {title:`Disconnect ${D.name}?`, body:"This removes the connection and its stream selections. Synced data is not deleted — use Purge for that.", label:'Disconnect', danger:false}
+    : {title:`Purge ${D.name} data?`, body:"Deletes all of this integration's synced records and knowledge-graph data. The connection (and credentials) stays — you can re-sync to pull fresh data.", label:'Purge data', danger:true};
+  host.innerHTML=`<div class="ig-modal-overlay" data-close><div class="ig-modal ig-modal--sm">
+    <div class="ig-modal-head"><div class="ig-modal-title">${cfg.title}</div></div>
+    <div class="ig-modal-body"><p class="ig-confirm-body">${cfg.body}</p>
+      <div class="ig-modal-foot"><div style="flex:1"></div><button class="ig-btn" data-close>Cancel</button>
+        <button class="ig-btn ${cfg.danger?'ig-btn--danger':'ig-btn--primary'}" id="confirm-go">${cfg.label}</button></div>
+    </div></div></div>`;
+  host.querySelectorAll('[data-close]').forEach(x=>x.onclick=(e)=>{ if(e.target.hasAttribute('data-close')||e.target.classList.contains('ig-btn')&&e.target.id!=='confirm-go') closeModal(); });
+  host.querySelector('.ig-modal-overlay').onclick=(e)=>{ if(e.target.hasAttribute('data-close')) closeModal(); };
+  document.getElementById('confirm-go').onclick=()=>{
+    closeModal();
+    if(kind==='disconnect'){
+      const it=INTEGRATIONS.find(i=>i.slug===S.openSlug); it.has_credentials=false; it.status='not_connected';
+      D.connection.has_credentials=false; D.connection.status='not_connected';
+      toast('Disconnected','ok'); renderDetail();
+    } else {
+      const total=D.streams.reduce((a,s)=>a+(s.total_records||0),0);
+      D.streams.forEach(s=>s.total_records=0); D.runs=[];
+      toast(`Purged ${fmt(total)} records — connection kept`,'ok'); renderDetail();
+    }
+  };
+  escClose();
+}
+
+/* ============================================================================
+   RUN AI BRAIN tab
+   ============================================================================ */
+const BRAIN_STAGES = [
+  ['reset','§0 Reset workspace','reset'],['drift','§0 Drift check','drift'],
+  ['exact','1.1 Exact dedup','exact_dups'],['tight','1.2 Tight dedup','near_dups'],
+  ['loose','1.3 Loose dedup','near_dups'],['semantic','1.4 Semantic dedup','semantic_dups'],
+  ['embed','§2 Embed (768-d)','embedded'],['enrich','§2 Enrich structured','enriched'],
+  ['route','Routing (S / H / T)','routed'],['laneS','§2.S Lane S','relations'],
+  ['laneT','§2.T Lane T (NER→RE)','entities'],['verify','§2.V Fact-check (NLI)','verified'],
+  ['er','§2.ER Matchmaker','resolved'],['kgwrite','§3 KG write','nodes'],['topics','§4 Topics','leaf_topics'],
+];
+let brainRunning=false, brainStages=[], brainTimer;
+const BRAIN_COUNTS={ raw:3555, dedup_index:1373, signal_clean:2182, duplicates:1373,
+  triples:6920, entities:1840, nodes:3663, edges:9210, topics:33 };
+
+function renderBrain(){
+  const pane=document.getElementById('pane-brain');
+  const counts=brainRunning?{}:BRAIN_COUNTS;
+  const stats=[
+    {label:'Raw records', value:BRAIN_COUNTS.raw, accent:true},
+    {label:'Signals (clean)', value:counts.signal_clean ?? BRAIN_COUNTS.signal_clean},
+    {label:'Duplicates', value:counts.duplicates ?? BRAIN_COUNTS.duplicates},
+    {label:'Dedup index', value:counts.dedup_index ?? BRAIN_COUNTS.dedup_index},
+  ];
+  let stagesHtml='';
+  if(brainStages.length){
+    stagesHtml=`<div class="intg-result">
+      <div class="intg-result-msg">${brainRunning?'Pipeline running…':'Pipeline complete'} · raw <strong>${fmt(BRAIN_COUNTS.raw)}</strong> → dedup index <strong>${fmt(BRAIN_COUNTS.dedup_index)}</strong> → clean <strong>${fmt(BRAIN_COUNTS.signal_clean)}</strong> (${fmt(BRAIN_COUNTS.duplicates)} dups)</div>
+      <div class="intg-stages">${brainStages.map((s,i)=>`<div class="intg-stage intg-stage--${s.status}">
+        <span class="intg-stage-num">${s.status==='running'?'<span class="intg-spinner intg-spinner--sm"></span>':s.status==='done'?icon('check',13):i+1}</span>
+        <span class="intg-stage-label">${s.label}</span><span class="intg-stage-status">${brainSummary(s)}</span></div>`).join('')}</div>
+    </div>`;
+  }
+  pane.innerHTML=`
+  <div class="intg-hero">
+    <div class="intg-hero-text"><span class="intg-hero-eyebrow">Write path · knowledge graph</span>
+      <h2 class="intg-hero-title">Run the AI Brain</h2>
+      <p class="intg-hero-desc">The complete write path over <strong>${fmt(BRAIN_COUNTS.raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.</p></div>
+    <div class="intg-hero-action">
+      <button class="intg-run-btn ${brainRunning?'intg-run-btn--running':''}" id="run-brain" ${brainRunning?'disabled':''} title="POST /api/brain/run — spawns python3 -m brain.run_all (BRAIN_DB=active KG); progress polled via GET /api/brain/status.">
+        ${brainRunning?'<span class="intg-spinner"></span>':icon('bolt',16)} ${brainRunning?'Running…':'Run AI Brain'}</button>
+      <span class="intg-hero-meta">15 stages · a few minutes</span>
+    </div>
+  </div>
+  <div class="intg-stats">${stats.map(s=>`<div class="intg-stat ${s.accent?'intg-stat--accent':''}"><div class="intg-stat-value">${fmt(s.value)}</div><div class="intg-stat-label">${s.label}</div></div>`).join('')}</div>
+  ${stagesHtml}
+  ${walkthroughHtml()}
+  <div class="intg-section-head"><span class="intg-section-label">Sources</span><span class="intg-section-meta">18 integrations · raw payloads</span></div>
+  <div class="intg-grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">
+    ${INTEGRATIONS.map(i=>`<div class="intg-card"><span class="intg-card-logo" style="background:${LOGO_COLORS[i.slug]}">${initials(i.name)}</span><span class="intg-card-body"><span class="intg-card-name">${i.slug}</span><span class="intg-card-count">${fmt(i.raw_count)} records</span></span><span class="intg-card-dot" title="Synced"></span></div>`).join('')}
+  </div>`;
+  document.getElementById('run-brain').onclick=runBrain;
+  document.getElementById('wt-reroll')?.addEventListener('click',()=>{ TRACE=pickTrace(); renderBrain(); });
+}
+function brainSummary(s){
+  if(s.status==='running') return 'running…';
+  if(s.status==='pending') return 'queued';
+  return s.stat || 'done';
+}
+function runBrain(){
+  if(brainRunning) return;
+  brainRunning=true;
+  brainStages=BRAIN_STAGES.map(([id,label])=>({id,label,status:'pending'}));
+  renderBrain();
+  let i=0;
+  const tick=()=>{
+    if(i>0) brainStages[i-1].status='done';
+    if(i<brainStages.length){
+      brainStages[i].status='running';
+      brainStages[i].stat = STAGE_STATS[brainStages[i].id]||'';
+      renderBrain();
+      i++; brainTimer=setTimeout(tick, 420);
+    } else { brainRunning=false; renderBrain(); toast('Brain run complete · KG rebuilt','ok'); }
+  };
+  tick();
+}
+const STAGE_STATS={ reset:'workspace cleared', drift:'0 drift', exact:'612 exact dups', tight:'418 near dups',
+  loose:'201 near dups', semantic:'142 semantic dups', embed:'2,182 embedded', enrich:'1,540 enriched',
+  route:'1,531 S · 408 H · 243 T', laneS:'4,820 relations', laneT:'1,840 entities · 2,100 relations',
+  verify:'1,944 verified · 156 rejected', er:'1,840 resolved', kgwrite:'3,663 nodes · 9,210 edges', topics:'33 leaf topics · 5 umbrellas' };
+
+/* walkthrough trace */
+function pickTrace(){
+  const samples=[
+    {integration:'mixpanel',route:'T',label:'Purchase event — "user 8841 completed checkout with SAVE20"',
+      stages:[
+        ['raw','1 · Raw payload','{event:"Purchase", user_id:"8841", amount:4900, promo:"SAVE20"}','normalized text','event Purchase by user 8841, amount 49.00, promo SAVE20'],
+        ['dedup','2 · Dedup','content_hash a91f…','survivor','kept (no exact/near dup)'],
+        ['embed','3 · Embed','normalized text','768-d vector','cos 0.91 to "promo@checkout"'],
+        ['route','4 · Route','vector + structure','route T','plain-text behavioral signal → Lane T'],
+        ['extract','5 · Lane T extract','NER → schema-guided RE','triples','(SAVE20)—part_of→(checkout) · (user 8841)—reported_by→(Purchase)'],
+        ['verify','6 · Fact-check','triple vs source span','NLI entailed 0.94','grounded ✓'],
+        ['er','7 · Resolve','SAVE20, checkout','canonical nodes','SAVE20→promo-code#12 · checkout→service#3'],
+        ['kg','8 · KG write','resolved triples','nodes + edges','Signal—MENTIONS→promo-code · Entity REL edges'],
+        ['topic','9 · Topic','centroid match','HAS_TOPIC','Promo-code failure at checkout (cluster)']
+      ]},
+    {integration:'stripe',route:'S',label:'Failed charge — $49.00 acme.com',
+      stages:[
+        ['raw','1 · Raw payload','{amount:4900, status:"failed", customer:{email:"a@acme.com"}}','enriched text','stripe charge failed 49.00 acme.com'],
+        ['dedup','2 · Dedup','content_hash','survivor','kept'],
+        ['embed','3 · Embed','enriched template','768-d vector','near dense data centroid'],
+        ['route','4 · Route','structured fields','route S','structured → Lane S'],
+        ['extract','5 · Lane S map','field→predicate rules','triples','(charge)—has_status→failed · (charge)—belongs_to→acme.com'],
+        ['verify','6 · Fact-check','deterministic','auto-verified','field-grounded ✓'],
+        ['er','7 · Resolve','acme.com','entity','acme.com → company#7 (merged w/ zendesk acme)'],
+        ['kg','8 · KG write','resolved','nodes + edges','SHARED_ENTITY via company#7'],
+        ['topic','9 · Topic','no text','no HAS_TOPIC','structured-only → untopiced (honest)']
+      ]},
+    {integration:'jira',route:'H',label:'Issue AT-355 — "Promo validation error at checkout"',
+      stages:[
+        ['raw','1 · Raw payload','{key:"AT-355", summary:"…", status:"In Progress", body:"…"}','split','header→S · body→T'],
+        ['dedup','2 · Dedup','content_hash','survivor','kept'],
+        ['embed','3 · Embed','body text','768-d vector','cos 0.88 to checkout cluster'],
+        ['route','4 · Route','hybrid','route H','splitter → 5a header / 5b body'],
+        ['extract','5 · Lane H','5a fields → S · 5b text → T','triples','(AT-355)—has_status→In Progress · (AT-355)—affects→checkout'],
+        ['verify','6 · Fact-check','body span','NLI 0.90','grounded ✓'],
+        ['er','7 · Resolve','checkout, v2.2.1','entities','checkout→service#3 · v2.2.1→version#5'],
+        ['kg','8 · KG write','resolved','nodes + edges','REFERENCES → github commit (shared v2.2.1)'],
+        ['topic','9 · Topic','cluster','HAS_TOPIC','Checkout & cart issues (umbrella)']
+      ]},
+  ];
+  return samples[Math.floor(Math.random()*samples.length)];
+}
+let TRACE=pickTrace();
+function walkthroughHtml(){
+  const t=TRACE;
+  return `<div class="wt">
+    <div class="wt-head"><div><div class="wt-title">Watch one record flow through the brain</div>
+      <div class="wt-sub">A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div></div>
+      <button class="wt-reroll" id="wt-reroll" title="GET /api/brain/trace — picks a random rich signal and reconstructs its real journey from DB tables.">${icon('sync')} Another example</button></div>
+    <div class="wt-id"><span class="wt-id-int">${t.integration}</span><span class="wt-id-route">route ${t.route}</span><span class="wt-id-label">${t.label}</span></div>
+    <div class="wt-stages">${t.stages.map((s,i)=>`<div class="wt-stage">
+      <div class="wt-card"><div class="wt-card-title">${s[1]}</div>
+        <div class="wt-field"><span class="wt-flabel">in</span><div class="wt-fbody"><div class="wt-val">${escapeHtml(s[2])}</div></div></div>
+        <div class="wt-field"><span class="wt-flabel">out</span><div class="wt-fbody"><div class="wt-chips"><span class="wt-chip">${escapeHtml(s[3])}</span></div><div class="wt-val" style="margin-top:5px">${escapeHtml(s[4])}</div></div></div>
+      </div>${i<t.stages.length-1?'<div class="wt-feed">feeds the next stage ↓</div>':''}</div>`).join('')}</div>
+  </div>`;
+}
+
+/* ============================================================================
+   INIT
+   ============================================================================ */
+renderCatalog();
+</script>
+</body>
+</html>

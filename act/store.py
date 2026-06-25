@@ -259,11 +259,15 @@ def upsert_meta(iid, patch, target=None):
             "solution": existing.get("solution") if isinstance(existing.get("solution"), dict) else {},
             # signal_ids the PM dismissed as proposals (so a declined new-signal task isn't re-proposed)
             "dismissed_signals": existing.get("dismissed_signals") if isinstance(existing.get("dismissed_signals"), list) else [],
+            # cached AI task plan ({solution_id, tasks, source, note}) so the Move-to-Act draft is NOT recomputed
+            # on every window/tab switch — only re-drafted when the chosen solution changes (key mismatch).
+            "draft_cache": existing.get("draft_cache") if isinstance(existing.get("draft_cache"), dict) else {},
             "created_at": existing.get("created_at") or now,
             "updated_at": now,
         }
         for k in ("priority", "label", "version", "target_date", "timebox", "plan_status",
-                  "build_step", "schedule_status", "rollup", "current_solution_id", "solution", "dismissed_signals"):
+                  "build_step", "schedule_status", "rollup", "current_solution_id", "solution",
+                  "dismissed_signals", "draft_cache"):
             if k in patch and patch[k] is not None:
                 doc[k] = patch[k]
         try:
@@ -470,6 +474,37 @@ def delete_task(tid, target=None):
             print("[act] delete_task failed:", e)
             return False
     return True
+
+
+def clear_tasks(iid, target=None):
+    """Delete EVERY task (+ its comments) for an initiative. Returns the count removed. Used when the chosen
+    solution changes — the previous solution's Act work no longer applies."""
+    target = ensure_schema(target)
+    ids = [t.get("id") for t in list_tasks(iid, target) if t.get("id")]
+    if not ids:
+        return 0
+    with _write_lock:
+        for x in ids:
+            try:
+                _arcade(f"DELETE FROM {T_TASKS} WHERE id=:id", {"id": x}, target, kind="command")
+                _arcade(f"DELETE FROM {T_COMMENTS} WHERE task_id=:id", {"id": x}, target, kind="command")
+            except Exception as e:
+                print("[act] clear_tasks failed:", e)
+    return len(ids)
+
+
+def reset_act(iid, target=None):
+    """Wipe the Act section for an initiative back to a fresh state — clear all tasks AND reset the build state
+    on the meta (build step, plan status, rollup, schedule, and the cached AI draft) so the next solution starts
+    clean. Keeps the meta row (Act stays 'started') so the new solution shows the build wizard. Returns the
+    number of tasks removed. No-op (0) if Act was never started."""
+    target = ensure_schema(target)
+    if not get_meta(iid, target):
+        return 0
+    n = clear_tasks(iid, target)
+    upsert_meta(iid, {"build_step": 0, "plan_status": "draft", "rollup": {},
+                      "schedule_status": "on_track", "draft_cache": {}}, target)
+    return n
 
 
 # ── comments ─────────────────────────────────────────────────────────────────────

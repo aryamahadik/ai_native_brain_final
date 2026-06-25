@@ -11,7 +11,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getSolutions, selectSolution, removeSolution, removeSolutionSignal, moveSolutionSignal } from '@/lib/initiativesApi';
-import { addSolutionTask, moveToAct } from '@/lib/actApi';
+import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 
 // ── data colours (kept hardcoded per the theme rule — the worth scale + relation) ──
@@ -301,13 +301,28 @@ export default function DecideView({ iid, onGoToAct }) {
 
   const makeCurrent = async (sol) => {
     if (busyId || sol.is_current) return;
+    // CHANGING an existing current solution wipes the Act work built from the previous one — confirm first,
+    // but only when there's actually Act work to lose (don't nag on the first pick or when Act is empty).
+    if (data?.intro?.has_current) {
+      let actN = 0;
+      try { const r = await listTasks(iid); actN = (r?.tasks || []).length; } catch { /* best-effort */ }
+      if (actN > 0) {
+        const ok = await confirmDialog(
+          `Switching to a different solution will delete the ${actN} Act task${actN === 1 ? '' : 's'} built from the current solution. The Act board starts fresh for the new solution — this can't be undone.`,
+          { title: 'Change the main solution?', confirmLabel: 'Change & clear Act', cancelLabel: 'Keep current' });
+        if (!ok) return;
+      }
+    }
     setBusyId(sol.id);
     // optimistic — flip is_current on the picked one, clear it on the rest
     setData((d) => ({ ...d, solutions: (d.solutions || []).map((x) => ({ ...x, is_current: x.id === sol.id })),
       intro: { ...(d.intro || {}), current_id: sol.id, has_current: true } }));
     try {
       const res = await selectSolution(iid, sol.id, true);
-      if (mounted.current && res && res.ok) setData(res);
+      if (mounted.current && res && res.ok) {
+        setData(res);
+        if (res.wiped_act) toast(`Cleared ${res.wiped_act} Act task${res.wiped_act === 1 ? '' : 's'} from the previous solution.`);
+      }
     } catch {
       if (mounted.current) load();   // revert by reloading the truth
     } finally {
