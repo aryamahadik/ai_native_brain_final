@@ -404,6 +404,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     let accFlow = [];          // ORDERED interleave of reasoning + steps (Claude-Code feel: think → read →
     let thinkStart = 0;
     let thinkMs = 0;
+    let genStart = 0;          // first ANSWER token → generation-speed clock (tokens/sec)
     let routedTo = null;       // set if the router escalated (e.g. → investigation)
     let accWidgets = [];       // model-authored dashboards (upsert by id) — persisted on done
     let accElicit = null;      // the elicitation payload (full replace; single-use)
@@ -467,8 +468,13 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       },
       onContent: (d) => {
         if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; // thinking ends when the answer begins
+        if (!genStart) genStart = Date.now();
         acc += d;
-        patchMsg(tid, aMsg.id, (m) => ({ ...m, text: (m.text || '') + d, thinkMs }));
+        // live generation speed (tokens/sec). Tokens ≈ chars/4 (standard English heuristic); skip the
+        // first ~0.4s so the number isn't noisy.
+        const secs = (Date.now() - genStart) / 1000;
+        const tps = secs >= 0.4 ? Math.round((acc.length / 4) / secs) : null;
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, text: (m.text || '') + d, thinkMs, tokPerSec: tps }));
       },
       onError: (msg) => patchMsg(tid, aMsg.id, (m) => ({ ...m, error: msg })),
       onDone: () => { if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; },
@@ -503,7 +509,10 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     // normal CHAT finalize — persist user + assistant (with its thinking) so the thread reloads intact.
     // On a user STOP, keep the partial visible (handleStop already cleared streaming/busy) but do NOT
     // persist it as a completed turn.
-    patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
+    const _gs = genStart ? (Date.now() - genStart) / 1000 : 0;
+    const finalTps = (_gs >= 0.2 && acc) ? Math.round((acc.length / 4) / _gs) : undefined;
+    patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, tokPerSec: finalTps ?? m.tokPerSec,
+      text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
     if (!signal.aborted) {
       // SERIALIZE the two saves (user THEN assistant). Firing them concurrently made ArcadeDB 503
       // one of them → a dropped user turn. Sequential + the retrying addMessage = both always persist.

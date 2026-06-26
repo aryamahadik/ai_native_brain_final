@@ -23,14 +23,19 @@ HTTP_TIMEOUT = 30.0
 HTTP_RETRIES = 3          # connection-level retries (not SQL errors)
 HTTP_BACKOFF = 0.5        # seconds, doubled each retry
 
-# ── Models: gpt-oss-120b (NVIDIA NIM) is THE model for every LLM stage ──────────
-# Every read-path + topic-naming LLM call runs on NVIDIA's OpenAI-compatible
-# gpt-oss-120b. The ONLY exception is the Node-Jury, which stays on Mistral
-# ministral-3b (see JURY_MODEL). The Mistral keys + URL below are kept SOLELY for
-# that jury. Each knob is still env-overridable; the NVIDIA client is in read/llm.py.
-GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL", "openai/gpt-oss-120b")
+# ── Models: NVIDIA Nemotron 3 Super (via OpenRouter) is THE read-path reasoning model ──
+# Every read-path reasoning LLM call (R0-R3 router/decompose/scope, R8 hypothesize, R8.5
+# agent, R9 debate, the metric sidecar, topic naming) runs on NVIDIA Nemotron 3 Super served
+# through OpenRouter (OpenAI-compatible). The Node-Jury stays on Mistral ministral-3b
+# (JURY_MODEL) and the R10 final cited answer stays on Kimi (FINAL_MODEL) — unchanged. The
+# constant name GPTOSS_MODEL is kept for minimal blast radius; its VALUE is now the Nemotron
+# OpenRouter slug. read/llm.py routes an org/model slug that is NOT gpt-oss/kimi to OpenRouter.
+GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
 NVIDIA_API_URL = os.environ.get("NVIDIA_API_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")  # set in .env — never hardcode
+# OpenRouter — OpenAI-compatible gateway that serves Nemotron 3 Super (the read-path reasoning model).
+OPENROUTER_API_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")  # set in .env — required for the Nemotron stages
 
 # ── Stage 0 · drift ──────────────────────────────────────────────────────────
 # Soda-Core-equivalent assertion thresholds (spec: missing < 5% AND invalid < 1%

@@ -6940,12 +6940,23 @@ CHAT_SYSTEM_PROMPT = (
     "or re-share a file they already attached — its content is right here in the conversation. If a "
     "specific detail genuinely isn't in the file text, say what the file DOES cover and ask a precise "
     "follow-up — don't claim you lack the file.\n"
-    "WHAT YOU MUST NOT DO: invent data that has never been computed or shown. You have no direct access "
-    "to the user's live integrations. If the user asks for a NEW number / slice / rate / date / trend "
-    "that is NOT in the context or the conversation, do not guess — say you'll look it up (a fresh "
-    "lookup runs automatically for genuine data requests). Never fabricate a telemetry summary, table, "
-    "count, or percentage. For ordinary conversation (comments, thanks, clarifications, opinions), just "
-    "reply naturally and briefly."
+    "GENERAL / PUBLIC KNOWLEDGE: questions about the wider world — definitions, concepts, how something "
+    "works, public companies / products / people / technologies, AI-model or API specs (context windows, "
+    "limits, pricing), history, science, math, code, explanations — are NORMAL questions. ANSWER them "
+    "directly and helpfully from your own knowledge, like any capable assistant. NEVER refuse a general-"
+    "knowledge question by claiming it 'isn't in the workspace / context' or that you 'can only use grounded "
+    "data' — that grounding rule is ONLY about the user's PRIVATE connected data, NEVER about public "
+    "knowledge. Do NOT recite the workspace state or 'what I can verify' at someone who asked a normal "
+    "question. If such a fact is recent or you're not fully certain, give your best answer and note it may "
+    "be out of date — a live web search (handled elsewhere) covers the freshest external facts.\n"
+    "WHAT YOU MUST NOT DO: do not fabricate THE USER'S OWN PRIVATE DATA — their live metrics, event counts, "
+    "rates, revenue, tickets, or telemetry. You have no direct access to their live integrations, so if they "
+    "ask for a NEW number / slice / rate / date / trend FROM THEIR CONNECTED DATA that isn't in the context "
+    "or the conversation, don't guess — say you'll look it up (a fresh lookup runs automatically for genuine "
+    "data requests). Never fabricate a telemetry summary, table, count, or percentage OF THEIR DATA. This "
+    "restriction applies to their private data ONLY — it does NOT limit general/public knowledge, which you "
+    "answer freely. For ordinary conversation (comments, thanks, clarifications, opinions), just reply "
+    "naturally and briefly."
 )
 
 # ── Agent lane (Phase 1) ───────────────────────────────────────────────────────────────────────
@@ -7821,8 +7832,11 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "STEP 2 — pick the lane (intent), exactly one:\n"
         "  - chat: answer from the conversation already on screen, YOUR STORED MEMORY OF THE USER, or your "
         "own general knowledge; NO tool. Covers continuing the discussion (summaries, 'explain', 'in "
-        "short', reactions, opinions, agreeing/correcting); general questions answerable from what you "
-        "already know; AND — IMPORTANT — any question about THE USER THEMSELVES: their own identity, name, "
+        "short', reactions, opinions, agreeing/correcting); general questions answerable from a TIMELESS "
+        "concept you're confident about (e.g. 'what is a transformer', 'explain OAuth') — but a SPECIFIC, "
+        "recent, or niche EXTERNAL product / technology / AI-model SPEC or current fact (a context window, "
+        "version, price, release date) is web, NOT chat, and NEVER a refusal; AND — IMPORTANT — any "
+        "question about THE USER THEMSELVES: their own identity, name, "
         "role, background, work, goals, or preferences, and anything they TOLD YOU about themselves in this "
         "or an earlier chat ('tell me about myself', 'who am I', 'what do you know about me', 'what's my "
         "name/role', 'remember what I said about me'). The assistant HOLDS a stored USER PROFILE + "
@@ -7857,11 +7871,17 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "knowledge graph (causal 'why', 'run an investigation', 'what's driving X', 'top N ways to "
         "fix/improve NPS/retention/conversion'). NOT a single count or list (-> lookup).\n"
         "  - web: ANY EXTERNAL fact about the outside world that is NOT in their connected data and the "
-        "conversation can't answer. TWO kinds: (a) current/live info (news, prices, weather, scores, a "
+        "conversation can't answer. THREE kinds: (a) current/live info (news, prices, weather, scores, a "
         "product's latest release, 'is X down right now'); (b) IDENTITY / BACKGROUND lookups about a "
         "specific person, company, product, place, or thing OUTSIDE their workspace — 'who is <person>', "
         "'who is <person> from <university/company>', 'what is <company/product>', 'tell me about "
-        "<external thing>'. Searching the PUBLIC web for who a named person or company is, is a NORMAL, "
+        "<external thing>'; (c) a SPECIFIC FACT or SPEC about an external product / technology / AI model / "
+        "API / library / standard — its context window, token / rate limit, version, release date, pricing, "
+        "benchmarks, or how it works ('context length of <model>', 'specs of <product>', 'when did <product> "
+        "ship', \"<API>'s rate limit\", 'how does <external tool> handle X'). These are PUBLIC facts the "
+        "assistant should SEARCH for a current, sourced answer — NOT answer from possibly-stale memory, and "
+        "NEVER refuse as 'not in the workspace'. A specific/niche/recent external spec leans web over chat. "
+        "Searching the PUBLIC web for who a named person or company is, is a NORMAL, "
         "ALLOWED web lookup (exactly what Google/Claude/GPT do) — it is NOT a privacy violation and must "
         "NOT be refused as 'personal data'; route it to web so the assistant can search. Only the user's "
         "OWN connected data goes to lookup; NEVER use web for summarizing the conversation. CRITICAL OVERRIDE: "
@@ -7882,6 +7902,10 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "  - 'latest 5 jira tickets' (their records) = lookup  |  'latest news on a Jira outage' = web\n"
         "  - 'who is Jay Patil from Duke' / 'who is <external person>' / 'what is <outside company>' = web "
         "(search the public web — do NOT refuse)  |  'who is assigned to AT-355' (their jira) = lookup\n"
+        "  - 'context length of nemotron 3 super' / \"GPT-5's pricing\" / 'specs of the new iPhone' / 'when "
+        "did Llama 4 release' = web (a SPECIFIC external product/tech SPEC — search it, NEVER refuse as "
+        "'not in the workspace')  |  'what is a transformer' / 'what does context length mean' = chat (a "
+        "timeless concept you explain from your own knowledge)\n"
         "  - 'tell me about myself' / 'who am I' / 'what do you know about me' (the USER -> answer from your "
         "stored profile/memory) = chat  |  'who is <some other named person>' (a stranger) = web. The user "
         "asking about THEMSELVES is NEVER a data count and NEVER a web search.\n"
@@ -8314,7 +8338,7 @@ def _deep_investigate_handler(args, trace):
     env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(tid or ""), "READ_SERVER_SPAWN": "1"}
     for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
-        env[_k] = "openai/gpt-oss-120b"
+        env[_k] = "nvidia/nemotron-3-super-120b-a12b:free"   # read-path reasoning → Nemotron 3 Super (OpenRouter)
     env["READ_JURY_MODEL"] = "ministral-3b-2512"
     env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
     env.pop("READ_ROUTER_V2", None)
@@ -10606,7 +10630,7 @@ def investigate(req: InvestigateReq):
                 _inv_env["READ_PRODUCT_ID"] = req.product_id.strip()
             for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                        "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
-                _inv_env[_k] = "openai/gpt-oss-120b"
+                _inv_env[_k] = "nvidia/nemotron-3-super-120b-a12b:free"   # read-path reasoning → Nemotron 3 Super (OpenRouter)
             _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"
             _inv_env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
             _inv_env.pop("READ_ROUTER_V2", None)

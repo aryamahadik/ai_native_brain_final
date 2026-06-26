@@ -1650,6 +1650,15 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
                     </div>
                   ) : null}
+                  {m.tokPerSec ? (
+                    <div className="cw-speed" title="Generation speed (≈ tokens per second)"
+                         style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', marginTop: '6px',
+                                  fontFamily: 'var(--font-mono, monospace)', fontSize: '11px', color: 'var(--ink-4, #93939f)' }}>
+                      <span aria-hidden="true" style={{ width: '5px', height: '5px', borderRadius: '50%',
+                            background: 'var(--success, #1d7a48)', display: 'inline-block' }} />
+                      {m.tokPerSec} tok/s
+                    </div>
+                  ) : null}
                   {m.widgets && m.widgets.length ? (
                     <div className="cw-widgets">
                       {m.widgets.map((w) => (

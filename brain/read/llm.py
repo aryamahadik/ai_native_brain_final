@@ -104,17 +104,32 @@ def _is_nvidia(model):
     return _is_gptoss(model) or _is_kimi(model)
 
 
+def _is_openrouter(model):
+    # OpenRouter serves the read-path reasoning model (nvidia/nemotron-3-super-...). Any
+    # org/model SLUG that is NOT a NVIDIA build model (gpt-oss / kimi) routes to OpenRouter;
+    # Mistral models have no slash and stay on Mistral.
+    m = str(model or "")
+    return ("/" in m) and not _is_gptoss(m) and not _is_kimi(m)
+
+
 def _endpoint(model):
+    if _is_openrouter(model):
+        return config.OPENROUTER_API_URL
     if _is_nvidia(model):
         return config.NVIDIA_API_URL.rstrip("/") + "/chat/completions"
     return config.MISTRAL_API_URL
 
 
 def _pick_key(model, override=None):
-    """Bearer key for this model's provider. NVIDIA uses its single key; Mistral
-    round-robins the pool. Raises LLMError if the needed provider has no key."""
+    """Bearer key for this model's provider. OpenRouter + NVIDIA use a single key each;
+    Mistral round-robins the pool. Raises LLMError if the needed provider has no key."""
     if override:
         return override
+    if _is_openrouter(model):
+        if not getattr(config, "OPENROUTER_API_KEY", ""):
+            raise LLMError("OPENROUTER_API_KEY not set — required for the Nemotron read-path "
+                           "stages (set it in .env)")
+        return config.OPENROUTER_API_KEY
     if _is_nvidia(model):
         if not config.NVIDIA_API_KEY:
             raise LLMError("NVIDIA_API_KEY not set — required for the NVIDIA-hosted stages "
@@ -202,6 +217,24 @@ def _body(model, messages, json_mode, max_tokens, temperature=None, top_p=None,
         }
         if stream:
             b["stream"] = True
+    elif _is_openrouter(model):
+        # OpenRouter (Nemotron 3 Super) — OpenAI-compatible. Reasoning via OpenRouter's unified
+        # `reasoning: {effort}` param. Reuse the gpt-oss token discipline (thinking tokens count
+        # against the completion budget, so floor the cap) + the determinism seed.
+        b = {
+            "model": model,
+            "messages": messages,
+            "temperature": temp,
+            "top_p": config.GPTOSS_TOP_P if top_p is None else top_p,
+            "max_tokens": min(max(int(max_tokens or config.GPTOSS_MAX_TOKENS),
+                                  config.GPTOSS_MIN_OUTPUT_TOKENS), config.GPTOSS_MAX_TOKENS),
+            "seed": config.LLM_SEED if seed is None else int(seed),
+        }
+        _eff = reasoning_effort or config.GPTOSS_REASONING_EFFORT
+        if _eff:
+            b["reasoning"] = {"effort": _eff}
+        if stream:
+            b["stream"] = True
     else:
         b = {
             "model": model,
@@ -269,8 +302,8 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
         if r.status_code == 429:
             last_err = LLMError("429 rate-limited")
             time.sleep(_retry_after(r, attempt))
-            if not _is_nvidia(model):
-                key = None  # rotate Mistral key (NVIDIA has a single key)
+            if not _is_nvidia(model) and not _is_openrouter(model):
+                key = None  # rotate Mistral key (NVIDIA + OpenRouter each have a single key)
             continue
         if r.status_code == 400 and use_json:
             # some models reject response_format — drop it and lean on parse_json
@@ -352,7 +385,7 @@ def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=Non
                         except Exception:
                             continue
                         delta = (d.get("choices") or [{}])[0].get("delta", {}) or {}
-                        rc = delta.get("reasoning_content")
+                        rc = delta.get("reasoning_content") or delta.get("reasoning")   # OpenRouter/Nemotron uses `reasoning`
                         if rc and on_reasoning:
                             try:
                                 on_reasoning(rc)

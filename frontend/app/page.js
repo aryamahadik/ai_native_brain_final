@@ -354,7 +354,16 @@ export default function App() {
         <TopBar />
         {/* keyed by workspace so a switch remounts the section → it re-fetches that workspace's data */}
         <div className="app-section" key={activeWorkspaceId || 'none'} style={{ display: 'contents' }}>
-          {content}
+          {/* ChatWorkspace stays MOUNTED across section switches: a live investigation / streaming turn
+              keeps running in the background and is still visible (with its progress) when the user
+              returns to chat. Hidden via display:none (NOT unmounted) when another section is active.
+              It still remounts on a WORKSPACE switch (this wrapper's key changes). */}
+          {entered && canChat && (
+            <div style={{ display: activeSection === 'chat' ? 'contents' : 'none' }}>
+              <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
+            </div>
+          )}
+          {(activeSection !== 'chat' || !canChat) && content}
         </div>
       </div>
     </div>
@@ -365,8 +374,11 @@ export default function App() {
   if (entered) {
     if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
     else if (activeSection === 'graph') content = <GraphPage />;
+    // Chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so a live
+    // investigation / streaming turn keeps running and stays visible on return). Here `content` is
+    // only the no-seat placeholder; when canChat, content stays null and the persistent chat shows.
     else if (activeSection === 'chat') content = canChat
-      ? <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
+      ? null
       : (
         <div className="placeholder-page">
           <h2>AI chat isn’t included on your seat</h2>

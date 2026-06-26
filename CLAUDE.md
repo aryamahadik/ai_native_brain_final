@@ -231,6 +231,66 @@ prior_result); and high reasoning adds latency (~3-5s/turn, occasional ~10s on a
 dial `CHAT_ROUTER_EFFORT=medium/low` to trade accuracy for speed. The user explicitly chose pure-LLM
 + max thinking over the deterministic regex nets.
 
+## 0r-4. READ-PATH REASONING MODEL — gpt-oss-120b → NVIDIA Nemotron 3 Super (OpenRouter) (2026-06-26)
+
+User: replace gpt-oss-120b with Nemotron 3 Super from OpenRouter for the investigation route; keep Mistral
+for the jury and Kimi for the cited answer; touch nothing else. Done. The read-path reasoning model is now
+`nvidia/nemotron-3-super-120b-a12b:free` (the exact OpenRouter slug already in CHAT_MODELS). Three edits:
+(1) `brain/config.py` — `GPTOSS_MODEL` default → the Nemotron OpenRouter slug (the one constant driving R0
+router · R1 decompose · R2/R3 scope+prelim · R8 hypothesize · R8.5 agent · R9 debate · the metric sidecar ·
+topic naming); added `OPENROUTER_API_URL`/`OPENROUTER_API_KEY`. The constant KEEPS the name `GPTOSS_MODEL`
+(minimal blast radius) — only its VALUE changed. (2) `brain/read/llm.py` — added OpenRouter routing (the
+read-path previously only knew NVIDIA + Mistral, so this is REQUIRED, not a side change): `_is_openrouter()`
+(an org/model slug that is NOT gpt-oss/kimi → OpenRouter; Mistral models have no slash), OpenRouter
+endpoint/key/body (OpenAI-compatible, reasoning via `reasoning:{effort}`, gpt-oss token discipline + seed),
+single-key (no Mistral rotation), and streaming reasoning capture via `delta.reasoning` (Nemotron's field).
+(3) `server.py` — the two investigation spawn pins (`/api/investigate` ~L10633 + `deep_investigate` ~L8341)
+that hard-pinned `openai/gpt-oss-120b` → now pin the Nemotron slug. **DELIBERATELY UNTOUCHED:** the jury
+(`JURY_MODEL`=ministral-3b) · the R10 cited answer (`FINAL_MODEL`=kimi-k2.6, never was gpt-oss) · the chat-UI
+model dropdown (gpt-oss stays a selectable option; Nemotron is already its own) · the fast chat router
+`_nvidia_complete` (NVIDIA-only path) · initiatives DECIDE_* · the web-search DECISION_MODEL. **Verified LIVE:**
+routing resolves (reasoning→OpenRouter, jury→Mistral, final→NVIDIA/Kimi); blocking + streaming OpenRouter
+calls return real answers + captured reasoning; a full "why are checkouts dropping" investigation ran
+end-to-end → high confidence, correct root cause (v2.2.1v PromoValidationError), 5385-char cited answer,
+metric sidecar 65.1%, **0 gpt-oss calls, 0 rate-limits, 0 errors**. NOTE: the `:free` Nemotron tier handled
+one investigation fine but has daily/RPS limits — swap to the paid OpenRouter slug (drop `:free`) for heavy
+production use (the retry logic backs off on 429s). SUPERSEDES the read-path half of [[project_gptoss_swap]].
+
+## 0r-3. CHAT — state + live stream PERSIST across section switches (2026-06-26)
+
+Switching nav sections while a chat/investigation was streaming WIPED the whole AI chat (and killed the
+live update). ROOT CAUSE: `app/page.js` rendered the active section via one swappable `{content}` — chat
+was `content` ONLY when `activeSection==='chat'`, so leaving chat UNMOUNTED `ChatWorkspace`, destroying its
+`threads`/`busyMap`/`inflightRef` (the in-flight SSE AbortControllers) and the streaming messages. FIX
+(keep-alive, frontend-only): `ChatWorkspace` is now rendered PERSISTENTLY inside the shell (gated `entered &&
+canChat`), hidden via `display:none` (NOT unmounted) when another section is active — so React state + the SSE
+readers keep running in the background and the live investigation progress is still there (and still
+updating) when the user returns. The chat case in the `content` if/else is now `null` (the persistent block
+owns it); non-chat sections render via `(activeSection !== 'chat' || !canChat) && content`. It STILL remounts
+on a WORKSPACE switch (the `app-section` wrapper's `key={activeWorkspaceId}` is unchanged → fresh per-workspace
+chat). display:none pauses paint, NOT JS, so the fetch/stream/setState keep going while hidden. Compiles clean,
+0 console errors. (Scope: chat only, per the user's "fix this only" — other sections still mount/unmount.)
+
+## 0r-2. CHAT — general/public-knowledge questions no longer REFUSED; external specs route to web (2026-06-26)
+
+User hit a major bug: "what is the context length of nemotron 3 super" web-SEARCHED but then the answer
+REFUSED, reciting `CHAT_SYSTEM_PROMPT` verbatim + a fabricated `[PLATFORM STATE]` (GitHub 840, Slack 120).
+TWO root causes, both fixed in server.py: **(1) `CHAT_SYSTEM_PROMPT` is the BASE system prompt for BOTH the
+chat AND the web lanes** (line ~8937 sets it before the route branches; the web branch passes the same `msgs`
+to `webtool.stream_web_chat`). Its "WHAT YOU MUST NOT DO: invent data … say you'll look it up" rule — meant
+for the user's PRIVATE connected data — was applied to ALL knowledge, so the web lane web-searched then
+refused, and plain chat refused general-knowledge questions. FIX: rewrote the rule to a GENERAL/PUBLIC
+KNOWLEDGE clause ("answer definitions/concepts/public products/AI-model specs/etc. directly from your own
+knowledge; NEVER refuse as 'not in the workspace'; a live web search covers the freshest facts") + scoped the
+"don't fabricate / look it up" restriction to THEIR PRIVATE DATA ONLY. **(2) the router under-routed external
+SPECS to chat** — added a web-lane kind "(c) a SPECIFIC FACT or SPEC about an external product/technology/AI
+model/API ('context length of <model>', 'pricing of <product>', release dates)" → web; narrowed the chat
+lane's "general knowledge" to TIMELESS concepts ('what is a transformer'=chat) vs specific/recent external
+specs (=web); added the nemotron contrast pair. **Verified LIVE** (server `_route_chat_turn` + `stream_web_chat`):
+nemotron→web→a real cited answer "up to 1 million tokens【2】【3】"(REFUSED:False); regression 7/7 — stripe
+charges/our error rate→lookup, why-checkouts→investigation, thanks/integrations-connected→chat, tesla
+news/openai ceo→web. No over-routing of conversation/internal questions to web.
+
 ## 0r. ROUTER — research-hardened to Claude/GPT level (2026-06-13, 20-agent web research)
 
 The user asked to research how Claude/GPT route + how routers should work, then implement best-in-class.
