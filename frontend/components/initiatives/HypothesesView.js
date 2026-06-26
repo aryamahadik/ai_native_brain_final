@@ -75,7 +75,7 @@ function Card({ h, open, onToggle, onAnchor, onRemove, busy }) {
             {h.origin === 'signal' && <span className="iv-hyp-badge iv-hyp-badge--ai" title="Suggested from a chat/meeting signal in Evidence"><Ic k="spark" size={11} /> AI-SUGGESTED</span>}
           </div>
           <div className="iv-hyp-headline">
-            <span className="iv-hyp-id">{h.id}</span>
+            <span className="iv-hyp-id" title="Hypothesis ID">{h.human_id || h.id}</span>
             <p className="iv-hyp-stmt">{h.statement}</p>
           </div>
           <div className="iv-hyp-meta">

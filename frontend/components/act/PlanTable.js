@@ -40,7 +40,7 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
             const sibs = top.filter((x) => x.id !== t.id);
             return (
               <tr key={t.id}>
-                <td><span className="act-plan-ref">{t.task_ref}</span> {t.title}</td>
+                <td><span className="act-plan-ref">{t.human_id || t.task_ref}</span> {t.title}</td>
                 <td><span className="act-chip" style={{ color: fm.color, borderColor: fm.color }}>{fm.label}</span></td>
                 <td>
                   <input className="act-plan-hrs" type="number" min="0" defaultValue={t.dev_hours || 0}

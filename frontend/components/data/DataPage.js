@@ -84,7 +84,7 @@ function TypeBadge({ row }) {
   );
 }
 
-export default function DataPage() {
+export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   const [facets, setFacets] = useState(null);
   const [tab, setTab] = useState('');             // '' = all
   const [searchInput, setSearchInput] = useState('');
@@ -93,6 +93,8 @@ export default function DataPage() {
   const [entityTypes, setEntityTypes] = useState([]);
   const [streams, setStreams] = useState([]);
   const [routes, setRoutes] = useState([]);
+  const [nodeIds, setNodeIds] = useState([]);      // exact node-id scope (deep-link from a signal cluster)
+  const [scopeLabel, setScopeLabel] = useState(''); // context banner, e.g. "Cluster · Checkout failures"
   const [sort, setSort] = useState('label');
   const [page, setPage] = useState(1);
 
@@ -112,14 +114,26 @@ export default function DataPage() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
+  // consume a deep-link filter (from an Identify signal-cluster → show its exact signals here)
+  useEffect(() => {
+    if (!openFilters) return;
+    if (openFilters.tab != null) setTab(openFilters.tab);
+    if (Array.isArray(openFilters.integrations)) setIntegrations(openFilters.integrations.filter(Boolean));
+    if (Array.isArray(openFilters.nodeIds)) setNodeIds(openFilters.nodeIds);
+    setScopeLabel(openFilters.title ? `Cluster · ${openFilters.title}` : 'Filtered from an initiative');
+    setPage(1);
+    onConsumeOpen && onConsumeOpen();
+    // eslint-disable-next-line
+  }, [openFilters]);
+
   // fetch a page whenever the query changes
   useEffect(() => {
     let live = true;
     setLoading(true);
-    getDataRows({ nodeType: tab, integrations, entityTypes, streams, routes, q: searchQ, page, pageSize: PAGE_SIZE, sort })
+    getDataRows({ nodeType: tab, integrations, entityTypes, streams, routes, nodeIds, q: searchQ, page, pageSize: PAGE_SIZE, sort })
       .then((d) => { if (live) { setData(d); setLoading(false); } });
     return () => { live = false; };
-  }, [tab, integrations, entityTypes, streams, routes, searchQ, sort, page]);
+  }, [tab, integrations, entityTypes, streams, routes, nodeIds, searchQ, sort, page]);
 
   const activeFilterCount = integrations.length + entityTypes.length + streams.length + routes.length;
   const toggle = (arr, setArr, v) => { setArr(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]); setPage(1); };
@@ -129,7 +143,8 @@ export default function DataPage() {
     if (id === 'entity' || id === 'topic') { setIntegrations([]); setStreams([]); setRoutes([]); }
     if (id === 'signal' || id === 'topic') setEntityTypes([]);
   };
-  const clearFilters = () => { setIntegrations([]); setEntityTypes([]); setStreams([]); setRoutes([]); setPage(1); };
+  const clearFilters = () => { setIntegrations([]); setEntityTypes([]); setStreams([]); setRoutes([]); setNodeIds([]); setScopeLabel(''); setPage(1); };
+  const clearScope = () => { setNodeIds([]); setScopeLabel(''); setPage(1); };
 
   const openRow = useCallback(async (id) => {
     setSelected(id); setDetail(null); setDetailLoading(true);
@@ -240,10 +255,19 @@ export default function DataPage() {
 
         <section className="data-content">
           {/* result-context strip — the dense table's mono caption line */}
+          {scopeLabel && (
+            <div className="data-scope">
+              <Icon id="i-share" className="ic" />
+              <span className="data-scope-label">{scopeLabel}</span>
+              <span className="data-scope-count">{nodeIds.length} signal{nodeIds.length === 1 ? '' : 's'}</span>
+              <button className="data-scope-x" onClick={clearScope} title="Clear this scope">Clear scope <Icon id="i-x" className="ic" /></button>
+            </div>
+          )}
+
           <div className="data-resultbar">
             <span className="data-resultbar-count">
               {total === 0 ? 'No records' : <><b>{fmtNum(total)}</b> {tab ? (TABS.find((t) => t.id === tab)?.label.toLowerCase() || 'records') : 'records'}</>}
-              {(activeFilterCount > 0 || searchQ) && <span className="data-resultbar-filtered"> · filtered</span>}
+              {(activeFilterCount > 0 || searchQ || scopeLabel) && <span className="data-resultbar-filtered"> · filtered</span>}
             </span>
             {searchQ && <span className="data-resultbar-q">“{searchQ}”</span>}
           </div>
@@ -412,6 +436,14 @@ function DetailDrawer({ detail, loading, onClose, onOpen }) {
     }
     return out;
   }, [src.payload]);
+  // the integration's REAL cleaned fields (every named field for this integration/stream)
+  const fieldRows = useMemo(() => {
+    const sf = src.structured_fields;
+    if (!sf || typeof sf !== 'object') return [];
+    return Object.entries(sf)
+      .map(([k, v]) => [k, toScalar(v)])
+      .filter(([, v]) => v != null && v !== '');
+  }, [src.structured_fields]);
   const neighbors = [...(detail?.outbound || []).map((e) => ({ ...e, dir: 'out' })),
     ...(detail?.inbound || []).map((e) => ({ ...e, dir: 'in' }))].slice(0, 40);
 
@@ -453,7 +485,16 @@ function DetailDrawer({ detail, loading, onClose, onOpen }) {
               <Section title="Signal text"><p className="data-text">{src.normalized_text}</p></Section>
             )}
 
-            {payloadRows.length > 0 && (
+            {/* the integration's REAL named fields (Jira: priority/status/labels/assignee/…) — every field, every integration */}
+            {fieldRows.length > 0 && (
+              <Section title={`${integName(node.integration) || 'Integration'} fields`}>
+                <div className="data-kv">{fieldRows.map(([k, v]) => (
+                  <div className="data-kv-row" key={k}><span className="data-kv-k">{titleCase(k)}</span><span className="data-kv-v">{v}</span></div>
+                ))}</div>
+              </Section>
+            )}
+
+            {fieldRows.length === 0 && payloadRows.length > 0 && (
               <Section title="Source">
                 <div className="data-kv">{payloadRows.map(([k, v]) => (
                   <div className="data-kv-row" key={k}><span className="data-kv-k">{titleCase(k)}</span><span className="data-kv-v">{v}</span></div>

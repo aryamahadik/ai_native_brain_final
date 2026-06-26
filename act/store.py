@@ -288,6 +288,20 @@ def _task_ref(tid):
     return "act-" + tid[-5:]
 
 
+def _task_human_id(iid, target):
+    """Jira-style scoped task id: <initiative IN-code>-T<n> (one per-initiative counter; tasks + sub-bugs
+    share it). Empty when the initiative has no code yet (pre-IDs) — falls back to task_ref display."""
+    try:
+        rows = _arcade(f"SELECT human_id FROM initiatives WHERE id=:id LIMIT 1", {"id": iid}, target)
+        code = (rows[0].get("human_id") if rows else "") or ""
+        if not code:
+            return ""
+        from initiatives import store as _ist
+        return f"{code}-T{_ist.next_seq(f'task:{iid}', target=target)}"
+    except Exception:
+        return ""
+
+
 def new_task_doc(iid, fields, target=None):
     """Build a fully-defaulted task doc from partial `fields` (does NOT persist). Server-derives reporter."""
     tid = fields.get("id") or _new_task_id()
@@ -421,6 +435,7 @@ def persist_many(tasks, target=None):
 def create_task(iid, fields, target=None):
     target = ensure_schema(target)
     doc = new_task_doc(iid, fields, target)
+    doc["human_id"] = fields.get("human_id") or _task_human_id(iid, target)   # IN-1212-T<n>
     with _write_lock:
         try:
             _arcade(f"INSERT INTO {T_TASKS} CONTENT :doc", {"doc": doc}, target, kind="command")

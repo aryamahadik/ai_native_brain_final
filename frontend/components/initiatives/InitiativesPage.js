@@ -536,7 +536,7 @@ function Row({ it, products = [], members = [], onUpdate, onDelete, onOpen, onOp
   const nextStage = STAGES[(STAGES.indexOf(stage) + 1) % STAGES.length];
   return (
     <div className="iv-tr">
-      <div className="iv-td iv-c-name"><button className="iv-name iv-name-link" onClick={() => onOpen(it.id)} title="Open initiative">{it.name}</button></div>
+      <div className="iv-td iv-c-name"><button className="iv-name iv-name-link" onClick={() => onOpen(it.id)} title="Open initiative">{it.human_id ? <span className="iv-key iv-key--sm">{it.human_id}</span> : null}{it.name}</button></div>
       <div className="iv-td iv-c-type"><span className={`iv-pill iv-pill--${tm.tone}`}>{tm.label}</span></div>
       <div className="iv-td iv-c-cat"><span className="iv-cat"><Ic k={cm.icon} size={12} /> {cm.label}</span></div>
       <div className="iv-td iv-c-impact"><span className="iv-impact"><span className="iv-dot" style={{ background: im.color }} /> {im.label}</span></div>
@@ -623,7 +623,7 @@ function KanbanView({ rows, onOpen, members }) {
                 return (
                   <div className="iv-kcard" key={it.id} role="button" tabIndex={0} onClick={() => onOpen(it.id)}
                        onKeyDown={(e) => { if (e.key === 'Enter') onOpen(it.id); }}>
-                    <div className="iv-kcard-name">{it.name}</div>
+                    <div className="iv-kcard-name">{it.human_id ? <span className="iv-key iv-key--sm">{it.human_id}</span> : null}{it.name}</div>
                     <div className="iv-kcard-meta">
                       <span className={`iv-pill iv-pill--${tm.tone}`}>{tm.label}</span>
                       {it.product_name && <span className="iv-kcard-prod">{it.product_name}</span>}
@@ -786,6 +786,7 @@ function DetailHeader({ it, members }) {
   return (
     <header className="iv-dh">
       <div className="iv-dh-status">
+        {it.human_id ? <span className="iv-key" title="Initiative ID">{it.human_id}</span> : null}
         {it.product_name
           ? <span className="iv-product"><span className="iv-product-dot" style={{ background: colorFor(it.product_id || it.product_name) }} /> <span>{it.product_name}</span></span>
           : <span className="iv-muted iv-product"><span className="iv-product-dot" style={{ background: 'var(--ink-4)' }} /> <span>Unknown product</span></span>}
@@ -816,6 +817,16 @@ function IdentifyTab({ data, onOpenCluster }) {
   const total = data.signals_total || data.signals || 0;
   const shown = (data.signals_list || []).length;
   const hasPs = ps.who || ps.what || ps.when || ps.impact;
+  // a KG signal-cluster click → jump to the Data section with EXACTLY this cluster's signals (full detail there),
+  // instead of an inline table. Evidence clusters (transcripts/tags) stay inline — they aren't KG nodes.
+  const openInData = (c) => {
+    window.dispatchEvent(new CustomEvent('atmos-open-data-filter', { detail: {
+      tab: 'signal',
+      nodeIds: c.signal_ids || [],
+      integrations: (c.source_mix || []).map((m) => m.integration).filter(Boolean),
+      title: c.title || 'Signal cluster',
+    } }));
+  };
   return (
     <div className="iv-identify">
       <div className="iv-id-eyebrow"><Ic k="spark" size={13} /> AI-drafted problem statement</div>
@@ -840,7 +851,7 @@ function IdentifyTab({ data, onOpenCluster }) {
           <p>Grouped signals appear here once an investigation with telemetry produces them.</p>
         </div>
       ) : (
-        <div className="iv-clusters">{clusters.map((c, i) => <ClusterCard key={i} cluster={c} onOpen={onOpenCluster} />)}</div>
+        <div className="iv-clusters">{clusters.map((c, i) => <ClusterCard key={i} cluster={c} onOpen={openInData} />)}</div>
       )}
 
       {(data.signal_clusters || []).length > 0 && (() => {

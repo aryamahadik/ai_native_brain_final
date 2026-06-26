@@ -109,6 +109,60 @@ def ensure_schema(target=None):
     return target
 
 
+# ── Jira-style human IDs: a per-workspace monotonic counter (no auto-increment in ArcadeDB) ──
+# One `id_counters` doc per (workspace, scope). Atomicity comes from a process lock (single uvicorn
+# worker), not a DB unique index — matching the read-modify-write pattern the rest of this store uses.
+_COUNTER_TYPE = "id_counters"
+_counter_lock = threading.Lock()
+_counter_ready = set()
+
+
+def _ensure_counter_schema(target):
+    if target in _counter_ready:
+        return
+    with _lock:
+        try:
+            _arcade(f"CREATE DOCUMENT TYPE {_COUNTER_TYPE} IF NOT EXISTS", None, target, kind="command")
+            _counter_ready.add(target)
+        except Exception as e:
+            print("[initiatives] ensure_counter_schema failed:", e)
+
+
+def next_seq(scope, target=None, ws=None):
+    """Allocate the next monotonic int for (workspace, scope). scope ∈ {'initiative', 'task:<iid>',
+    'corr:<iid>'}. Race-safe via _counter_lock. Returns an int ≥ 1."""
+    target = ensure_schema(target)
+    _ensure_counter_schema(target)
+    ws = ws or _active_workspace_id() or ""
+    key = f"{ws}::{scope}"
+    with _counter_lock:
+        try:
+            rows = _arcade(f"SELECT n FROM {_COUNTER_TYPE} WHERE key=:k LIMIT 1", {"k": key}, target)
+            n = (_int((rows[0] or {}).get("n")) if rows else 0) + 1
+            if rows:
+                _arcade(f"UPDATE {_COUNTER_TYPE} SET n=:n WHERE key=:k", {"n": n, "k": key}, target, kind="command")
+            else:
+                _arcade(f"INSERT INTO {_COUNTER_TYPE} CONTENT :doc",
+                        {"doc": {"key": key, "workspace_id": ws, "scope": scope, "n": n}}, target, kind="command")
+            return n
+        except Exception as e:
+            print("[initiatives] next_seq failed:", e)
+            return 1
+
+
+def _backfill_human_id(r, target):
+    """Assign + persist an IN-<n> code to a legacy initiative that predates human ids. Best-effort."""
+    iid = r.get("id")
+    if not iid:
+        return ""
+    code = f"IN-{next_seq('initiative', target, ws=r.get('workspace_id'))}"
+    try:
+        _arcade(f"UPDATE {_TYPE} SET human_id=:h WHERE id=:id", {"h": code, "id": iid}, target, kind="command")
+    except Exception:
+        pass
+    return code
+
+
 # ── helpers ───────────────────────────────────────────────────────────────────
 def _int(v, d=0):
     try:
@@ -316,9 +370,10 @@ def derive_identify(result, thread_id=None):
             "cluster_signals": cluster_signals}
 
 
-def _shape(r, detail=False):
+def _shape(r, detail=False, target=None):
     out = {
         "id": r.get("id"),
+        "human_id": r.get("human_id") or (_backfill_human_id(r, target) if target else ""),
         "product_id": r.get("product_id") or None,
         "product_name": r.get("product_name") or "",
         "name": r.get("name") or "",
@@ -359,6 +414,15 @@ def _shape(r, detail=False):
         out["solutions_v"] = _int(r.get("solutions_v"))
         out["solutions_polish"] = r.get("solutions_polish") if isinstance(r.get("solutions_polish"), dict) else {}
         out["current_solution_id"] = r.get("current_solution_id") or ""
+        # compose Jira-style child ids scoped under the initiative: IN-1212-H1 / -S1 (reuse the local H{n}/S{n} ids)
+        _hp = out.get("human_id") or ""
+        if _hp:
+            for _h in (out["hypotheses"] + out["hypotheses_src"]):
+                if isinstance(_h, dict) and _h.get("id"):
+                    _h["human_id"] = f"{_hp}-{_h['id']}"
+            for _s in (out["solutions"] + out["solutions_src"]):
+                if isinstance(_s, dict) and _s.get("id"):
+                    _s["human_id"] = f"{_hp}-{_s['id']}"
         # Decide curation: cluster anchor signal-ids / attachment signal-ids the PM REMOVED from Decide (the
         # auto-carry skips them so they don't re-appear). (The carry is automatic — no proceed gate.)
         out["decide_dismissed"] = r.get("decide_dismissed") if isinstance(r.get("decide_dismissed"), list) else []
@@ -391,7 +455,8 @@ def create_from_investigation(payload, target=None):
     validate = payload.get("validate") if isinstance(payload.get("validate"), dict) else {}
     now = _now()
     doc = {
-        "id": f"in_{uuid.uuid4().hex[:12]}",
+        "id": f"in_{uuid.uuid4().hex[:12]}",          # internal FK key (unchanged everywhere)
+        "human_id": f"IN-{next_seq('initiative', target)}",   # the Jira-style display key (IN-1, IN-2, …)
         "workspace_id": _active_workspace_id(),
         "product_id": product_id,
         "product_name": product_name,
@@ -459,7 +524,7 @@ def list_initiatives(product_id=None, include_archived=True, target=None):
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     try:
         rows = _arcade(f"SELECT FROM {_TYPE}{clause} ORDER BY updated_at DESC", params or None, target)
-        return [_shape(r) for r in rows]
+        return [_shape(r, target=target) for r in rows]
     except Exception as e:
         print("[initiatives] list failed:", e)
         return []
@@ -491,7 +556,7 @@ def get_initiative(iid, target=None, detail=False):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_TYPE} WHERE id=:id LIMIT 1", {"id": iid}, target)
-        return _shape(rows[0], detail=detail) if rows else None
+        return _shape(rows[0], detail=detail, target=target) if rows else None
     except Exception as e:
         print("[initiatives] get failed:", e)
         return None
@@ -511,7 +576,7 @@ def find_by_thread(thread_id, target=None, detail=False):
         for r in rows:
             src = r.get("source") if isinstance(r.get("source"), dict) else {}
             if (src.get("thread_id") or "") == thread_id:
-                return _shape(r, detail=detail)
+                return _shape(r, detail=detail, target=target)
         return None
     except Exception as e:
         print("[initiatives] find_by_thread failed:", e)

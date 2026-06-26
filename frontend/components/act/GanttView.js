@@ -134,7 +134,7 @@ export default function GanttView({ tasks, allTasks, rollup, onOpen, regionWarni
                     <div key={t.id} className="act-g-row" style={{ height: ROW_H }}>
                       <div className="act-g-gutter" style={{ width: GUTTER }} onClick={() => onOpen(t)} title={t.title}>
                         <span className={`act-g-flowdot act-g-flowdot--${t.flow}`} />
-                        <span className="act-g-ref">{t.task_ref}</span>
+                        <span className="act-g-ref">{t.human_id || t.task_ref}</span>
                         <span className="act-g-name">{t.title}</span>
                       </div>
                       <div className="act-g-track" style={{ width: trackW }}>

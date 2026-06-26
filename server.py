@@ -3956,7 +3956,7 @@ def _build_initiative_solutions(it):
             continue
         atts = [a for a in (s.get("attachments") or []) if isinstance(a, dict)]
         cards.append({
-            "id": s.get("id"), "statement": s.get("statement") or "", "detail": s.get("detail") or "",
+            "id": s.get("id"), "human_id": s.get("human_id") or "", "statement": s.get("statement") or "", "detail": s.get("detail") or "",
             "origin": s.get("origin") or "default", "from_signal_id": s.get("from_signal_id") or "",
             "is_current": bool(current) and s.get("id") == current,
             "support": sum(int(a.get("count") or 1) for a in atts),
@@ -9518,7 +9518,7 @@ def data_facets():
 
 @app.get("/api/data")
 def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
-              stream: str = "", route: str = "", q: str = "",
+              stream: str = "", route: str = "", q: str = "", node_ids: str = "",
               page: int = 1, page_size: int = 50, sort: str = "label"):
     """One page of KG nodes matching the filters. Pagination is page/page_size (default 50)."""
     page = max(1, int(page or 1))
@@ -9544,6 +9544,9 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
     routes = _split_csv(route)
     if routes:
         wparts.append("route IN [" + _kg_in_list(routes) + "]")
+    nids = _split_csv(node_ids)
+    if nids:   # exact node-id set (a deep-link from a signal cluster → show THESE signals)
+        wparts.append("node_id IN [" + _kg_in_list(nids[:5000]) + "]")
     term = (q or "").strip()
     if term:
         wparts.append("label.toLowerCase() LIKE :q"); params["q"] = f"%{term.lower()}%"
@@ -9900,8 +9903,17 @@ def graph_node(node_id: str):
             sc = arcade_kg("SELECT raw_id, external_id, normalized_text, structured_fields, route "
                            "FROM signal_clean WHERE signal_id=:s", {"s": node_id})
             if sc:
+                # the integration's REAL cleaned fields (Jira: priority/status/labels/assignee/…) — surfaced
+                # so the Data drawer shows every integration's named fields, not just generic facts.
+                sf = sc[0].get("structured_fields")
+                if isinstance(sf, str):
+                    try:
+                        sf = json.loads(sf)
+                    except Exception:
+                        sf = None
                 src = {"raw_id": sc[0].get("raw_id"), "external_id": sc[0].get("external_id"),
-                       "normalized_text": sc[0].get("normalized_text"), "route": sc[0].get("route")}
+                       "normalized_text": sc[0].get("normalized_text"), "route": sc[0].get("route"),
+                       "structured_fields": sf if isinstance(sf, dict) else None}
                 raw = arcade_kg("SELECT integration, stream, payload FROM integration_raw WHERE raw_id=:r",
                                 {"r": sc[0].get("raw_id")})
                 if raw:

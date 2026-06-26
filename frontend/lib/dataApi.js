@@ -14,7 +14,7 @@ export async function getDataFacets() {
 
 // One page of rows. Returns {rows, total, page, page_size, total_pages, has_more}.
 export async function getDataRows({
-  nodeType = '', integrations = [], entityTypes = [], streams = [], routes = [],
+  nodeType = '', integrations = [], entityTypes = [], streams = [], routes = [], nodeIds = [],
   q = '', page = 1, pageSize = 50, sort = 'label',
 } = {}) {
   const p = new URLSearchParams();
@@ -23,6 +23,7 @@ export async function getDataRows({
   if (entityTypes.length) p.set('entity_type', entityTypes.join(','));
   if (streams.length) p.set('stream', streams.join(','));
   if (routes.length) p.set('route', routes.join(','));
+  if (nodeIds.length) p.set('node_ids', nodeIds.join(','));
   if (q) p.set('q', q);
   p.set('page', String(page));
   p.set('page_size', String(pageSize));

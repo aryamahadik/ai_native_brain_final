@@ -74,7 +74,7 @@ function Card({ t, tasks, onOpen, draggable, onDragStart }) {
       style={{ '--prio': pm.color }}>
       <div className="act-card-edge" style={{ background: pm.color }} />
       <div className="act-card-top">
-        <span className="act-card-ref">{t.task_ref}</span>
+        <span className="act-card-ref">{t.human_id || t.task_ref}</span>
         <span className="act-card-prio" style={{ color: pm.color }} title={`${pm.label} priority`}>
           <Ic k="flag" size={11} fill /></span>
       </div>

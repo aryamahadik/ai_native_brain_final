@@ -153,7 +153,7 @@ function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, on
             {sol.origin === 'signal' && <span className="iv-dec-badge iv-dec-badge--sig"><Ic k="spark" size={11} /> FROM SIGNAL</span>}
           </div>
           <div className="iv-dec-headline">
-            <span className="iv-dec-id">{sol.id}</span>
+            <span className="iv-dec-id" title="Solution ID">{sol.human_id || sol.id}</span>
             <p className="iv-dec-stmt">{sol.statement}</p>
           </div>
           <div className="iv-dec-meta">

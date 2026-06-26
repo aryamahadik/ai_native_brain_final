@@ -286,6 +286,14 @@ export default function App() {
   // Deep-link a Storage file (from a Page's storage-file block → "Open in Storage").
   const [pendingStorageFile, setPendingStorageFile] = useState(null);
 
+  // Deep-link the Data section with filters pre-applied (from an Identify signal-cluster click).
+  const [pendingDataFilter, setPendingDataFilter] = useState(null);
+  useEffect(() => {
+    const h = (e) => { setPendingDataFilter((e && e.detail) || null); setActiveSection('data'); };
+    window.addEventListener('atmos-open-data-filter', h);
+    return () => window.removeEventListener('atmos-open-data-filter', h);
+  }, []);
+
   // Clicking a chat notification (desktop or toast) jumps to Live chat AND opens that conversation.
   // A profile card's "Send message" dispatches this too, with {userId} → LiveChatPage opens the DM.
   const [pendingLiveChat, setPendingLiveChat] = useState(null);
@@ -374,7 +382,7 @@ export default function App() {
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
     else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} />;
     else if (activeSection === 'inbox') content = <InboxPage key={activeWorkspaceId} />;
-    else if (activeSection === 'data') content = <DataPage />;
+    else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} />;
     else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage
