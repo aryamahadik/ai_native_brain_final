@@ -4,9 +4,10 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import './storage.css';
 import {
   listStorage, listFolders, getStorageUsage, getStorageItem,
-  createFolder, deleteFolder, updateItem, deleteItem, registerUpload,
+  createFolder, renameFolder, deleteFolder, updateItem, deleteItem, uploadFile, storageDownloadUrl,
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
+import FileViewer from './FileViewer';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    Storage — the workspace file registry as a premium, Finder-grade browser.
@@ -89,10 +90,12 @@ function FileGlyph({ kind, ext, size = 40 }) {
 }
 
 const SMART_VIEWS = [
+  { id: 'home', label: 'Home', icon: 'i-home' },
   { id: 'all', label: 'All files', icon: 'i-folder' },
   { id: 'recent', label: 'Recent', icon: 'i-clock' },
   { id: 'starred', label: 'Starred', icon: 'i-star' },
 ];
+const SMART_IDS = ['home', 'all', 'recent', 'starred'];
 const SORTS = [
   { id: 'recent', label: 'Recent first' },
   { id: 'oldest', label: 'Oldest first' },
@@ -102,10 +105,10 @@ const SORTS = [
   { id: 'size_asc', label: 'Smallest first' },
 ];
 
-export default function StoragePage({ onNavigate }) {
+export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
   const [folders, setFolders] = useState([]);
   const [usage, setUsage] = useState(null);
-  const [view, setView] = useState('all');        // 'all' | 'recent' | 'starred' | <folderId>
+  const [view, setView] = useState('home');        // 'home' | 'all' | 'recent' | 'starred' | <folderId>
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -115,6 +118,8 @@ export default function StoragePage({ onNavigate }) {
   const [sort, setSort] = useState('recent');
   const [layout, setLayout] = useState('grid');     // 'grid' | 'list'
   const [selected, setSelected] = useState(null);   // open item (inspector)
+  const [viewing, setViewing] = useState(null);     // item shown in the Quick Look viewer
+  const [renamingId, setRenamingId] = useState(null);  // folder id being inline-renamed
   const [expanded, setExpanded] = useState(() => new Set());
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
@@ -123,7 +128,8 @@ export default function StoragePage({ onNavigate }) {
   const folderById = useMemo(() => Object.fromEntries(folders.map((f) => [f.id, f])), [folders]);
   const childFolders = useCallback((pid) => folders.filter((f) => (f.parent_id || '') === (pid || '')), [folders]);
 
-  const isFolderView = !['all', 'recent', 'starred'].includes(view);
+  const isFolderView = !SMART_IDS.includes(view);
+  const isHome = view === 'home';
   const currentFolder = isFolderView ? folderById[view] : null;
 
   // breadcrumb chain from parent_id
@@ -146,9 +152,10 @@ export default function StoragePage({ onNavigate }) {
   const loadRows = useCallback(async (p = 1, append = false) => {
     setLoading(true);
     const opts = { page: p, pageSize: 60, sort, q };
-    if (view === 'starred') opts.starred = true;
+    if (view === 'home') opts.folderId = '__root__';      // Home: loose files only — never files inside a folder
+    else if (view === 'starred') opts.starred = true;
     else if (isFolderView) opts.folderId = view;
-    // 'all' / 'recent' → no folder filter (every file)
+    // 'all' / 'recent' → no folder filter (every file, on purpose)
     if (view === 'recent') opts.sort = 'recent';
     const res = await listStorage(opts);
     setTotal(res.total || 0);
@@ -160,6 +167,14 @@ export default function StoragePage({ onNavigate }) {
 
   useEffect(() => { loadFolders(); loadUsage(); }, [loadFolders, loadUsage]);
   useEffect(() => { loadRows(1, false); /* eslint-disable-next-line */ }, [view, sort]);
+  // deep-link: open a specific file's viewer when navigated here from a Page attachment
+  useEffect(() => {
+    if (!openFileId) return;
+    let alive = true;
+    getStorageItem(openFileId).then((it) => { if (alive && it) setViewing(it); onConsumeOpen && onConsumeOpen(); });
+    return () => { alive = false; };
+    /* eslint-disable-next-line */
+  }, [openFileId]);
   // debounced search
   useEffect(() => {
     if (debRef.current) clearTimeout(debRef.current);
@@ -168,7 +183,7 @@ export default function StoragePage({ onNavigate }) {
     /* eslint-disable-next-line */
   }, [q]);
 
-  const subFolders = isFolderView ? childFolders(view) : [];
+  const subFolders = isHome ? childFolders('') : isFolderView ? childFolders(view) : [];
 
   // ── actions ──
   const onOpenFolder = (fid) => { setView(fid); setSelected(null); setQ(''); };
@@ -176,6 +191,11 @@ export default function StoragePage({ onNavigate }) {
     setSelected(it);
     const full = await getStorageItem(it.id);
     if (full) setSelected(full);
+  };
+  const openViewer = async (it) => {
+    setViewing(it);
+    const full = await getStorageItem(it.id);
+    if (full) setViewing(full);
   };
   const onStar = async (it, e) => {
     e && e.stopPropagation();
@@ -196,31 +216,41 @@ export default function StoragePage({ onNavigate }) {
     toast('Removed from storage');
   };
   const onNewFolder = async () => {
-    // Create with a default name, then it's inline-renamable in the tree (no native prompt — §0 notify rule).
+    // Create a fresh folder under the current location, then drop straight into inline-rename
+    // (no native prompt — §0 notify rule). You can make as many as you like.
     const r = await createFolder('New folder', isFolderView ? view : '');
-    if (r && r.ok) { await loadFolders(); toast('Folder created — rename it in the sidebar'); }
+    if (r && r.ok) { await loadFolders(); setRenamingId(r.id); }
+  };
+  const commitRename = async (fid, name) => {
+    setRenamingId(null);
+    const n = (name || '').trim();
+    if (!n) return;
+    await renameFolder(fid, n);
+    await loadFolders();
   };
   const onDeleteFolder = async (f) => {
-    if (f.kind !== 'user') { toast('System folders can’t be deleted'); return; }
     const ok = await confirmDialog(
-      `“${f.name}” will be deleted. Its files move back to their source folder.`,
+      `“${f.name}” will be removed. The files inside aren’t deleted — they move to “All files”.`,
       { title: 'Delete folder?', confirmLabel: 'Delete', danger: true });
     if (!ok) return;
     await deleteFolder(f.id);
-    if (view === f.id) setView('all');
-    await loadFolders();
+    if (view === f.id) setView('home');
+    await Promise.all([loadFolders(), loadRows(1, false)]);
     toast('Folder deleted');
   };
 
-  // metadata-only upload: read name/size/type, register, never send bytes
+  // upload real files (multipart) — bytes stored (capped) so they can be viewed + downloaded
   const doUpload = async (fileList) => {
     const files = Array.from(fileList || []);
     if (!files.length) return;
+    const dest = isFolderView ? view : '';   // upload INTO the folder you have open (any folder)
+    let over = 0;
     for (const f of files) {
-      await registerUpload({ name: f.name, sizeBytes: f.size, mime: f.type || '',
-        folderId: isFolderView && currentFolder && currentFolder.kind === 'user' ? view : '' });
+      const r = await uploadFile(f, dest);
+      if (r && r.over_cap) over += 1;
     }
-    toast(`${files.length} file${files.length > 1 ? 's' : ''} added to storage`);
+    toast(over ? `Added ${files.length} file${files.length > 1 ? 's' : ''} · ${over} too large to preview`
+               : `${files.length} file${files.length > 1 ? 's' : ''} added to storage`);
     await Promise.all([loadRows(1, false), loadUsage(), loadFolders()]);
   };
   const onDrop = (e) => {
@@ -261,7 +291,8 @@ export default function StoragePage({ onNavigate }) {
         <div className="st-tree">
           <FolderTree nodes={childFolders('')} folders={folders} childFolders={childFolders}
                       expanded={expanded} setExpanded={setExpanded} active={view}
-                      onOpen={onOpenFolder} onDelete={onDeleteFolder} rows={rows} />
+                      onOpen={onOpenFolder} onDelete={onDeleteFolder} rows={rows}
+                      renamingId={renamingId} onStartRename={setRenamingId} onRename={commitRename} />
           {!folders.length && <div className="st-tree-empty">Folders appear as files arrive.</div>}
         </div>
 
@@ -325,39 +356,48 @@ export default function StoragePage({ onNavigate }) {
         </header>
 
         <div className="st-body">
-          {/* subfolders (when inside a folder) */}
+          {/* FOLDERS — big Finder/Eden tiles */}
           {subFolders.length > 0 && (
-            <div className="st-folders-grid">
-              {subFolders.map((f) => (
-                <button key={f.id} className="st-folder-card" onClick={() => onOpenFolder(f.id)}>
-                  <span className="st-folder-glyph" style={{ '--ft': '#1863dc' }}><Ic n={f.icon || 'i-folder'} /></span>
-                  <span className="st-folder-name">{f.name}</span>
-                </button>
-              ))}
-            </div>
+            <section className="st-section">
+              <h3 className="st-section-h">Folders <span className="st-section-n">{subFolders.length}</span></h3>
+              <div className="st-tiles">
+                {subFolders.map((f) => (
+                  <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)} onDelete={() => onDeleteFolder(f)}
+                              renaming={renamingId === f.id} onStartRename={() => setRenamingId(f.id)}
+                              onRename={(name) => commitRename(f.id, name)} />
+                ))}
+              </div>
+            </section>
           )}
 
+          {/* FILES — only the current location's files (Home shows none unless a file is loose) */}
           {loading && !rows.length ? (
             <div className="st-skel-grid">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="st-skel" />)}</div>
-          ) : !rows.length && !subFolders.length ? (
-            <EmptyState view={view} onUpload={() => fileInputRef.current && fileInputRef.current.click()} onNavigate={onNavigate} />
-          ) : layout === 'grid' ? (
-            <div className="st-grid">
-              {rows.map((it) => (
-                <FileCard key={it.id} it={it} active={selected && selected.id === it.id}
-                          onOpen={() => openItem(it)} onStar={(e) => onStar(it, e)} />
-              ))}
-            </div>
+          ) : !rows.length ? (
+            subFolders.length ? null
+              : <EmptyState view={view} onUpload={() => fileInputRef.current && fileInputRef.current.click()} onNavigate={onNavigate} />
           ) : (
-            <div className="st-list">
-              <div className="st-list-head">
-                <span>Name</span><span>Source</span><span className="st-c-right">Size</span><span className="st-c-right">Modified</span><span />
-              </div>
-              {rows.map((it) => (
-                <FileRow key={it.id} it={it} active={selected && selected.id === it.id}
-                         onOpen={() => openItem(it)} onStar={(e) => onStar(it, e)} onDelete={() => onDelete(it)} />
-              ))}
-            </div>
+            <section className="st-section">
+              {subFolders.length > 0 && <h3 className="st-section-h">Files <span className="st-section-n">{total}</span></h3>}
+              {layout === 'grid' ? (
+                <div className="st-grid">
+                  {rows.map((it) => (
+                    <FileCard key={it.id} it={it} active={selected && selected.id === it.id}
+                              onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} />
+                  ))}
+                </div>
+              ) : (
+                <div className="st-list">
+                  <div className="st-list-head">
+                    <span>Name</span><span>Source</span><span className="st-c-right">Size</span><span className="st-c-right">Modified</span><span />
+                  </div>
+                  {rows.map((it) => (
+                    <FileRow key={it.id} it={it} active={selected && selected.id === it.id}
+                             onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} onDelete={() => onDelete(it)} />
+                  ))}
+                </div>
+              )}
+            </section>
           )}
 
           {hasMore && (
@@ -369,7 +409,7 @@ export default function StoragePage({ onNavigate }) {
 
       {/* ── INSPECTOR DRAWER ── */}
       {selected && (
-        <Inspector it={selected} onClose={() => setSelected(null)}
+        <Inspector it={selected} onClose={() => setSelected(null)} onView={() => openViewer(selected)}
                    onStar={() => onStar(selected)} onDelete={() => onDelete(selected)}
                    onRename={async (name) => {
                      await updateItem(selected.id, { name });
@@ -377,6 +417,9 @@ export default function StoragePage({ onNavigate }) {
                      setSelected((s) => ({ ...s, name }));
                    }} />
       )}
+
+      {/* ── QUICK LOOK VIEWER ── */}
+      {viewing && <FileViewer item={viewing} onClose={() => setViewing(null)} />}
 
       {/* full-window drop overlay */}
       {dragOver && (
@@ -391,25 +434,35 @@ export default function StoragePage({ onNavigate }) {
 }
 
 // ── folder tree (recursive) ──
-function FolderTree({ nodes, folders, childFolders, expanded, setExpanded, active, onOpen, onDelete, depth = 0 }) {
+function FolderTree({ nodes, folders, childFolders, expanded, setExpanded, active, onOpen, onDelete, renamingId, onStartRename, onRename, depth = 0 }) {
   return nodes.map((f) => {
     const kids = childFolders(f.id);
     const isOpen = expanded.has(f.id);
+    const renaming = renamingId === f.id;
     const toggle = (e) => { e.stopPropagation(); setExpanded((s) => { const n = new Set(s); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; }); };
     return (
       <div key={f.id}>
         <div className={`st-tree-row${active === f.id ? ' is-active' : ''}`} style={{ paddingLeft: 8 + depth * 14 }}
-             onClick={() => onOpen(f.id)}>
+             onClick={() => !renaming && onOpen(f.id)} onDoubleClick={() => onStartRename(f.id)}>
           <button className={`st-tw${isOpen ? ' is-open' : ''}${kids.length ? '' : ' is-leaf'}`} onClick={kids.length ? toggle : undefined}>
             {kids.length ? <Ic n="i-chev-right" /> : null}
           </button>
           <Ic n={f.icon || 'i-folder'} className="st-tree-ic" />
-          <span className="st-tree-label">{f.name}</span>
-          {f.kind === 'user' && <button className="st-tree-del" title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(f); }}><Ic n="i-trash" /></button>}
+          {renaming ? (
+            <input className="st-tree-rename" autoFocus defaultValue={f.name}
+                   onClick={(e) => e.stopPropagation()} onFocus={(e) => e.target.select()}
+                   onBlur={(e) => onRename(f.id, e.target.value)}
+                   onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = f.name; e.currentTarget.blur(); } }} />
+          ) : (
+            <span className="st-tree-label">{f.name}</span>
+          )}
+          <button className="st-tree-act" title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(f.id); }}><Ic n="i-edit" /></button>
+          <button className="st-tree-del" title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(f); }}><Ic n="i-trash" /></button>
         </div>
         {isOpen && kids.length > 0 && (
           <FolderTree nodes={kids} folders={folders} childFolders={childFolders} expanded={expanded}
-                      setExpanded={setExpanded} active={active} onOpen={onOpen} onDelete={onDelete} depth={depth + 1} />
+                      setExpanded={setExpanded} active={active} onOpen={onOpen} onDelete={onDelete}
+                      renamingId={renamingId} onStartRename={onStartRename} onRename={onRename} depth={depth + 1} />
         )}
       </div>
     );
@@ -443,16 +496,60 @@ function StatLegend({ usage }) {
   );
 }
 
+// ── folder glyph, themed to the product accent (Finder / Eden form, cobalt fill) ──
+function FolderGlyph({ size = 64 }) {
+  return (
+    <svg width={size} height={Math.round(size * 0.82)} viewBox="0 0 64 52" aria-hidden="true">
+      <path d="M3 11a5 5 0 0 1 5-5h12.6a3 3 0 0 1 2.1.9l3.6 3.6a3 3 0 0 0 2.1.9H56a5 5 0 0 1 5 5v4H3z"
+            fill="color-mix(in oklab, var(--accent), #000 16%)" />
+      <path d="M3 15a4 4 0 0 1 4-4h50a4 4 0 0 1 4 4v28a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"
+            fill="var(--accent)" />
+      <path d="M3 17h58v1.6H3z" fill="#ffffff" opacity=".22" />
+    </svg>
+  );
+}
+
+// ── big folder tile (double-click to open · hover rename / delete) ──
+function FolderTile({ f, onOpen, onDelete, renaming, onStartRename, onRename }) {
+  const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
+  return (
+    <div className="st-tile" onDoubleClick={renaming ? undefined : onOpen}
+         onClick={(e) => { if (!renaming && e.detail === 0) onOpen(); }}
+         role="button" tabIndex={0} title="Double-click to open"
+         onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
+      <div className="st-tile-acts">
+        <button className="st-tile-act" title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(); }}><Ic n="i-edit" /></button>
+        <button className="st-tile-act st-tile-del" title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(); }}><Ic n="i-trash" /></button>
+      </div>
+      <span className="st-tile-glyph"><FolderGlyph size={64} /></span>
+      {renaming ? (
+        <input className="st-tile-rename" autoFocus defaultValue={f.name}
+               onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+               onFocus={(e) => e.target.select()}
+               onBlur={(e) => onRename(e.target.value)}
+               onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = f.name; e.currentTarget.blur(); } }} />
+      ) : (
+        <span className="st-tile-name" title={f.name}>{f.name}</span>
+      )}
+      <span className="st-tile-sub">{sub}</span>
+    </div>
+  );
+}
+
 // ── grid card ──
-function FileCard({ it, active, onOpen, onStar }) {
+function FileCard({ it, active, onOpen, onView, onStar }) {
   const sm = srcMeta(it.source);
   return (
-    <div className={`st-card${active ? ' is-active' : ''}`} onClick={onOpen} tabIndex={0}
-         onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
+    <div className={`st-card${active ? ' is-active' : ''}`} onClick={onOpen} onDoubleClick={onView} tabIndex={0}
+         title="Double-click to open" onKeyDown={(e) => { if (e.key === 'Enter') onView(); }}>
       <div className="st-card-thumb">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={46} />
         <span className="st-badge" style={{ '--bc': sm.color }}>{it.source === 'recording' && <i className="st-rec-dot" />}{sm.badge}</span>
         <button className={`st-star${it.starred ? ' is-on' : ''}`} onClick={onStar} title={it.starred ? 'Unstar' : 'Star'}><Ic n="i-star" /></button>
+        <div className="st-card-hover">
+          <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Ic n="i-eye" /></button>
+          <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Ic n="i-download" /></a>
+        </div>
       </div>
       <div className="st-card-name" title={it.name}>{midTrunc(it.name, 30)}</div>
       <div className="st-card-meta"><span>{fmtBytes(it.size_bytes)}</span><span>·</span><span>{fmtWhen(it.created_at)}</span></div>
@@ -461,10 +558,10 @@ function FileCard({ it, active, onOpen, onStar }) {
 }
 
 // ── list row ──
-function FileRow({ it, active, onOpen, onStar, onDelete }) {
+function FileRow({ it, active, onOpen, onView, onStar, onDelete }) {
   const sm = srcMeta(it.source);
   return (
-    <div className={`st-row${active ? ' is-active' : ''}`} onClick={onOpen}>
+    <div className={`st-row${active ? ' is-active' : ''}`} onClick={onOpen} onDoubleClick={onView} title="Double-click to open">
       <div className="st-row-name">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={26} />
         <div className="st-row-name-txt"><span title={it.name}>{midTrunc(it.name, 48)}</span>
@@ -474,7 +571,9 @@ function FileRow({ it, active, onOpen, onStar, onDelete }) {
       <div className="st-row-size st-c-right">{fmtBytes(it.size_bytes)}</div>
       <div className="st-row-when st-c-right">{fmtWhen(it.created_at)}</div>
       <div className="st-row-actions">
-        <button className={it.starred ? 'is-on' : ''} onClick={onStar} title="Star"><Ic n="i-star" /></button>
+        <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Ic n="i-eye" /></button>
+        <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Ic n="i-download" /></a>
+        <button className={it.starred ? 'is-on' : ''} onClick={(e) => { e.stopPropagation(); onStar(e); }} title="Star"><Ic n="i-star" /></button>
         <button onClick={(e) => { e.stopPropagation(); onDelete(); }} title="Remove"><Ic n="i-trash" /></button>
       </div>
     </div>
@@ -482,7 +581,7 @@ function FileRow({ it, active, onOpen, onStar, onDelete }) {
 }
 
 // ── inspector drawer ──
-function Inspector({ it, onClose, onStar, onDelete, onRename }) {
+function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
   const sm = srcMeta(it.source);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(it.name);
@@ -521,6 +620,10 @@ function Inspector({ it, onClose, onStar, onDelete, onRename }) {
         <p className="st-insp-rnote">Indexed reference — the original lives where it was created. No bytes are copied.</p>
       </div>
       <div className="st-insp-actions">
+        <button onClick={onView}><Ic n="i-eye" /> View</button>
+        <a className="st-insp-dl" href={storageDownloadUrl(it.id)} download={it.name}><Ic n="i-download" /> Download</a>
+      </div>
+      <div className="st-insp-actions st-insp-actions--sec">
         <button className={it.starred ? 'is-on' : ''} onClick={onStar}><Ic n="i-star" /> {it.starred ? 'Starred' : 'Star'}</button>
         <button className="st-danger" onClick={onDelete}><Ic n="i-trash" /> Remove</button>
       </div>

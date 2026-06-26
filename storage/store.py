@@ -42,6 +42,10 @@ _ITEMS = "storage_items"
 _FOLDERS = "storage_folders"
 _READ_CAP = int(os.environ.get("STORAGE_READ_CAP", "5000"))
 _PREVIEW_CAP = int(os.environ.get("STORAGE_PREVIEW_CAP", "1200"))   # max chars of inline preview text
+# Direct UPLOADS store their bytes (base64) so they can be viewed + downloaded. Capped so the prototype
+# DB never bloats — a file over the cap is still indexed (metadata) but its bytes aren't kept (no
+# download). Files registered from OTHER surfaces never carry bytes (their content lives in its source).
+_BLOB_CAP = int(os.environ.get("STORAGE_BLOB_CAP", str(25 * 1024 * 1024)))   # 25 MB default
 
 # ── source → the auto-created top-level system folder it lives under ──────────
 # (name, kind, icon). `kind` doubles as the folder's stable slug so re-registration is idempotent.
@@ -163,12 +167,16 @@ def _actor():
 def _find_folder(target, parent_id, name=None, kind=None):
     where = ["parent_id = :pid"]
     params = {"pid": parent_id or ""}
-    if kind:
+    # SYSTEM folders are keyed by their stable kind/slug (idempotent); USER folders are keyed by NAME
+    # (so two differently-named user folders never collide — the multi-folder bug).
+    if kind and kind != "user":
         where.append("kind = :k")
         params["k"] = kind
     elif name is not None:
         where.append("name = :nm")
         params["nm"] = name
+    else:
+        return None
     try:
         rows = _arcade(f"SELECT FROM {_FOLDERS} WHERE {' AND '.join(where)} LIMIT 1", params, target)
         return rows[0] if rows else None
@@ -179,6 +187,7 @@ def _find_folder(target, parent_id, name=None, kind=None):
 def ensure_folder(target, name, *, parent_id="", kind=None, auto=True, icon="i-folder"):
     """Idempotently get-or-create a folder. Keyed by (parent_id, kind) when a kind is given (so the
     system folders are stable), else by (parent_id, name). Returns the folder id."""
+    ensure_schema(target)   # the folder/item TYPEs must exist before any folder SELECT/INSERT
     existing = _find_folder(target, parent_id, name=name, kind=kind)
     if existing:
         return existing.get("id")
@@ -223,7 +232,8 @@ def _insert_item(target, doc):
 
 
 def register(name, *, source="upload", source_id="", size_bytes=0, mime="", content_ref="",
-             preview="", folder_path=None, starred=False, meta=None, db=None, sync=False):
+             preview="", folder_path=None, starred=False, meta=None, db=None, sync=False,
+             content_b64=None):
     """Register ONE file in the workspace registry. FIRE-AND-FORGET (best-effort; resolves the actor +
     target DB in the caller's request context, then inserts on a daemon thread). Never raises.
 
@@ -273,6 +283,9 @@ def register(name, *, source="upload", source_id="", size_bytes=0, mime="", cont
             "created_at": _now(),
             "updated_at": _now(),
             "meta": json.dumps(meta or {}),
+            # the bytes (base64) ONLY for a direct upload under the cap → enables view + download.
+            "content_b64": (content_b64 if (isinstance(content_b64, str) and len(content_b64) <= int(_BLOB_CAP * 1.4)) else ""),
+            "has_content": bool(content_b64),
         }
         if sync:
             _insert_item(target, doc)
@@ -327,11 +340,31 @@ def _shape_item(r):
         "content_ref": r.get("content_ref") or "",
         "preview": r.get("preview") or "",
         "starred": bool(r.get("starred")),
+        "has_content": bool(r.get("has_content") or r.get("content_b64")),
         "created_by": {"id": cb.get("id"), "name": cb.get("name"), "email": cb.get("email"), "avatar": cb.get("avatar") or ""},
         "created_at": r.get("created_at"),
         "updated_at": r.get("updated_at"),
         "meta": meta or {},
     }
+
+
+def get_content(item_id, target=None):
+    """Fetch one item WITH its stored bytes (for view/download). Returns {name,mime,ext,file_kind,source,
+    content_ref,preview,content_b64} or None. Kept separate from get_item so list/detail reads stay light."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_ITEMS} WHERE id = :id LIMIT 1", {"id": item_id}, target)
+        if not rows:
+            return None
+        r = rows[0]
+        return {
+            "id": r.get("id"), "name": r.get("name") or "file", "mime": r.get("mime") or "",
+            "ext": r.get("ext") or "", "file_kind": r.get("file_kind") or "file",
+            "source": r.get("source") or "", "content_ref": r.get("content_ref") or "",
+            "preview": r.get("preview") or "", "content_b64": r.get("content_b64") or "",
+        }
+    except Exception:
+        return None
 
 
 def _shape_folder(r):
@@ -350,10 +383,18 @@ def list_folders(target=None):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_FOLDERS} ORDER BY seq ASC LIMIT {_READ_CAP}", None, target)
-        return [_shape_folder(r) for r in rows]
     except Exception as e:
         print("[storage] list_folders failed:", e)
         return []
+    # cheap per-folder item counts in ONE group-by (drives the tile sub-labels)
+    counts = {}
+    try:
+        for r in _arcade(f"SELECT folder_id, count(*) as c FROM {_ITEMS} "
+                         f"WHERE (deleted IS NULL OR deleted=false) GROUP BY folder_id LIMIT 100000", None, target):
+            counts[r.get("folder_id") or ""] = int(r.get("c") or 0)
+    except Exception:
+        pass
+    return [{**_shape_folder(r), "count": counts.get(r.get("id"), 0)} for r in rows]
 
 
 def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=None,
@@ -364,7 +405,9 @@ def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=N
     page_size = max(1, min(int(page_size or 60), 500))
     where = ["(deleted IS NULL OR deleted = false)"]
     params = {}
-    if folder_id:
+    if folder_id == "__root__":
+        where.append("(folder_id IS NULL OR folder_id = '')")   # Home: loose files only (none in a folder)
+    elif folder_id:
         where.append("folder_id = :fid")
         params["fid"] = folder_id
     if source and source != "all":
@@ -483,8 +526,21 @@ def delete_item(item_id, *, hard=False, target=None):
 
 
 def create_folder(name, parent_id="", target=None):
+    """Explicit user 'New folder' — ALWAYS inserts a fresh folder (never idempotent), so you can create
+    as many as you like and rename each. (ensure_folder stays idempotent for the auto system folders.)"""
     target = ensure_schema(target)
-    return ensure_folder(target, name, parent_id=parent_id or "", kind="user", auto=False, icon="i-folder")
+    fid = "fld_" + uuid.uuid4().hex[:14]
+    doc = {
+        "id": fid, "name": (name or "Folder")[:160], "parent_id": parent_id or "",
+        "kind": "user", "auto": False, "icon": "i-folder",
+        "seq": int(time.time() * 1_000_000), "created_at": _now(),
+    }
+    try:
+        _arcade(f"INSERT INTO {_FOLDERS} CONTENT :doc", {"doc": doc}, target, kind="command")
+    except Exception as e:
+        print("[storage] create_folder failed:", e)
+        return ""
+    return fid
 
 
 def rename_folder(folder_id, name, target=None):
@@ -499,12 +555,11 @@ def rename_folder(folder_id, name, target=None):
 
 
 def delete_folder(folder_id, target=None):
-    """Delete a (non-system) folder; its items fall back to their source system folder (folder_id cleared)."""
+    """Delete a folder (system or user). Its items are NOT deleted — they fall back to the root (folder_id
+    cleared → they show under 'All files'); child folders move up to the root too. An auto system folder
+    will re-create itself when new content of that kind next arrives."""
     target = ensure_schema(target)
     try:
-        row = _arcade(f"SELECT kind FROM {_FOLDERS} WHERE id=:id LIMIT 1", {"id": folder_id}, target)
-        if row and (row[0] or {}).get("kind") not in ("user", None, ""):
-            return False  # never delete an auto system folder
         _arcade(f"UPDATE {_ITEMS} SET folder_id='' , updated_at=:u WHERE folder_id = :fid",
                 {"u": _now(), "fid": folder_id}, target, kind="command")
         _arcade(f"UPDATE {_FOLDERS} SET parent_id='' WHERE parent_id = :fid", {"fid": folder_id}, target, kind="command")

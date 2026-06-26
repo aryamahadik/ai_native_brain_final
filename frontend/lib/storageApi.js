@@ -44,12 +44,21 @@ export async function getStorageItem(id) {
   return (r && r.ok) ? r.item : null;
 }
 
-// Register a direct upload — METADATA ONLY (name/size/mime); bytes are never sent.
-export async function registerUpload({ name, sizeBytes = 0, mime = '', preview = '', folderId = '' }) {
-  return j(`${API_BASE}/api/storage/upload`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, size_bytes: sizeBytes, mime, preview, folder_id: folderId }),
-  });
+// Upload a real file (multipart) — the bytes are stored (capped) so it can be viewed + downloaded.
+export async function uploadFile(file, folderId = '') {
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (folderId) fd.append('folder_id', folderId);
+    const r = await fetch(`${API_BASE}/api/storage/upload`, { method: 'POST', body: fd });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
+// URL to view (inline=1) or download (inline=0) a file's bytes.
+export function storageDownloadUrl(id, inline = false) {
+  return `${API_BASE}/api/storage/item/${encodeURIComponent(id)}/download${inline ? '?inline=1' : ''}`;
 }
 
 export async function createFolder(name, parentId = '') {

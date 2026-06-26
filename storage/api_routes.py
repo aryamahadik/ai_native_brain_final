@@ -5,7 +5,11 @@ active DB automatically). All mutations are POST/DELETE (no PATCH — CORS). Dir
 METADATA ONLY (name/size/mime) — the original bytes are NEVER sent or stored, so the prototype never
 touches the laptop disk. Best-effort activity logging.
 """
-from fastapi import Body
+import base64
+import re
+
+from fastapi import File, Form, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from . import store
@@ -58,12 +62,11 @@ class ItemPatch(BaseModel):
     starred: bool = None
 
 
-class UploadIn(BaseModel):
-    name: str
-    size_bytes: int = 0
-    mime: str = ""
-    preview: str = ""
-    folder_id: str = ""
+def _safe_fname(name):
+    return re.sub(r'[\r\n"\\]', "", str(name or "file"))[:200] or "file"
+
+
+_TEXT_EXT = (".txt", ".md", ".csv", ".json", ".log", ".yaml", ".yml", ".html", ".xml", ".js", ".py", ".css")
 
 
 def _plan_quota():
@@ -129,18 +132,53 @@ def register(app):
         return {"ok": True, "item": it}
 
     @app.post("/api/storage/upload")
-    def storage_upload(req: UploadIn):
-        """Register a DIRECT user upload — metadata only (no bytes are sent or stored)."""
-        iid = store.register(
-            req.name, source="upload", size_bytes=max(0, int(req.size_bytes or 0)),
-            mime=req.mime or "", preview=(req.preview or "")[:1000], sync=True,
-            folder_path=None, meta={"folder_id": req.folder_id or ""})
-        if iid and req.folder_id:
-            store.update_item(iid, folder_id=req.folder_id)
-        _log("storage.uploaded", title=f"Uploaded “{req.name}”", detail="Added to storage",
-             target_type="storage_item", target_id=iid, target_label=req.name,
-             meta={"size_bytes": int(req.size_bytes or 0)})
-        return {"ok": True, "id": iid}
+    async def storage_upload(file: UploadFile = File(...), folder_id: str = Form(default="")):
+        """Register a DIRECT user upload. The bytes ARE stored (base64, capped by STORAGE_BLOB_CAP) so the
+        file can be viewed + downloaded; a file over the cap is still indexed but without its bytes."""
+        try:
+            data = await file.read()
+        except Exception as e:                                       # noqa: BLE001
+            return {"ok": False, "error": f"upload read failed: {e}"}
+        name = file.filename or "file"
+        mime = file.content_type or ""
+        over = len(data) > store._BLOB_CAP
+        content_b64 = None if over else base64.b64encode(data).decode("ascii")
+        preview = ""
+        if mime.startswith("text/") or name.lower().endswith(_TEXT_EXT):
+            try:
+                preview = data[:1000].decode("utf-8", "ignore")
+            except Exception:
+                preview = ""
+        iid = store.register(name, source="upload", size_bytes=len(data), mime=mime, preview=preview,
+                             content_b64=content_b64, sync=True)
+        if iid and folder_id:
+            store.update_item(iid, folder_id=folder_id)
+        _log("storage.uploaded", title=f"Uploaded “{name}”", detail="Added to storage",
+             target_type="storage_item", target_id=iid, target_label=name, meta={"size_bytes": len(data)})
+        return {"ok": True, "id": iid, "stored": bool(content_b64), "over_cap": over}
+
+    @app.get("/api/storage/item/{item_id}/download")
+    def storage_download(item_id: str, inline: int = 0):
+        """Serve a file's bytes for view (inline=1) or download (inline=0). Uploads serve their stored
+        bytes; a file with no stored bytes (registered from another surface) serves its text preview."""
+        c = store.get_content(item_id)
+        if not c:
+            return Response(status_code=404)
+        fname = _safe_fname(c.get("name"))
+        disp = "inline" if inline else "attachment"
+        b64 = c.get("content_b64") or ""
+        if b64:
+            try:
+                raw = base64.b64decode(b64)
+            except Exception:
+                raw = b""
+            mt = c.get("mime") or "application/octet-stream"
+            return Response(content=raw, media_type=mt,
+                            headers={"Content-Disposition": f'{disp}; filename="{fname}"'})
+        # no stored bytes → this file lives in its source section; serve the available text preview.
+        text = c.get("preview") or "This file’s content lives in its source section — open it there for the full document."
+        return Response(content=text.encode("utf-8"), media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'{disp}; filename="{fname}.txt"'})
 
     @app.post("/api/storage/folders")
     def storage_create_folder(req: FolderIn):

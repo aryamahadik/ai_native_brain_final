@@ -820,3 +820,27 @@
 .pg-taginit-btn { border: 1px solid var(--hairline-strong, #ddd); background: var(--canvas, #fff); color: var(--ink, #1a1a1a); font: inherit; font-size: 13px; font-weight: 500; padding: 8px 14px; border-radius: 8px; cursor: pointer; }
 .pg-taginit-btn--primary { border: 0; background: var(--accent, #2a40d0); color: #fff; }
 .pg-taginit-btn:disabled { opacity: 0.5; cursor: default; }
+
+/* ── storage-file block (slash: "Storage file") — picker + attached file card ── */
+.pg-sf-pick { border: 1px solid var(--hairline, #e5e7eb); border-radius: 10px; background: var(--canvas, #fff); box-shadow: var(--shadow-pop, 0 2px 10px rgba(0,0,0,.1)); padding: 8px; max-width: 460px; }
+.pg-sf-pick-hd { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink, #1a1a1a); padding: 4px 6px 8px; }
+.pg-sf-pick-search { width: 100%; border: 1px solid var(--hairline-strong, #d9d9dd); border-radius: 7px; padding: 7px 10px; font: inherit; font-size: 13px; outline: none; margin-bottom: 8px; background: var(--canvas, #fff); color: var(--ink, #1a1a1a); }
+.pg-sf-pick-search:focus { border-color: var(--accent, #1863dc); }
+.pg-sf-pick-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.pg-sf-pick-empty { padding: 14px 8px; color: var(--ink-4, #93939f); font-size: 12.5px; text-align: center; }
+.pg-sf-pick-opt { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: none; background: none; border-radius: 7px; cursor: pointer; text-align: left; width: 100%; }
+.pg-sf-pick-opt:hover { background: var(--pearl, #f4f4f2); }
+.pg-sf-pick-main { display: flex; flex-direction: column; min-width: 0; }
+.pg-sf-pick-name { font-size: 13px; font-weight: 600; color: var(--ink, #1a1a1a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-sf-pick-sub { font-size: 11.5px; color: var(--ink-4, #93939f); }
+
+.pg-sf-card { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid var(--hairline, #e5e7eb); border-radius: 10px; background: var(--canvas, #fff); transition: border-color .14s, box-shadow .14s; }
+.pg-sf-card:hover { border-color: var(--accent-weak-line, #d8e2fb); box-shadow: var(--shadow-product, 0 1px 2px rgba(0,0,0,.04)); }
+.pg-sf-glyph { display: inline-flex; flex: none; }
+.pg-sf-main { flex: 1 1 auto; min-width: 0; }
+.pg-sf-name { font-size: 13.5px; font-weight: 600; color: var(--ink, #1a1a1a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-sf-sub { font-size: 11.5px; color: var(--ink-4, #93939f); }
+.pg-sf-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.pg-sf-actions button, .pg-sf-actions a { border: 1px solid var(--hairline-strong, #d9d9dd); background: var(--canvas, #fff); color: var(--ink-2, #3d3d42); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; cursor: pointer; text-decoration: none; }
+.pg-sf-actions button:hover, .pg-sf-actions a:hover { border-color: var(--accent, #1863dc); color: var(--accent, #1863dc); }
+.pg-sf-change { color: var(--ink-4, #93939f) !important; }

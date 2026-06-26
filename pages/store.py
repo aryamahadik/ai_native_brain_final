@@ -41,7 +41,7 @@ BLOCK_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_lis
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code", "divider",
                "table", "image", "bookmark", "database", "embed",
                "equation", "table_of_contents", "subpage", "synced", "columns",
-               "initiative_view")
+               "initiative_view", "storage_file")
 _DB_PROP_TYPES = ("text", "number", "select", "status", "date", "checkbox", "url", "person", "multi_select",
                   "formula", "created_time", "last_edited_time", "email", "phone")
 _EMBED_KINDS = ("initiative", "report", "chat", "teammate", "product", "launch", "meeting")
@@ -241,6 +241,19 @@ def _clean_block(b):
         # view time; stores ONLY the reference + a label snapshot — never any signal records)
         out["ref_id"] = str(b.get("ref_id") or "")[:80]
         out["label"] = str(b.get("label") or "")[:300]
+    elif t == "storage_file":
+        # a file attached FROM the Storage section — stores only the reference + light metadata (never the
+        # bytes; the file lives in Storage). Viewable inline; "Open in Storage" deep-links to it.
+        out["file_id"] = str(b.get("file_id") or "")[:80]
+        out["name"] = str(b.get("name") or "")[:240]
+        out["mime"] = str(b.get("mime") or "")[:120]
+        out["file_kind"] = str(b.get("file_kind") or "")[:24]
+        out["ext"] = str(b.get("ext") or "")[:16]
+        out["source"] = str(b.get("source") or "")[:24]
+        try:
+            out["size_bytes"] = max(0, int(b.get("size_bytes") or 0))
+        except (TypeError, ValueError):
+            out["size_bytes"] = 0
     elif t == "divider":
         pass
     elif t == "equation":

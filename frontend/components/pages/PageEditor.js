@@ -15,6 +15,7 @@ import { toast } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
 import EmbedBlock from './EmbedBlock';
 import InitiativeView from './InitiativeView';
+import StorageFileBlock from './StorageFileBlock';
 import EquationBlock from './EquationBlock';
 import TocBlock from './TocBlock';
 import PageComments from './PageComments';
@@ -78,6 +79,8 @@ const TYPES = [
   { type: 'embed:product', label: 'Product', hint: 'Link a product', icon: '📦' },
   // ── map a full initiative dashboard (live counts-by-category, scale-safe) ──
   { type: 'initiative_view', label: 'Initiative dashboard', hint: 'Map an initiative — live counts by category', icon: '📊' },
+  // ── attach a file from the Storage section (view inline · download · open in Storage) ──
+  { type: 'storage_file', label: 'Storage file', hint: 'Attach a file from your Storage', icon: '📎' },
   // ── tag the WHOLE page to an initiative as a captured signal (not a block — opens the picker) ──
   { type: 'tag:initiatives', label: 'Send page to initiative', hint: 'Tag this whole page to an initiative as a signal', icon: '🎯' },
 ];
@@ -88,7 +91,7 @@ const AI_ACTIONS = [
   { id: 'summarize', label: 'Summarize', icon: '≣' }, { id: 'simplify', label: 'Simplify', icon: '◎' },
   { id: 'continue', label: 'Continue writing', icon: '⟶' },
 ];
-const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage'];
+const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'storage_file', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage'];
 const isNonText = (t) => NON_TEXT_TYPES.includes(t) || (typeof t === 'string' && t.startsWith('embed:'));
 const PLACEHOLDER = {
   paragraph: "Type '/' for commands…", heading_1: 'Heading 1', heading_2: 'Heading 2', heading_3: 'Heading 3',
@@ -261,7 +264,7 @@ function SubpageBlock({ block, onOpenPage }) {
   );
 }
 
-function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, aiBusy, locked, onOpenPage }) {
+function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, aiBusy, locked, onOpenPage, onNavigate }) {
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
   let body;
@@ -269,6 +272,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else if (block.type === 'database') body = <PageDatabase block={block} onChange={onChange} />;
   else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={onChange} />;
   else if (block.type === 'initiative_view') body = <InitiativeView block={block} onChange={onChange} />;
+  else if (block.type === 'storage_file') body = <StorageFileBlock block={block} onChange={onChange} onNavigate={onNavigate} />;
   else if (block.type === 'subpage') body = <SubpageBlock block={block} onOpenPage={onOpenPage} />;
   else if (block.type === 'equation') body = <EquationBlock block={block} onChange={onChange} />;
   else if (block.type === 'table_of_contents') body = <TocBlock headings={headings} onJump={onJump} />;
@@ -351,7 +355,7 @@ function SelToolbar({ tb, onMark }) {
 
 const EMOJIS = ['📄', '📝', '📌', '⭐', '🚀', '💡', '🔥', '📊', '🎯', '🧠', '📁', '✅', '⚙️', '🔍', '📈', '🗂️'];
 
-export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubpage, onCreateChild }) {
+export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubpage, onCreateChild, onNavigate }) {
   const [page, setPage] = useState(null);
   const [err, setErr] = useState(null);
   const [blocks, setBlocks] = useState([]);
@@ -612,6 +616,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         if (arg === 'embed') return { id: b.id, type: 'embed', kind: 'initiative', ref_id: '', label: '', meta: {} };
         if (typeof arg === 'string' && arg.startsWith('embed:')) return { id: b.id, type: 'embed', kind: arg.slice(6), ref_id: '', label: '', meta: {} };
         if (arg === 'initiative_view') return { id: b.id, type: 'initiative_view', ref_id: '', label: '' };
+        if (arg === 'storage_file') return { id: b.id, type: 'storage_file', file_id: '', name: '' };
         if (arg === 'equation') return { id: b.id, type: 'equation', latex: '' };
         if (arg === 'table_of_contents') return { id: b.id, type: 'table_of_contents' };
         if (arg === 'divider') return { id: b.id, type: 'divider' };
@@ -972,7 +977,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                           onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
                           onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
                           onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
-                          headings={headings} onJump={onJump} onAi={onAi} aiBusy={aiBusy === b.id} locked={locked} onOpenPage={onOpenCrumb} />
+                          headings={headings} onJump={onJump} onAi={onAi} aiBusy={aiBusy === b.id} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} />
                       </div>
                     );
                   })}

@@ -134,7 +134,7 @@ function matchesFilter(p, f) {
   return true;
 }
 
-export default function PagesPage() {
+export default function PagesPage({ onNavigate }) {
   const [pages, setPages] = useState(null);  // null = loading; flat array, each has parent_id
   const [err, setErr] = useState(null);
   const [active, setActive] = useState(null);
@@ -357,6 +357,7 @@ export default function PagesPage() {
           {renaming === p.id ? (
             <input className="pg-rail-rename" autoFocus defaultValue={p.title || ''}
               onClick={(e) => e.stopPropagation()}
+              onFocus={(e) => e.target.select()}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitRename(p.id, e.currentTarget.value); } if (e.key === 'Escape') setRenaming(null); }}
               onBlur={(e) => commitRename(p.id, e.currentTarget.value)} />
           ) : (
@@ -439,7 +440,7 @@ export default function PagesPage() {
           <PageEditor key={active} pid={active} onMeta={onMeta} onDeleted={() => onDelete(active)}
             crumbs={crumbs} onOpenCrumb={(id) => { const t = byId[id]; if (t && !t.is_folder) setActive(id); }}
             onAddSubpage={() => createWith({ parent_id: active })}
-            onCreateChild={(title) => onCreateChild(active, title)} />
+            onCreateChild={(title) => onCreateChild(active, title)} onNavigate={onNavigate} />
         ) : (
           <div className="pg-blank">
             <div className="pg-blank-ic"><Ic d={I.doc} size={26} /></div>

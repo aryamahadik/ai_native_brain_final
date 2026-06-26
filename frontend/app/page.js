@@ -283,6 +283,9 @@ export default function App() {
     return () => window.removeEventListener('atmos-open-calendar-event', h);
   }, []);
 
+  // Deep-link a Storage file (from a Page's storage-file block → "Open in Storage").
+  const [pendingStorageFile, setPendingStorageFile] = useState(null);
+
   // Clicking a chat notification (desktop or toast) jumps to Live chat AND opens that conversation.
   // A profile card's "Send message" dispatches this too, with {userId} → LiveChatPage opens the DM.
   const [pendingLiveChat, setPendingLiveChat] = useState(null);
@@ -367,12 +370,12 @@ export default function App() {
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
     else if (activeSection === 'initiatives') content = <InitiativesPage workspaceId={activeWorkspaceId} onNavigate={setActiveSection} />;
-    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} />;
+    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
     else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} />;
     else if (activeSection === 'inbox') content = <InboxPage key={activeWorkspaceId} />;
     else if (activeSection === 'data') content = <DataPage />;
-    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} />;
+    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage
         initialCategory={activeSection === 'billing' ? 'billing' : settingsCategory}
