@@ -66,6 +66,44 @@ def _safe_fname(name):
     return re.sub(r'[\r\n"\\]', "", str(name or "file"))[:200] or "file"
 
 
+def _active_ws_id():
+    """The active workspace id (from the auth contextvar) for the download authz check (SEC-036)."""
+    try:
+        return (actx.active_workspace_id() if actx else "") or ""
+    except Exception:
+        return ""
+
+
+# SEC-019: only these mime types may be served INLINE (rendered in the browser). Everything else —
+# incl. text/html, svg, scripts, and any user-chosen/unknown type — is forced to a download
+# (Content-Disposition: attachment) so a stored file can never execute as a page in our origin.
+# Images are safe to render inline EXCEPT svg (svg can carry inline <script> = stored XSS).
+_INLINE_SAFE_MIME = {
+    "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp",
+    "image/bmp", "image/x-icon", "image/vnd.microsoft.icon",
+    "application/pdf",
+}
+
+
+def _inline_allowed(mime):
+    m = (mime or "").split(";", 1)[0].strip().lower()
+    if m == "image/svg+xml" or m.startswith("text/html"):
+        return False
+    return m in _INLINE_SAFE_MIME
+
+
+# SEC-019: hardening headers for any file we serve back to the browser — defeat MIME-sniffing and
+# (for an inline render) sandbox the response so it can't run script / load resources / be same-origin.
+def _download_headers(disp, fname, *, inline):
+    h = {
+        "Content-Disposition": f'{disp}; filename="{fname}"',
+        "X-Content-Type-Options": "nosniff",
+    }
+    if inline:
+        h["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    return h
+
+
 _TEXT_EXT = (".txt", ".md", ".csv", ".json", ".log", ".yaml", ".yml", ".html", ".xml", ".js", ".py", ".css")
 
 
@@ -160,12 +198,26 @@ def register(app):
     @app.get("/api/storage/item/{item_id}/download")
     def storage_download(item_id: str, inline: int = 0):
         """Serve a file's bytes for view (inline=1) or download (inline=0). Uploads serve their stored
-        bytes; a file with no stored bytes (registered from another surface) serves its text preview."""
+        bytes; a file with no stored bytes (registered from another surface) serves its text preview.
+
+        SECURITY:
+          • SEC-036 — per-item workspace authz: the read already targets the active workspace's DB, but
+            we also reject any row whose `workspace_id` doesn't match the active workspace (defense in
+            depth; legacy rows with no workspace_id pass, matching the existing list/detail behavior).
+          • SEC-019 — anti-stored-XSS: every response gets X-Content-Type-Options: nosniff; an INLINE
+            render is allowed ONLY for an allowlist of safe types (images except svg, pdf) and is
+            additionally sandboxed via a Content-Security-Policy. Anything else is forced to a download
+            (Content-Disposition: attachment) so it can never execute in our origin.
+        """
         c = store.get_content(item_id)
-        if not c:
+        if not c or c.get("deleted"):
+            return Response(status_code=404)
+        # per-item ownership/workspace check
+        item_ws = c.get("workspace_id") or ""
+        active_ws = _active_ws_id()
+        if item_ws and active_ws and item_ws != active_ws:
             return Response(status_code=404)
         fname = _safe_fname(c.get("name"))
-        disp = "inline" if inline else "attachment"
         b64 = c.get("content_b64") or ""
         if b64:
             try:
@@ -173,12 +225,16 @@ def register(app):
             except Exception:
                 raw = b""
             mt = c.get("mime") or "application/octet-stream"
+            # only render inline for an explicitly safe type; everything else downloads.
+            serve_inline = bool(inline) and _inline_allowed(mt)
+            disp = "inline" if serve_inline else "attachment"
             return Response(content=raw, media_type=mt,
-                            headers={"Content-Disposition": f'{disp}; filename="{fname}"'})
+                            headers=_download_headers(disp, fname, inline=serve_inline))
         # no stored bytes → this file lives in its source section; serve the available text preview.
+        # text/plain is never executed by the browser, but we still attach + nosniff defensively.
         text = c.get("preview") or "This file’s content lives in its source section — open it there for the full document."
         return Response(content=text.encode("utf-8"), media_type="text/plain; charset=utf-8",
-                        headers={"Content-Disposition": f'{disp}; filename="{fname}.txt"'})
+                        headers=_download_headers("attachment", f"{fname}.txt", inline=False))
 
     @app.post("/api/storage/folders")
     def storage_create_folder(req: FolderIn):

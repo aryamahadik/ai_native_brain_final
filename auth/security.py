@@ -28,8 +28,11 @@ RESET_TTL_SECONDS = int(os.environ.get("AUTH_RESET_TTL", str(3600)))            
 EMAIL_CHANGE_TTL_SECONDS = int(os.environ.get("AUTH_EMAIL_CHANGE_TTL", str(3600)))    # 1 hour
 OAUTH_STATE_TTL_SECONDS = int(os.environ.get("AUTH_OAUTH_STATE_TTL", str(600)))       # 10 min (Google flow)
 INVITE_TTL_SECONDS = int(os.environ.get("AUTH_INVITE_TTL", str(7 * 24 * 3600)))        # 7 days (team invite)
-COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "0") == "1"                       # set 1 behind https
-COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "lax")
+# SEC-025: Secure defaults ON (cookies only sent over https) — explicit opt-out for localhost dev
+# via AUTH_COOKIE_SECURE=0. SameSite defaults to Strict (CSRF hardening); the Google OAuth state
+# cookie still uses Lax explicitly (google.py) because it must survive the cross-site return redirect.
+COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "1") == "1"                       # default ON; set 0 for http://localhost dev
+COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "strict")
 
 # Rate limit: N failed-able attempts per window per (email, ip).
 RL_MAX = int(os.environ.get("AUTH_RL_MAX", "10"))
@@ -154,6 +157,12 @@ def clear_session_cookie(response):
 
 
 # ── tiny in-process rate limiter ─────────────────────────────────────────────
+# SEC-027: This per-(email,ip) brute-force limiter + the account locks are KEPT, but login/forgot/
+# signup are ALSO routed through the consistent process-wide `security.ratelimit` limiter (see
+# auth/routes.py) to bound Argon2-hashing DoS. BOTH are IN-PROCESS (per uvicorn worker). The app runs
+# a SINGLE worker today, so this is effective; a MULTI-WORKER / multi-instance deployment MUST back
+# these with a SHARED store (Redis or an atmos_auth table) before the per-process counters become
+# bypassable across workers.
 _rl_lock = threading.Lock()
 _rl_hits = {}   # key -> [monotonic timestamps]
 

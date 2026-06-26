@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 import httpx
 from dotenv import load_dotenv
 
+from security.db_creds import get_arcade_auth
+
 # Self-contained: load .env so import order vs. server.py never matters.
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -23,7 +25,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
 ARCADE_KG_DB = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")  # read-only, for freshness
-ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+ARCADE_AUTH = get_arcade_auth()
 
 # Per-workspace isolation: every memory tier (facts, profile, casefiles, episodic, …) lives in the
 # ACTIVE workspace's DB, so a new workspace starts with NO memory of any other. The auth middleware

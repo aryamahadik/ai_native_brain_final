@@ -68,7 +68,10 @@ def send_email(to_addr, subject, body):
 
 
 def send_password_reset(to_addr, token):
-    link = f"{APP_URL}/?reset_token={token}"
+    # SEC-026: the token lives in the URL FRAGMENT (#…), not the query string — the fragment is
+    # never sent in the Referer header or written to server access logs. The frontend reads it from
+    # window.location.hash. (Same rationale for invite + email-change links below.)
+    link = f"{APP_URL}/#reset_token={token}"
     body = (
         "You (or someone) requested a password reset for your Atmos account.\n\n"
         f"Reset your password: {link}\n\n"
@@ -78,7 +81,7 @@ def send_password_reset(to_addr, token):
 
 
 def send_invitation(to_addr, token, workspace_name, inviter=None, seat_type=None):
-    link = f"{APP_URL}/?invite_token={token}"
+    link = f"{APP_URL}/#invite_token={token}"   # SEC-026: token in fragment, not query string
     seat = "a chat seat (full AI access)" if seat_type == "chat" else (
         "a power seat (data access, no AI chat)" if seat_type == "power" else "a seat")
     body = (
@@ -90,7 +93,7 @@ def send_invitation(to_addr, token, workspace_name, inviter=None, seat_type=None
 
 
 def send_email_change(to_addr, token):
-    link = f"{APP_URL}/?email_change_token={token}"
+    link = f"{APP_URL}/#email_change_token={token}"   # SEC-026: token in fragment, not query string
     body = (
         "Confirm your new email address for your Atmos account.\n\n"
         f"Confirm: {link}\n\n"

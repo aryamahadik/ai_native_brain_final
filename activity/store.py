@@ -187,8 +187,9 @@ def recent(*, limit=50, offset=0, category=None, q=None, target=None):
     def _can_see(r):
         if (r.get("visibility") or "workspace") != "restricted":
             return True
-        if not uid:                                  # auth off / can't identify → fail open (single-user dev)
-            return True
+        if not uid:                                  # can't identify the caller → FAIL CLOSED: a restricted
+            return False                             # event (meeting transcript) must not leak to an
+                                                     # unresolved/unauthenticated reader.
         return uid in [str(x) for x in (r.get("audience") or [])]
 
     where, params = [], {}

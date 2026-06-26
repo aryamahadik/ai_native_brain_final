@@ -81,17 +81,25 @@ def main():
     except Exception:
         pass
     tid = (args.thread or "").strip()
+    # SECURITY (SEC-035): sanitize the thread id to a SINGLE safe path component (no '/' or '..' → no
+    # path traversal out of the cache dir), matching lookup_agent._cache_path. The db (BRAIN_DB) is
+    # folded into the namespaced filename so two workspaces never cross-read each other's cache.
+    safe_tid = re.sub(r"[^A-Za-z0-9_-]", "_", tid)[:80] if tid else ""
+    _kg_db = re.sub(r"[^A-Za-z0-9_-]", "_", _os.environ.get("BRAIN_DB") or "atmos_kg")[:80] or "atmos_kg"
 
     def _persist_scope(recs):
         # Persist this fresh scope as the thread's last lookup so a REFERENT follow-up ("out of those
         # which one are which", "of those how many failed") is answered EXACTLY in-process by
         # memory.datalookup — filtering this very set, never re-scanning the corpus.
-        if tid and recs:
-            try:
-                (cdir / f"lookup_events_{tid}.json").write_text(
-                    json.dumps({"query": query, "records": recs}, default=str), encoding="utf-8")
-            except Exception:
-                pass
+        if safe_tid and recs:
+            blob = json.dumps({"query": query, "records": recs}, default=str)
+            # db-namespaced (isolation) + legacy flat name (existing readers in server/memory.datalookup
+            # still resolve `lookup_events_<tid>.json` until they become db-aware — see notes).
+            for fn in (f"lookup_events_{_kg_db}__{safe_tid}.json", f"lookup_events_{safe_tid}.json"):
+                try:
+                    (cdir / fn).write_text(blob, encoding="utf-8")
+                except Exception:
+                    pass
 
     ckey = hashlib.sha1((_norm(query) + "|" + sig).encode("utf-8")).hexdigest()[:16]
     cpath = cdir / f"chatlk_{ckey}.json"

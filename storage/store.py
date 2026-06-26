@@ -350,7 +350,11 @@ def _shape_item(r):
 
 def get_content(item_id, target=None):
     """Fetch one item WITH its stored bytes (for view/download). Returns {name,mime,ext,file_kind,source,
-    content_ref,preview,content_b64} or None. Kept separate from get_item so list/detail reads stay light."""
+    content_ref,preview,content_b64,workspace_id,deleted} or None. Kept separate from get_item so
+    list/detail reads stay light. The read already targets the ACTIVE workspace's DB (contextvar), so a
+    cross-workspace item is invisible; `workspace_id` is surfaced for a defense-in-depth authz check at
+    the route layer (SEC-036). Legacy rows with no `workspace_id` resolve as "" (caller treats "" as
+    belonging to the active scope — backward compatible, no migration)."""
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_ITEMS} WHERE id = :id LIMIT 1", {"id": item_id}, target)
@@ -362,6 +366,8 @@ def get_content(item_id, target=None):
             "ext": r.get("ext") or "", "file_kind": r.get("file_kind") or "file",
             "source": r.get("source") or "", "content_ref": r.get("content_ref") or "",
             "preview": r.get("preview") or "", "content_b64": r.get("content_b64") or "",
+            "workspace_id": r.get("workspace_id") or "",
+            "deleted": bool(r.get("deleted")),
         }
     except Exception:
         return None

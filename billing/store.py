@@ -36,8 +36,10 @@ def get_subscription(user_id):
 
 
 def set_plan(user_id, plan, status="active", **fields):
-    """Upsert the account's plan (MOCK checkout — no Stripe). Emulated upsert: delete then insert
-    (ArcadeDB UPSERT needs a unique index; we keep this simple + explicit)."""
+    """Upsert the account's plan (MOCK checkout — no Stripe). Atomic-safe emulated upsert:
+    UPDATE-in-place when a row exists (a single statement, never leaves the account plan-less),
+    else INSERT. The legacy delete-then-insert could drop the plan if the INSERT failed after the
+    DELETE — this path never has a no-row window (SEC-036)."""
     existing = get_subscription(user_id)
     row = {
         "user_id": user_id,
@@ -53,15 +55,27 @@ def set_plan(user_id, plan, status="active", **fields):
         "created_at": (existing or {}).get("created_at") or now_iso(),
         "updated_at": now_iso(),
     }
-    db.ac("DELETE FROM subscriptions WHERE user_id = :u", {"u": user_id})
-    db.ac(
-        "INSERT INTO subscriptions SET user_id=:user_id, plan=:plan, status=:status, "
-        "stripe_customer_id=:stripe_customer_id, stripe_subscription_id=:stripe_subscription_id, "
-        "seats_purchased=:seats_purchased, trial_ends_at=:trial_ends_at, "
-        "current_period_end=:current_period_end, cancel_at_period_end=:cancel_at_period_end, "
-        "overrides=:overrides, created_at=:created_at, updated_at=:updated_at",
-        row,
-    )
+    if existing:
+        # In-place UPDATE — a single atomic statement. The plan row is never removed first, so a
+        # failure here leaves the prior (valid) subscription intact instead of dropping it.
+        db.ac(
+            "UPDATE subscriptions SET plan=:plan, status=:status, "
+            "stripe_customer_id=:stripe_customer_id, stripe_subscription_id=:stripe_subscription_id, "
+            "seats_purchased=:seats_purchased, trial_ends_at=:trial_ends_at, "
+            "current_period_end=:current_period_end, cancel_at_period_end=:cancel_at_period_end, "
+            "overrides=:overrides, created_at=:created_at, updated_at=:updated_at "
+            "WHERE user_id=:user_id",
+            row,
+        )
+    else:
+        db.ac(
+            "INSERT INTO subscriptions SET user_id=:user_id, plan=:plan, status=:status, "
+            "stripe_customer_id=:stripe_customer_id, stripe_subscription_id=:stripe_subscription_id, "
+            "seats_purchased=:seats_purchased, trial_ends_at=:trial_ends_at, "
+            "current_period_end=:current_period_end, cancel_at_period_end=:cancel_at_period_end, "
+            "overrides=:overrides, created_at=:created_at, updated_at=:updated_at",
+            row,
+        )
     return get_subscription(user_id)
 
 

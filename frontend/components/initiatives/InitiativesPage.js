@@ -1244,12 +1244,75 @@ function ConfGauge({ pct, threshold = 60 }) {
   );
 }
 
-function FactorBar({ label, score, max }) {
+// Generic per-factor explanation — the fallback for initiatives created before the backend sent
+// `detail`/`stats`/`integrations`. New/refreshed initiatives carry the precise (real-number) version.
+const FACTOR_INFO = {
+  'Evidence volume': 'How many grounded signals cluster around this problem. More independent evidence raises confidence (full score at 200 signals).',
+  'Source diversity': 'How many different integrations the evidence spans. A problem seen across many tools is stronger than one from a single source (full score at 6+ sources).',
+  'Grounding strength': "The share of the answer's claims that were NLI-verified as entailed by their cited sources — the core anti-hallucination check (full score at 100%).",
+  'Outcome signal': 'How strong the measured failure signal is. A clear failure rate (50%+) means the problem is real and measurable, not noise.',
+  'Internal corroboration': 'How many records survived the node-jury — each independently judged relevant and grounded. More survivors means more corroboration (full score at 50).',
+  'Graph connectivity': 'How densely the evidence records connect — shared entities, references, and measured similarity. A connected web beats scattered points (full score at 40).',
+};
+
+// A factor's score is "earned" (good) when high, except Outcome signal where a HIGH failure rate is
+// the point. Color the fill by how full it is regardless — the breakdown is about score, not valence.
+function factorTone(score, max) {
+  const p = max ? score / max : 0;
+  return p >= 0.66 ? 'hi' : p >= 0.33 ? 'mid' : 'lo';
+}
+
+function FactorBar({ factor, sources = [] }) {
+  const { label, score, max } = factor;
+  const [open, setOpen] = useState(false);
   const p = max ? Math.round((score / max) * 100) : 0;
+  const explain = factor.detail || FACTOR_INFO[label] || '';
+  const stats = Array.isArray(factor.stats) ? factor.stats : [];
+  const isSourceFactor = factor.key === 'source_diversity' || /source\s*diversity/i.test(label || '');
+  const srcs = (Array.isArray(factor.integrations) && factor.integrations.length)
+    ? factor.integrations
+    : (isSourceFactor ? sources : []);
+  const hasDetail = !!(explain || stats.length || srcs.length);
+  const tone = factorTone(score, max);
   return (
-    <div className="iv-fac">
-      <div className="iv-fac-top"><span className="iv-fac-lbl">{label}</span><span className="iv-fac-num">{score}/{max}</span></div>
-      <div className="iv-fac-track"><span className="iv-fac-fill" style={{ width: `${p}%` }} /></div>
+    <div className={`iv-fac${open ? ' open' : ''}${hasDetail ? ' click' : ''}`}>
+      <button type="button" className="iv-fac-top" aria-expanded={open}
+        onClick={() => hasDetail && setOpen((o) => !o)} disabled={!hasDetail}>
+        <span className="iv-fac-lbl">
+          {hasDetail && <svg className="iv-fac-chev" viewBox="0 0 24 24" width="11" height="11" fill="none"
+            stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+          {label}
+        </span>
+        <span className="iv-fac-num">{score}<i>/{max}</i></span>
+      </button>
+      <div className="iv-fac-track"><span className={`iv-fac-fill ${tone}`} style={{ width: `${p}%` }} /></div>
+      {open && hasDetail && (
+        <div className="iv-fac-detail">
+          {explain && <p className="iv-fac-explain">{explain}</p>}
+          {stats.length > 0 && (
+            <div className="iv-fac-stats">
+              {stats.map((s, i) => (
+                <div key={i} className="iv-fac-stat"><span>{s.k}</span><b>{String(s.v)}</b></div>
+              ))}
+            </div>
+          )}
+          {srcs.length > 0 && (
+            <div className="iv-fac-srcs">
+              {srcs.map((it, i) => {
+                const slug = typeof it === 'string' ? it : it.slug;
+                const cnt = typeof it === 'string' ? null : it.count;
+                return (
+                  <span key={i} className="iv-fac-src" title={`${INT_LABEL(slug)}${cnt != null ? ` · ${cnt}` : ''}`}>
+                    <Logo slug={slug} name={slug} size={15} />
+                    <span className="iv-fac-src-lbl">{INT_LABEL(slug)}</span>
+                    {cnt != null && <span className="iv-fac-src-n">{cnt}</span>}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1471,6 +1534,11 @@ function ValidateTab({ data }) {
   const validate = data.validate || {};
   const graph = validate.graph || {};
   const conf = validate.confidence || {};
+  // integration sources behind the confidence (new backend → conf.integrations with counts; else the
+  // initiative's stored snapshot integrations — so the logos render on older initiatives too).
+  const confSources = (Array.isArray(conf.integrations) && conf.integrations.length)
+    ? conf.integrations
+    : ((data.snapshot && Array.isArray(data.snapshot.integrations)) ? data.snapshot.integrations.map((s) => ({ slug: s })) : []);
   const ps = data.problem_statement || {};
   const problem = ps.what || data.name || 'Problem';
   const overall = conf.overall != null ? conf.overall : (data.confidence_pct || 0);
@@ -1524,9 +1592,15 @@ function ValidateTab({ data }) {
         ) : (
           <section className="iv-card">
             <div className="iv-eyebrow" style={{ margin: '0 0 4px' }}>Confidence breakdown</div>
-            <p className="iv-rail-sub">How the {overall}% score is built up — each factor’s earned score vs its max weight.</p>
+            <p className="iv-rail-sub">How the {overall}% score is built up — each factor’s earned score vs its max weight. <b>Click a factor</b> to see the detail.</p>
+            {confSources.length > 0 && (
+              <div className="iv-conf-srcs">
+                {confSources.slice(0, 12).map((s, i) => <Logo key={i} slug={s.slug} name={s.slug} size={18} />)}
+                <span className="iv-conf-srcs-lbl">{confSources.length} source{confSources.length !== 1 ? 's' : ''}</span>
+              </div>
+            )}
             <div className="iv-facs">
-              {(conf.factors || []).map((f, i) => <FactorBar key={i} label={f.label} score={f.score} max={f.max} />)}
+              {(conf.factors || []).map((f, i) => <FactorBar key={f.key || i} factor={f} sources={confSources} />)}
               {(conf.factors || []).length === 0 && <p className="iv-rail-empty">No confidence factors — this initiative predates the Validate build.</p>}
             </div>
           </section>

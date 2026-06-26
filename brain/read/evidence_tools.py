@@ -143,6 +143,12 @@ def _esc(s):
     return "".join(ch for ch in out if ch >= " " or ch == "\t").replace("\t", " ")
 
 
+def _like_escape(s):
+    # Escape the LIKE wildcards (% and _) and the escape char itself so a caller-supplied value is
+    # matched LITERALLY when bound as a parameter. Pair with `... LIKE :p ESCAPE '\\'` in the SQL.
+    return str(s).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _pair_like(key, val):
     """Exact JSON-pair LIKE alternatives for one key=value (string + bare for num/bool)."""
     k = _esc(key).split(".")[-1]          # match leaf key regardless of nesting
@@ -272,25 +278,28 @@ def timeline_density(filters, bucket="day"):
 
 def topics(text, top_n=8):
     """Label/keyword match over topic+umbrella nodes (cosine entry arrives with the Phase-2 agent)."""
-    t = _esc((text or "").lower())
+    t = (text or "").lower()
+    lim = int(top_n)
     rows = arcade.query(
         "SELECT node_id, node_type, label, properties FROM kg_nodes "
-        f"WHERE (node_type='topic' OR node_type='umbrella') AND label.toLowerCase() LIKE '%{t}%' LIMIT {int(top_n)}")
+        f"WHERE (node_type='topic' OR node_type='umbrella') AND label.toLowerCase() LIKE :t ESCAPE '\\' LIMIT {lim}",
+        {"t": "%" + _like_escape(t) + "%"})
     if not rows:
         words = [w for w in re.findall(r"[a-z0-9]{4,}", t)][:4]
         if words:
-            ors = " OR ".join(f"label.toLowerCase() LIKE '%{w}%'" for w in words)
+            params = {f"w{i}": "%" + _like_escape(w) + "%" for i, w in enumerate(words)}
+            ors = " OR ".join(f"label.toLowerCase() LIKE :w{i} ESCAPE '\\'" for i in range(len(words)))
             rows = arcade.query("SELECT node_id, node_type, label, properties FROM kg_nodes "
-                                f"WHERE (node_type='topic' OR node_type='umbrella') AND ({ors}) LIMIT {int(top_n)}")
+                                f"WHERE (node_type='topic' OR node_type='umbrella') AND ({ors}) LIMIT {lim}", params)
     return {"ok": True, "tool": "topics", "rows": [{"id": r.get("node_id"), "type": r.get("node_type"),
             "label": r.get("label")} for r in rows], "recipe": {"text": text}}
 
 
 def topic_members(topic_id, integration=None, limit=200):
-    tid = _esc(topic_id)
     rows = arcade.query(  # ArcadeDB quirk: edge endpoints MUST use outV()/inV()
         "SELECT outV().node_id as sid, outV().integration as integ FROM kg_edges "
-        f"WHERE edge_type='HAS_TOPIC' AND inV().node_id='{tid}' LIMIT {int(limit)}")
+        f"WHERE edge_type='HAS_TOPIC' AND inV().node_id=:tid LIMIT {int(limit)}",
+        {"tid": str(topic_id)})
     ids = [r["sid"] for r in rows if r.get("sid") and (not integration or r.get("integ") == integration)]
     return {"ok": True, "tool": "topic_members", "ids": ids, "recipe": {"topic": topic_id, "integration": integration}}
 
@@ -382,10 +391,10 @@ def classify_events(filters, intent=None):
 
 
 def entity_neighbors(entity_id, limit=200):
-    eid = _esc(entity_id)
     rows = arcade.query(
         "SELECT outV().node_id as a, inV().node_id as b, edge_type FROM kg_edges "
-        f"WHERE outV().node_id='{eid}' OR inV().node_id='{eid}' LIMIT {int(limit)}")
+        f"WHERE outV().node_id=:eid OR inV().node_id=:eid LIMIT {int(limit)}",
+        {"eid": str(entity_id)})
     out = [{"id": (r["b"] if r.get("a") == entity_id else r.get("a")), "edge": r.get("edge_type")}
            for r in rows if r.get("a") or r.get("b")]
     return {"ok": True, "tool": "entity_neighbors", "rows": out, "recipe": {"entity": entity_id}}

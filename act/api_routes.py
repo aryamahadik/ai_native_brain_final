@@ -43,6 +43,66 @@ def _me():
         return {}
 
 
+try:
+    from auth import store as _auth_store
+    from auth import roles as _auth_roles
+except Exception:  # pragma: no cover
+    _auth_store = None
+    _auth_roles = None
+
+
+def _require_act_perm():
+    """ADDITIVE authz for MUTATING Act ops. The ASGI AuthMiddleware already enforces a valid session +
+    an active workspace + workspace MEMBERSHIP (auth.deps.resolve drops the workspace for a non-member →
+    409). This adds the ROLE/permission layer: a workspace member must hold `manage_products` to change
+    Act state. Fails CLOSED (403) only when a user is actually identified and lacks the permission; when
+    auth is OFF / single-user dev (no identified user, no active workspace) behavior is UNCHANGED."""
+    if actx is None or _auth_store is None or _auth_roles is None:
+        return  # auth layer unavailable → preserve open-app behavior
+    try:
+        u = actx.active_user() or {}
+        wid = actx.active_workspace_id()
+    except Exception:
+        return
+    uid = u.get("id") or u.get("user_id")
+    if not uid or not wid:
+        return  # unauthenticated / no workspace (dev / auth off) → do not block
+    try:
+        mem = _auth_store.get_membership(uid, wid)
+    except Exception:
+        return  # membership lookup unavailable → don't hard-fail a normal request
+    if not mem:
+        raise HTTPException(status_code=403, detail="Not a workspace member")
+    role = _auth_roles.normalize_role(mem.get("role"))
+    try:
+        custom = _auth_store.get_role_permissions(wid)
+    except Exception:
+        custom = None
+    if not _auth_roles.can(role, "manage_products", custom):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+
+
+def _verify_act_initiative(iid):
+    """Defense-in-depth: the initiative must exist in the ACTIVE workspace's DB (store reads resolve via
+    the active-db contextvar, so a row here proves same-workspace ownership). 404 otherwise."""
+    try:
+        it = store.read_initiative(iid)
+    except Exception:
+        return
+    if not it:
+        raise HTTPException(status_code=404, detail="not_found")
+
+
+def _verify_act_task(tid):
+    """Same as _verify_act_initiative for a task id (task-scoped routes)."""
+    try:
+        t = store.get_task(tid)
+    except Exception:
+        return
+    if not t:
+        raise HTTPException(status_code=404, detail="not_found")
+
+
 def _log(action, **kw):
     if activity:
         try:
@@ -677,6 +737,7 @@ def register(app):
 
     @app.post("/api/act/{iid}/start")
     def act_start(iid: str):
+        _require_act_perm()
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
@@ -694,6 +755,7 @@ def register(app):
 
     @app.post("/api/act/{iid}/meta")
     def act_set_meta(iid: str, req: MetaIn):
+        _require_act_perm(); _verify_act_initiative(iid)
         patch = {k: v for k, v in req.dict().items() if v is not None}
         if "priority" in patch and patch["priority"] not in store.PRIORITIES:
             patch.pop("priority")
@@ -705,6 +767,7 @@ def register(app):
 
     @app.post("/api/act/{iid}/launch")
     def act_launch(iid: str):
+        _require_act_perm(); _verify_act_initiative(iid)
         tasks = store.list_tasks(iid)
         open_t = [t for t in tasks if not (t.get("status") == "done" or "canceled" in (t.get("cross_flags") or []))]
         open_bugs = [t for t in tasks if t.get("kind") == "subbug"
@@ -724,6 +787,7 @@ def register(app):
         its sub-clusters and decomposes it into the right set of TYPED tasks (variable count). For review.
         CACHED on the meta per chosen-solution so it is NOT recomputed on every window/tab re-mount — only
         re-drafted when the chosen solution changes (the cache is cleared on a solution switch via reset_act)."""
+        _require_act_perm()
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
@@ -753,6 +817,7 @@ def register(app):
 
     @app.post("/api/act/{iid}/proposals/{sid}/approve")
     def act_approve_proposal(iid: str, sid: str, req: ApproveProposalIn):
+        _require_act_perm(); _verify_act_initiative(iid)
         # find the live proposal for this signal (re-derive so it's fresh + still un-tasked)
         prop = next((p for p in _proposals(iid) if p["signal_id"] == sid), None)
         if not prop:
@@ -792,6 +857,7 @@ def register(app):
     def act_solution_task(iid: str, req: SolutionTaskIn):
         """Push a DECIDE solution straight into the running Act as a new task (the 'Add to Act' button on the
         Decide solution card). Idempotent per solution — clicking twice never duplicates."""
+        _require_act_perm()
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
@@ -844,6 +910,7 @@ def register(app):
         solution. Does NOT create a task — the Act tab then runs the AI task DECOMPOSITION review (the LLM breaks
         the solution into the right set of typed tasks from the investigation metadata; the PM edits/approves
         before they're created; tech tasks then analyse the codebase)."""
+        _require_act_perm()
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
@@ -866,6 +933,7 @@ def register(app):
 
     @app.post("/api/act/{iid}/proposals/{sid}/dismiss")
     def act_dismiss_proposal(iid: str, sid: str):
+        _require_act_perm(); _verify_act_initiative(iid)
         meta = store.get_meta(iid) or store.upsert_meta(iid, {})
         dn = [d for d in (meta.get("dismissed_signals") or []) if isinstance(d, str)]
         if sid not in dn:
@@ -876,6 +944,7 @@ def register(app):
 
     @app.post("/api/act/{iid}/tasks")
     def act_create_tasks(iid: str, req: BulkTasksIn):
+        _require_act_perm(); _verify_act_initiative(iid)
         meta = store.get_meta(iid) or store.upsert_meta(iid, {})
         rows = []
         for r in (req.tasks or []):
@@ -902,6 +971,7 @@ def register(app):
 
     @app.post("/api/act/tasks/{tid}")
     def act_update_task(tid: str, req: TaskIn):
+        _require_act_perm()
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
@@ -934,6 +1004,7 @@ def register(app):
 
     @app.delete("/api/act/tasks/{tid}")
     def act_delete_task(tid: str):
+        _require_act_perm()
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
@@ -945,6 +1016,7 @@ def register(app):
 
     @app.post("/api/act/tasks/{tid}/blocked-by")
     def act_set_blocked(tid: str, req: BlockedByIn):
+        _require_act_perm()
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
@@ -955,6 +1027,7 @@ def register(app):
 
     @app.post("/api/act/tasks/{tid}/transition")
     def act_transition(tid: str, req: TransitionIn):
+        _require_act_perm(); _verify_act_task(tid)
         fresh, events = engine.apply_transition(tid, req.to, actor=_me(), auto=False)
         ok = not any(e.get("kind") in ("illegal", "blocked_by_child", "not_found") for e in (events or []))
         _log("act.status_changed", title=f"Moved a task to {flows.STATUS_LABEL.get(req.to, req.to)}",
@@ -963,12 +1036,14 @@ def register(app):
 
     @app.post("/api/act/tasks/{tid}/verify")
     def act_verify(tid: str, req: VerifyIn):
+        _require_act_perm(); _verify_act_task(tid)
         fresh, outcome = engine.run_verify(tid, ci=req.ci, sentry=req.sentry,
                                            qa_result=req.qa_result, tester=req.tester, actor=_me())
         return {"ok": True, "task": fresh, "outcome": outcome}
 
     @app.post("/api/act/tasks/{tid}/bug")
     def act_manual_bug(tid: str, req: BugIn):
+        _require_act_perm(); _verify_act_task(tid)
         bug, parent = engine.file_bug_and_bounce(
             tid, source="Human", actor=_me(),
             evidence={"title": req.title or "", "reason": req.reason or "Reported by a teammate",
@@ -986,6 +1061,7 @@ def register(app):
 
     @app.post("/api/act/tasks/{tid}/comments")
     def act_add_comment(tid: str, req: CommentIn):
+        _require_act_perm()
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
@@ -1003,6 +1079,7 @@ def register(app):
 
     @app.post("/api/act/{iid}/schedule")
     def act_schedule(iid: str):
+        _require_act_perm(); _verify_act_initiative(iid)
         tasks, rl = engine.recompute(iid)
         store.upsert_meta(iid, {"plan_status": "scheduled", "build_step": 7})
         _log("act.scheduled", title="Computed the schedule", target_type="initiative", target_id=iid)

@@ -11,6 +11,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+from fastapi import Request, HTTPException
 from pydantic import BaseModel
 
 from . import schema as schema_mod
@@ -23,6 +24,71 @@ try:
     import activity as _activity   # per-workspace activity log (best-effort)
 except Exception:                  # pragma: no cover
     _activity = None
+
+# ── security primitives (SEC-008/009/030) — RBAC, secrets-at-rest, rate limit ───────────────
+from security import secretbox as _secretbox
+from security.ratelimit import check as _rl_check
+
+# Secret values inside connections.auth_config are encrypted at rest. Non-secret config keys
+# (anything starting with "_", e.g. the region "_base") are left in cleartext so request-time
+# code that reads them keeps working.
+_INGEST_RL_LIMIT = 30          # mutating integration ops per window
+_INGEST_RL_WINDOW = 60.0       # seconds
+
+
+def _enc_creds(creds):
+    """Encrypt the SECRET values in a credentials dict before persisting. Non-secret keys
+    (prefixed '_', e.g. '_base') are left as-is. secretbox.encrypt is idempotent (never
+    double-wraps) and passes through when crypto is unavailable, so this is safe to re-run."""
+    if not isinstance(creds, dict):
+        return creds
+    out = {}
+    for k, v in creds.items():
+        if str(k).startswith("_") or not isinstance(v, str) or v == "":
+            out[k] = v
+        else:
+            out[k] = _secretbox.encrypt(v)
+    return out
+
+
+def _dec_creds(creds):
+    """Decrypt the SECRET values in a loaded credentials dict for request-time use. Legacy
+    plaintext passes through unchanged (decrypt is a no-op on non-prefixed values)."""
+    if not isinstance(creds, dict):
+        return creds
+    out = {}
+    for k, v in creds.items():
+        out[k] = _secretbox.decrypt(v) if isinstance(v, str) and not str(k).startswith("_") else v
+    return out
+
+
+def _host_of(url):
+    from urllib.parse import urlsplit
+    try:
+        return (urlsplit((url or "").strip()).hostname or "").lower().rstrip(".")
+    except Exception:
+        return ""
+
+
+def _validate_base_override(base_url, catalog_base):
+    """SEC-010: a user-supplied region/base override must (1) be a public http(s) URL (no SSRF to
+    loopback/metadata/private), and (2) target the integration's KNOWN host or a subdomain of it,
+    so it can never redirect the stored Bearer to an attacker host. Raises HTTPException(400) on
+    rejection."""
+    from security.net_guard import assert_public_url, SsrfError
+    try:
+        assert_public_url(base_url)
+    except SsrfError as e:
+        raise HTTPException(status_code=400, detail=f"base_url rejected: {e}")
+    host = _host_of(base_url)
+    cat_host = _host_of(catalog_base)
+    if not cat_host:
+        # no known host to compare against → only allow a vetted-public URL (already checked)
+        return True
+    if host == cat_host or host.endswith("." + cat_host):
+        return True
+    raise HTTPException(status_code=400,
+                        detail="base_url must target the integration's known API host.")
 
 
 def _now():
@@ -96,9 +162,62 @@ class ConnectBody(BaseModel):
 def register(app, q, cmd):
     """Attach all integration routes to `app`. q=arcade_query, cmd=arcade_command."""
 
+    def _active_wsid():
+        """Current request's workspace id (or None when unscoped). Best-effort — never raises."""
+        try:
+            from auth import context as _ctx
+            return _ctx.active_workspace_id()
+        except Exception:
+            return None
+
     def _connection_for(slug):
-        rows = q("SELECT FROM connections WHERE integration_slug = :s LIMIT 1", {"s": slug})
-        return rows[0] if rows else None
+        """The connection row for `slug`, SCOPED to the active workspace (SEC-008). Rows whose
+        `workspace_id` is NULL/absent are treated as LEGACY-GLOBAL so pre-isolation connections
+        keep resolving. We prefer a workspace-owned row, then fall back to a legacy-global one."""
+        wid = _active_wsid()
+        rows = q("SELECT FROM connections WHERE integration_slug = :s", {"s": slug})
+        if not rows:
+            return None
+        if wid is None:
+            return rows[0]
+        owned = [r for r in rows if r.get("workspace_id") == wid]
+        if owned:
+            return owned[0]
+        legacy = [r for r in rows if not r.get("workspace_id")]
+        return legacy[0] if legacy else None
+
+    def _require_manage_integrations(request):
+        """RBAC gate for the mutating lifecycle ops (SEC-008b): require a signed-in user with the
+        `manage_integrations` permission in the active workspace. Returns the auth ctx. Backward-
+        compatible: when there is NO active workspace (legacy/global / AUTH disabled) we only
+        require a signed-in user — the per-workspace permission check applies once scoped."""
+        from auth.deps import require_user
+        ctx = require_user(request)              # 401 if no session
+        wid = ctx.get("workspace_id")
+        if not wid:
+            return ctx                            # unscoped: keep legacy global behavior working
+        try:
+            from auth import store as _astore, roles as _roles
+            mem = _astore.get_membership(ctx.get("user_id"), wid)
+            ws = _astore.get_workspace_by_id(wid)
+            is_owner = bool(ws and ws.get("owner_id") == ctx.get("user_id"))
+            role = (mem or {}).get("role") if mem else None
+            custom = _astore.get_role_permissions(wid)
+            ok = is_owner or (role and _roles.can(role, "manage_integrations", custom))
+        except HTTPException:
+            raise
+        except Exception:
+            ok = False
+        if not ok:
+            raise HTTPException(status_code=403,
+                                detail="You don't have permission to manage integrations.")
+        return ctx
+
+    def _rl(ctx, scope):
+        """Per-user rate limit for abuse-prone integration ops (SEC-030). Falls back to the
+        workspace/slug key when there is no user id."""
+        key = f"ingest:{scope}:{(ctx or {}).get('user_id') or _active_wsid() or 'anon'}"
+        _rl_check(key, _INGEST_RL_LIMIT, _INGEST_RL_WINDOW)
 
     # ── catalog grid: all 18 with status + counts ─────────────────────────────────────
     @app.get("/api/integrations/catalog")
@@ -207,6 +326,7 @@ def register(app, q, cmd):
             cid = str(uuid.uuid4())
             cmd("INSERT INTO connections CONTENT " + json.dumps({
                 "id": cid, "integration_slug": slug, "name": slug,
+                "workspace_id": _active_wsid(),
                 "status": "configured", "created_at": _now(), "updated_at": _now()}))
         else:
             cid = conn["id"]
@@ -238,6 +358,7 @@ def register(app, q, cmd):
             cid = str(uuid.uuid4())
             cmd("INSERT INTO connections CONTENT " + json.dumps({
                 "id": cid, "integration_slug": slug, "name": slug, "status": "configured",
+                "workspace_id": _active_wsid(),
                 "created_at": _now(), "updated_at": _now()}))
         else:
             cid = conn["id"]
@@ -263,7 +384,9 @@ def register(app, q, cmd):
 
     # ── sync (dry-run safe): validate selection + project existing data, write a run ───
     @app.post("/api/integrations/{slug}/sync")
-    def sync(slug: str, body: dict = None):
+    def sync(slug: str, request: Request, body: dict = None):
+        ctx = _require_manage_integrations(request)   # SEC-008b RBAC
+        _rl(ctx, "sync")                              # SEC-030 rate limit
         body = body or {}
         dry_run = bool(body.get("dry_run", True))
         conn = _connection_for(slug)
@@ -350,16 +473,30 @@ def register(app, q, cmd):
 
     # ── connect: save credentials + mark connected + seed streams ───────────────────────
     @app.post("/api/integrations/{slug}/connect")
-    def connect(slug: str, body: ConnectBody):
-        cat = q("SELECT slug, auth_fields FROM integrations WHERE slug = :s LIMIT 1", {"s": slug})
+    def connect(slug: str, request: Request, body: ConnectBody):
+        ctx = _require_manage_integrations(request)   # SEC-008b RBAC
+        _rl(ctx, "connect")                           # SEC-030 rate limit
+        cat = q("SELECT slug, auth_fields, api_base_url FROM integrations WHERE slug = :s LIMIT 1",
+                {"s": slug})
         if not cat:
             return {"ok": False, "error": "unknown integration", "slug": slug}
         creds = dict(body.credentials or {})
         if body.base_url:
+            # SEC-010: a user-supplied base_url is an SSRF / credential-exfil vector (it becomes the
+            # request base with the stored Bearer attached). Only accept a PUBLIC host that is the
+            # integration's known api_base_url host or a subdomain of it.
+            try:
+                _validate_base_override(body.base_url, cat[0].get("api_base_url"))
+            except HTTPException:
+                raise
+            except Exception:
+                return {"ok": False, "error": "invalid base_url", "slug": slug}
             creds["_base"] = body.base_url
         if not any(v for k, v in creds.items() if not str(k).startswith("_")):
             return {"ok": False, "error": "no credentials provided", "slug": slug}
-        creds_json = json.dumps(creds)
+        # SEC-009: encrypt secret values at rest before persisting.
+        enc_creds = _enc_creds(creds)
+        creds_json = json.dumps(enc_creds)
         conn = _connection_for(slug)
         if conn:
             cid = conn["id"]
@@ -369,7 +506,8 @@ def register(app, q, cmd):
             cid = str(uuid.uuid4())
             cmd("INSERT INTO connections CONTENT " + json.dumps({
                 "id": cid, "integration_slug": slug, "name": slug, "status": "connected",
-                "auth_config": creds, "created_at": _now(), "updated_at": _now()}))
+                "workspace_id": _active_wsid(),
+                "auth_config": enc_creds, "created_at": _now(), "updated_at": _now()}))
         # seed any missing streams from the catalog so there is something to sync
         existing = {r["stream"] for r in
                     q("SELECT stream FROM connection_streams WHERE connection_id = :c", {"c": cid})}
@@ -392,13 +530,16 @@ def register(app, q, cmd):
 
     # ── test: real authenticated request against the integration's API ──────────────────
     @app.post("/api/integrations/{slug}/test")
-    def test(slug: str):
+    def test(slug: str, request: Request):
+        ctx = _require_manage_integrations(request)   # SEC-008b RBAC
+        _rl(ctx, "test")                              # SEC-030 rate limit
         cat = q("SELECT slug, auth_type, api_base_url FROM integrations WHERE slug = :s LIMIT 1",
                 {"s": slug})
         if not cat:
             return {"ok": False, "live": False, "message": "unknown integration"}
         conn = _connection_for(slug)
-        creds = _jload(conn.get("auth_config"), {}) if conn else {}
+        # SEC-009: decrypt secret values only for this in-request use; never persist them back.
+        creds = _dec_creds(_jload(conn.get("auth_config"), {})) if conn else {}
         res = lf.test_connection(slug, creds, cat[0])
         if conn:
             cmd("UPDATE connections SET last_test_at = :t, last_test_status = :st WHERE id = :id",
@@ -407,7 +548,8 @@ def register(app, q, cmd):
 
     # ── disconnect: tear the connection down (data is purged separately) ────────────────
     @app.post("/api/integrations/{slug}/disconnect")
-    def disconnect(slug: str):
+    def disconnect(slug: str, request: Request):
+        _require_manage_integrations(request)         # SEC-008b RBAC
         conn = _connection_for(slug)
         if not conn:
             return {"ok": True, "slug": slug, "note": "no connection"}
@@ -423,7 +565,9 @@ def register(app, q, cmd):
 
     # ── purge: delete this integration's DATA everywhere, keep the connection ───────────
     @app.post("/api/integrations/{slug}/purge")
-    def purge(slug: str):
+    def purge(slug: str, request: Request):
+        ctx = _require_manage_integrations(request)   # SEC-008b RBAC
+        _rl(ctx, "purge")                             # SEC-030 rate limit
         try:
             res = purge_mod.purge_integration(slug)
             _act("integration.purged", title=f"Purged {_slug_label(slug)} data", category="integration",

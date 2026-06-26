@@ -39,6 +39,24 @@ _KEY_FILE = Path(__file__).resolve().parent.parent / ".livechat_enc_key"
 _key_cache = None
 
 
+class EncryptionUnavailable(Exception):
+    """Raised in production when at-rest encryption was required but no key/cipher is available,
+    so message content is NEVER silently persisted as plaintext (SOC 2 encryption-at-rest control)."""
+
+
+def _is_production():
+    """True unless we're explicitly in a dev/test environment. Fails CLOSED (treat unknown as prod)
+    so the silent-plaintext fallback only ever happens when someone deliberately opts into dev."""
+    env = (os.environ.get("ENV") or os.environ.get("ATMOS_ENV")
+           or os.environ.get("ENVIRONMENT") or "").strip().lower()
+    if env in ("dev", "development", "local", "test", "testing", "ci"):
+        return False
+    # explicit dev escape hatch for the silent-plaintext fallback
+    if (os.environ.get("LIVECHAT_ALLOW_PLAINTEXT", "").strip() in ("1", "true", "yes")):
+        return False
+    return True
+
+
 def _load_key():
     """Return the 32-byte AES key, or None when encryption is unavailable/disabled."""
     global _key_cache
@@ -104,13 +122,22 @@ def encrypt(plaintext):
         return plaintext  # already protected — never double-wrap
     key = _load_key()
     if not key:
+        # A key was expected but is unavailable. In production this is a HARD error — we must not
+        # silently persist plaintext (SEC-036-lc). Only a deliberate dev/test env may fall back.
+        if _is_production():
+            raise EncryptionUnavailable(
+                "at-rest encryption key unavailable — refusing to store plaintext "
+                "(set LIVECHAT_ENC_KEY, or LIVECHAT_ALLOW_PLAINTEXT=1 for dev)")
         return plaintext
     try:
         nonce = secrets.token_bytes(12)
         ct = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
         return _PREFIX + base64.urlsafe_b64encode(nonce + ct).decode()
     except Exception as e:
-        print("[livechat.crypto] encrypt failed — storing plaintext:", e)
+        # The cipher itself failed though a key resolved. Never downgrade to plaintext in prod.
+        if _is_production():
+            raise EncryptionUnavailable(f"at-rest encryption failed: {e}")
+        print("[livechat.crypto] encrypt failed — storing plaintext (dev only):", e)
         return plaintext
 
 

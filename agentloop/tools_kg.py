@@ -14,12 +14,21 @@ module stays import-safe and env-agnostic (loop.py runs in .venv; `httpx` is laz
 ADDITIVE: registering these is inert until `agentloop.run(..., tool_names=[...])` is called with their
 names — the live chat path never does that unless the agent lane is on.
 """
+import os
+
 from . import registry
 
 # Injected from server.py at agent-lane setup (defaults make the tools degrade gracefully when unset).
 _WORKER_URL_FN = lambda: None          # noqa: E731
 _THREAD_ID_FN = lambda: None           # noqa: E731
 _RPC_TIMEOUT = 120
+
+
+def _internal_headers():
+    """The shared-secret header the (now-authenticated) kg_worker requires on every RPC. The token is
+    set process-wide by server.py and inherited by the worker subprocess via {**os.environ}, so both
+    sides see the same value; the worker compares with hmac.compare_digest (SEC-007/SEC-024)."""
+    return {"X-Atmos-Internal": os.environ.get("ATMOS_INTERNAL_TOKEN", "")}
 
 
 def bind(url_fn, thread_id_fn=None):
@@ -51,6 +60,7 @@ def _make_handler(name):
         try:
             resp = httpx.post(f"{url}/tool/{name}",
                               json={"args": args or {}, "thread_id": _safe(_THREAD_ID_FN)},
+                              headers=_internal_headers(),
                               timeout=_RPC_TIMEOUT)
             d = resp.json()
         except Exception as e:                                  # noqa: BLE001

@@ -26,9 +26,15 @@ def _present(node_ids):
     ids = [str(n) for n in node_ids if n]
     if not ids:
         return set(), True
-    inlist = ",".join("'%s'" % n.replace("'", "") for n in ids)
+    params = {}
+    keys = []
+    for i, n in enumerate(ids):
+        k = f"n{i}"
+        params[k] = n
+        keys.append(f":{k}")
+    inlist = ",".join(keys)
     try:
-        rows = arcade_kg(f"SELECT node_id FROM kg_nodes WHERE node_id IN [{inlist}]")
+        rows = arcade_kg(f"SELECT node_id FROM kg_nodes WHERE node_id IN [{inlist}]", params)
         return {r.get("node_id") for r in rows}, True
     except Exception as e:
         print("[memory] freshness kg query failed:", e)

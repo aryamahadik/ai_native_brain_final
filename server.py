@@ -33,7 +33,7 @@ import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, Form, Request
+from fastapi import FastAPI, UploadFile, File, Form, Request, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -48,7 +48,7 @@ load_dotenv(Path(__file__).parent / ".env")
 # (POST /api/webscrape/search etc. went out cookie-less -> 401 -> the search never ran and the paid popup never
 # fired). The token never leaves the process (set here, read by auth/middleware.py + the httpx self-call), so it
 # is not externally forgeable. setdefault keeps it STABLE across dev reloads.
-os.environ.setdefault("ATMOS_INTERNAL_TOKEN", secrets.token_urlsafe(24))
+os.environ.setdefault("ATMOS_INTERNAL_TOKEN", secrets.token_urlsafe(32))
 
 import memory  # chat memory layer (long-term facts + case-file seam); self-contained
 import webtool  # web-search tool for the picked chat model (SearXNG; new self-contained package)
@@ -73,7 +73,8 @@ ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
 # The knowledge graph (§2–§3 build) lives in a separate DB so the chat DB stays clean.
 ARCADE_KG_DB = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")
-ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+from security.db_creds import get_arcade_auth  # dev-identical (root/playwithdata when env unset); prod fails closed
+ARCADE_AUTH = get_arcade_auth()
 
 # ── AI Brain pipeline runner (separate process: needs torch / EmbeddingGemma) ──
 PROJECT_ROOT = Path(__file__).parent
@@ -133,17 +134,32 @@ def _arcade_http(kind, db, sql, params=None, timeout=20, retries=5):
 # Workspace-aware: every in-process data read/write targets the ACTIVE workspace's databases when a
 # request is scoped (set by AuthMiddleware via auth.context), and falls back to the global atmos /
 # atmos_kg otherwise (unauthenticated paths, AUTH_REQUIRED=0, startup, or a user with no workspace).
+def _auth_enforced():
+    # SEC-021: when auth is required, a workspace-scoped data call MUST have a workspace context.
+    # Silently falling back to the global atmos would leak the demo data across the auth boundary.
+    return os.environ.get("AUTH_REQUIRED", "1") not in ("0", "false", "False", "")
+
+
 def arcade_query(sql, params=None):
-    return _arcade_http("query", _auth_ctx.active_db() or ARCADE_DB, sql, params, timeout=20)
+    _db = _auth_ctx.active_db()
+    if _db is None and _auth_enforced():
+        raise HTTPException(status_code=409, detail="no_workspace")
+    return _arcade_http("query", _db or ARCADE_DB, sql, params, timeout=20)
 
 
 def arcade_kg(sql, params=None):
     """Query the knowledge-graph DB — the active workspace's KG, else the global atmos_kg."""
-    return _arcade_http("query", _auth_ctx.active_kg_db() or ARCADE_KG_DB, sql, params, timeout=30)
+    _db = _auth_ctx.active_kg_db()
+    if _db is None and _auth_enforced():
+        raise HTTPException(status_code=409, detail="no_workspace")
+    return _arcade_http("query", _db or ARCADE_KG_DB, sql, params, timeout=30)
 
 
 def arcade_command(sql, params=None):
-    return _arcade_http("command", _auth_ctx.active_db() or ARCADE_DB, sql, params, timeout=20)
+    _db = _auth_ctx.active_db()
+    if _db is None and _auth_enforced():
+        raise HTTPException(status_code=409, detail="no_workspace")
+    return _arcade_http("command", _db or ARCADE_DB, sql, params, timeout=20)
 
 
 # GLOBAL-pinned variants — ALWAYS the global atmos, never a workspace. Integration connections +
@@ -163,6 +179,40 @@ def _arcade_command_global(sql, params=None):
 # leaking the global demo KG.
 def _active_kg_db_name():
     return _auth_ctx.active_kg_db() or ARCADE_KG_DB
+
+
+def _ratelimit_heavy(scope, limit=None, window=60):
+    """SEC-030: per-workspace/user rate-limit guard for the heavy endpoints (investigate / brain-run /
+    extract / scrape). Keys on the active workspace (or user, or 'anon') so one workspace can't DoS the
+    box by flooding expensive subprocess work. Raises HTTPException(429) when exceeded."""
+    from security.ratelimit import check as _rl_check
+    try:
+        who = _auth_ctx.active_workspace_id() or _auth_ctx.active_user() or "anon"
+    except Exception:
+        who = "anon"
+    lim = limit if limit is not None else int(os.environ.get(f"RL_{scope.upper()}_LIMIT", "10"))
+    _rl_check(f"{scope}:{who}", lim, window)
+
+
+def _require_workspace_member():
+    """SEC-028: re-verify the active user is a CURRENT member of the active workspace before a scoped
+    mutation (closes a revoked-membership window; defense-in-depth over the AuthMiddleware gate). Fail-open
+    only when unscoped (AUTH_REQUIRED=0 / no workspace / no user) so single-user behavior is identical."""
+    try:
+        wid = _auth_ctx.active_workspace_id()
+        uid = _auth_ctx.active_user()
+    except Exception:
+        return
+    if not wid or not uid:
+        return
+    try:
+        from auth import store as _astore
+        if not _astore.get_membership(uid, wid):
+            raise HTTPException(status_code=403, detail="not_a_member")
+    except HTTPException:
+        raise
+    except Exception:
+        return   # membership lookup failed → don't hard-block (the middleware already gated the request)
 
 
 # ── Chat file-backup (durability outside ArcadeDB) ───────────────────────────
@@ -492,16 +542,28 @@ except Exception as _ae:
     import traceback as _tb
     _tb.print_exc()
     print("auth NOT mounted:", _ae)
+    # SEC-021: the auth middleware is the ONLY thing enforcing per-workspace isolation. If it fails to
+    # mount, every data route silently runs against the global atmos with no gate — a hard SOC 2 break.
+    # Abort startup instead of serving an unprotected app (unless auth is explicitly disabled for dev).
+    if os.environ.get("AUTH_REQUIRED", "1") not in ("0", "false", "False", ""):
+        raise RuntimeError("auth middleware failed to mount; refusing to start with AUTH_REQUIRED") from _ae
+
+# SEC-036: CORS origins are env-driven (comma-separated ATMOS_CORS_ORIGINS) with localhost dev defaults.
+# Never combine a wildcard '*' with credentials (the browser rejects it AND it would defeat the cookie
+# same-site protection).
+_cors_default = (
+    "http://localhost:3007,http://127.0.0.1:3007,"
+    "http://localhost:3000,http://localhost:3001,"
+    "http://localhost:5173,http://127.0.0.1:5173,"
+    "http://localhost:4173,http://127.0.0.1:4173"
+)
+_cors_origins = [o.strip() for o in os.environ.get("ATMOS_CORS_ORIGINS", _cors_default).split(",") if o.strip()]
+if "*" in _cors_origins:
+    raise RuntimeError("ATMOS_CORS_ORIGINS must not contain '*' with credentials enabled")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3007", "http://127.0.0.1:3007",
-        "http://localhost:3000", "http://localhost:3001",
-        # Admin portal (Vite dev server + preview)
-        "http://localhost:5173", "http://127.0.0.1:5173",
-        "http://localhost:4173", "http://127.0.0.1:4173",
-    ],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type"],
@@ -3034,21 +3096,57 @@ def _build_validate_confidence(result, ident):
     surv = _si(stats.get("survivors"))
     sg = result.get("subgraph") if isinstance(result.get("subgraph"), dict) else {}
     sg_edges = len(sg.get("edges") or []) if isinstance(sg.get("edges"), list) else 0
+    sg_nodes = len(sg.get("nodes") or []) if isinstance(sg.get("nodes"), list) else 0
+    entail = _si(grounding.get("entailed"))
+    checked = _si(grounding.get("checked"))
 
-    def f(label, frac, mx):
-        return {"label": label, "score": int(round(max(0.0, min(1.0, frac)) * mx)), "max": mx}
+    # distinct integrations + per-source counts — drives the Source-diversity detail + brand logos.
+    integ_counts = [{"slug": m.get("integration"), "count": _si(m.get("total"))}
+                    for m in bio if isinstance(m, dict) and m.get("integration")]
+    if not integ_counts:
+        from collections import Counter as _Counter
+        _c = _Counter(s.get("integration") for s in (ident.get("cluster_signals") or [])
+                      if isinstance(s, dict) and s.get("integration"))
+        integ_counts = [{"slug": k, "count": v} for k, v in _c.most_common()]
+
+    def f(key, label, frac, mx, detail, fstats, integrations=None):
+        return {"key": key, "label": label,
+                "score": int(round(max(0.0, min(1.0, frac)) * mx)), "max": mx,
+                "detail": detail, "stats": fstats, "integrations": integrations or []}
 
     factors = [
-        f("Evidence volume", total_sig / 200.0, 25),
-        f("Source diversity", n_integ / 6.0, 15),
-        f("Grounding strength", gr, 25),
-        f("Outcome signal", fr * 2.0, 15),          # 50%+ failure rate = full signal
-        f("Internal corroboration", surv / 50.0, 10),
-        f("Graph connectivity", sg_edges / 40.0, 10),
+        f("evidence_volume", "Evidence volume", total_sig / 200.0, 25,
+          f"{total_sig} grounded signal(s) cluster around this problem. The score fills toward a 200-signal "
+          f"target — more independent evidence means higher confidence.",
+          [{"k": "Signals", "v": total_sig}, {"k": "Full-score target", "v": 200}]),
+        f("source_diversity", "Source diversity", n_integ / 6.0, 15,
+          f"Evidence spans {n_integ} integration(s). A problem corroborated across many tools is stronger than "
+          f"one seen in a single source. Full score at 6+ sources.",
+          [{"k": "Sources", "v": n_integ}, {"k": "Full-score target", "v": 6}], integrations=integ_counts),
+        f("grounding_strength", "Grounding strength", gr, 25,
+          f"{entail}/{checked} of the answer's claims were NLI-verified as entailed by their cited sources "
+          f"({int(round(gr * 100))}% grounded) — the core anti-hallucination check.",
+          [{"k": "Entailed claims", "v": entail}, {"k": "Checked", "v": checked},
+           {"k": "Pass rate", "v": f"{int(round(gr * 100))}%"}]),
+        f("outcome_signal", "Outcome signal", fr * 2.0, 15,
+          f"{fail} of {total_ev} measured events failed ({int(round(fr * 100))}% failure rate). A clear failure "
+          f"signal (50%+ earns full marks) means the problem is real and measurable, not noise.",
+          [{"k": "Failed events", "v": fail}, {"k": "Total events", "v": total_ev},
+           {"k": "Failure rate", "v": f"{int(round(fr * 100))}%"}]),
+        f("internal_corroboration", "Internal corroboration", surv / 50.0, 10,
+          f"{surv} record(s) survived the node-jury — each independently judged relevant AND grounded. More "
+          f"survivors means more independent corroboration. Full score at 50.",
+          [{"k": "Jury survivors", "v": surv}, {"k": "Full-score target", "v": 50}]),
+        f("graph_connectivity", "Graph connectivity", sg_edges / 40.0, 10,
+          f"The evidence subgraph has {sg_edges} grounded link(s) across {sg_nodes} records (shared entities, "
+          f"references, measured similarity). A densely-connected web beats scattered points. Full score at 40.",
+          [{"k": "Graph links", "v": sg_edges}, {"k": "Records", "v": sg_nodes},
+           {"k": "Full-score target", "v": 40}]),
     ]
     earned, possible = sum(x["score"] for x in factors), sum(x["max"] for x in factors)
     overall = int(round(earned / possible * 100)) if possible else 0
-    return {"overall": overall, "threshold": int(os.environ.get("VALIDATE_CONF_THRESHOLD", "60")), "factors": factors}
+    return {"overall": overall, "threshold": int(os.environ.get("VALIDATE_CONF_THRESHOLD", "60")),
+            "factors": factors, "integrations": integ_counts}
 
 
 _initiative_create_lock = threading.Lock()   # serialize the one-per-investigation re-check + insert (atomic)
@@ -3079,6 +3177,7 @@ def _maybe_refresh_existing(existing, req):
 
 @app.post("/api/initiatives")
 def create_initiative_ep(req: InitiativeCreate):
+    _require_workspace_member()   # SEC-028: only a current workspace member may create initiatives
     # ONE initiative per investigation: if this thread already produced one, REFRESH its Identify substrate from
     # the re-posted result (re-cluster on the relevant signals) instead of creating a duplicate. (Keeps the
     # investigation→initiative mapping 1:1, which the chat relies on, while letting a re-generate fix the clusters.)
@@ -3136,6 +3235,7 @@ def create_initiative_ep(req: InitiativeCreate):
 
 @app.post("/api/initiatives/{iid}")
 def update_initiative_ep(iid: str, req: InitiativeUpdate):
+    _require_workspace_member()   # SEC-028: only a current workspace member may mutate initiatives
     patch = {k: v for k, v in req.dict().items() if v is not None}
     try:
         it = initiatives.update_initiative(iid, patch)
@@ -3149,6 +3249,7 @@ def update_initiative_ep(iid: str, req: InitiativeUpdate):
 
 @app.delete("/api/initiatives/{iid}")
 def delete_initiative_ep(iid: str):
+    _require_workspace_member()   # SEC-028: only a current workspace member may delete initiatives
     label = ""
     try:
         existing = initiatives.get_initiative(iid)
@@ -5922,6 +6023,9 @@ def update_page_ep(pid: str, req: PageMetaUpdate):
 def save_page_blocks_ep(pid: str, req: BlocksSave):
     """Persist the whole block array (autosave target). POST not PUT — the hardened CORS has no PUT.
     Returns {ok, rev, blocks} on success or {conflict, rev, blocks} on a stale optimistic-concurrency token."""
+    # SEC-029: enforce page visibility at the route (defense-in-depth; the store also gates _can_see).
+    if pages_store.get_page(pid) is None:
+        raise HTTPException(status_code=404, detail="not_found")
     try:
         res = pages_store.save_blocks(pid, req.blocks or [], rev=req.rev)
     except Exception as e:                                    # noqa: BLE001
@@ -5982,6 +6086,10 @@ def list_page_comments_ep(pid: str):
 
 @app.post("/api/pages/{pid}/comments")
 def add_page_comment_ep(pid: str, req: PageCommentReq):
+    # SEC-022: only let someone who can SEE the page comment on it (get_page returns None when the
+    # caller can't see a private page → treat as not found, identical to the rest of the pages API).
+    if pages_store.get_page(pid) is None:
+        raise HTTPException(status_code=404, detail="not_found")
     try:
         c = pages_store.add_comment(pid, req.text or "", block_id=req.block_id or "")
     except Exception as e:                                    # noqa: BLE001
@@ -6809,6 +6917,9 @@ NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+# OpenRouter — OpenAI-compatible gateway (e.g. google/gemma-4-31b-it:free). Reuses the same SSE streamer shape.
+OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0.6"))
 CHAT_SYSTEM_PROMPT = (
     "You are Atmosphor, a helpful AI assistant having a natural conversation. Answer clearly and "
@@ -6880,6 +6991,19 @@ CHAT_MODELS = {
     # 32k output is generous for chat + reasoning and stays safe for any realistic input (env CHAT_STEP_MAX).
     "step-3.7-flash":        {"provider": "nvidia", "id": "stepfun-ai/step-3.7-flash",
                               "max_tokens": int(os.environ.get("CHAT_STEP_MAX", "32768")), "extra": {}},
+    # OpenRouter — Google Gemma 4 31B IT (free). OpenAI-compatible streaming; thinking/effort mapped to
+    # OpenRouter's unified `reasoning` param (see _apply_thinking mech="openrouter"). REAL caps (from the
+    # OpenRouter model API): 256K context · 8192 max OUTPUT tokens — requesting more than 8192 is rejected.
+    "gemma-4-31b":           {"provider": "openrouter", "id": "google/gemma-4-31b-it:free",
+                              "max_tokens": int(os.environ.get("CHAT_GEMMA_MAX", "8192")), "extra": {}},
+    # OpenRouter — NVIDIA Nemotron 3 Super 120B (free). 1M context; the model's stated 262144 output cap is
+    # NOT usable on the FREE tier (it stalls → read-timeout), so we cap output at a value that streams fast
+    # (≤65536 verified, first token ~1.5s). Supports reasoning (thinking/effort via the openrouter mech).
+    "nemotron-3-super":      {"provider": "openrouter", "id": "nvidia/nemotron-3-super-120b-a12b:free",
+                              "max_tokens": int(os.environ.get("CHAT_NEMOTRON_MAX", "32768")), "extra": {}},
+    # OpenRouter — Poolside Laguna XS.2 (free). REAL caps: 256K context · 32768 max OUTPUT · supports reasoning.
+    "laguna-xs2":            {"provider": "openrouter", "id": "poolside/laguna-xs.2:free",
+                              "max_tokens": int(os.environ.get("CHAT_LAGUNA_MAX", "32768")), "extra": {}},
 }
 DEFAULT_CHAT_MODEL = "gpt-oss-120b"
 _CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
@@ -6899,6 +7023,10 @@ THINKING_CAPS = {
     "gemini-3.1-flash-lite": {"off": True,  "levels": ["low", "high"],            "mech": "gemini",                  "default_on": True,  "default_level": "high"},
     "minimax-m3":            {"off": True,  "levels": [],                         "mech": "ctk:thinking_mode:mode",  "default_on": True,  "default_level": None},
     "step-3.7-flash":        {"off": False, "levels": [],                         "mech": "none",                    "default_on": True,  "default_level": None},
+    # OpenRouter Gemma — full on/off + graded effort via OpenRouter's unified `reasoning` param.
+    "gemma-4-31b":           {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "medium"},
+    "nemotron-3-super":      {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "medium"},
+    "nemotron-3-super":      {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "medium"},
 }
 
 
@@ -6926,6 +7054,9 @@ def _apply_thinking(model_id, spec, thinking, effort):
     elif mech == "gemini":                                 # hints consumed by _stream_gemini
         new["_think_on"] = on
         new["_think_level"] = eff or cap["default_level"] or "high"
+    elif mech == "openrouter":                             # OpenRouter unified `reasoning` param
+        extra["reasoning"] = ({"effort": eff or cap["default_level"] or "medium"} if on
+                              else {"enabled": False})
     # mech == "none" (step): always on — nothing to change
     new["extra"] = extra
     return new
@@ -6953,6 +7084,29 @@ class _ChatError(Exception):
     pass
 
 
+_CHAT_DEBUG_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_debug.log")
+
+
+def _chatdbg(msg):
+    """TEMP diagnostic: append a line to chat_debug.log so we can see the EXACT chat error path."""
+    try:
+        with open(_CHAT_DEBUG_LOG, "a") as f:
+            f.write(f"{datetime.now().isoformat(timespec='seconds')} {msg}\n")
+    except Exception:
+        pass
+
+
+def _provider_error(provider, status, body):
+    """SEC-036: log the FULL upstream provider error server-side, but return a GENERIC client-facing
+    message (no raw upstream body — it can leak provider internals / partial keys / prompts)."""
+    try:
+        print(f"[provider-error] {provider} {status}: {str(body)[:1000]}", flush=True)
+        _chatdbg(f"PROVIDER-ERROR {provider} status={status} body={str(body)[:400]}")
+    except Exception:
+        pass
+    return _ChatError("The AI provider is temporarily unavailable. Please try again.")
+
+
 @app.get("/api/chat/models")
 def chat_models():
     """Models the UI can pick from (display order) — each with its CONTEXT WINDOW + output reserve so
@@ -6965,6 +7119,9 @@ def chat_models():
         {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash Lite", "thinks": True},
         {"id": "minimax-m3", "label": "MiniMax M3", "thinks": True},
         {"id": "step-3.7-flash", "label": "Step 3.7 Flash", "thinks": True},
+        {"id": "gemma-4-31b", "label": "Gemma 4 31B (free)", "thinks": True},
+        {"id": "nemotron-3-super", "label": "Nemotron 3 Super 120B (free)", "thinks": True},
+        {"id": "nemotron-3-super", "label": "Nemotron 3 Super 120B (free)", "thinks": True},
     ]
     for m in base:
         mc = chat_meta.model_context(m["id"])
@@ -7034,6 +7191,7 @@ async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(defau
     initiative — read carefully, and if it carries fresh, relevant, good-quality evidence it UPDATES the
     initiative's data + confidence and is filed in the initiative's Files section (the same updateInitiative
     flow as a manual Files-tab upload). The update result rides back in `initiative_update`. Never raises."""
+    _ratelimit_heavy("extract", window=60)   # SEC-030: cap heavy OCR/extraction per workspace
     import chat_files
     import chat_meta
     try:
@@ -7081,6 +7239,73 @@ async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(defau
     return res
 
 
+def _stream_openrouter(spec, msgs):
+    """Yield ('reasoning'|'content', text) from OpenRouter's OpenAI-compatible stream. OpenRouter exposes
+    reasoning as `delta.reasoning` (some models) or `delta.reasoning_content` — handle both.
+
+    FREE models (…:free) get rate-limited upstream intermittently (HTTP 429) but succeed on a short retry,
+    so we transparently retry a 429/5xx BEFORE any content is yielded (safe — nothing emitted yet). A
+    persistent 429 raises a CLEAR rate-limit message (not the generic 'unavailable')."""
+    body = {"model": spec["id"], "messages": msgs, "temperature": CHAT_TEMPERATURE,
+            "top_p": 1.0, "max_tokens": spec["max_tokens"], "stream": True, **spec.get("extra", {})}
+    headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json",
+               "Accept": "text/event-stream",
+               "HTTP-Referer": "https://atmosphor.local", "X-Title": "Atmosphor"}
+    _chatdbg(f"OPENROUTER START id={spec['id']} max_tokens={spec['max_tokens']} "
+             f"extra={spec.get('extra', {})} key_set={bool(OPENROUTER_API_KEY)} msgs={len(msgs)}")
+    retries = int(os.environ.get("OPENROUTER_RETRIES", "5"))
+    wait_cap = float(os.environ.get("OPENROUTER_RETRY_WAIT_MAX", "6"))      # 429 (rate-limit) backoff cap
+    wait_5xx = float(os.environ.get("OPENROUTER_RETRY_5XX_WAIT", "2"))      # 5xx (overload) — retry quickly
+    for attempt in range(retries + 1):
+        with httpx.Client(timeout=_CHAT_TIMEOUT) as c:
+            with c.stream("POST", OPENROUTER_CHAT_URL, headers=headers, json=body) as r:
+                if r.status_code == 200:
+                    for line in r.iter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            return
+                        try:
+                            d = json.loads(data)
+                        except Exception:
+                            continue
+                        delta = (d.get("choices") or [{}])[0].get("delta") or {}
+                        rc = delta.get("reasoning") or delta.get("reasoning_content")
+                        if rc:
+                            yield ("reasoning", rc)
+                        if delta.get("content"):
+                            yield ("content", delta["content"])
+                    return
+                status = r.status_code
+                raw = r.read().decode("utf-8", "ignore")
+        # non-200 → retry a transient rate-limit (429) or upstream-overload (5xx, e.g. 502 'ResourceExhausted:
+        # Worker local total request limit reached') BEFORE any content is yielded. 429 honors Retry-After;
+        # a 5xx overload frees up fast, so retry it quickly (more chances in the same window).
+        if status in (429, 500, 502, 503) and attempt < retries:
+            if status == 429:
+                wait = wait_cap
+                try:
+                    ra = float(((json.loads(raw).get("error") or {}).get("metadata") or {}).get("retry_after_seconds") or 0)
+                    if ra > 0:
+                        wait = min(ra, wait_cap)
+                except Exception:
+                    pass
+            else:
+                wait = wait_5xx
+            print(f"[openrouter] {status} on attempt {attempt + 1}/{retries + 1} — retrying in {wait:.1f}s", flush=True)
+            time.sleep(wait)
+            continue
+        # retries exhausted → a CLEAR, actionable message per error class (not the generic 'unavailable')
+        print(f"[provider-error] OpenRouter {status} after {retries + 1} tries: {raw[:400]}", flush=True)
+        if status == 429:
+            raise _ChatError("This free model is rate-limited right now. Try again in a moment, or pick another model.")
+        if status in (500, 502, 503):
+            raise _ChatError("This free model’s provider is overloaded right now. Try again in a moment, or "
+                             "switch models (Gemma or Laguna are usually more available).")
+        raise _provider_error("OpenRouter", status, raw)
+
+
 def _stream_nvidia(spec, msgs):
     """Yield ('reasoning'|'content', text) from NVIDIA's OpenAI-compatible stream."""
     body = {"model": spec["id"], "messages": msgs, "temperature": CHAT_TEMPERATURE,
@@ -7090,7 +7315,7 @@ def _stream_nvidia(spec, msgs):
     with httpx.Client(timeout=_CHAT_TIMEOUT) as c:
         with c.stream("POST", NVIDIA_CHAT_URL, headers=headers, json=body) as r:
             if r.status_code != 200:
-                raise _ChatError(f"NVIDIA {r.status_code}: {r.read().decode('utf-8', 'ignore')[:300]}")
+                raise _provider_error("NVIDIA", r.status_code, r.read().decode('utf-8', 'ignore'))
             for line in r.iter_lines():
                 if not line or not line.startswith("data:"):
                     continue
@@ -7170,10 +7395,10 @@ def _stream_gemini(spec, msgs):
     with httpx.Client(timeout=_CHAT_TIMEOUT) as c:
         with c.stream("POST", url, headers=headers, json=body) as r:
             if r.status_code != 200:
-                raise _ChatError(f"Gemini {r.status_code}: {r.read().decode('utf-8', 'ignore')[:300]}")
+                raise _provider_error("Gemini", r.status_code, r.read().decode('utf-8', 'ignore'))
             for d in _gemini_objects(r):
                 if isinstance(d, dict) and d.get("error"):
-                    raise _ChatError(f"Gemini error: {json.dumps(d['error'])[:200]}")
+                    raise _provider_error("Gemini", "error", json.dumps(d['error']))
                 parts = (((d.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
                 for part in parts:
                     text = part.get("text")
@@ -7386,7 +7611,7 @@ def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reas
     with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=75.0, write=10.0, pool=10.0)) as c:
         r = c.post(NVIDIA_CHAT_URL, headers=headers, json=body)
         if r.status_code != 200:
-            raise _ChatError(f"NVIDIA {r.status_code}: {r.text[:200]}")
+            raise _provider_error("NVIDIA", r.status_code, r.text)
         d = r.json()
         return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
 
@@ -7490,6 +7715,13 @@ def _contextualize_data_query(msgs, last_user, thread_id):
 
 
 _ROUTE_CACHE_DIR = Path(os.path.expanduser("~/.cache/atmos_kg"))
+# SEC-036: the cache dir holds route/scrape state + scoped investigation event records — restrict it to
+# the owning OS user (0700) so other local accounts can't read another user's cached data. Best-effort.
+try:
+    _ROUTE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(_ROUTE_CACHE_DIR, 0o700)
+except Exception:
+    pass
 # Lanes the LLM router can emit. `agent` + `scrape` exist only with the agent lane on. `scrape` is a
 # DEDICATED lane for "collect many web pages into a corpus" requests — the router (understanding the
 # query, not matching keywords) decides it, and the server runs the guided scrape flow.
@@ -7860,14 +8092,36 @@ _KG_WORKER_PIDFILE = Path(os.path.expanduser("~/.cache/atmos_kg/kg_worker.pid"))
 _AGENT_TURN = {"thread_id": None}
 
 
+def _internal_headers():
+    """SEC-007: the internal-only header the kg_worker now requires (and the agent self-calls send)."""
+    return {"X-Atmos-Internal": os.environ.get("ATMOS_INTERNAL_TOKEN", "")}
+
+
+def _kg_worker_probe(url, timeout=2.0):
+    """Full /health fingerprint dict for a REAL kg_worker, or None. Sends the internal-auth header
+    (the worker requires it). Used to both health-check AND read the worker's loaded db identity."""
+    try:
+        d = httpx.get(f"{url}/health", timeout=timeout, headers=_internal_headers()).json()
+        if d.get("ok") and d.get("sig") and "embed_ready" in d:
+            return d
+    except Exception:
+        pass
+    return None
+
+
 def _kg_worker_health(url, timeout=2.0):
     """True only for a REAL kg_worker (full /health fingerprint), so we never RPC / reuse a rogue
     service that happens to answer {ok:true} on the port."""
-    try:
-        d = httpx.get(f"{url}/health", timeout=timeout).json()
-        return bool(d.get("ok") and d.get("sig") and "embed_ready" in d)
-    except Exception:
-        return False
+    return _kg_worker_probe(url, timeout) is not None
+
+
+def _worker_db_ok(health, want):
+    """SEC-007: True iff the worker's /health-reported KG db matches the workspace db we want. If the
+    worker reports no db field (older build), fail-open — the kg_db dict-key gate is the primary guard."""
+    reported = health.get("db") or health.get("kg_db") or health.get("brain_db") or health.get("database")
+    if not reported:
+        return True
+    return str(reported) == str(want)
 
 
 def _kill_kg_worker():
@@ -7909,11 +8163,17 @@ def _kg_worker_url():
         # mismatch (or after a hot-reload where the loaded KG is unknown), kill it and respawn for
         # `want` so a workspace can never read another workspace's KG via the shared worker.
         if _KG_WORKER.get("kg_db") == want:
-            if _KG_WORKER.get("url") and _kg_worker_health(_KG_WORKER["url"]):
+            # SEC-007: verify the worker's /health-reported db actually matches `want` before reuse
+            # (a hot-reload-survived worker may have loaded a DIFFERENT workspace KG than our dict thinks).
+            _hp = _kg_worker_probe(_KG_WORKER["url"]) if _KG_WORKER.get("url") else None
+            if _hp and _worker_db_ok(_hp, want):
                 return _KG_WORKER["url"]
-            if _kg_worker_health(url):          # reuse a worker that survived a server hot-reload
+            _hp = _kg_worker_probe(url)         # reuse a worker that survived a server hot-reload
+            if _hp and _worker_db_ok(_hp, want):
                 _KG_WORKER["url"] = url
                 return url
+            if _hp is not None:                 # alive but serving the WRONG db → kill + respawn for `want`
+                _kill_kg_worker()
         else:
             _kill_kg_worker()                   # different (or unknown) workspace KG → never reuse
         proc = _KG_WORKER.get("proc")
@@ -8865,6 +9125,7 @@ def chat_complete(req: CompleteReq):
 
     def gen():
         provider = spec.get("provider", "nvidia")
+        _chatdbg(f"ROUTE intent={route.get('intent')!r} model={req.model!r} provider={provider!r} thinking={req.thinking!r} effort={req.effort!r}")
         # THE ROUTER reasons (reasoning_effort=high) about what THIS turn needs BEFORE any lane runs —
         # its `thought` is the initial model reasoning (the decontextualized rewrite + why this lane).
         # Surface it as a `reasoning` event so the frontend ThinkingBlock shows that reasoning for EVERY
@@ -9180,6 +9441,8 @@ def chat_complete(req: CompleteReq):
             yield sse({"type": "error", "message": "GEMINI_API_KEY is not set on the server (.env)."}); return
         if provider == "nvidia" and not NVIDIA_API_KEY:
             yield sse({"type": "error", "message": "NVIDIA_API_KEY is not set on the server (.env)."}); return
+        if provider == "openrouter" and not OPENROUTER_API_KEY:
+            yield sse({"type": "error", "message": "OPENROUTER_API_KEY is not set on the server (.env)."}); return
         if len(msgs) <= 1:
             yield sse({"type": "error", "message": "empty message"}); return
         if not started:
@@ -9212,7 +9475,10 @@ def chat_complete(req: CompleteReq):
                 # model produced nothing usable → fall through to the plain streamer (safe fallback)
             except Exception as e:
                 print("web chat failed, falling back to plain stream:", e)
-        streamer = _stream_gemini if provider == "gemini" else _stream_nvidia
+        streamer = (_stream_gemini if provider == "gemini"
+                    else _stream_openrouter if provider == "openrouter"
+                    else _stream_nvidia)
+        _chatdbg(f"DISPATCH req.model={req.model!r} -> spec.id={spec.get('id')!r} provider={provider!r}")
         try:
             for kind, delta in streamer(spec, msgs):
                 if kind == "reasoning":
@@ -9222,10 +9488,11 @@ def chat_complete(req: CompleteReq):
                     acc.append(delta)
                     yield sse({"type": "content", "delta": delta})
         except _ChatError as e:
+            _chatdbg(f"CHAT _ChatError (model={req.model} provider={provider}): {e}")
             yield sse({"type": "error", "message": str(e)}); return
-        except httpx.HTTPError as e:
-            # hung / empty stream (e.g. glm read-timeout) → fall through to the empty message
-            print("chat stream error:", e)
+        except Exception as e:   # widened TEMPORARILY to catch the real exception type (was httpx.HTTPError)
+            _chatdbg(f"CHAT EXC (model={req.model} provider={provider}): {type(e).__name__}: {str(e)[:300]}")
+            print("chat stream error:", type(e).__name__, e)
         if not got_content:
             yield sse({"type": "error",
                        "message": "The model returned an empty response — it may be temporarily unavailable. Try again or pick another model."})
@@ -9348,6 +9615,7 @@ def brain_run():
     The pipeline (reset → §0 drift → 1.1 → 1.2 → 1.3 → 1.4 → §2) runs in system
     python3 (it needs torch / EmbeddingGemma). Progress is written to ArcadeDB and
     polled via GET /api/brain/status. Returns immediately."""
+    _ratelimit_heavy("brain_run", limit=int(os.environ.get("RL_BRAIN_RUN_LIMIT", "5")), window=300)  # SEC-030
     status = _read_brain_status()
     if status and status.get("running"):
         if _brain_marker_stale(status):
@@ -9478,9 +9746,18 @@ def _split_csv(v):
     return [x.strip() for x in (v or "").split(",") if x.strip()]
 
 
-def _kg_in_list(ids):
-    """Quote a python list for an ArcadeDB `col IN [...]` clause (apostrophes stripped)."""
-    return ",".join("'" + str(i).replace("'", "") + "'" for i in ids if i)
+def _kg_in_clause(col, ids, params, prefix):
+    """SEC-018: build a parameterized `col IN [:p0, :p1, …]` clause, binding each value as a real
+    query parameter (no f-string quote-concatenation → no SQL injection). Mutates `params` in place
+    and returns the clause string. Returns "" if no values."""
+    keys = []
+    for n, i in enumerate(v for v in ids if v):
+        k = f"{prefix}{n}"
+        params[k] = str(i)
+        keys.append(":" + k)
+    if not keys:
+        return ""
+    return f"{col} IN [" + ",".join(keys) + "]"
 
 
 # ── Data section: a paginated, filterable, searchable table over ALL kg_nodes ──
@@ -9534,19 +9811,19 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
             wparts.append("node_type = :nt"); params["nt"] = nt
     integ = _split_csv(integration)
     if integ:
-        wparts.append("integration IN [" + _kg_in_list(integ) + "]")
+        wparts.append(_kg_in_clause("integration", integ, params, "integ"))
     etypes = _split_csv(entity_type)
     if etypes:
-        wparts.append("entity_type IN [" + _kg_in_list(etypes) + "]")
+        wparts.append(_kg_in_clause("entity_type", etypes, params, "etype"))
     streams = _split_csv(stream)
     if streams:
-        wparts.append("stream IN [" + _kg_in_list(streams) + "]")
+        wparts.append(_kg_in_clause("stream", streams, params, "strm"))
     routes = _split_csv(route)
     if routes:
-        wparts.append("route IN [" + _kg_in_list(routes) + "]")
+        wparts.append(_kg_in_clause("route", routes, params, "rte"))
     nids = _split_csv(node_ids)
     if nids:   # exact node-id set (a deep-link from a signal cluster → show THESE signals)
-        wparts.append("node_id IN [" + _kg_in_list(nids[:5000]) + "]")
+        wparts.append(_kg_in_clause("node_id", nids[:5000], params, "nid"))
     term = (q or "").strip()
     if term:
         wparts.append("label.toLowerCase() LIKE :q"); params["q"] = f"%{term.lower()}%"
@@ -9626,16 +9903,27 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
             "source_count": r.get("source_count"),
         }
 
-    def _ql(ids):
-        return ",".join("'" + str(i).replace("'", "") + "'" for i in ids if i)
+    def _ql(ids, params, prefix):
+        # SEC-018: bind each id as a real query parameter (no quote-concatenation). Mutates `params`,
+        # returns the ":p" placeholder list for a `col IN [...]` clause.
+        keys = []
+        for n, i in enumerate(v for v in ids if v):
+            k = f"{prefix}{n}"
+            params[k] = str(i)
+            keys.append(":" + k)
+        return ",".join(keys)
 
     def fetch_node_rows(ids):
         rows, seen = [], dict.fromkeys(ids)
         ids = [i for i in seen if i and i not in nodes_by_id]
         for j in range(0, len(ids), 400):
             try:
-                rows.extend(arcade_kg(NODE_COLS + " WHERE node_id IN [" + _ql(ids[j:j + 400])
-                                      + "] ORDER BY degree DESC"))
+                _p = {}
+                _ph = _ql(ids[j:j + 400], _p, "fnr")
+                if not _ph:
+                    continue
+                rows.extend(arcade_kg(NODE_COLS + " WHERE node_id IN [" + _ph
+                                      + "] ORDER BY degree DESC", _p))
             except Exception as e:
                 print("graph fetch_node_rows failed:", e)
         return rows
@@ -9704,11 +9992,11 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
                     targeted.add("signal")
                 wparts, params = [], {}
                 if targeted:
-                    wparts.append("node_type IN [" + _ql(targeted) + "]")
+                    wparts.append("node_type IN [" + _ql(targeted, params, "gnt") + "]")
                 if etypes:
-                    wparts.append("(node_type<>'entity' OR entity_type IN [" + _ql(etypes) + "])")
+                    wparts.append("(node_type<>'entity' OR entity_type IN [" + _ql(etypes, params, "get") + "])")
                 if integ:
-                    wparts.append("(node_type<>'signal' OR integration IN [" + _ql(integ) + "])")
+                    wparts.append("(node_type<>'signal' OR integration IN [" + _ql(integ, params, "gin") + "])")
                 if search:
                     wparts.append("label.toLowerCase() LIKE :q")
                     params["q"] = f"%{search}%"
@@ -9753,11 +10041,13 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
             ceiling = limit
             if seed_ids and len(nodes_by_id) < ceiling:
                 sids = seed_ids[:1500]
-                idlist = _ql(sids)
-                ed_clause, ecp = "", {}
+                ecp = {}
+                idlist = _ql(sids, ecp, "gex")
+                ed_clause = ""
                 if edtypes:
                     ed_clause = " AND (" + " OR ".join(f"edge_type=:ec{i}" for i in range(len(edtypes))) + ")"
-                    ecp = {f"ec{i}": t for i, t in enumerate(edtypes)}
+                    for i, t in enumerate(edtypes):
+                        ecp[f"ec{i}"] = t
                 nbr = set()
                 try:
                     erows = arcade_kg("SELECT outV().node_id as a, inV().node_id as b FROM kg_edges"
@@ -9790,12 +10080,13 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
             ceiling = limit
             if struct_ids and len(nodes_by_id) < ceiling:
                 sset = set(struct_ids)
-                slist = _ql(struct_ids[:800])
+                _cp = {}
+                slist = _ql(struct_ids[:800], _cp, "gcc")
                 crows = arcade_kg(
                     "SELECT outV().node_id as a, outV().node_type as at, inV().node_id as b, "
                     "inV().node_type as bt FROM kg_edges WHERE (outV().node_id IN [" + slist +
                     "] OR inV().node_id IN [" + slist + "]) AND (edge_type='HAS_TOPIC' OR "
-                    "edge_type='SUBTOPIC_OF' OR edge_type='ENTITY_TOPIC') LIMIT 100000")
+                    "edge_type='SUBTOPIC_OF' OR edge_type='ENTITY_TOPIC') LIMIT 100000", _cp)
                 by_topic = {}
                 for e in crows:
                     a, b = e.get("a"), e.get("b")
@@ -10199,6 +10490,7 @@ def investigate(req: InvestigateReq):
 
     Routes per query (R0): chat → direct reply · lookup → light retrieval · investigation
     → the full Recall→Jury→Reason path."""
+    _ratelimit_heavy("investigate", limit=int(os.environ.get("RL_INVESTIGATE_LIMIT", "10")), window=300)  # SEC-030
     query = (req.query or "").strip()
 
     def gen():
@@ -10516,8 +10808,28 @@ def investigate(req: InvestigateReq):
 # ─────────────────────────────────────────────────────────────────────────────
 _WEBSCRAPE = {"id": None, "status": "idle", "query": "", "output": None, "error": None, "task": None,
               "search_query": "", "public_urls": [], "paid": [], "paid_sources": [],
+              # SEC-006: the workspace that owns the current scrape state, so workspace A can't read/control
+              # workspace B's scrape. None = unscoped (single-user / AUTH_REQUIRED=0) → never gated.
+              "workspace": None,
               # detached-mode fields (only set when SCRAPE_DETACHED): the OS subprocess + its files
               "pid": None, "log_file": None, "stop_file": None, "done_file": None}
+
+
+def _scrape_owned_by_caller() -> bool:
+    """SEC-006: True iff the current request may see/control the in-flight scrape. The scrape state is a
+    process global; a request from a DIFFERENT workspace than the one that started it must not read it.
+    Fail-OPEN only when either side is unscoped (single-user / unauthenticated) so behavior is identical
+    for the normal single-workspace case."""
+    owner = _WEBSCRAPE.get("workspace")
+    if not owner:
+        return True
+    try:
+        cur = _auth_ctx.active_workspace_id()
+    except Exception:
+        cur = None
+    if not cur:
+        return True
+    return str(cur) == str(owner)
 
 # When SCRAPE_DETACHED=1 the scrape runs as a DETACHED OS subprocess (start_new_session) instead of an
 # in-process asyncio task, so it SURVIVES a server restart/deploy — on startup the server reconnects to a
@@ -10911,7 +11223,7 @@ async def webscrape_search(req: WebScrapeSearchReq):
     # 'jiffy shirts public sources'), which would slip past an exact-query check and re-show the paid question
     # every turn. A NEW scrape request clears these results (the STEP-1 wizard), so this only caches WITHIN one
     # flow (search → confirm → start). The tool uses `cached` to NOT re-emit the paid Include/Skip question.
-    if (_WEBSCRAPE.get("public_urls") and _WEBSCRAPE.get("status") != "running"
+    if (_scrape_owned_by_caller() and _WEBSCRAPE.get("public_urls") and _WEBSCRAPE.get("status") != "running"
             and (_WEBSCRAPE.get("query") or "").strip().lower() != (_WEBSCRAPE.get("search_query") or "").strip().lower()):
         return {"ok": True, "query": q, "cached": True,
                 "total": len(_WEBSCRAPE["public_urls"]) + len(_WEBSCRAPE.get("paid") or []),
@@ -10922,6 +11234,7 @@ async def webscrape_search(req: WebScrapeSearchReq):
         cl = aws.classify_urls(urls)
         _WEBSCRAPE.update({"search_query": q, "public_urls": cl["public"], "paid": cl["paid"],
                            "paid_sources": cl["paid_sources"],
+                           "workspace": _auth_ctx.active_workspace_id(),   # SEC-006: tag owner workspace
                            # remember the intended settings so the scrape can be started deterministically
                            # even if the model later narrates "starting" without emitting the start tool call.
                            "pending": {"intensity": req.intensity or "low",
@@ -10939,12 +11252,16 @@ async def webscrape_search(req: WebScrapeSearchReq):
 @app.post("/api/webscrape/start")
 async def webscrape_start(req: WebScrapeReq):
     """Kick off a scrape (in-process background task). Returns immediately with the scrape id."""
+    _ratelimit_heavy("scrape", limit=int(os.environ.get("RL_SCRAPE_LIMIT", "20")), window=300)  # SEC-030
     import asyncio
     import ai_web_scraper as aws
     if SCRAPE_DETACHED and _WEBSCRAPE.get("pid"):
         _webscrape_reconcile()                            # refresh from the subprocess PID before guarding
     if _WEBSCRAPE["status"] == "running":
         return {"ok": False, "error": "A scrape is already running — stop it first."}
+    # SEC-006: don't let workspace A reuse / overwrite workspace B's pending search state. If the held
+    # state belongs to a different workspace, ignore its preset/cached URLs (treated as a fresh search).
+    _own = _scrape_owned_by_caller()
     q = (req.query or "").strip()
     if not q:
         return {"ok": False, "error": "Enter a search query."}
@@ -10960,19 +11277,30 @@ async def webscrape_start(req: WebScrapeReq):
     _attach_scraper_log_capture(aws)
     sid = "ws" + datetime.now().strftime("%Y%m%d%H%M%S")
     out = f"scrape_{sid}.json"
-    # "all" (or "infinite") → unlimited pagination; an int → page cap per site.
+    # SEC-030: clamp pagination to a sane cap so a runaway "all"/huge value can't exhaust the host.
+    # "all" (or "infinite") → cap at SCRAPE_MAX_PAGES instead of truly unlimited; an int → bounded.
+    _MAX_PAGES = int(os.environ.get("SCRAPE_MAX_PAGES", "50"))
     _mp = req.max_pages
     if isinstance(_mp, str):
-        _mp = "all" if _mp.strip().lower() in ("all", "infinite", "unlimited", "∞", "0") else (int(_mp) if _mp.strip().isdigit() else 5)
+        _mp = _MAX_PAGES if _mp.strip().lower() in ("all", "infinite", "unlimited", "∞", "0") else (int(_mp) if _mp.strip().isdigit() else 5)
+    try:
+        _mp = max(1, min(int(_mp), _MAX_PAGES))
+    except Exception:
+        _mp = 5
     # Preset URLs from /search (public + optionally the paid ones the user opted in) → scrape EXACTLY those
     # (skip re-searching). Empty → fall back to the URLs the prior /search classified for THIS SAME query
     # (the agent's search→start flow doesn't re-pass them); a different/empty query → the scraper searches.
+    # SEC-006: only inherit the held search state when it belongs to THIS workspace.
     preset = list(req.public_urls or [])
-    if not preset and (_WEBSCRAPE.get("search_query") or "").strip().lower() == q.lower():
+    if not preset and _own and (_WEBSCRAPE.get("search_query") or "").strip().lower() == q.lower():
         preset = list(_WEBSCRAPE.get("public_urls") or [])
-    if req.include_paid:
+    if req.include_paid and _own:
         preset += [p["url"] for p in (_WEBSCRAPE.get("paid") or []) if p.get("url")]
     preset = list(dict.fromkeys([u for u in preset if u]))
+    # SEC-030: cap the number of seed URLs so a caller can't queue an unbounded fetch set.
+    _MAX_URLS = int(os.environ.get("SCRAPE_MAX_URLS", "300"))
+    if len(preset) > _MAX_URLS:
+        preset = preset[:_MAX_URLS]
     # start committed → CONSUME the pending search state (so no later turn can re-search/re-show the paid
     # question from these now-used results, and a stale flow can't leak into another conversation's confirm).
     if SCRAPE_DETACHED:
@@ -11017,12 +11345,13 @@ async def webscrape_start(req: WebScrapeReq):
             return {"ok": False, "error": f"could not start detached scrape: {e}"}
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": _proc.pid, "log_file": log_file, "stop_file": stop_file,
-                           "done_file": done_file,
+                           "done_file": done_file, "workspace": _auth_ctx.active_workspace_id(),  # SEC-006
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
         _webscrape_persist()
     else:
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": None, "log_file": None, "stop_file": None, "done_file": None,
+                           "workspace": _auth_ctx.active_workspace_id(),  # SEC-006
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
 
         async def _run():
@@ -11081,6 +11410,8 @@ async def webscrape_start(req: WebScrapeReq):
 def webscrape_status():
     """Live status + the scraper's log lines (the UI polls this while running)."""
     import ai_web_scraper as aws
+    if not _scrape_owned_by_caller():   # SEC-006: another workspace's scrape is invisible here
+        return {"ok": True, "status": "idle", "query": "", "scrape_id": None, "error": None, "logs": []}
     # detached: the run is a separate process — read logs from its file (the in-process buffer belongs to
     # another process), and reconcile status via PID only WHILE a pid is set. Gating on log_file (not pid)
     # keeps serving the final log tail after the run finishes and pid is cleared. Same response shape.
@@ -11103,6 +11434,8 @@ def webscrape_status():
 @app.get("/api/webscrape/result")
 def webscrape_result():
     """The scraped JSON so far — both the raw per-page structure and a flat item list for the UI."""
+    if not _scrape_owned_by_caller():   # SEC-006
+        return {"ok": True, "status": "idle", "page_count": 0, "item_count": 0, "pages": [], "items": []}
     out = _WEBSCRAPE.get("output")
     path = (Path(__file__).parent / out) if out else None
     pages = []
@@ -11141,6 +11474,8 @@ def webscrape_lookup(q: str = "", limit: int = 25):
     """EXTERNAL_SCRAPE_SOURCES lookup — search the scraped web data by keyword(s) over each item's title +
     text + source, ranked by match count. This is how the chat agent answers questions about the scraped
     web data (vs the KG tools, which answer about the user's own connected/internal data)."""
+    if not _scrape_owned_by_caller():   # SEC-006
+        return {"ok": True, "query": q, "total_corpus": 0, "match_count": 0, "items": []}
     items = _webscrape_items()
     terms = [t for t in re.split(r"\s+", (q or "").lower().strip()) if len(t) > 1]
     if not terms:
@@ -11163,6 +11498,8 @@ def webscrape_stop():
     the next await (Chrome nav / sleep / Mistral) instead of only between URLs — the old flag-only stop
     could take 30s+ when a slow page or captcha-bypass was mid-flight."""
     import ai_web_scraper as aws
+    if not _scrape_owned_by_caller():   # SEC-006: can't stop another workspace's scrape
+        return {"ok": False, "error": "no_active_scrape"}
     # detached: signal the subprocess via its stop-sentinel file, then SIGTERM it (it aborts at the next
     # await — Chrome nav / sleep / Mistral). The partial scraped data already written stays available.
     if SCRAPE_DETACHED and _WEBSCRAPE.get("pid"):

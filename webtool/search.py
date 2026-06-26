@@ -17,6 +17,46 @@ import httpx
 
 from . import config
 
+try:
+    # SEC-005: robust SSRF guard — re-validates every redirect hop (decimal/ipv6/dns aware).
+    from security.net_guard import assert_public_url, SsrfError
+except Exception:  # pragma: no cover — fail safe: fall back to the local is_public_url check below
+    assert_public_url = None
+
+    class SsrfError(Exception):
+        pass
+
+
+_REDIRECT_CODES = (301, 302, 303, 307, 308)
+_MAX_REDIRECTS = 5
+
+
+def _assert_public(url):
+    """SEC-005: gate a URL before connecting. Prefer security.net_guard.assert_public_url
+    (handles decimal/ipv6/dns); fall back to the local is_public_url. Raises SsrfError on block."""
+    if assert_public_url is not None:
+        assert_public_url(url)                 # raises SsrfError if internal/blocked
+        return
+    if not is_public_url(url):
+        raise SsrfError("url is not a public address (blocked private/localhost/metadata host)")
+
+
+def _get_no_redirect(client, url, headers, params=None):
+    """SEC-005: httpx GET that follows redirects MANUALLY, re-validating every hop's Location
+    against the SSRF guard before connecting to it. `client` MUST be built with
+    follow_redirects=False. Returns the final non-redirect httpx.Response. Raises SsrfError if
+    any hop (including the initial url) is not a public address, or after too many redirects."""
+    current = url
+    for _hop in range(_MAX_REDIRECTS + 1):
+        _assert_public(current)                # validate BEFORE every connection
+        r = client.get(current, headers=headers, params=params)
+        if r.status_code in _REDIRECT_CODES and "location" in r.headers:
+            current = str(httpx.URL(current).join(r.headers["location"]))
+            params = None                      # only the first request carries query params
+            continue
+        return r
+    raise SsrfError("too many redirects")
+
 
 # ── helpers ──────────────────────────────────────────────────────────────────────────────
 def domain_of(url):
@@ -216,8 +256,10 @@ def _jina_read(url):
         headers["Authorization"] = f"Bearer {config.JINA_API_KEY}"
     for attempt in range(2):
         try:
-            with httpx.Client(timeout=config.JINA_TIMEOUT, follow_redirects=True) as c:
-                r = c.get(config.JINA_READER_URL + url, headers=headers)
+            # SEC-005: follow redirects manually, re-validating every hop's host (the Jina reader
+            # endpoint itself is the seed; redirects off the reader are re-checked too).
+            with httpx.Client(timeout=config.JINA_TIMEOUT, follow_redirects=False) as c:
+                r = _get_no_redirect(c, config.JINA_READER_URL + url, headers)
             if r.status_code == 429:
                 _sleep_backoff(attempt); continue
             if r.status_code != 200:
@@ -247,8 +289,12 @@ def read_page(url):
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
         return _result(url, False, error="url must be http(s)")
-    if not is_public_url(url):
-        return _result(url, False, error="url must be a public address (blocked private/localhost/metadata host)")
+    # SEC-005: gate the initial url with the robust guard (decimal/ipv6/dns aware). Redirect hops
+    # are re-validated per-request inside _get_no_redirect below.
+    try:
+        _assert_public(url)
+    except SsrfError as e:
+        return _result(url, False, error=f"url must be a public address (blocked: {str(e)[:80]})")
 
     # 1) Jina reader (primary) — the real "read the page" path
     if config.USE_JINA:
@@ -264,9 +310,10 @@ def read_page(url):
     raw = None
     for attempt in range(config.MAX_RETRIES):
         try:
-            with httpx.Client(timeout=config.HTTP_TIMEOUT, follow_redirects=True) as c:
-                r = c.get(url, headers={"User-Agent": config.USER_AGENT,
-                                        "Accept": "text/html,application/xhtml+xml"})
+            # SEC-005: follow redirects manually, re-validating every Location before connecting.
+            with httpx.Client(timeout=config.HTTP_TIMEOUT, follow_redirects=False) as c:
+                r = _get_no_redirect(c, url, {"User-Agent": config.USER_AGENT,
+                                              "Accept": "text/html,application/xhtml+xml"})
             if r.status_code == 429:
                 last_err = "429 rate-limited"; _sleep_backoff(attempt); continue
             if r.status_code == 999 or r.status_code == 403:
@@ -279,6 +326,8 @@ def read_page(url):
                 return _result(url, False, error=f"non-text content ({ctype[:40]})")
             raw = r.text
             break
+        except SsrfError as e:                                  # SEC-005: a redirect hit a private/blocked host — stop, don't retry
+            return _result(url, False, error=f"redirect to a non-public address blocked ({str(e)[:80]})")
         except Exception as e:                                  # noqa: BLE001
             last_err = f"{type(e).__name__}: {str(e)[:120]}"
             if attempt < config.MAX_RETRIES - 1:

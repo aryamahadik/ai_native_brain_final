@@ -273,21 +273,59 @@ def effective_status(user):
 
 
 # ── profile + auth maintenance ───────────────────────────────────────────────
-def update_profile(user_id, *, name=None, email=None, email_verified=None):
-    if name is not None:
-        auth_store.set_name(user_id, name)
+class ProfileForbidden(Exception):
+    """Raised when a profile change is refused on privilege grounds (SEC-015 self-escalation block)."""
+
+
+def _bootstrap_emails():
+    raw = os.environ.get("ADMIN_BOOTSTRAP_EMAILS", "")
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+def update_profile(user_id, *, name=None, email=None, email_verified=None, actor=None):
+    """Edit a user's profile.
+
+    SEC-015 self-escalation firewall: ADMIN_BOOTSTRAP_EMAILS auto-grant super_admin at login
+    (`resolve_admin`). So a non-super admin who could set any account's email to a bootstrap value, or
+    silently flip email_verified, could mint themselves (or a confederate) a super_admin. We therefore
+    require the actor to be a super_admin to (a) set an email INTO the bootstrap set, or (b) change
+    email_verified. `actor` is the admin context dict (None = trusted/CLI path → unrestricted, e.g.
+    grant_admin.py)."""
+    is_super = (actor is None) or ((actor or {}).get("admin_role") == "super_admin")
     if email is not None:
         e = sec.normalize_email(email)
         if not sec.valid_email(e):
             raise ValueError("invalid email")
+        if (not is_super) and e in _bootstrap_emails():
+            raise ProfileForbidden("Only a Super Admin can set an account's email to a bootstrap address.")
         if auth_store.get_user_by_email(e) and auth_store.get_user_by_email(e).get("id") != user_id:
             raise ValueError("email already in use")
+    if email_verified is not None and not is_super:
+        raise ProfileForbidden("Only a Super Admin can change an account's email-verified flag.")
+    # All checks passed — now mutate (kept after the guards so a refusal makes no partial change).
+    if name is not None:
+        auth_store.set_name(user_id, name)
+    if email is not None:
         # set_email also flips email_verified=true; honor an explicit unverify after.
-        auth_store.set_email(user_id, e)
+        auth_store.set_email(user_id, sec.normalize_email(email))
     if email_verified is not None:
         db.ac("UPDATE users SET email_verified=:v, updated_at=:ts WHERE id=:id",
               {"v": bool(email_verified), "ts": _now_iso(), "id": user_id})
     return auth_store.get_user_by_id(user_id)
+
+
+def stamp_impersonation_session(session_token, *, admin_id, ttl_seconds):
+    """SEC-016: mark a minted session as an impersonation session — attributable to the issuing admin
+    and time-boxed to a SHORT TTL (not the normal 30-day session). Additive columns on the schemaless
+    `sessions` row; the normal session resolver is unaffected (it reads expires_at, which we tighten)."""
+    try:
+        sid = sec.sha256_hex(session_token)
+        exp = time.time() + int(ttl_seconds)
+        db.ac("UPDATE sessions SET impersonated_by=:by, is_impersonation=true, expires_at=:exp WHERE id=:id",
+              {"by": admin_id or "", "exp": exp, "id": sid})
+    except Exception as e:
+        print("[admin.store] stamp_impersonation_session warning:", e)
+    return True
 
 
 def revoke_sessions(user_id):

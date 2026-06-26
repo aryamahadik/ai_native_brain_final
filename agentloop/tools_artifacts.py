@@ -13,10 +13,33 @@ server-side.
 """
 import hashlib
 import json
+import re
 
 from . import registry
 
 WIDGET_MAX_CHARS = 200_000     # a rich dashboard fits; guards a runaway payload (the iframe also caps height)
+
+# DEFENSE-IN-DEPTH sanitization of model-authored raw html/svg (SEC-032-be). The PRIMARY XSS boundary
+# is and MUST REMAIN the frontend's sandboxed iframe (sandbox="allow-scripts" only — opaque origin, no
+# parent/cookie/localStorage access) + strict CSP (default-src 'none'). That frontend sandbox+CSP is a
+# HARD INVARIANT — do not relax it. This backend pass is a secondary net: strip <script> blocks and
+# inline event handlers / javascript: URLs before the payload ever leaves the server, so a stored or
+# relayed widget can't carry obvious active content even if a future renderer weakens the sandbox.
+_SCRIPT_RX = re.compile(r"<script\b[^>]*>.*?</script\s*>", re.I | re.S)
+_SCRIPT_OPEN_RX = re.compile(r"<script\b[^>]*>", re.I)          # an unclosed/dangling <script ...>
+_ON_ATTR_RX = re.compile(r"(?i)\son[a-z0-9_-]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)")
+_JS_URI_RX = re.compile(r"(?i)javascript\s*:")
+
+
+def _sanitize_widget_markup(code):
+    """Strip <script> blocks, on*= handlers, and javascript: URIs from raw html/svg (defensive)."""
+    if not isinstance(code, str):
+        return code
+    code = _SCRIPT_RX.sub("", code)
+    code = _SCRIPT_OPEN_RX.sub("", code)
+    code = _ON_ATTR_RX.sub("", code)
+    code = _JS_URI_RX.sub("", code)
+    return code
 
 
 def _hid(prefix, text):
@@ -45,6 +68,9 @@ def _show_widget(args, trace):
         html = html[:WIDGET_MAX_CHARS]
     # render mode: bare SVG vs an HTML document (the frontend wraps SVG; HTML may embed inline SVG)
     kind = "svg" if html.lstrip().lower().startswith("<svg") else "html"
+    # Defensive backend sanitization (SEC-032-be) — strip <script>/on*=/javascript: from the raw markup
+    # BEFORE emitting. The frontend iframe sandbox + CSP remain the hard XSS invariant; this is a net.
+    html = _sanitize_widget_markup(html)
     trace.append(("show_widget", title))
     # The frontend renders this in a sandboxed iframe (srcDoc, allow-scripts only, CSP no-network) with
     # the app's design tokens injected, plus a postMessage 'sendPrompt' bridge for click-to-drill-down.

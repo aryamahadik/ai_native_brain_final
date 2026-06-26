@@ -20,16 +20,25 @@ from datetime import datetime, timezone
 import httpx
 from dotenv import load_dotenv
 
+from security.db_creds import get_arcade_auth
+
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
-ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+ARCADE_AUTH = get_arcade_auth()
 
 try:
     from auth import context as _ws_context
 except Exception:  # pragma: no cover
     _ws_context = None
+
+try:
+    from auth import store as _auth_store
+    from auth import roles as _auth_roles
+except Exception:  # pragma: no cover
+    _auth_store = None
+    _auth_roles = None
 
 _TYPE = "initiatives"
 
@@ -75,6 +84,39 @@ def _active_workspace_id():
 
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+class PermissionError_(Exception):
+    """Raised by _require_perm when an identified member lacks the initiative-write permission. Routes in
+    server.py translate this into a 403 (the store can't import FastAPI HTTPException without a cycle)."""
+
+
+def _require_perm():
+    """ADDITIVE authz for MUTATING initiative ops. Membership is already enforced upstream by the ASGI
+    AuthMiddleware (a non-member's workspace is dropped → 409). This adds the ROLE/permission layer:
+    a member must hold `manage_products` to change an initiative. Fails CLOSED only when a user is actually
+    identified IN a workspace and lacks the permission. When auth is OFF / single-user dev (no identified
+    user, no active workspace) OR for INTERNAL/subprocess writes (no contextvar user) behavior is UNCHANGED."""
+    if _ws_context is None or _auth_store is None or _auth_roles is None:
+        return
+    u = _active_user() or {}
+    uid = u.get("id") or u.get("user_id")
+    wid = _active_workspace_id()
+    if not uid or not wid:
+        return  # unauthenticated / no workspace / internal subprocess write → do not block
+    try:
+        mem = _auth_store.get_membership(uid, wid)
+    except Exception:
+        return  # membership lookup unavailable → don't hard-fail a normal request
+    if not mem:
+        raise PermissionError_("Not a workspace member")
+    role = _auth_roles.normalize_role(mem.get("role"))
+    try:
+        custom = _auth_store.get_role_permissions(wid)
+    except Exception:
+        custom = None
+    if not _auth_roles.can(role, "manage_products", custom):
+        raise PermissionError_("Insufficient permissions")
 
 
 def _arcade(sql, params, target, kind="query"):
@@ -585,6 +627,7 @@ def find_by_thread(thread_id, target=None, detail=False):
 
 def update_initiative(iid, patch, target=None):
     """Update editable meta only (name/type/category/impact/stage/archived). Returns the fresh row."""
+    _require_perm()
     target = ensure_schema(target)
     existing = get_initiative(iid, target)
     if not existing:
@@ -627,6 +670,7 @@ def refresh_identify(iid, ident, clusters, validate, target=None):
     initiative' is re-run for a thread that already produced one. Preserves EVERYTHING else (Decide solutions,
     current_solution_id, stage, Act, owner, problem statement, hypotheses). Neutral SET params; ArcadeDB stores
     the list/map natively. Returns the fresh DETAIL row, or None on failure."""
+    _require_perm()
     target = ensure_schema(target)
     existing = get_initiative(iid, target)
     if not existing:
@@ -665,6 +709,7 @@ def _write_measure(iid, measure, target):
 def lock_measure(iid, target=None):
     """Lock the derived tracking metric as the initiative's Measure baseline. The value computed
     AT INVESTIGATION TIME is the baseline — no recompute, no prose re-parse."""
+    _require_perm()
     target = ensure_schema(target)
     it = get_initiative(iid, target, detail=True)
     if not it:
@@ -697,6 +742,7 @@ def lock_measure(iid, target=None):
 
 def unlock_measure(iid, target=None):
     """Clear the Measure lock (the derived tracking_metric stays; only the lock/baseline reset)."""
+    _require_perm()
     target = ensure_schema(target)
     try:
         return {"ok": True, "initiative": _write_measure(iid, {}, target)}
@@ -707,6 +753,7 @@ def unlock_measure(iid, target=None):
 
 def set_measure_status(iid, status, target=None):
     """tracking → shipped | rolled_back | paused. Tracking continues passively either way."""
+    _require_perm()
     target = ensure_schema(target)
     it = get_initiative(iid, target, detail=True)
     measure = it.get("measure") if it and isinstance(it.get("measure"), dict) else {}
@@ -751,6 +798,8 @@ def set_hypotheses(iid, hyps, target=None, touch=False, version=None, polish=Non
     older model is rebuilt, not served stale. `polish` = the per-hypothesis AI-polish cache ({id:{raw,polished}})
     so a rebuild only re-touches NEW hypotheses (not all of them every time). Single-field SET with neutral
     params; ArcadeDB stores the list/map natively. Returns the fresh detail row."""
+    if touch:                       # a real user edit (anchor toggle) requires the write permission; the
+        _require_perm()             # lazy first-view cache (touch=False) is a benign derived side-effect.
     target = ensure_schema(target)
     if not isinstance(hyps, list):
         return None
@@ -789,6 +838,8 @@ def _next_sol_id(src):
 def set_solutions(iid, sols, target=None, touch=False, version=None, polish=None):
     """Persist the BUILT Decide→Solutions cards cache (mirror of set_hypotheses). `version` stamps the build
     model; `polish` = per-solution AI-touch cache. Single-field SET with neutral params. Returns fresh row."""
+    if touch:                       # real user edit requires the write permission; the lazy view-cache does not
+        _require_perm()
     target = ensure_schema(target)
     if not isinstance(sols, list):
         return None
@@ -824,6 +875,7 @@ def set_solutions_src(iid, src, target=None):
 
 def set_current_solution(iid, sid, target=None):
     """PM picks the starting / current solution; clears the cards cache so is_current re-derives."""
+    _require_perm()
     target = ensure_schema(target)
     try:
         _arcade(f"UPDATE {_TYPE} SET current_solution_id=:pcs, solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
@@ -838,6 +890,7 @@ def remove_solution(iid, sid, target=None):
     """Remove a SIGNAL-BORN solution from the Decide list (the PM dismissing a carried cluster). Drops it from
     solutions_src, clears it as current if it was, and records its anchor in decide_dismissed so the cluster carry
     won't re-add it. Default-generated solutions are NOT removable here. Clears the cards cache. Returns fresh row."""
+    _require_perm()
     target = ensure_schema(target)
     with _update_lock:
         existing = get_initiative(iid, target, detail=True)
@@ -868,6 +921,7 @@ def remove_solution(iid, sid, target=None):
 def add_solution(iid, sol, target=None):
     """Append a NEW signal-born solution to solutions_src (origin='signal'). Idempotent per from_signal_id.
     Clears the cards cache. Returns (fresh_detail_row, new_sid) — (row,'') on cap/empty, (None,'') on miss."""
+    _require_perm()
     target = ensure_schema(target)
     stmt = (sol.get("statement") or "").strip()[:600]
     if not stmt:
@@ -905,6 +959,7 @@ def attach_signal_to_solution(iid, sid, attachment, target=None):
     """Record (or refresh) a signal attachment on solution `sid` in solutions_src. Idempotent by signal_id
     (re-attach replaces in place). Clears the cards cache. attachment = {signal_id, relation, worth,
     worth_score, how, count, source, label, at}. Returns the fresh detail row (unchanged on miss)."""
+    _require_perm()
     target = ensure_schema(target)
     sig_id = (attachment.get("signal_id") or "")[:40]
     if not sig_id:
@@ -932,6 +987,7 @@ def attach_signal_to_solution(iid, sid, attachment, target=None):
 def dismiss_solution_signal(iid, signal_id, target=None):
     """The PM deletes ONE attached signal from its solution: detaches it from every solution AND records it in
     decide_dismissed_signals so the cluster carry won't re-attach it. Clears the cards cache. Returns fresh row."""
+    _require_perm()
     target = ensure_schema(target)
     sig = (signal_id or "")[:40]
     if not sig:
@@ -960,6 +1016,7 @@ def dismiss_solution_signal(iid, signal_id, target=None):
 def detach_signal_from_solution(iid, signal_id, target=None):
     """Remove a signal's attachment from WHICHEVER solution holds it (used when a marked-evidence signal is
     unmarked → it leaves Decide). Clears the cards cache. Returns fresh row (unchanged if not attached)."""
+    _require_perm()
     target = ensure_schema(target)
     sig = (signal_id or "")[:40]
     if not sig:
@@ -1074,6 +1131,7 @@ def add_signal_hypothesis(iid, hyp, target=None):
     """Append a NEW signal-born hypothesis to hypotheses_src (origin='signal', badged in the UI). `hyp` =
     {statement, assessment?, rationale?, evidence_for_n?, from_signal_id?}. Clears the cards cache so the
     next view re-derives. Returns (fresh_detail_row, new_hid) — ('', '') on failure / empty statement."""
+    _require_perm()
     target = ensure_schema(target)
     stmt = (hyp.get("statement") or "").strip()[:600]
     if not stmt:
@@ -1120,6 +1178,7 @@ def remove_hypothesis(iid, hid, target=None):
     """Remove a SIGNAL-BORN hypothesis (origin='signal' — the AI-suggested ones from new chat/meeting signals)
     from hypotheses_src. The investigation's OWN hypotheses are NOT removable here. Clears the cards cache so the
     next view re-derives. Returns the fresh detail row (unchanged on a miss / a non-signal hypothesis)."""
+    _require_perm()
     target = ensure_schema(target)
     hid = (hid or "").strip()
     if not hid:
@@ -1292,6 +1351,7 @@ def remove_signal(iid, sid, target=None):
     signal_ids/sample, decrement the counts, and record it in `removed_signal_ids` so the stored Validate-graph
     snapshot drops its node at serve time. Returns (fresh_detail_row, removed_bool). Serialized under
     _update_lock. (Chat/transcript evidence signals are files — deleted via initiatives.files.delete_file.)"""
+    _require_perm()
     target = ensure_schema(target)
     sid = str(sid or "")
     if not sid:
@@ -1330,6 +1390,7 @@ def remove_signal(iid, sid, target=None):
 
 
 def delete_initiative(iid, target=None):
+    _require_perm()
     target = ensure_schema(target)
     try:
         _arcade(f"DELETE FROM {_TYPE} WHERE id=:id", {"id": iid}, target, kind="command")

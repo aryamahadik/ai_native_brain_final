@@ -82,6 +82,8 @@ def select_plan(req: SelectPlanReq, ctx=Depends(deps.require_user)):
     session payload so the frontend updates plan + entitlements immediately."""
     if not ent.billing_enabled():
         return _err(400, "Billing is not enabled.")
+    if not _can_manage_billing(ctx):
+        return _err(403, "You don't have permission to manage billing.")
     key = (req.plan or "").strip().lower()
     plan = plans.get(key)
     if plan is None or not plan.selectable:

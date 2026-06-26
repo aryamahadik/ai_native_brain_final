@@ -912,6 +912,17 @@ function buildWidgetSrcDoc(widget, theme) {
   const inner = (widget.kind === 'spec' || widget.spec)
     ? specToHtml(widget.spec || {})
     : (widget.kind === 'svg' ? `<div class="cw-w-svg">${widget.code || ''}</div>` : (widget.code || ''));
+  // ===========================================================================
+  // SECURITY-CRITICAL INVARIANT (SEC-032) — DO NOT WEAKEN.
+  // Widget HTML is MODEL-GENERATED / untrusted and runs in an iframe sandboxed
+  // with ONLY `sandbox="allow-scripts"` (NO allow-same-origin → opaque "null"
+  // origin: no parent-DOM/cookie/localStorage access) plus this strict CSP.
+  // The CSP below MUST keep `default-src 'none'` (no network/exfil of any kind),
+  // `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`, and the
+  // iframe MUST NOT gain `allow-same-origin` or any network/navigation grant.
+  // Loosening either the sandbox attr (see <iframe> in WidgetFrame) or this CSP
+  // re-opens XSS / data-exfiltration. Any change here needs a security review.
+  // ===========================================================================
   // CSP: no network of any kind, only inline styles/scripts + data: images. The sandbox already
   // blocks same-origin, cookies, storage, top-navigation, and forms.
   const csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; "
@@ -962,6 +973,9 @@ function WidgetFrame({ widget, theme, onPrompt }) {
   return (
     <div className="cw-widget">
       {widget.title ? <div className="cw-widget-head">{widget.title}</div> : null}
+      {/* SECURITY-CRITICAL (SEC-032): sandbox MUST stay "allow-scripts" ONLY (no
+          allow-same-origin / no network / no navigation grants) — paired with the
+          strict CSP in buildWidgetSrcDoc. Do NOT add sandbox tokens. */}
       <iframe ref={ref} className="cw-widget-frame" title={widget.title || 'dashboard'}
         sandbox="allow-scripts" referrerPolicy="no-referrer"
         srcDoc={srcDoc} style={{ height: `${height}px` }} />
@@ -1587,13 +1601,18 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               const isDeepTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('deep'));
               const isWebTurn = isDeepTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web')));
               const isCodeTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('code_'));
-              // A "work" turn (the model routed a query to a tool/flow): show the ROUTER's reasoning so
-              // the user SEES the model think. For the deterministic-popup turns (investigation
-              // product-picker / scrape config wizard) the router thought is the ONLY reasoning there is,
-              // so without this the prompt "just pops" with no visible thinking. Plain chit-chat (no
-              // elicit, no timeline) still hides it — chat stays clean and honors the user's thinking toggle.
               const isWorkTurn = !!m.elicit || hasSteps;
-              const showRouteThought = isWorkTurn && !!m.routeThought;
+              // CONTENT-SAFE thinking: only count a part that has REAL text, so the box never renders empty.
+              const routeTxt = (m.routeThought || '').trim();
+              const reasonTxt = (m.reasoning || '').trim();
+              const flowHasContent = Array.isArray(m.flow) && m.flow.some((x) => x && (x.kind === 'step' || (x.text && x.text.trim())));
+              // The ROUTER's decision-thought is shown ONLY on a WORK turn (where it's meaningful context
+              // BEFORE the tool timeline / deterministic popup). On a PLAIN chat turn the answer model's OWN
+              // reasoning is the thinking — showing the router thought there too made it "think twice"
+              // (router decision + model reasoning as two paragraphs). So on plain chat we hide it and show
+              // just the model's reasoning; if the model didn't reason, there's simply no thinking box.
+              const showRouteThought = isWorkTurn && !!routeTxt;
+              const hasThinking = showRouteThought || !!reasonTxt || flowHasContent || hasSteps;
               return (
                 <div key={m.id} className="cw-msg cw-msg--assistant">
                   {/* ONE thinking block per turn. For a WORK turn its body reads top→bottom: the ROUTER's
@@ -1607,20 +1626,21 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       top→bottom as an ALIVE interleaved FLOW — router decision → reasoning ↔ tool steps
                       in stream order (TurnFlow). The flat one-level structure replaces the old nested
                       ThinkingBlock▸ToolDisclosure. Investigation keeps its own RjrTimeline (untouched). */}
-                  {(showRouteThought || m.reasoning || hasSteps || (m.streaming && !m.text)) ? (
+                  {(hasThinking || (m.streaming && !m.text)) ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
                       liveText={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : hasSteps ? 'Looking it up…' : 'Thinking…'}
                       doneText="Thought for" keepOpen={!!m.elicit}
                       tag={hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup') : ''}>
                       {showRouteThought ? <div className="cw-think-reason cw-think-route">{m.routeThought}</div> : null}
-                      {hasSteps ? (
-                        m.flow && m.flow.length
-                          ? <TurnFlow flow={m.flow} live={m.streaming && !m.text} />
-                          : <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
+                      {/* render the interleaved FLOW when it has real content — a PLAIN chat turn has a flow of
+                          pure 'think' segments (no tool steps). Fall back to the bare timeline / reasoning. */}
+                      {flowHasContent ? (
+                        <TurnFlow flow={m.flow} live={m.streaming && !m.text} />
+                      ) : hasSteps ? (
+                        <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
                       ) : null}
-                      {/* the flow already carries the reasoning interleaved → only show a separate
-                          reasoning block when there's NO flow (old messages / a pure-reasoning turn). */}
-                      {m.reasoning && !(m.flow && m.flow.length)
+                      {/* messages with NO flow (old persisted turns) — show the raw reasoning text. */}
+                      {reasonTxt && !flowHasContent
                         ? <div className={`cw-think-reason${hasSteps ? ' cw-think-reason--after' : ''}`}>{m.reasoning}</div> : null}
                     </ThinkingBlock>
                   ) : null}

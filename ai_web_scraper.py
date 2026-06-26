@@ -23,6 +23,11 @@ from functools import partial
 from datetime import datetime
 import time
 
+# SSRF guard (SEC-004 / SEC-033): every URL fetched server-side (Chrome, urllib probe, resolved
+# pagination links) MUST be validated public + http(s) before the fetch, so a scraped page can't
+# redirect us to internal hosts / metadata / file:// etc. Blocked URLs are skipped, never fatal.
+from security.net_guard import assert_public_url, SsrfError
+
 load_dotenv(Path(__file__).parent / ".env")
 
 try:
@@ -384,6 +389,12 @@ async def _to_thread(fn, *args, **kwargs):
 
 async def scrape(url: str) -> str:
     """Fetch HTML using the shared selenium-driverless Chrome (async CDP, no WebDriver)."""
+    # SSRF guard (SEC-004): never let Chrome fetch a private/loopback/metadata/file URL.
+    try:
+        assert_public_url(url)
+    except SsrfError as e:
+        log.warning(f"🚫 SSRF: refusing to scrape non-public URL {url!r}: {e}")
+        return None
     try:
         driver = await _get_driver()
     except RuntimeError as e:
@@ -1169,12 +1180,26 @@ def resolve_next_page_url(parent_url: str, pagination_href: str, domain_cache: d
     Returns:
         Full absolute URL string, or empty string on failure.
     """
+    # SSRF guard (SEC-033): a scraped/AI-resolved next-page URL must be validated public + http(s)
+    # before it's returned/enqueued, so a hostile page can't redirect the scraper to internal hosts.
+    # A blocked URL returns "" — callers already treat an empty pagination URL as "no next page".
+    def _safe(resolved: str) -> str:
+        resolved = (resolved or "").strip()
+        if not resolved:
+            return ""
+        try:
+            assert_public_url(resolved)
+            return resolved
+        except SsrfError as e:
+            log.warning(f"🚫 SSRF: dropping non-public pagination URL {resolved!r}: {e}")
+            return ""
+
     if not pagination_href:
         return ""
 
     # Already a full URL — return directly (no AI needed)
     if pagination_href.startswith("http://") or pagination_href.startswith("https://"):
-        return pagination_href
+        return _safe(pagination_href)
 
     domain = urlparse(parent_url).netloc
 
@@ -1209,7 +1234,7 @@ Rules:
             if full_url.startswith("http"):
                 domain_cache[domain] = True
                 log.info(f"🔗 AI resolved pagination URL (domain: {domain}): {full_url}")
-                return full_url
+                return _safe(full_url)
         except Exception as e:
             log.warning(f"⚠️  AI URL resolution failed ({e}), falling back to urljoin")
 
@@ -1218,7 +1243,7 @@ Rules:
     # Fallback / subsequent pages: standard urljoin
     resolved = urljoin(parent_url, pagination_href)
     log.info(f"🔗 Resolved pagination URL via urljoin: {resolved}")
-    return resolved
+    return _safe(resolved)
 
 
 # ─── Shared selenium-driverless Chrome (async CDP, no WebDriver fingerprint) ──
@@ -1345,6 +1370,12 @@ async def bypass_and_extract(
         (success: bool, extracted_json_str: str | None, fail_reason: str | None)
     """
     log.info(f"🔓 Attempting bypass for: {url}")
+    # SSRF guard (SEC-004): refuse a non-public target before any Chrome navigation.
+    try:
+        assert_public_url(url)
+    except SsrfError as e:
+        log.warning(f"🚫 SSRF: refusing bypass for non-public URL {url!r}: {e}")
+        return False, None, "blocked_non_public_url"
     try:
         driver = await _get_driver()
 
@@ -1352,9 +1383,14 @@ async def bypass_and_extract(
             parsed = urlparse(url)
             homepage = f"{parsed.scheme}://{parsed.netloc}/"
             if homepage != url:
-                log.info(f"  🏠 Warming up via homepage: {homepage}")
-                await driver.get(homepage, wait_load=False, timeout=15)
-                await asyncio.sleep(1)
+                # Validate the derived homepage too (host is the same, but enforce scheme/public).
+                try:
+                    assert_public_url(homepage)
+                    log.info(f"  🏠 Warming up via homepage: {homepage}")
+                    await driver.get(homepage, wait_load=False, timeout=15)
+                    await asyncio.sleep(1)
+                except SsrfError as e:
+                    log.warning(f"  🚫 SSRF: skipping homepage warmup for {homepage!r}: {e}")
 
         await driver.get(url, wait_load=True, timeout=30)
         await asyncio.sleep(8)  # let Cloudflare managed challenge auto-pass
@@ -2099,6 +2135,9 @@ def detect_captcha_html(html: str) -> tuple[bool, str | None]:
 
 
 def _fetch_probe_html(url: str, timeout: int = 8) -> str:
+    # SSRF guard (SEC-004): urllib honors file:// and would otherwise reach internal hosts/metadata.
+    # Validate public + http(s) first; callers already treat exceptions here as "skip this probe".
+    assert_public_url(url)
     req = Request(
         url,
         headers={
@@ -2296,6 +2335,21 @@ async def _dismiss_non_captcha_popups(driver) -> int:
 
 async def _rendered_chrome_captcha_probe(url: str, follow_next: bool = True) -> dict:
     """Load a URL in the shared Chrome scraper and detect rendered captcha/challenge state."""
+    # SSRF guard (SEC-004): skip a non-public probe target (incl. a scraped next/page link
+    # that points internal). Return a benign non-captcha result so the preflight continues.
+    try:
+        assert_public_url(url)
+    except SsrfError as e:
+        log.warning(f"🚫 SSRF: skipping captcha probe for non-public URL {url!r}: {e}")
+        return {
+            "captcha": False,
+            "captcha_type": None,
+            "reason": "skipped non-public URL (SSRF guard)",
+            "html": "",
+            "checked_url": url,
+            "next_url": None,
+            "popup_dismissed": 0,
+        }
     driver = await _get_driver()
     dismissed_popups = 0
 

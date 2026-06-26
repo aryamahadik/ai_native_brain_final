@@ -87,6 +87,8 @@ _SENSITIVE_RX = re.compile(
     r"\.(pem|key|p12|pfx|keystore|jks)$|(^|_)id_rsa|(^|_)id_ed25519|"
     r"secret|credential|(^|[._-])creds?([._-]|$)|"    # creds.json/integration_creds.json — NOT credit_card/accreditation
     r"(^|[._-])(token|apikey|api_key|passwd|password)([._-]|$)|\.npmrc$|\.pypirc$|\.netrc$|\.htpasswd$|"
+    # chat/data backups (cross-tenant) — .chat_backup files, JSONL dumps, raw backup files (SEC-003)
+    r"^chat_messages\.jsonl$|^chat_conversations\.jsonl$|\.jsonl$|\.bak$|backup|"
     r"_enc_key$|\.enc_key$|service.?account.*\.json$|\.sqlite\d?$|\.db$)")
 
 
@@ -126,12 +128,40 @@ _BASH_DENY = re.compile(
     # pipe into ANY interpreter/shell (not just sh/bash) — `… | python`/`| node`/`| perl` is code execution
     r"\|\s*(sh|bash|zsh|ksh|fish|python3?|ruby|node|deno|bun|perl|php|awk|gawk|tcl|lua|Rscript)\b|"
     r"\bnc\s+-|\bmkfifo\b|\bcrontab\b|\beval\b|\bexec\b)")
+# STANDALONE-command denylist (SEC-001/SEC-002): the _BASH_DENY pipe-into rule only catches `… | python`,
+# NOT a DIRECT invocation (`python3 -c …`, `node -e …`, `curl http://…`). Refuse interpreter binaries
+# (arbitrary code execution) AND network/egress binaries (exfiltration) when they appear as a COMMAND —
+# at the start of the line or right after a separator (; && || | & or a leading `(`/subshell). Read-only
+# inspection commands (ls/cat/grep/find/git/head/tail/wc/tree/rg/sed/sort/uniq/diff…) are unaffected.
+# git fetch over the network stays available via the separate, host-allowlisted clone_repo path.
+_BASH_STANDALONE_DENY = re.compile(
+    r"(?i)(?:^|[;&|]|&&|\|\||\()\s*"
+    r"(?:env\s+\S+=\S+\s+)*"                                   # skip leading VAR=val assignments
+    r"(?:command\s+|exec\s+|nohup\s+|time\s+|\\)?"             # skip common wrappers
+    r"(?:/\S*/)?"                                              # skip an absolute path prefix (/usr/bin/python3)
+    r"(python|python2|python3|node|nodejs|deno|bun|ruby|perl|php|awk|gawk|lua|luajit|tclsh|Rscript|"
+    r"osascript|groovy|scala|ghc|runghc|"                      # interpreters → arbitrary code execution
+    r"curl|wget|nc|ncat|socat|ssh|scp|sftp|ftp|tftp|telnet|"   # network / egress / exfil binaries
+    r"nslookup|dig|host)"
+    r"(?=$|[\s;&|<>'\"])")                                     # only when it's the command token, not a substring
 # run_bash gets a SCRUBBED env — NEVER {**os.environ}, which would let `env`/`printenv`/`echo $NVIDIA_API_KEY`
 # dump every API key + DB password into the chat answer. Only non-secret shell essentials pass through, so
 # there is simply nothing sensitive in the subprocess environment to leak (the load-bearing secret fix).
 _BASH_ENV = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM",
                                         "SHELL", "USER", "TZ") if k in os.environ}
 _BASH_ENV.update({"GIT_PAGER": "cat", "PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"})
+
+
+def _git_env():
+    """A SCRUBBED env for `git clone` (SEC-034) — NEVER {**os.environ}, which leaks EVERY secret (API
+    keys, DB passwords, encryption keys) into the git subprocess. Only PATH/HOME shell essentials +
+    any GIT_* the host already set pass through; non-interactive + no system/global config + no hooks
+    so a malicious repo can't run a hook or read a credential helper."""
+    env = dict(_BASH_ENV)
+    env.update({k: v for k, v in os.environ.items() if k.startswith("GIT_")})
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo", "GCM_INTERACTIVE": "never",
+                "GIT_CONFIG_NOSYSTEM": "1"})
+    return env
 # Best-effort path confinement on shell=True: refuse commands that reference sensitive SYSTEM paths or
 # common credential files anywhere on the host (true multi-tenant confinement needs a sandbox / BASH off).
 _BASH_PATH_DENY = re.compile(
@@ -163,9 +193,15 @@ def _resolve(rel, root=None):
     real_root = os.path.realpath(root)
     rel = (rel or "").strip().lstrip("/")
     p = os.path.realpath(os.path.join(root, rel)) if rel else real_root
-    if (p == real_root or p.startswith(real_root + os.sep)) and not _is_sensitive(p):
-        return p
-    return None
+    if not (p == real_root or p.startswith(real_root + os.sep)) or _is_sensitive(p):
+        return None
+    # SEC-003: _SKIP_DIRS only suppressed directory WALKING — a DIRECT read/cat of a file INSIDE one
+    # (e.g. .chat_backup/chat_messages.jsonl = global cross-tenant chat, or .cache/.git internals) still
+    # resolved. Reject if ANY component of the in-root path is a skip dir, so those files can never open.
+    inside = os.path.relpath(p, real_root)
+    if inside != "." and any(part in _SKIP_DIRS for part in inside.split(os.sep)):
+        return None
+    return p
 
 
 def _rel(p, root=None):
@@ -484,16 +520,19 @@ def _run_bash(args, trace):
         yield ("__result__", "The shell tool is disabled in this deployment. Use code_search / read_file / "
                              "find_files / trace_calls to inspect the code instead.")
         return
-    if (_BASH_DENY.search(cmd) or _bash_injection(cmd) or _cmd_touches_secret(cmd)
-            or _BASH_PATH_DENY.search(cmd)):
+    if (_BASH_DENY.search(cmd) or _BASH_STANDALONE_DENY.search(cmd) or _bash_injection(cmd)
+            or _cmd_touches_secret(cmd) or _BASH_PATH_DENY.search(cmd)):
         trace.append(("code_bash", "DENIED"))
-        yield ("__result__", f"Refused to run {cmd!r}: it is destructive/system-mutating, references a "
-                             "SECRET file (.env, keys, credentials) or a sensitive system path "
-                             "(/etc, ~/.ssh, ~/.aws, …), or uses shell constructs that can hide a dangerous "
-                             "command (command substitution $()/``, output redirection, pipe-to-interpreter, "
-                             "sudo, installs). This is a READ-ONLY code-analysis terminal scoped to the "
-                             "codebase — use plain inspection: grep, find, cat a SOURCE file, git "
-                             "log/diff/blame, wc, head, tail, ls, tree (a pipe into head/grep/wc is fine).")
+        yield ("__result__", f"Refused to run {cmd!r}: it is destructive/system-mutating, invokes a code "
+                             "INTERPRETER (python/node/ruby/perl/php/awk/lua/Rscript — arbitrary code "
+                             "execution is not allowed) or a NETWORK/egress tool (curl/wget/nc/ssh/scp/"
+                             "dig — no outbound connections), references a SECRET file (.env, keys, "
+                             "credentials) or a sensitive system path (/etc, ~/.ssh, ~/.aws, …), or uses "
+                             "shell constructs that can hide a dangerous command (command substitution "
+                             "$()/``, output redirection, pipe-to-interpreter, sudo, installs). This is a "
+                             "READ-ONLY code-analysis terminal scoped to the codebase — use plain "
+                             "inspection: grep, find, cat a SOURCE file, git log/diff/blame, wc, head, "
+                             "tail, ls, tree (a pipe into head/grep/wc is fine).")
         return
     try:
         # SCRUBBED env (no secrets) — see _BASH_ENV. Never {**os.environ}.
@@ -658,9 +697,10 @@ def _clone_repo(args, trace):
         shutil.rmtree(dest, ignore_errors=True)
     try:
         out = subprocess.run(
-            ["git", "clone"] + _depth_args + [clean_git, dest],
+            # -c core.hooksPath=/dev/null → a cloned repo can NEVER run a hook; scrubbed env (SEC-034).
+            ["git", "-c", "core.hooksPath=/dev/null", "clone"] + _depth_args + [clean_git, dest],
             capture_output=True, text=True, timeout=CLONE_TIMEOUT,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo", "GCM_INTERACTIVE": "never"})
+            env=_git_env())
     except subprocess.TimeoutExpired:
         shutil.rmtree(dest, ignore_errors=True)
         yield ("__result__", f"Clone timed out after {CLONE_TIMEOUT}s — the repo may be very large or the "

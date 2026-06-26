@@ -9,9 +9,12 @@ tool as a sub-second local HTTP RPC, so the agent loop can chain many tool calls
 It is a PURE READ over `atmos_kg` (BRAIN_DB) — it never writes. It is launched on demand by the chat
 server (see server.py `_kg_worker_url`) under BRAIN_PYTHON, bound to 127.0.0.1 only.
 
+Every request must carry `X-Atmos-Internal: $ATMOS_INTERNAL_TOKEN` (inherited from the server) when
+that env var is set; otherwise the worker (bound to 127.0.0.1) trusts loopback. 401 on a bad token.
+
 Protocol (plain JSON, not streamed — steps ride in the response body):
-    GET  /health            -> {"ok":true, "sig":"<nodes-edges-signals>", "embed_ready":bool}
-    POST /tool/{name}        body {"args":{...}, "thread_id": str|null}
+    GET  /health            -> {"ok":true, "sig":"<nodes-edges-signals>", "embed_ready":bool, "db":"<BRAIN_DB>"}
+    POST /tool/{name}        body {"args":{...}, "thread_id": str|null, "want_db": str|null}
         -> {"ok":bool, "result":str, "steps":[{kind,title,detail,...}], "receipt":obj|null, "error":str|null}
 
 `result` = the model-facing string (already embeds the filter recipe so the model cites grounded
@@ -19,12 +22,29 @@ numbers). `steps` = timeline events the server relays into the chat UI. `receipt
 receipt for audit. Every number comes from the EXISTING tools verbatim — zero new analytics here.
 """
 import atexit
+import hmac
 import json
 import os
 import signal
 import threading
 
 _PIDFILE = os.path.expanduser("~/.cache/atmos_kg/kg_worker.pid")
+# The workspace KG database this worker is bound to (BRAIN_DB; defaults to atmos_kg). Surfaced in
+# /health so the server can verify it spawned/reused the worker for the RIGHT workspace.
+_DB_NAME = os.environ.get("BRAIN_DB", "atmos_kg")
+# Shared internal token (inherited from the server via {**os.environ}). When present, every request
+# MUST carry X-Atmos-Internal == this value (hmac.compare_digest). When ABSENT (mis-spawn), we fall
+# back to loopback-only trust rather than hard-breaking the worker.
+_INTERNAL_TOKEN = os.environ.get("ATMOS_INTERNAL_TOKEN", "")
+
+
+def _auth_ok(request):
+    """True if the request is authorized. Requires X-Atmos-Internal == ATMOS_INTERNAL_TOKEN when the
+    token is configured; if no token is set in the env, allow (the worker is bound to 127.0.0.1)."""
+    if not _INTERNAL_TOKEN:
+        return True
+    supplied = request.headers.get("x-atmos-internal") or ""
+    return hmac.compare_digest(str(supplied), _INTERNAL_TOKEN)
 
 
 def _cleanup_pidfile():
@@ -254,10 +274,12 @@ def _h_who_is(args):
     name = (args.get("name") or args.get("entity") or args.get("person") or "").strip()
     if not name:
         return "who_is needs a `name`.", [{"kind": "tool", "title": "who_is", "detail": "missing name"}], None, None
-    esc = name.lower().replace("'", "''")
+    # Bind caller values as query parameters (no f-string interpolation). LIKE wildcards are escaped so
+    # the name is matched literally; ESCAPE declares the escape char to ArcadeDB.
+    like = "%" + name.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     ents = arcade.query(
         "SELECT node_id, label, entity_type FROM kg_nodes WHERE node_type='entity' "
-        f"AND label.toLowerCase() LIKE '%{esc}%' ORDER BY entity_type LIMIT 6")
+        "AND label.toLowerCase() LIKE :name ESCAPE '\\' ORDER BY entity_type LIMIT 6", {"name": like})
     person = next((e for e in ents if e.get("entity_type") == "person"), None) or (ents[0] if ents else None)
     if not person:
         msg = (f"No entity named '{name}' exists in the knowledge graph — they are not a person/company in "
@@ -265,10 +287,10 @@ def _h_who_is(args):
                f"them (and that this isn't a public-web identity lookup).")
         return msg, [{"kind": "search", "title": "Looking up person", "detail": f"'{name}' — not found"}], \
             {"name": name, "found": False}, None
-    enid = person["node_id"].replace("'", "''")
     edges = arcade.query(
         "SELECT predicate, source_signal_id FROM kg_edges "
-        f"WHERE (outV().node_id='{enid}' OR inV().node_id='{enid}') AND source_signal_id IS NOT NULL LIMIT 150")
+        "WHERE (outV().node_id=:enid OR inV().node_id=:enid) AND source_signal_id IS NOT NULL LIMIT 150",
+        {"enid": str(person["node_id"])})
     pred_by = {}
     for e in edges:
         sid = e.get("source_signal_id")
@@ -276,9 +298,11 @@ def _h_who_is(args):
             pred_by[sid] = e.get("predicate") or "linked"
     rows = []
     if pred_by:
-        idlist = ",".join("'" + s.replace("'", "''") + "'" for s in list(pred_by)[:80])
+        sids = list(pred_by)[:80]
+        idparams = {f"s{i}": str(s) for i, s in enumerate(sids)}
+        idlist = ",".join(f":s{i}" for i in range(len(sids)))
         sigs = arcade.query("SELECT signal_id, integration, stream, normalized_text FROM signal_clean "
-                            f"WHERE signal_id IN [{idlist}] LIMIT 80")
+                            f"WHERE signal_id IN [{idlist}] LIMIT 80", idparams)
         for s in sigs:
             txt = (s.get("normalized_text") or "").replace("\n", " ").strip()
             if not txt:                          # skip contentless stubs (user-table rows etc.)
@@ -316,23 +340,36 @@ _HANDLERS = {
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────────────────────
 def _make_app():
-    from fastapi import Body, FastAPI
+    from fastapi import Body, FastAPI, Request
     from fastapi.responses import JSONResponse
     app = FastAPI()
 
     @app.get("/health")
-    def health():
-        return {"ok": KG is not None, "sig": SIG, "embed_ready": EMBED_READY}
+    def health(request: Request):
+        if not _auth_ok(request):
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        # `db` lets the server verify this worker is bound to the workspace KG it expects.
+        return {"ok": KG is not None, "sig": SIG, "embed_ready": EMBED_READY, "db": _DB_NAME}
 
     # SYNC endpoint (not async): FastAPI runs it in a threadpool, so the blocking KG/arcade work +
     # the threading.Lock here serialize tool calls WITHOUT blocking the event loop (an async def
     # holding a sync lock around blocking I/O would stall /health and every other request).
     @app.post("/tool/{name}")
-    def tool(name: str, body: dict = Body(default={})):
+    def tool(name: str, request: Request, body: dict = Body(default={})):
+        if not _auth_ok(request):
+            return JSONResponse({"ok": False, "result": "", "steps": [], "receipt": None,
+                                 "data": None, "error": "unauthorized"}, status_code=401)
+        # Optional workspace-identity guard: if the caller declares which KG db it expects (want_db),
+        # refuse when this worker is bound to a different one (stale/cross-workspace worker reuse).
+        want_db = (body or {}).get("want_db")
+        if want_db and str(want_db) != _DB_NAME:
+            return JSONResponse({"ok": False, "result": "", "steps": [], "receipt": None, "data": None,
+                                 "error": f"db mismatch: worker is on {_DB_NAME!r}, caller wants {want_db!r}"},
+                                status_code=409)
         args = (body or {}).get("args") or {}
         fn = _HANDLERS.get(name)
         if fn is None:
-            return JSONResponse({"ok": False, "result": "", "steps": [], "receipt": None,
+            return JSONResponse({"ok": False, "result": "", "steps": [], "receipt": None, "data": None,
                                  "error": f"unknown tool {name!r}"}, status_code=404)
         try:
             with _LOCK:                       # serialize KG/arcade/field_index access

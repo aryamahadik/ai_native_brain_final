@@ -366,9 +366,13 @@ def _can_see(r):
             return True
         aud = [str(x) for x in (r.get("audience") or [])]
         return (uid in aud) or (bool(oid) and oid == uid)
-    # private — if we can't identify the user (auth off / legacy), don't hide — fail open within the workspace
-    if not uid or not oid:
+    # private — fail open ONLY when we truly can't identify the user (auth off / single-user dev).
+    # If a user IS identified but the page has no owner id, FAIL CLOSED (deny) — never expose a
+    # private page to an arbitrary identified user just because ownership is unattributed.
+    if not uid:
         return True
+    if not oid:
+        return False
     return oid == uid
 
 
@@ -379,8 +383,13 @@ def _is_owner(r):
     owner = r.get("owner") if isinstance(r.get("owner"), dict) else {}
     oid = owner.get("id") or ""
     uid = _current_uid()
-    if not uid or not oid:
+    # Fail open ONLY when the caller is unidentified (auth off / single-user dev). An identified
+    # caller acting on a page with no owner id is NOT the creator → FAIL CLOSED (deny the
+    # owner-only action: visibility change / delete / locked-write).
+    if not uid:
         return True
+    if not oid:
+        return False
     return oid == uid
 
 
@@ -623,11 +632,14 @@ def save_blocks(pid, blocks, rev=None, target=None):
     doesn't match the stored rev, REJECT (return {"conflict":True, ...current...}) so a slow flush can't
     clobber a newer edit. On success the rev increments. Returns {ok, rev, blocks} | {conflict, rev, blocks}."""
     target = ensure_schema(target)
-    # SECURITY: refuse to write a private page the current user doesn't own
+    # SECURITY: refuse to write a private page the current user doesn't own; and refuse to write a
+    # LOCKED (edit-locked) page unless the caller is its owner.
     try:
-        prows = _arcade(f"SELECT visibility, owner FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+        prows = _arcade(f"SELECT visibility, owner, locked FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
         if prows and not _can_see(prows[0]):
             return {"ok": False, "error": "forbidden"}
+        if prows and bool(prows[0].get("locked")) and not _is_owner(prows[0]):
+            return {"ok": False, "error": "locked"}
     except Exception:
         pass
     with _save_lock:
@@ -709,11 +721,33 @@ def list_comments(pid, target=None):
         return []
 
 
+def _comment_can_edit(page_row, comment_row):
+    """A comment is editable/deletable by its AUTHOR or the page OWNER (and the caller must be able to
+    see the page). Fail open only when the caller is unidentified (auth off / dev), matching _is_owner."""
+    if page_row and not _can_see(page_row):
+        return False
+    uid = _current_uid()
+    if not uid:
+        return True   # unidentified caller (auth off) — preserve open-app behavior
+    author = comment_row.get("author") if isinstance(comment_row.get("author"), dict) else {}
+    aid = author.get("id") or ""
+    if aid and aid == uid:
+        return True
+    return bool(page_row) and _is_owner(page_row)
+
+
 def add_comment(pid, text, block_id="", target=None):
     target = ensure_schema(target)
     text = (text or "").strip()[:4000]
     if not text:
         return None
+    # SECURITY: only someone who can SEE the page may comment on it.
+    try:
+        prows = _arcade(f"SELECT visibility, owner, audience FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+        if prows and not _can_see(prows[0]):
+            return None
+    except Exception:
+        pass
     now = _now()
     doc = {"id": f"cm_{uuid.uuid4().hex[:12]}", "page_id": pid, "workspace_id": _active_workspace_id(),
            "block_id": str(block_id or "")[:64], "author": _author(), "text": text, "resolved": False,
@@ -728,6 +762,21 @@ def add_comment(pid, text, block_id="", target=None):
 
 def update_comment(cid, patch, target=None):
     target = ensure_schema(target)
+    # SECURITY: load the comment + its parent page; only the author or the page owner (who can see the
+    # page) may edit it.
+    try:
+        crows = _arcade(f"SELECT FROM {_COMMENTS} WHERE id=:id LIMIT 1", {"id": cid}, target)
+        if not crows:
+            return None
+        crow = crows[0]
+        prows = _arcade(f"SELECT visibility, owner, audience FROM {_PAGES} WHERE id=:id LIMIT 1",
+                        {"id": crow.get("page_id")}, target)
+        prow = prows[0] if prows else {}
+        if not _comment_can_edit(prow, crow):
+            return None
+    except Exception as e:
+        print("[pages] update_comment authz failed:", e)
+        return None
     sets, params = [], {"id": cid, "cup": _now()}
     if "resolved" in patch:
         sets.append("resolved=:cres"); params["cres"] = bool(patch.get("resolved"))
@@ -748,6 +797,16 @@ def update_comment(cid, patch, target=None):
 def delete_comment(cid, target=None):
     target = ensure_schema(target)
     try:
+        # SECURITY: only the comment author or the page owner (who can see the page) may delete it.
+        crows = _arcade(f"SELECT FROM {_COMMENTS} WHERE id=:id LIMIT 1", {"id": cid}, target)
+        if not crows:
+            return False
+        crow = crows[0]
+        prows = _arcade(f"SELECT visibility, owner, audience FROM {_PAGES} WHERE id=:id LIMIT 1",
+                        {"id": crow.get("page_id")}, target)
+        prow = prows[0] if prows else {}
+        if not _comment_can_edit(prow, crow):
+            return False
         _arcade(f"DELETE FROM {_COMMENTS} WHERE id=:id", {"id": cid}, target, kind="command")
         return True
     except Exception as e:

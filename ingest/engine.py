@@ -102,14 +102,31 @@ def _enabled_streams(connection_id):
     return [r for r in rows if r.get("enabled", True)]
 
 
+def _decrypt_creds(creds):
+    """SEC-009: decrypt the SECRET values in a loaded auth_config for in-process request use.
+    Legacy plaintext passes through unchanged (decrypt is a no-op on non-prefixed values);
+    non-secret config keys (prefixed '_', e.g. '_base') are left intact."""
+    if not isinstance(creds, dict):
+        return creds
+    try:
+        from security import secretbox as _sb
+    except Exception:
+        return creds
+    out = {}
+    for k, v in creds.items():
+        out[k] = _sb.decrypt(v) if isinstance(v, str) and not str(k).startswith("_") else v
+    return out
+
+
 def _load_integration_auth(slug):
-    """(integrations-row, credentials-dict) for `slug`. creds come from connections.auth_config."""
+    """(integrations-row, credentials-dict) for `slug`. creds come from connections.auth_config
+    and are DECRYPTED here for use (encrypted at rest by the /connect endpoint, SEC-009)."""
     integ = db.q("SELECT auth_type, api_base_url, pagination FROM integrations WHERE slug = :s LIMIT 1",
                  {"s": slug})
     integ = integ[0] if integ else {}
     conn = db.q("SELECT auth_config FROM connections WHERE integration_slug = :s LIMIT 1", {"s": slug})
     creds = _jload(conn[0].get("auth_config"), {}) if conn else {}
-    return integ, (creds or {})
+    return integ, _decrypt_creds(creds or {})
 
 
 def _ensure_source_snapshot(slug):

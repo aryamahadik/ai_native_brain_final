@@ -5,6 +5,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from security.db_creds import get_arcade_auth
+
 # brain/ lives one level under the project root, where .env sits.
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -16,10 +18,7 @@ load_dotenv(ROOT / ".env")
 # (the chat server), and load_dotenv would otherwise override us back to `atmos`.
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("BRAIN_DB", "atmos_kg")
-ARCADE_AUTH = (
-    os.environ.get("ARCADEDB_USER", "root"),
-    os.environ.get("ARCADEDB_PASSWORD", "playwithdata"),
-)
+ARCADE_AUTH = get_arcade_auth()
 HTTP_TIMEOUT = 30.0
 HTTP_RETRIES = 3          # connection-level retries (not SQL errors)
 HTTP_BACKOFF = 0.5        # seconds, doubled each retry

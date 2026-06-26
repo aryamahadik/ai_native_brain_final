@@ -65,6 +65,9 @@ MODEL_CONTEXT = {
     "gemini-3.1-flash-lite": {"context": 1048576, "reserve": _DEFAULT_RESERVE},
     "minimax-m3":            {"context": 1000000, "reserve": _DEFAULT_RESERVE},
     "step-3.7-flash":        {"context": 262144,  "reserve": _DEFAULT_RESERVE},   # 256K total (input+output summed, verified)
+    "gemma-4-31b":           {"context": 262144,  "reserve": int(os.environ.get("CHAT_GEMMA_RESERVE", "8192"))},   # 256K ctx · 8192 max output
+    "nemotron-3-super":      {"context": 1000000, "reserve": int(os.environ.get("CHAT_NEMOTRON_RESERVE", "32768"))}, # 1M ctx · free-tier output cap 32768
+    "laguna-xs2":            {"context": 262144,  "reserve": int(os.environ.get("CHAT_LAGUNA_RESERVE", "32768"))}, # 256K ctx · 32768 max output
 }
 
 

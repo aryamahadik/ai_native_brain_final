@@ -286,8 +286,11 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     const nonce = `n_${Math.random().toString(36).slice(2)}_${Date.now()}`;
     let body = { ...payload, scope, parent_id: v.id, nonce };
 
-    // E2EE for a secret DM
-    if (v.room && v.room.e2ee && payload.kind === 'text' && payload.content) {
+    // E2EE for a secret DM. SECURITY (SEC-031): encryptForPeers uses only the FIRST
+    // peer key, so it MUST only be used on a single-recipient 1:1 DM. Gate on
+    // room.kind==='dm' — never invoke e2ee on a group room (which has ≥2 members and
+    // would be silently encrypted to just one recipient, dropping it for the rest).
+    if (v.room && v.room.kind === 'dm' && v.room.e2ee && payload.kind === 'text' && payload.content) {
       const keys = peerKeysRef.current[v.id];
       if (keys && keys.length) {
         try {
@@ -334,7 +337,8 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   const onEdit = useCallback(async (mid, content) => {
     const v = viewRef.current;
     let body = content;
-    if (v && v.room && v.room.e2ee) { const keys = peerKeysRef.current[v.id]; if (keys && keys.length) { try { body = await e2ee.encryptForPeers(keys, content); e2eePlainRef.current[mid] = content; setE2eeMap((mp) => ({ ...mp, [mid]: content })); } catch { /* */ } } }
+    // SECURITY (SEC-031): same single-peer constraint as onSend — only e2ee on a 1:1 DM (room.kind==='dm'), never a group room.
+    if (v && v.room && v.room.kind === 'dm' && v.room.e2ee) { const keys = peerKeysRef.current[v.id]; if (keys && keys.length) { try { body = await e2ee.encryptForPeers(keys, content); e2eePlainRef.current[mid] = content; setE2eeMap((mp) => ({ ...mp, [mid]: content })); } catch { /* */ } } }
     try { const m = await api.editMessage(mid, body); setMessages((ms) => ms.map((x) => x.id === mid ? { ...x, ...m } : x)); } catch (e) { toast(e.message, { type: 'error' }); }
   }, []);
   const onDelete = useCallback(async (mid) => { try { await api.deleteMessage(mid); setMessages((ms) => ms.map((m) => m.id === mid ? { ...m, deleted: true, content: '' } : m)); } catch (e) { toast(e.message, { type: 'error' }); } }, []);

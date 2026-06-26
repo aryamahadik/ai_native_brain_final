@@ -33,7 +33,24 @@ FRONTIER_MIN_SURVIVORS = 8   # only spend a 2nd PPR wave if the first recall cam
 
 def _inv_events_cache_path(thread_id):
     """Path of the per-thread cache of an investigation's scoped event records (so a follow-up
-    enumerates EXACTLY what the investigation measured). Shared key with lookup_agent."""
+    enumerates EXACTLY what the investigation measured). Shared key with lookup_agent.
+
+    SECURITY: the thread id is sanitized to a SINGLE safe path component (no '/' or '..' → no path
+    traversal out of the cache dir) and the workspace KG db (BRAIN_DB) is folded into the filename so
+    two workspaces never cross-read each other's cache. The db is sanitized the same way; the legacy
+    flat name (`inv_events_<tid>.json`) is also written for backward-compat by the writer so existing
+    readers (lookup_agent/server) keep resolving the cache without a coordinated change."""
+    if not thread_id:
+        return None
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
+    db = re.sub(r"[^A-Za-z0-9_-]", "_", os.environ.get("BRAIN_DB") or "atmos_kg")[:80] or "atmos_kg"
+    return os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{db}__{safe}.json")
+
+
+def _inv_events_legacy_path(thread_id):
+    """The legacy FLAT cache name (`inv_events_<sanitized-tid>.json`) the existing readers in
+    lookup_agent/server still resolve. Written alongside the db-namespaced path for backward-compat
+    until those readers are db-aware (cross-file dependency — see notes). Tid sanitized identically."""
     if not thread_id:
         return None
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
@@ -44,15 +61,22 @@ def _write_inv_events_cache(records, query):
     """Cache this investigation's scoped event records by thread id (READ_THREAD_ID, set by the
     server when it spawns the run) so a follow-up ('what are those 63 successful events') can list
     exactly them. Best-effort; silent on failure. Keyed per thread so it 'remembers' per chat."""
-    path = _inv_events_cache_path(os.environ.get("READ_THREAD_ID"))
+    tid = os.environ.get("READ_THREAD_ID")
+    path = _inv_events_cache_path(tid)
     if not path or not records:
         return
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"query": query, "records": records[:5000]}, fh, default=str)
-    except Exception:
-        pass
+    payload = {"query": query, "records": records[:5000]}
+    # Write the db-namespaced path (isolation) AND the legacy flat path (so existing readers in
+    # lookup_agent/server keep working until they become db-aware — see notes). Both are best-effort.
+    for p in (path, _inv_events_legacy_path(tid)):
+        if not p:
+            continue
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, default=str)
+        except Exception:
+            pass
 
 
 class Emitter:

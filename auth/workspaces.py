@@ -110,8 +110,14 @@ def switch_workspace(user_id, workspace_id, session_token):
     """Verify membership, then set the session's active workspace."""
     if store.get_membership(user_id, workspace_id) is None:
         raise PermissionError("You are not a member of that workspace.")
+    # SEC-036-auth: fail CLOSED if the target workspace row can't be resolved (deleted/unreadable).
+    # Never bind the session to a workspace whose DB names we can't load — that would route data to
+    # the global atmos fallback. Resolve FIRST; only set the session once we have a real row.
+    target = store.get_workspace_by_id(workspace_id)
+    if target is None or not target.get("db_name"):
+        raise LookupError("That workspace is unavailable.")
     store.set_session_workspace(session_token, workspace_id)
-    return store.get_workspace_by_id(workspace_id)
+    return target
 
 
 def delete_workspace(user_id, workspace_id):

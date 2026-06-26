@@ -18,11 +18,13 @@ from datetime import datetime, timezone, timedelta
 import httpx
 from dotenv import load_dotenv
 
+from security.db_creds import get_arcade_auth
+
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
-ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+ARCADE_AUTH = get_arcade_auth()
 
 # how early (and how late) a scheduled meeting is announced as "ready to start" in the inbox
 MEETING_READY_LEAD_MIN = int(os.environ.get("MEETING_READY_LEAD_MIN", "5"))
@@ -327,9 +329,16 @@ def mark_inbox_read(user_id, ids=None, target=None):
     target = ensure_schema(target)
     try:
         if ids:
-            inlist = ", ".join("'" + str(i).replace("'", "") + "'" for i in ids[:200])
+            capped = list(ids[:200])
+            params = {"u": str(user_id)}
+            keys = []
+            for n, i in enumerate(capped):
+                k = f"id{n}"
+                params[k] = str(i)
+                keys.append(f":{k}")
+            inlist = ", ".join(keys)
             _arcade(f"UPDATE {_INBOX} SET read=true WHERE user_id=:u AND id IN [{inlist}]",
-                    {"u": str(user_id)}, target, kind="command")
+                    params, target, kind="command")
         else:
             _arcade(f"UPDATE {_INBOX} SET read=true WHERE user_id=:u", {"u": str(user_id)}, target, kind="command")
         return True

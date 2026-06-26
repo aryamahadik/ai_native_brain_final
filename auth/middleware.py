@@ -138,6 +138,14 @@ class AuthMiddleware:
             # a direct API call (the frontend already routes such a user to onboarding).
             if not ctx.get("workspace_id") and not _allowed_without_workspace(path):
                 return await _send_json(send, 409, {"detail": "No active workspace", "code": "no_workspace"})
+            # SEC-036-auth: fail CLOSED on the inconsistent state where a workspace IS bound to the
+            # session but its DB name could NOT be resolved (deleted/renamed/unreadable workspace row).
+            # Without this a data route would silently fall back to the GLOBAL atmos (set_active got a
+            # None db_name above) — a cross-tenant leak. deps.resolve normally nulls workspace_id in
+            # this case; this is the defense-in-depth backstop if it ever survives.
+            if (ctx.get("workspace_id") and not ctx.get("db_name")
+                    and not _allowed_without_workspace(path)):
+                return await _send_json(send, 409, {"detail": "Workspace unavailable", "code": "no_workspace"})
 
         try:
             await self.app(scope, receive, send)

@@ -24,6 +24,20 @@ from pydantic import BaseModel
 from . import store, realtime, crypto
 
 try:
+    from security.net_guard import assert_public_url, SsrfError
+except Exception:  # pragma: no cover
+    assert_public_url = None
+
+    class SsrfError(Exception):
+        pass
+
+try:
+    from security.ratelimit import check as _rl_check
+except Exception:  # pragma: no cover
+    def _rl_check(*_a, **_k):
+        return None
+
+try:
     from auth import context as actx
     from auth import deps as adeps
     from auth import store as astore
@@ -291,8 +305,19 @@ def register(app):
         return {"ok": True}
 
     # ── DM + group rooms ──────────────────────────────────────────────────────
+    def _workspace_member_ids():
+        """Set of user ids who are members of the active workspace (the DM/group eligibility set)."""
+        try:
+            return {r.get("id") for r in store.roster() if r.get("id")}
+        except Exception:
+            return set()
+
     @app.post("/api/livechat/dm")
     def lc_open_dm(req: DMIn):
+        # SEC-028-dm: the peer must be a member of THIS workspace — never open a DM to an arbitrary id.
+        members = _workspace_member_ids()
+        if req.peer_id and members and req.peer_id not in members:
+            raise HTTPException(403, "That person is not a member of this workspace")
         room = store.get_or_create_dm(req.peer_id)
         if not room:
             return {"ok": False, "error": "Cannot open DM"}
@@ -301,10 +326,25 @@ def register(app):
 
     @app.post("/api/livechat/groups")
     def lc_create_group(req: GroupIn):
+        # SEC-028-dm: every supplied member must belong to THIS workspace; reject foreign ids.
+        ws_members = _workspace_member_ids()
+        if ws_members:
+            bad = [m for m in (req.member_ids or []) if m and m not in ws_members]
+            if bad:
+                raise HTTPException(403, "One or more people are not members of this workspace")
         seed = None
         if req.forward_message_id:
             src = store.get_message(req.forward_message_id)
             if src and not src.get("e2ee"):
+                # SEC-012: only let the caller forward a message they can actually VIEW — otherwise
+                # forwarding leaks the plaintext of a private channel / DM they aren't a member of.
+                me_id = _me().get("id")
+                if src.get("scope") == "room":
+                    if not store.is_room_member(src.get("parent_id"), me_id):
+                        raise HTTPException(403, "You cannot forward this message")
+                else:
+                    if not store.can_view_channel(src.get("parent_id"), me_id, _is_admin()):
+                        raise HTTPException(403, "You cannot forward this message")
                 seed = {"content": src.get("content") or "", "kind": src.get("kind") or "text",
                         "gif": src.get("gif"), "sticker": src.get("sticker"),
                         "attachments": src.get("attachments") or []}
@@ -369,6 +409,8 @@ def register(app):
 
     @app.post("/api/livechat/messages")
     def lc_send(req: MessageIn):
+        # SEC-030-lc: per-user send rate limit (anti-spam/DoS).
+        _rl_check(f"lc_send:{_wid()}:{_me().get('id') or 'anon'}", 60, 60)
         _guard_scope(req.scope, req.parent_id)
         body = req.dict()
         nonce = body.pop("nonce", "")
@@ -406,6 +448,7 @@ def register(app):
         existing = store.get_message(mid)
         if not existing:
             raise HTTPException(404, "Message not found")
+        _guard_scope(existing.get("scope"), existing.get("parent_id"))
         if existing.get("author_id") != _me().get("id"):
             raise HTTPException(403, "You can only edit your own messages")
         msg = store.edit_message(mid, req.content, req.mentions)
@@ -431,6 +474,7 @@ def register(app):
         existing = store.get_message(mid)
         if not existing:
             raise HTTPException(404, "Message not found")
+        _guard_scope(existing.get("scope"), existing.get("parent_id"))
         msg = store.set_pin(mid, pinned)
         _publish(_recips_for_msg(msg), {"type": "message_update", "message": msg})
         return {"ok": True, "message": msg}
@@ -464,6 +508,7 @@ def register(app):
         existing = store.get_message(mid)
         if not existing:
             raise HTTPException(404, "Message not found")
+        _guard_scope(existing.get("scope"), existing.get("parent_id"))
         reactions = store.add_reaction(mid, req.emoji)
         _publish(_recips_for_msg(existing), {"type": "reaction", "message_id": mid,
                  "reactions": reactions, "scope": existing.get("scope"),
@@ -475,6 +520,7 @@ def register(app):
         existing = store.get_message(mid)
         if not existing:
             return {"ok": True}
+        _guard_scope(existing.get("scope"), existing.get("parent_id"))
         reactions = store.remove_reaction(mid, emoji)
         _publish(_recips_for_msg(existing), {"type": "reaction", "message_id": mid,
                  "reactions": reactions, "scope": existing.get("scope"),
@@ -502,6 +548,8 @@ def register(app):
     async def lc_upload(file: UploadFile = File(...),
                         is_spoiler: str = Form("false")):
         wid = _wid()
+        # SEC-030-lc: per-user upload rate limit (anti-spam/DoS on disk).
+        _rl_check(f"lc_upload:{wid}:{_me().get('id') or 'anon'}", 30, 60)
         data = await file.read()
         if len(data) > _MAX_UPLOAD:
             raise HTTPException(413, f"File too large (max {_MAX_UPLOAD // (1024*1024)} MB)")
@@ -617,6 +665,8 @@ def register(app):
     # ── link unfurl (SSRF-guarded) ───────────────────────────────────────────────────
     @app.get("/api/livechat/unfurl")
     async def lc_unfurl(url: str = Query("")):
+        # SEC-030-lc: per-user unfurl rate limit (each call is a server-side outbound fetch).
+        _rl_check(f"lc_unfurl:{_wid()}:{_me().get('id') or 'anon'}", 60, 60)
         info = await _unfurl(url)
         return {"embed": info}
 
@@ -720,15 +770,48 @@ def _is_public_host(host):
         return False
 
 
+def _assert_unfurl_safe(u):
+    """Validate a URL/redirect hop is a public http(s) target. Prefers the shared SSRF guard
+    (validates resolved IPs + ipv6/decimal-ip bypasses); falls back to the local host check."""
+    if assert_public_url is not None:
+        assert_public_url(u)  # raises SsrfError on anything internal/blocked
+        return
+    p = urlparse(u)
+    if p.scheme not in ("http", "https") or not p.hostname or not _is_public_host(p.hostname):
+        raise SsrfError("url is not a public http(s) target")
+
+
 async def _unfurl(url):
     try:
         p = urlparse(url)
         if p.scheme not in ("http", "https") or not p.hostname:
             return None
-        if not _is_public_host(p.hostname):
+        # SEC-013: do NOT let httpx follow redirects blindly — a public seed URL can redirect to an
+        # internal host (169.254.169.254, 127.0.0.1, …). Follow hop-by-hop and re-validate EACH
+        # Location before fetching it.
+        from urllib.parse import urljoin
+        current = url
+        r = None
+        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as cli:
+            for _hop in range(4):
+                try:
+                    _assert_unfurl_safe(current)
+                except SsrfError:
+                    return None
+                r = await cli.get(current, headers={"User-Agent": "Mozilla/5.0 atmos-unfurl"})
+                if r.is_redirect or r.status_code in (301, 302, 303, 307, 308):
+                    loc = r.headers.get("location")
+                    if not loc:
+                        break
+                    current = urljoin(current, loc)
+                    continue
+                break
+            else:
+                return None  # too many redirects
+        if r is None:
             return None
-        async with httpx.AsyncClient(timeout=5, follow_redirects=True, max_redirects=3) as cli:
-            r = await cli.get(url, headers={"User-Agent": "Mozilla/5.0 atmos-unfurl"})
+        url = current  # reflect the final (validated) URL in the embed
+        p = urlparse(url)
         ctype = r.headers.get("content-type", "")
         if "text/html" not in ctype:
             if ctype.startswith("image/"):

@@ -15,11 +15,13 @@ import httpx
 from pathlib import Path
 from dotenv import load_dotenv
 
+from security.db_creds import get_arcade_auth
+
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
-ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+ARCADE_AUTH = get_arcade_auth()
 _CAL = "calendar_events"
 _CAP = int(os.environ.get("ACT_AVAIL_CAP", "4000"))
 

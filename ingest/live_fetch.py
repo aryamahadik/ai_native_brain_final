@@ -22,6 +22,7 @@ this module only yields raw records.
 """
 import json
 import os
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -32,6 +33,44 @@ LIVE_TIMEOUT = float(os.environ.get("INGEST_LIVE_TIMEOUT", "20"))
 LIVE_MAX_PAGES = int(os.environ.get("INGEST_LIVE_MAX_PAGES", "20"))
 LIVE_MAX_RECORDS = int(os.environ.get("INGEST_LIVE_MAX_RECORDS", "2000"))
 LIVE_PAGE_SIZE = int(os.environ.get("INGEST_LIVE_PAGE_SIZE", "100"))
+
+
+def _host_of(url):
+    try:
+        return (urlsplit((url or "").strip()).hostname or "").lower().rstrip(".")
+    except Exception:
+        return ""
+
+
+def _vetted_host(host, catalog_base):
+    """True if `host` is the integration's catalog host or a subdomain of it. When the catalog
+    declares no host (nothing to vet against) we cannot prove the target is the integration, so
+    return False (caller then withholds auth)."""
+    cat_host = _host_of(catalog_base)
+    if not cat_host or not host:
+        return False
+    return host == cat_host or host.endswith("." + cat_host)
+
+
+def assert_request_url_safe(url, catalog_base, *, require_vetted_host=True):
+    """SEC-010: guard a server-side outbound request URL.
+
+    (1) reject any non-public / SSRF target (loopback, metadata, private, file://) and
+    (2) when `require_vetted_host`, require the URL host to be the integration's KNOWN catalog
+        host (or a subdomain) — so a user-supplied base override can't redirect the request (and
+        the attached Bearer) to an attacker-controlled host.
+
+    Returns True if the host is vetted, False if it's a public-but-unvetted host (caller should
+    then withhold the Authorization/auth so credentials are never sent off-host). Raises
+    SsrfError on a non-public / malformed target."""
+    from security.net_guard import assert_public_url
+    assert_public_url(url)                 # raises SsrfError on private/loopback/metadata/non-http
+    host = _host_of(url)
+    vetted = _vetted_host(host, catalog_base)
+    if require_vetted_host and not vetted:
+        from security.net_guard import SsrfError
+        raise SsrfError(f"host '{host}' is not the integration's known API host")
+    return vetted
 
 # A few well-known headers some APIs require beyond plain auth (kept tiny + honest).
 _EXTRA_HEADERS = {
@@ -132,6 +171,14 @@ def test_connection(slug, creds, integ):
     base = _fill(resolve_base(base_tmpl, creds, creds.get("_base")), ctx)
     if not base:
         return {"live": False, "status_code": None, "message": "No API base URL for this integration."}
+    # SEC-010: vet the (possibly user-overridden) base against the integration's known catalog host
+    # + SSRF. An unsafe / off-host base is rejected before any authenticated request goes out.
+    cat_base = integ.get("api_base_url")
+    try:
+        assert_request_url_safe(base, cat_base, require_vetted_host=True)
+    except Exception as e:
+        return {"live": False, "status_code": None,
+                "message": f"Refusing to test an untrusted base URL ({type(e).__name__})."}
     fmt = probe[1].get("format") if probe else None
     if fmt:                                               # export-style streams have dedicated handlers
         gen = {"amplitude_export": lambda: _amplitude_export(base, creds),
@@ -150,19 +197,25 @@ def test_connection(slug, creds, integ):
     try:
         if probe and imeta.get("graphql"):
             r = httpx.post(base, headers=headers, auth=auth, json={"query": probe[1].get("graphql")},
-                           timeout=LIVE_TIMEOUT, follow_redirects=True)
+                           timeout=LIVE_TIMEOUT, follow_redirects=False)   # SEC-010: no redirects
         elif probe:
             ctx["stream"] = probe[0]
             endpoint = _fill(probe[1].get("endpoint") or "", ctx).lstrip("/")
             url = f"{base.rstrip('/')}/{endpoint}"
+            # SEC-010: the endpoint is appended to the vetted base; re-confirm the final URL is safe.
+            try:
+                assert_request_url_safe(url, cat_base, require_vetted_host=True)
+            except Exception as e:
+                return {"live": False, "status_code": None,
+                        "message": f"Refusing to test an untrusted URL ({type(e).__name__})."}
             if (probe[1].get("method") or "GET").upper() == "POST":
                 r = httpx.post(url, headers=headers, auth=auth, json=probe[1].get("body"),
-                               timeout=LIVE_TIMEOUT, follow_redirects=True)
+                               timeout=LIVE_TIMEOUT, follow_redirects=False)
             else:
                 r = httpx.get(url, headers=headers, auth=auth, params=dict(probe[1].get("params") or {}),
-                              timeout=LIVE_TIMEOUT, follow_redirects=True)
+                              timeout=LIVE_TIMEOUT, follow_redirects=False)
         else:
-            r = httpx.get(base, headers=headers, auth=auth, timeout=LIVE_TIMEOUT, follow_redirects=True)
+            r = httpx.get(base, headers=headers, auth=auth, timeout=LIVE_TIMEOUT, follow_redirects=False)
     except Exception as e:                              # network / DNS / TLS
         return {"live": False, "status_code": None, "message": f"Could not reach the API ({type(e).__name__})."}
     sc = r.status_code
@@ -331,6 +384,13 @@ def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
     base = _fill(resolve_base(base_tmpl, creds, creds.get("_base")), ctx)
     if not base:
         raise RuntimeError(f"live fetch needs a base URL for {slug}")
+    # SEC-010: vet the (possibly user-overridden) base — reject SSRF + require the integration's
+    # known catalog host so the stored Bearer can never be sent to an attacker host.
+    cat_base = integ.get("api_base_url")
+    try:
+        assert_request_url_safe(base, cat_base, require_vetted_host=True)
+    except Exception as e:
+        raise RuntimeError(f"live fetch {slug}/{stream}: unsafe base URL ({e})")
     headers, auth = _headers_for(slug, imeta, integ, creds)
 
     # analytics export APIs (non-JSON: ZIP/gzip/JSONL) have dedicated handlers
@@ -376,18 +436,27 @@ def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
     pagination = (spec.get("pagination") or integ.get("pagination") or "").lower()
     emitted, page = 0, 0
     next_url, next_cursor = url, None
-    with httpx.Client(timeout=LIVE_TIMEOUT, follow_redirects=True) as client:
+    # SEC-010: redirects are NOT followed (a 30x could point at an internal host); each next_url
+    # (incl. server-supplied Link-header pages) is re-validated, and auth is sent ONLY to the
+    # vetted integration host.
+    with httpx.Client(timeout=LIVE_TIMEOUT, follow_redirects=False) as client:
         while next_url and page < LIVE_MAX_PAGES and emitted < LIVE_MAX_RECORDS:
             page += 1
+            try:
+                hop_vetted = assert_request_url_safe(next_url, cat_base, require_vetted_host=True)
+            except Exception as e:
+                raise RuntimeError(f"live fetch {slug}/{stream}: unsafe request URL ({e})")
+            req_auth = auth if hop_vetted else None
+            req_headers = headers if hop_vetted else {}
             p = dict(params)
             if "starting_after" in pagination and next_cursor:
                 p["starting_after"] = next_cursor
             if "page" in pagination and "cursor" not in pagination and "link" not in pagination:
                 p["page"] = page
             if method == "POST":
-                r = client.post(next_url, headers=headers, auth=auth, json=body)
+                r = client.post(next_url, headers=req_headers, auth=req_auth, json=body)
             else:
-                r = client.get(next_url, headers=headers, auth=auth, params=p)
+                r = client.get(next_url, headers=req_headers, auth=req_auth, params=p)
             if r.status_code >= 400:
                 raise RuntimeError(f"live fetch {slug}/{stream} HTTP {r.status_code}: {r.text[:80]}")
             try:

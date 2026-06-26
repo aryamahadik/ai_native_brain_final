@@ -49,17 +49,19 @@ def _del(qfn, cmdfn, table, where, params=None, vertex=False):
 
 
 def _del_in(qfn, cmdfn, table, field, ids):
-    """Delete rows whose `field` is in `ids`, chunked with safe literal lists (UUIDs)."""
+    """Delete rows whose `field` is in `ids`, chunked. The id list is BOUND as a parameter
+    (`field IN :ids`) rather than concatenated into the SQL string (SEC-036), so no value can
+    break out of the literal. The _SAFE_ID filter is kept as defense-in-depth."""
     safe = [i for i in ids if isinstance(i, str) and _SAFE_ID.match(i)]
     total = 0
     for i in range(0, len(safe), _CHUNK):
         part = safe[i:i + _CHUNK]
-        lit = "[" + ",".join("'" + x + "'" for x in part) + "]"
-        where = f"{field} IN {lit}"
-        n = _count(qfn, table, where)
+        where = f"{field} IN :ids"
+        params = {"ids": part}
+        n = _count(qfn, table, where, params)
         if n:
             try:
-                cmdfn(f"DELETE FROM `{table}` WHERE {where}")
+                cmdfn(f"DELETE FROM `{table}` WHERE {where}", params)
                 total += n
             except Exception:
                 pass

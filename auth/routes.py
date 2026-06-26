@@ -19,6 +19,28 @@ from . import roles as roles_mod
 from . import deps
 from . import google as goog
 
+# SEC-027 / SEC-030-auth: route signup/login/forgot through the consistent process-wide limiter
+# (in addition to the existing per-(email,ip) brute-force limiter + account locks) to bound the
+# Argon2-hashing DoS. check() raises HTTPException(429) when the (ip+email)-keyed budget is exceeded.
+# NOTE: this limiter is in-process (single uvicorn worker today); a multi-worker deploy needs a
+# shared store (Redis / atmos_auth) — see auth/security.py SEC-027 comment.
+import os as _os
+from security.ratelimit import check as _rl_check
+
+# Argon2-hashing-bound budgets for the auth-credential endpoints (env-overridable).
+_AUTH_RL_LIMIT = int(_os.environ.get("AUTH_HASH_RL_MAX", "20"))
+_AUTH_RL_WINDOW = int(_os.environ.get("AUTH_HASH_RL_WINDOW", "300"))   # seconds
+
+
+def _auth_rl(request: Request, scope: str, email: str = ""):
+    """Imperative ip+email rate-limit guard for credential endpoints (raises 429). Bounds Argon2 DoS.
+    Best-effort: a limiter hiccup must never take down auth, so a non-429 error is swallowed."""
+    try:
+        ip = request.client.host if request and request.client else "unknown"
+    except Exception:
+        ip = "unknown"
+    _rl_check(f"{scope}:{ip}:{(email or '').strip().lower()}", _AUTH_RL_LIMIT, _AUTH_RL_WINDOW)
+
 try:
     import activity as _activity   # per-workspace activity log (best-effort; never breaks a route)
 except Exception:                  # pragma: no cover
@@ -270,6 +292,8 @@ def _err(status, detail):
 @router.post("/api/auth/signup")
 def signup(req: SignupReq, request: Request):
     email = sec.normalize_email(req.email)
+    # SEC-030-auth: bound Argon2-hashing DoS (signup hashes a password) — ip+email keyed.
+    _auth_rl(request, "signup", email)
     if not sec.valid_email(email):
         return _err(400, "Please enter a valid email address.")
     pw_problem = sec.password_problem(req.password)
@@ -288,6 +312,9 @@ def signup(req: SignupReq, request: Request):
 def login(req: LoginReq, request: Request):
     email = sec.normalize_email(req.email)
     ip, ua = _client(request)
+    # SEC-030-auth: consistent process-wide limiter on top of the per-(email,ip) brute-force counter,
+    # bounding the Argon2 verify DoS. ip+email keyed.
+    _auth_rl(request, "login", email)
     rl_key = f"login:{email}:{ip}"
     if sec.rate_limited(rl_key):
         return _err(429, "Too many attempts. Please wait a few minutes and try again.")
@@ -432,6 +459,8 @@ def google_callback(request: Request):
 def forgot(req: ForgotReq, request: Request):
     email = sec.normalize_email(req.email)
     ip, _ = _client(request)
+    # SEC-030-auth: bound the per-request work (token mint + email send) — ip+email keyed.
+    _auth_rl(request, "forgot", email)
     if sec.rate_limited(f"forgot:{email}:{ip}"):
         return JSONResponse({"ok": True})   # still generic
     user = store.get_user_by_email(email)
@@ -440,7 +469,8 @@ def forgot(req: ForgotReq, request: Request):
         token = store.create_reset_token(user["id"])
         delivered, _ = mailer.send_password_reset(email, token)
         if not delivered and mailer.dev_links_enabled():
-            dev_link = f"{mailer.APP_URL}/?reset_token={token}"   # dev-only surface (no SMTP, non-prod)
+            # SEC-026: token in the URL FRAGMENT (#…) — kept out of Referer / logs; frontend reads the hash.
+            dev_link = f"{mailer.APP_URL}/#reset_token={token}"   # dev-only surface (no SMTP, non-prod)
     # ALWAYS generic — never reveal whether the account exists.
     out = {"ok": True, "message": "If that email is registered, a reset link has been sent."}
     if dev_link:
@@ -498,7 +528,7 @@ def request_email_change(req: EmailChangeReq, ctx=Depends(deps.require_user)):
         token = store.create_email_change_token(user["id"], new_email)
         delivered, _ = mailer.send_email_change(new_email, token)
         if not delivered and mailer.dev_links_enabled():
-            dev_link = f"{mailer.APP_URL}/?email_change_token={token}"
+            dev_link = f"{mailer.APP_URL}/#email_change_token={token}"   # SEC-026: token in fragment
     out = {"ok": True, "message": "If that address is available, a confirmation link has been sent."}
     if dev_link:
         out["dev_email_change_link"] = dev_link
@@ -848,6 +878,8 @@ def switch_workspace(req: SwitchWsReq, ctx=Depends(deps.require_user)):
         ws.switch_workspace(ctx["user_id"], req.workspace_id, ctx["token"])
     except PermissionError as e:
         return _err(403, str(e))
+    except LookupError as e:                       # SEC-036-auth: unresolvable workspace → fail closed
+        return _err(404, str(e))
     return JSONResponse(_session_payload(ctx["user_id"], req.workspace_id))
 
 
@@ -1222,7 +1254,7 @@ def invite_member(req: InviteReq, ctx=Depends(deps.require_user)):
                                           inviter=(ctx.get("user") or {}).get("name"), seat_type=seat_type)
     dev_link = None
     if not delivered and mailer.dev_links_enabled():
-        dev_link = f"{mailer.APP_URL}/?invite_token={token}"
+        dev_link = f"{mailer.APP_URL}/#invite_token={token}"   # SEC-026: token in fragment
     _act("team.invited", title=f"Invited {email}", category="team",
          detail=("Max seat" if seat_type == "chat" else "Power seat"), actor=ctx.get("user"),
          target_type="member", target_label=email, meta={"role": role, "seat_type": seat_type})

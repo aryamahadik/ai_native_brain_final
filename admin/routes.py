@@ -13,11 +13,20 @@ from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from auth import deps as auth_deps, store as auth_store
+from auth import deps as auth_deps, store as auth_store, security as auth_sec
 from billing import plans as plans_mod
+from security.ratelimit import rate_limit
 from . import deps, store, metrics, audit, roles as admin_roles
 
 router = APIRouter()
+
+# SEC-036-admin: mutating admin endpoints are rate-limited per client IP (in addition to the
+# session/permission gate) to blunt scripted abuse / credential-stuffing-style hammering of the
+# back-office. Generous enough that legitimate console use is never throttled.
+_ADMIN_MUTATE_RL = Depends(rate_limit("admin_mutate", limit=60, window=60))
+# SEC-016/017: impersonation is high-value — a much tighter limit + short session/token TTL.
+_ADMIN_IMPERSONATE_RL = Depends(rate_limit("admin_impersonate", limit=10, window=60))
+_IMPERSONATE_TTL = int(os.environ.get("ADMIN_IMPERSONATE_TTL", "120"))  # seconds (token AND session)
 
 
 def _err(status, detail):
@@ -179,14 +188,26 @@ def user_detail(user_id: str, admin=Depends(deps.require_perm("view_users"))):
 
 @router.post("/api/admin/users/{user_id}/profile")
 def update_profile(user_id: str, req: ProfileReq, request: Request,
-                   admin=Depends(deps.require_perm("edit_users"))):
+                   admin=Depends(deps.require_perm("edit_users")), _rl=_ADMIN_MUTATE_RL):
     g = _guard_target_admin(admin, user_id, action="edit");
     if g: return g
     before = store.user_360(user_id)
     if not before:
         return _err(404, "User not found")
+    # SEC-015: a non-super admin must hold manage_admins to flip email_verified, and may NEVER set an
+    # account's email into ADMIN_BOOTSTRAP_EMAILS (that auto-grants super_admin at login → self-escalation).
+    is_super = admin["admin_role"] == "super_admin"
+    if req.email_verified is not None and not is_super and not admin_roles.can(admin["admin_role"], "manage_admins"):
+        return _err(403, "Changing the email-verified flag requires the manage_admins permission.")
+    if req.email is not None and not is_super:
+        e = auth_sec.normalize_email(req.email)
+        if e in deps._bootstrap_emails():
+            return _err(403, "Only a Super Admin can set an account's email to a bootstrap address.")
     try:
-        store.update_profile(user_id, name=req.name, email=req.email, email_verified=req.email_verified)
+        store.update_profile(user_id, name=req.name, email=req.email, email_verified=req.email_verified,
+                             actor=admin)
+    except store.ProfileForbidden as e:
+        return _err(403, str(e))
     except ValueError as e:
         return _err(400, str(e))
     _audit(admin, request, "user.profile_updated", target_type="user", target_id=user_id,
@@ -198,7 +219,7 @@ def update_profile(user_id: str, req: ProfileReq, request: Request,
 
 @router.post("/api/admin/users/{user_id}/status")
 def set_status(user_id: str, req: StatusReq, request: Request,
-               admin=Depends(deps.require_perm("suspend_users"))):
+               admin=Depends(deps.require_perm("suspend_users")), _rl=_ADMIN_MUTATE_RL):
     g = _guard_target_admin(admin, user_id, action="suspend or ban");
     if g: return g
     if req.status not in store.VALID_STATUSES:
@@ -218,7 +239,7 @@ def set_status(user_id: str, req: StatusReq, request: Request,
 
 @router.delete("/api/admin/users/{user_id}")
 def delete_user(user_id: str, req: DeleteReq, request: Request,
-                admin=Depends(deps.require_perm("delete_users"))):
+                admin=Depends(deps.require_perm("delete_users")), _rl=_ADMIN_MUTATE_RL):
     if user_id == admin["id"]:
         return _err(400, "You can't delete your own account here.")
     g = _guard_target_admin(admin, user_id, action="delete");
@@ -237,7 +258,7 @@ def delete_user(user_id: str, req: DeleteReq, request: Request,
 
 @router.post("/api/admin/users/{user_id}/revoke-sessions")
 def revoke_sessions(user_id: str, request: Request,
-                    admin=Depends(deps.require_perm("manage_sessions"))):
+                    admin=Depends(deps.require_perm("manage_sessions")), _rl=_ADMIN_MUTATE_RL):
     g = _guard_target_admin(admin, user_id);
     if g: return g
     store.revoke_sessions(user_id)
@@ -248,7 +269,7 @@ def revoke_sessions(user_id: str, request: Request,
 
 @router.post("/api/admin/users/{user_id}/reset-link")
 def reset_link(user_id: str, request: Request,
-               admin=Depends(deps.require_perm("manage_sessions"))):
+               admin=Depends(deps.require_perm("manage_sessions")), _rl=_ADMIN_MUTATE_RL):
     if not auth_store.get_user_by_id(user_id):
         return _err(404, "User not found")
     g = _guard_target_admin(admin, user_id, action="reset the password of")
@@ -256,13 +277,17 @@ def reset_link(user_id: str, request: Request,
     link = store.issue_reset_link(user_id)
     _audit(admin, request, "user.reset_link", target_type="user", target_id=user_id,
            target_label=_target_label(user_id), title="Issued a password-reset link")
-    return {"ok": True, "reset_link": link}
+    # SEC-017: the raw reset token is returned ONLY in the JSON body of this authenticated, audited,
+    # permission-gated, rate-limited admin call (it is never logged or placed in a server-side URL the
+    # browser navigates). The token itself is single-use + time-boxed by auth.store.create_reset_token.
+    # `sensitive` flags the field so callers/clients treat it as a secret (don't persist/echo).
+    return {"ok": True, "reset_link": link, "sensitive": True}
 
 
 # ── plan / discounts / limits ────────────────────────────────────────────────
 @router.post("/api/admin/users/{user_id}/plan")
 def set_plan(user_id: str, req: PlanReq, request: Request,
-             admin=Depends(deps.require_perm("manage_plans"))):
+             admin=Depends(deps.require_perm("manage_plans")), _rl=_ADMIN_MUTATE_RL):
     if not auth_store.get_user_by_id(user_id):
         return _err(404, "User not found")
     g = _guard_billing_target(admin, user_id);
@@ -283,7 +308,7 @@ def set_plan(user_id: str, req: PlanReq, request: Request,
 
 @router.post("/api/admin/users/{user_id}/discount")
 def set_discount(user_id: str, req: DiscountReq, request: Request,
-                 admin=Depends(deps.require_perm("manage_discounts"))):
+                 admin=Depends(deps.require_perm("manage_discounts")), _rl=_ADMIN_MUTATE_RL):
     if not auth_store.get_user_by_id(user_id):
         return _err(404, "User not found")
     g = _guard_billing_target(admin, user_id);
@@ -303,7 +328,7 @@ def set_discount(user_id: str, req: DiscountReq, request: Request,
 
 @router.delete("/api/admin/users/{user_id}/discount")
 def clear_discount(user_id: str, request: Request,
-                   admin=Depends(deps.require_perm("manage_discounts"))):
+                   admin=Depends(deps.require_perm("manage_discounts")), _rl=_ADMIN_MUTATE_RL):
     g = _guard_billing_target(admin, user_id);
     if g: return g
     store.clear_discount(user_id)
@@ -314,7 +339,7 @@ def clear_discount(user_id: str, request: Request,
 
 @router.post("/api/admin/users/{user_id}/limits")
 def set_limits(user_id: str, req: LimitsReq, request: Request,
-               admin=Depends(deps.require_perm("manage_limits"))):
+               admin=Depends(deps.require_perm("manage_limits")), _rl=_ADMIN_MUTATE_RL):
     if not auth_store.get_user_by_id(user_id):
         return _err(404, "User not found")
     g = _guard_billing_target(admin, user_id);
@@ -333,7 +358,7 @@ def set_limits(user_id: str, req: LimitsReq, request: Request,
 
 @router.post("/api/admin/users/{user_id}/features")
 def set_features(user_id: str, req: FeaturesReq, request: Request,
-                 admin=Depends(deps.require_perm("manage_limits"))):
+                 admin=Depends(deps.require_perm("manage_limits")), _rl=_ADMIN_MUTATE_RL):
     if not auth_store.get_user_by_id(user_id):
         return _err(404, "User not found")
     g = _guard_billing_target(admin, user_id);
@@ -354,7 +379,7 @@ def set_features(user_id: str, req: FeaturesReq, request: Request,
 
 @router.post("/api/admin/users/{user_id}/credits")
 def grant_credits(user_id: str, req: CreditReq, request: Request,
-                  admin=Depends(deps.require_perm("manage_discounts"))):
+                  admin=Depends(deps.require_perm("manage_discounts")), _rl=_ADMIN_MUTATE_RL):
     if not auth_store.get_user_by_id(user_id):
         return _err(404, "User not found")
     g = _guard_billing_target(admin, user_id);
@@ -370,7 +395,7 @@ def grant_credits(user_id: str, req: CreditReq, request: Request,
 # ── notes / tags / admin ─────────────────────────────────────────────────────
 @router.post("/api/admin/users/{user_id}/notes")
 def add_note(user_id: str, req: NoteReq, request: Request,
-             admin=Depends(deps.require_perm("view_users"))):
+             admin=Depends(deps.require_perm("view_users")), _rl=_ADMIN_MUTATE_RL):
     if not (req.body or "").strip():
         return _err(400, "Empty note")
     notes = store.add_note(user_id, req.body, actor=admin)
@@ -380,7 +405,7 @@ def add_note(user_id: str, req: NoteReq, request: Request,
 
 
 @router.delete("/api/admin/users/{user_id}/notes/{note_id}")
-def delete_note(user_id: str, note_id: str, request: Request, admin=Depends(deps.require_perm("view_users"))):
+def delete_note(user_id: str, note_id: str, request: Request, admin=Depends(deps.require_perm("view_users")), _rl=_ADMIN_MUTATE_RL):
     store.delete_note(note_id, user_id=user_id)   # scoped: a note id only deletes if it belongs to this user
     _audit(admin, request, "user.note_deleted", target_type="user", target_id=user_id,
            target_label=_target_label(user_id), title="Deleted an internal note")
@@ -388,7 +413,7 @@ def delete_note(user_id: str, note_id: str, request: Request, admin=Depends(deps
 
 
 @router.post("/api/admin/users/{user_id}/tags")
-def set_tags(user_id: str, req: TagsReq, request: Request, admin=Depends(deps.require_perm("edit_users"))):
+def set_tags(user_id: str, req: TagsReq, request: Request, admin=Depends(deps.require_perm("edit_users")), _rl=_ADMIN_MUTATE_RL):
     tags = store.set_tags(user_id, req.tags)
     _audit(admin, request, "user.tags_set", target_type="user", target_id=user_id,
            target_label=_target_label(user_id), title="Updated tags", after={"tags": tags})
@@ -397,7 +422,7 @@ def set_tags(user_id: str, req: TagsReq, request: Request, admin=Depends(deps.re
 
 @router.post("/api/admin/users/{user_id}/admin")
 def set_admin(user_id: str, req: AdminReq, request: Request,
-              admin=Depends(deps.require_perm("manage_admins"))):
+              admin=Depends(deps.require_perm("manage_admins")), _rl=_ADMIN_MUTATE_RL):
     if not auth_store.get_user_by_id(user_id):
         return _err(404, "User not found")
     if user_id == admin["id"] and not req.is_admin:
@@ -411,12 +436,25 @@ def set_admin(user_id: str, req: AdminReq, request: Request,
 
 
 # ── impersonation (magic link; super-admin / impersonate perm) ───────────────
-_IMPERSONATE = {}   # one-time token -> (session_token, expires)
+# one-time token -> dict(session_token, target_id, target_email, admin_id, admin_sid, expires)
+_IMPERSONATE = {}
+
+
+def _admin_session_id(admin):
+    """The issuing admin's session id (sha256 of its cookie token) — the binding subject for SEC-017."""
+    tok = (admin or {}).get("token")
+    if tok:
+        try:
+            return auth_sec.sha256_hex(tok)
+        except Exception:
+            pass
+    sess = (admin or {}).get("session") or {}
+    return sess.get("id") if isinstance(sess, dict) else None
 
 
 @router.post("/api/admin/users/{user_id}/impersonate")
 def impersonate(user_id: str, request: Request,
-                admin=Depends(deps.require_perm("impersonate_users"))):
+                admin=Depends(deps.require_perm("impersonate_users")), _rl=_ADMIN_IMPERSONATE_RL):
     u = auth_store.get_user_by_id(user_id)
     if not u:
         return _err(404, "User not found")
@@ -429,29 +467,68 @@ def impersonate(user_id: str, request: Request,
     if mems:
         default_ws = mems[0][1]["id"]
     session_token = auth_store.create_session(user_id, workspace_id=default_ws, ip="impersonation", ua="admin-impersonation")
+    # SEC-016: attribute the minted session to the issuing admin and time-box it to a SHORT TTL (not
+    # the 30-day default) so an impersonation session can't quietly persist.
+    store.stamp_impersonation_session(session_token, admin_id=admin["id"], ttl_seconds=_IMPERSONATE_TTL)
     ott = secrets.token_urlsafe(24)
     now = time.time()
     # GC expired one-time tokens so the map can't grow unbounded if a link is never opened.
-    for k in [k for k, (_, exp) in _IMPERSONATE.items() if exp < now]:
+    for k in [k for k, rec in list(_IMPERSONATE.items()) if rec["expires"] < now]:
         _IMPERSONATE.pop(k, None)
-    _IMPERSONATE[ott] = (session_token, now + 300)
+    # SEC-017: bind the one-time token to the ISSUING admin's session id; short TTL (shares the
+    # impersonation TTL). begin re-checks that the caller presents the SAME admin session.
+    _IMPERSONATE[ott] = {
+        "session_token": session_token, "target_id": user_id, "target_email": u.get("email"),
+        "admin_id": admin["id"], "admin_sid": _admin_session_id(admin), "expires": now + _IMPERSONATE_TTL,
+    }
     base = os.environ.get("ADMIN_API_URL", "http://localhost:8000").rstrip("/")
     _audit(admin, request, "user.impersonated", target_type="user", target_id=user_id,
-           target_label=u.get("email"), title="Started impersonation session")
-    return {"ok": True, "begin_url": f"{base}/api/admin/impersonate/begin?token={ott}"}
+           target_label=u.get("email"), title="Issued an impersonation link")
+    return {"ok": True, "begin_url": f"{base}/api/admin/impersonate/begin?token={ott}", "sensitive": True}
 
 
 @router.get("/api/admin/impersonate/begin")
-def impersonate_begin(token: str):
+def impersonate_begin(token: str, request: Request):
     """Single-use: sets the session cookie to the impersonated session and redirects to the app.
-    Open in a SEPARATE browser profile/incognito — it replaces the shared API session cookie."""
-    rec = _IMPERSONATE.pop(token, None)
-    if not rec or rec[1] < time.time():
-        return _err(400, "This impersonation link has expired.")
+    Open in a SEPARATE browser profile/incognito — it replaces the shared API session cookie.
+
+    SEC-017: the one-time token is bound to the ISSUING admin's session — the same admin (same session
+    cookie) must open it. This stops a leaked link/token (URL in logs/history) being redeemed by anyone
+    else. SEC-016: the begin (session-assumed) event is audited with the admin as actor."""
     from auth import security as sec
+    rec = _IMPERSONATE.pop(token, None)
+    if not rec or rec["expires"] < time.time():
+        return _err(400, "This impersonation link has expired.")
+    # SEC-017 re-check: the link is BOUND to the issuing admin's session. The documented flow opens it
+    # in a separate/incognito profile that carries NO session cookie — that is allowed (the token is the
+    # only secret there). What we REFUSE is redemption by a DIFFERENT authenticated session: if the
+    # caller presents a session cookie that is neither the issuing admin's session nor the impersonation
+    # session it would set, reject — this blocks another logged-in admin/user redeeming a leaked token.
+    bound_sid = rec.get("admin_sid")
+    if bound_sid:
+        ctx = auth_deps.get_auth(request)
+        caller_tok = (ctx or {}).get("token")
+        if caller_tok:
+            try:
+                caller_sid = sec.sha256_hex(caller_tok)
+            except Exception:
+                caller_sid = None
+            if caller_sid and caller_sid != bound_sid:
+                # Re-arm within the original short TTL so the issuing admin can still redeem it correctly.
+                if rec["expires"] >= time.time():
+                    _IMPERSONATE[token] = rec
+                return _err(403, "This impersonation link is bound to the admin who created it. "
+                                 "Open it in a clean/incognito profile, or while signed in as that admin.")
+    # Audit the assumption with the issuing admin as the actor (SEC-016 attribution).
+    ip, ua = deps.client_meta(request)
+    audit.record("user.impersonation_begin",
+                 actor={"id": rec.get("admin_id"), "admin_role": ""},
+                 target_type="user", target_id=rec.get("target_id"),
+                 target_label=rec.get("target_email"), title="Assumed impersonation session",
+                 category="user", ip=ip, ua=ua)
     app_url = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
     resp = RedirectResponse(url=app_url, status_code=302)
-    sec.set_session_cookie(resp, rec[0])
+    sec.set_session_cookie(resp, rec["session_token"])
     return resp
 
 
@@ -464,7 +541,7 @@ def get_plans(admin=Depends(deps.require_perm("view_billing"))):
 
 @router.post("/api/admin/plans/{plan_key}")
 def set_plan_override(plan_key: str, req: PlanOverrideReq, request: Request,
-                      admin=Depends(deps.require_perm("edit_catalog"))):
+                      admin=Depends(deps.require_perm("edit_catalog")), _rl=_ADMIN_MUTATE_RL):
     if plan_key not in plans_mod.PLANS:
         return _err(404, "Unknown plan")
     before = store.effective_plan(plan_key)
@@ -480,7 +557,7 @@ def set_plan_override(plan_key: str, req: PlanOverrideReq, request: Request,
 
 @router.delete("/api/admin/plans/{plan_key}")
 def reset_plan_override(plan_key: str, request: Request,
-                        admin=Depends(deps.require_perm("edit_catalog"))):
+                        admin=Depends(deps.require_perm("edit_catalog")), _rl=_ADMIN_MUTATE_RL):
     after = store.reset_plan_override(plan_key)
     _audit(admin, request, "catalog.plan_reset", category="billing", target_type="plan",
            target_id=plan_key, target_label=plan_key, title=f"Reset the {plan_key} plan to defaults")
@@ -518,7 +595,7 @@ def get_announcements(admin=Depends(deps.require_perm("view_users"))):
 
 @router.post("/api/admin/announcements")
 def create_announcement(req: AnnouncementReq, request: Request,
-                        admin=Depends(deps.require_perm("broadcast"))):
+                        admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
     aid = store.create_announcement(title=req.title, body=req.body, level=req.level,
                                     active=req.active, actor=admin)
     _audit(admin, request, "platform.announcement", category="platform", target_type="announcement",
@@ -527,7 +604,7 @@ def create_announcement(req: AnnouncementReq, request: Request,
 
 
 @router.post("/api/admin/announcements/{aid}/toggle")
-def toggle_announcement(aid: str, request: Request, admin=Depends(deps.require_perm("broadcast"))):
+def toggle_announcement(aid: str, request: Request, admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
     anns = {a["id"]: a for a in store.list_announcements()}
     cur = anns.get(aid)
     if not cur:
@@ -537,7 +614,7 @@ def toggle_announcement(aid: str, request: Request, admin=Depends(deps.require_p
 
 
 @router.delete("/api/admin/announcements/{aid}")
-def delete_announcement(aid: str, request: Request, admin=Depends(deps.require_perm("broadcast"))):
+def delete_announcement(aid: str, request: Request, admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
     store.delete_announcement(aid)
     _audit(admin, request, "platform.announcement_deleted", category="platform",
            target_type="announcement", target_id=aid, title="Deleted an announcement")
@@ -550,7 +627,7 @@ def get_settings(admin=Depends(deps.require_perm("view_users"))):
 
 
 @router.post("/api/admin/settings")
-def set_setting(req: SettingReq, request: Request, admin=Depends(deps.require_perm("manage_settings"))):
+def set_setting(req: SettingReq, request: Request, admin=Depends(deps.require_perm("manage_settings")), _rl=_ADMIN_MUTATE_RL):
     settings = store.set_setting(req.key, req.value)
     _audit(admin, request, "platform.setting_changed", category="platform", target_type="setting",
            target_id=req.key, target_label=req.key, title=f"Changed setting: {req.key}",
