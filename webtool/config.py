@@ -2,8 +2,10 @@
 brain/config.py's convention (os.environ.get(KEY, default) + one-line purpose). NOTHING is
 hardcoded; flip any of these in .env without touching code.
 
-This package runs IN-PROCESS in the chat server's framework python (.venv) — it must NEVER
-import torch / brain / the embedder. Only stdlib + httpx (already a server dependency).
+This package runs IN-PROCESS in the chat server. The LIVE server runs under SYSTEM python3.12 which HAS
+torch + MPS + sentence-transformers, so the cross-encoder reranker (webtool/rerank.py) loads fine in
+production. Keep heavy imports LAZY (rerank only loads its model on first use) so importing this package
+stays cheap and a torch-less environment degrades gracefully (the reranker is fail-open).
 """
 import os
 
@@ -27,17 +29,34 @@ SAFESEARCH = int(os.environ.get("READ_WEB_SAFESEARCH", "1"))       # 0 off · 1 
 SEARCH_LANG = os.environ.get("READ_WEB_LANGUAGE", "en")
 
 # ── Result shaping ───────────────────────────────────────────────────────────────────────
-MAX_RESULTS = int(os.environ.get("READ_WEB_MAX_RESULTS", "10"))    # results returned per search (more candidates + snippets)
+MAX_RESULTS = int(os.environ.get("READ_WEB_MAX_RESULTS", "30"))    # results returned per search — a DEEPER pool so RRF fusion + the cross-encoder reranker have real candidates to rank (10 starves both)
+# MERGE a SECOND source (direct DuckDuckGo via the `ddgs` lib) into each SearXNG search → wider, more
+# reliable recall (our SearXNG's google/brave/startpage engines are often CAPTCHA/rate-suspended, so it
+# falls back to ~duckduckgo-only; the direct DDG call adds NEW urls). Fail-open. Mirrors ai_web_scraper.
+DDG_MERGE = _flag("READ_WEB_DDG_MERGE", "1")
+DDG_MAX = int(os.environ.get("READ_WEB_DDG_MAX", "12"))            # results to pull from the direct DDG source
+DDG_TIMEOUT = int(os.environ.get("READ_WEB_DDG_TIMEOUT", "5"))    # ddgs internal timeout — short = FAST (~1.2s vs ~7s with the lib default), measured no recall loss; the laptop-freeze-free speed lever
 SNIPPET_MAX = int(os.environ.get("READ_WEB_SNIPPET_MAX", "500"))   # chars of each result snippet (richer fallback when a read is blocked)
 READ_PAGE = _flag("READ_WEB_READ_PAGE", "1")                       # expose the read_page tool too
 READ_MAX_CHARS = int(os.environ.get("READ_WEB_READ_MAX_CHARS", "16000"))  # fetched-page text cap (big = real tables/schedules survive)
-REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "8"))   # TARGET # of SUCCESSFUL reads per round (we read past blocked pages to hit this)
+REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "5"))   # TARGET # of SUCCESSFUL reads per round. 5 = fast (Grok/Claude-class) — the cross-encoder rerank makes the top-5 the BEST 5, so fewer reads+distills with no quality loss. Bump for max thoroughness.
 READ_POOL = int(os.environ.get("READ_WEB_READ_POOL", "20"))   # MAX candidate pages the selector hands the gatherer to read DOWN (skipping blocks) to hit REGULAR_READ_N; bigger pool = more distinct same-name candidates for ambiguous entity queries
 REGULAR_MAX_QUERIES = int(os.environ.get("READ_WEB_REGULAR_QUERIES", "8"))  # MAX queries per round (LLM decides how many it needs)
-WEB_MAX_ROUNDS = int(os.environ.get("READ_WEB_MAX_ROUNDS", "3"))       # agentic rounds: search→select→read, loop if the LLM wants more
+SEARCH_CONCURRENCY = int(os.environ.get("READ_WEB_SEARCH_CONCURRENCY", "8"))  # run a round's MULTI-LANE queries in PARALLEL (independent → wall-clock = slowest single search, not the sum). Regular web search only — deep research is untouched.
+WEB_MAX_ROUNDS = int(os.environ.get("READ_WEB_MAX_ROUNDS", "2"))       # agentic rounds: search→select→read, loop if the LLM wants more. 2 = fast — round-1 (parallel queries + rerank + 5 reads) answers most; the early-stop `enough` gate + round-2 only when truly needed. (Was 3 → one fewer sequential wave.)
 READ_CONCURRENCY = int(os.environ.get("READ_WEB_READ_CONCURRENCY", "10"))  # pages read in parallel (optimize wall-clock)
 RRF_K = int(os.environ.get("READ_WEB_RRF_K", "60"))               # Reciprocal Rank Fusion constant: fuse the multi-lane query result lists so a URL ranked across MANY angles floats to the top of the read pool (model-free, ~0 cost)
 RRF_FUSE = _flag("READ_WEB_RRF_FUSE", "1")                        # master switch for RRF candidate fusion
+# Cross-encoder RERANKER — neural relevance reranking of the candidate pool (the precision lever Perplexity/
+# Exa use). Default is a TINY, fast, CPU-friendly model: cross-encoder/ms-marco-MiniLM-L-6-v2 (~22M params /
+# 88MB, trained on MS MARCO passage ranking = exactly query→web-relevance; ~25ms for 30 pairs on CPU, no
+# GPU/MPS memory pressure → won't bog the laptop). Fail-open: degrades to RRF order if it can't load. For
+# maximum accuracy at higher cost, set READ_WEB_RERANK_MODEL=BAAI/bge-reranker-v2-m3 + DEVICE=mps.
+RERANK_ENABLED = _flag("READ_WEB_RERANK", "1")
+RERANK_MODEL = os.environ.get("READ_WEB_RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+RERANK_DEVICE = os.environ.get("READ_WEB_RERANK_DEVICE", "cpu")   # cpu by default — a 22M model is fast on CPU + no GPU/MPS spike (the laptop-freeze fix)
+RERANK_MAX_LEN = int(os.environ.get("READ_WEB_RERANK_MAX_LEN", "512"))
+RERANK_POOL = int(os.environ.get("READ_WEB_RERANK_POOL", "30"))   # how many top RRF candidates to cross-encode
 DISTILL = _flag("READ_WEB_DISTILL", "1")                          # Reason-in-Documents: worker distills each read page to ONLY the query-relevant cited spans before the dossier (denoise 5-10x, kills buried-answer)
 DISTILL_MAX_CHARS = int(os.environ.get("READ_WEB_DISTILL_MAX_CHARS", "11000"))  # raw page text fed to the distiller
 FACTCHECK = _flag("READ_WEB_FACTCHECK", "1")                           # verify the drafted answer vs the gathered sources

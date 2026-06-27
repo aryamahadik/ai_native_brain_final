@@ -16,7 +16,7 @@ import json
 import re
 import time
 
-from . import config, providers, search
+from . import config, providers, search, rerank
 from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, READ_SELECT_SYSTEM, SYNTH_DATA_INSTRUCTION,
                      CITATION_INSTRUCTION, PAGE_DISTILL_SYSTEM, FACTCHECK_SYSTEM, today_line, route_hint)
 
@@ -360,11 +360,14 @@ def _convo_context(msgs, max_turns=6, max_chars=2000):
     return ("\n".join(lines))[-max_chars:]
 
 
-def _frame_search_queries(wspec, query, context=""):
+def _frame_search_queries(wspec, query, context="", force_search=False):
     """ONE worker call: decide whether a web search is needed + frame the queries. DECONTEXTUALIZES a
     follow-up against `context` (resolves pronouns to the real subject) so 'his more posts' searches
-    'Jay Patil the VC's posts', NEVER 'his posts'. LLM decides HOW MANY (1 simple … N broad)."""
-    if _NO_SEARCH_RX.search(query or ""):
+    'Jay Patil the VC's posts', NEVER 'his posts'. LLM decides HOW MANY (1 simple … N broad).
+
+    force_search: the ROUTER already decided this turn is `web`, so the search is AUTHORITATIVE — never
+    let the meta/capability regex veto it, and ALWAYS seed at least one query (even a 1-2 word subject)."""
+    if not force_search and _NO_SEARCH_RX.search(query or ""):
         return []                                           # meta/capability/self or explicit "don't search"
     user = today_line() + "\n\n"
     if context:
@@ -382,11 +385,12 @@ def _frame_search_queries(wspec, query, context=""):
         # The worker (free-tier mistral) can return an EMPTY/garbled response when rate-limited → no
         # queries → the search silently never runs. But the ROUTER already decided a web search IS
         # needed here, so NEVER skip it: fall back to searching the user's raw query (SearXNG works).
-        if not qs and len((query or "").split()) >= 3:
-            return [query]
+        # When force_search (router said web), seed even a 1-2 word subject ('Claude pricing').
+        if not qs and (force_search or len((query or "").split()) >= 3):
+            return [query] if (query or "").strip() else []
         return qs
     except Exception:                                       # noqa: BLE001 — on a worker error, search the raw query
-        return [query] if len((query or "").split()) >= 3 else []
+        return [query] if (force_search or len((query or "").split()) >= 3) and (query or "").strip() else []
 
 
 def _pick_read(sources, k):
@@ -449,33 +453,45 @@ def _safe_read(url):
         return {"ok": False, "url": url, "error": f"{type(e).__name__}: {str(e)[:100]}"}
 
 
-def _gather(wspec, msgs, trace, dossier):
+def _gather(wspec, msgs, trace, dossier, force_search=False):
     """AGENTIC gather (Claude/GPT-style), the fix for shallow search. The worker LLM decides HOW MANY
     queries the question needs, then — given the results — SELECTS the most relevant pages to read (by
     relevance, not rank), reads them CONCURRENTLY, and decides whether to dig ANOTHER round. Yields the
-    live timeline (query → sources → reads). Empty dossier = no web search was needed."""
-    from concurrent.futures import ThreadPoolExecutor
+    live timeline (query → sources → reads). Empty dossier = no web search was needed.
+
+    force_search: when the chat router routed this turn to `web`, the search is AUTHORITATIVE — frame
+    always seeds a query (never vetoed by the meta-regex or a rate-limited empty frame)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     query = next((m["content"] for m in reversed(msgs) if m.get("role") == "user"), "")
     context = _convo_context(msgs)                           # so the planner resolves 'his/that/those' → real subject
     dspec = providers.decision_spec()                        # stronger model for plan/select; bulk stays on worker
-    queries = _frame_search_queries(dspec, query, context)   # LLM decides the count (1..N), decontextualized
+    queries = _frame_search_queries(dspec, query, context, force_search)   # LLM decides the count (1..N), decontextualized
     if not queries:
         return                                              # greeting / own-data / capability → no search
     all_results, by_url, read_urls = [], {}, set()
     rounds = max(1, config.WEB_MAX_ROUNDS)
     for rnd in range(rounds):
-        # SEARCH this round's MULTI-LANE queries, keeping each lane's RANKED list for fusion
+        # SEARCH this round's MULTI-LANE queries IN PARALLEL — the lanes are independent, so wall-clock =
+        # the SLOWEST single search, not the SUM. Emit every query step up front (Claude-style "searching N
+        # things at once"), run them concurrently, then stream each lane's sources as it lands. RRF fusion
+        # is order-independent, so completion-order collection is safe.
         round_lists = []
         for q in queries:
-            key = f"Web search · {q[:64]}"
-            yield {"type": "step", "step": {"kind": "web_query", "title": key, "detail": q, "query": q}}
-            res = search.web_search(q, config.MAX_RESULTS)
-            trace.append(("search", f"{q[:40]!r}->{res.get('count', 0)}"))
-            yield {"type": "step", "step": {"kind": "web_sources", "title": key, "query": q,
-                                            "count": res.get("count", 0), "sources": res.get("results", []),
-                                            "error": res.get("error")}}
-            round_lists.append(res.get("results", []))
-            dossier.append(_fmt_search(res))
+            yield {"type": "step", "step": {"kind": "web_query", "title": f"Web search · {q[:64]}", "detail": q, "query": q}}
+        with ThreadPoolExecutor(max_workers=max(1, min(len(queries), config.SEARCH_CONCURRENCY))) as ex:
+            futs = {ex.submit(search.web_search, q, config.MAX_RESULTS): q for q in queries}
+            for fut in as_completed(futs):
+                q = futs[fut]
+                try:
+                    res = fut.result()
+                except Exception as e:                          # noqa: BLE001 — one lane failing never sinks the round
+                    res = {"results": [], "count": 0, "error": f"{type(e).__name__}"}
+                trace.append(("search", f"{q[:40]!r}->{res.get('count', 0)}"))
+                yield {"type": "step", "step": {"kind": "web_sources", "title": f"Web search · {q[:64]}", "query": q,
+                                                "count": res.get("count", 0), "sources": res.get("results", []),
+                                                "error": res.get("error")}}
+                round_lists.append(res.get("results", []))
+                dossier.append(_fmt_search(res))
         # RRF-FUSE the lanes → an AGREEMENT-RANKED pool (a URL found across many angles floats up), then
         # merge into the candidate pool in fused order so _select_reads sees corroborated pages first.
         fused = search.rrf_fuse(round_lists, config.RRF_K) if config.RRF_FUSE else [s for lst in round_lists for s in lst]
@@ -483,8 +499,12 @@ def _gather(wspec, msgs, trace, dossier):
             u = s.get("url")
             if u and u not in by_url:
                 by_url[u] = s; all_results.append(s)
-        # SELECT a ranked CANDIDATE POOL worth reading (LLM, by relevance) + whether another round is needed
+        # SELECT a ranked CANDIDATE POOL worth reading (LLM, by relevance) + whether another round is needed.
+        # NEURAL RERANK first: a cross-encoder (bge-reranker-v2-m3) scores each candidate's true relevance to
+        # the query so the LLM selector — and the read budget — see the most relevant pages, not just the
+        # most keyword-/agreement-ranked. Fail-open (degrades to RRF order). The precision lever Perplexity uses.
         unread = [r for r in all_results if r.get("url") and r["url"] not in read_urls]
+        unread = rerank.rerank(query, unread, top_k=config.RERANK_POOL)
         candidates, enough, more = _select_reads(dspec, query, unread)
         candidates = [c for c in candidates if c.get("url") and c["url"] not in read_urls]
         # READ DOWN the candidate list until we hit REGULAR_READ_N *successful* reads — a blocked page
@@ -607,9 +627,33 @@ def _synth_messages(msgs, dossier, reads=None):
     # The SYNTHESIS model has NO tools — it answers ONLY from the gathered data. Strip WEB_SYSTEM (the
     # tool instructions) from the system message so the model can't think it has web_search/read_page
     # and emit a fake 'read_page(...)' tool-call as text (the leak), or refuse with 'I can't browse'.
-    for m in out:
-        if m.get("role") == "system" and WEB_SYSTEM.strip() in (m.get("content") or ""):
-            m["content"] = (m["content"].replace(WEB_SYSTEM, "").replace(WEB_SYSTEM.strip(), "")).strip()
+    # SOURCE-OF-TRUTH OVERRIDE — the base system prompt (CHAT_SYSTEM_PROMPT) tells the model to answer
+    # 'general/public knowledge' from its OWN training. In the web-synth turn that rule FIGHTS the gathered
+    # dossier: for a definition / model-spec / pricing / release-date question the model treats it as
+    # 'general knowledge', answers from STALE training, and can flatly DENY a real new product exists
+    # (the 'Claude Opus 4.8 doesn't exist, my cutoff is …' failure). This override DOMINATES that clause for
+    # the synth turn: a search just ran → the gathered data IS the source of truth, fresher than training.
+    _GROUNDING_OVERRIDE = (
+        "\n\n[WEB-SEARCH MODE — SOURCE-OF-TRUTH OVERRIDE] A live web search JUST ran for THIS turn and the "
+        "results are included with my message below. You MUST answer from that gathered web data — it is your "
+        "source of truth here. This OVERRIDES any earlier instruction about answering 'general/public "
+        "knowledge' from your own knowledge: even for a definition, a product/model spec, pricing, benchmarks, "
+        "a release date, or anything that feels like 'general knowledge', answer from the gathered data, NOT "
+        "from memory. The data is CURRENT and FRESHER than your training. If it describes a product, model, "
+        "version, company, or release your training does not recognize, TRUST THE DATA — it is real and newer "
+        "than what you know. NEVER claim the subject 'does not exist' / 'isn't a real model or version', NEVER "
+        "contradict the sources from memory, and NEVER mention or rely on a training cutoff. When the sources "
+        "state a fact, report it confidently."
+    )
+    sys_msgs = [m for m in out if m.get("role") == "system"]
+    for m in sys_msgs:
+        c = (m.get("content") or "")
+        if WEB_SYSTEM.strip() in c:
+            m["content"] = (c.replace(WEB_SYSTEM, "").replace(WEB_SYSTEM.strip(), "")).strip()
+    if sys_msgs:
+        sys_msgs[-1]["content"] = (sys_msgs[-1]["content"] + _GROUNDING_OVERRIDE).strip()
+    else:
+        out.insert(0, {"role": "system", "content": _GROUNDING_OVERRIDE.strip()})
     no_tools = ("\n\nYou have NO tools here — the search is already DONE and the results are below. "
                 "Answer the user's request DIRECTLY from this data. NEVER write a tool call (no "
                 "'read_page(...)', no '<tool_call>', no 'let me fetch/open/read…') and NEVER say you "
@@ -644,10 +688,10 @@ def _factcheck(wspec, query, dossier, answer):
         return []
 
 
-def _run_two_tier(spec, msgs, trace):
+def _run_two_tier(spec, msgs, trace, force_search=False):
     wspec = providers.worker_spec()
     dossier = []
-    yield from _gather(wspec, msgs, trace, dossier)
+    yield from _gather(wspec, msgs, trace, dossier, force_search)
     if not dossier:                                # nothing to search (greeting / own-data) → answer normally
         yield from _stream_answer(spec, msgs)
         return
@@ -709,26 +753,29 @@ def _run_two_tier(spec, msgs, trace):
             yield {"type": "__no_seen_footer__"}
 
 
-def _run(spec, msgs, trace):
+def _run(spec, msgs, trace, force_search=False):
     """Worker tier (mistral gather → selected-model answer) when enabled; else the single-tier loop."""
     if config.use_worker():
-        yield from _run_two_tier(spec, msgs, trace)
+        yield from _run_two_tier(spec, msgs, trace, force_search)
     else:
         yield from _run_single(spec, msgs, trace)
 
 
 # ── public entry ──────────────────────────────────────────────────────────────────────────────
-def stream_web_chat(spec, msgs, last_user, thread_id=None):
+def stream_web_chat(spec, msgs, last_user, thread_id=None, force_search=False):
     """Run the web-research loop for one chat turn. Yields SSE-shaped event dicts; ends with
     {type:'done'}. If the model errors BEFORE producing any answer text, re-raises so the caller
-    can fall back to a plain (non-web) stream — chat never breaks."""
+    can fall back to a plain (non-web) stream — chat never breaks.
+
+    force_search=True when the chat ROUTER routed this turn to the `web` lane — makes the search
+    authoritative so a correctly-routed web query can NEVER silently no-op into a stale-memory answer."""
     msgs2 = _augment_system(msgs)
     trace = []
     produced = False
     skip_seen_footer = False     # set when the two-tier path emitted its own closed-set (read-keyed) footer
     sources, seen = [], set()
     try:
-        for ev in _run(spec, msgs2, trace):
+        for ev in _run(spec, msgs2, trace, force_search):
             if ev.get("type") == "__no_seen_footer__":          # internal signal — do NOT forward as SSE
                 skip_seen_footer = True
                 continue

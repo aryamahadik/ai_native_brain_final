@@ -51,7 +51,11 @@ load_dotenv(Path(__file__).parent / ".env")
 os.environ.setdefault("ATMOS_INTERNAL_TOKEN", secrets.token_urlsafe(32))
 
 import memory  # chat memory layer (long-term facts + case-file seam); self-contained
-import webtool  # web-search tool for the picked chat model (SearXNG; new self-contained package)
+import webtool  # web-search tool for the picked chat model (SearXNG + DDG + cross-encoder reranker)
+try:
+    webtool.rerank.warm()  # background-load the cross-encoder reranker so the first web turn isn't slowed
+except Exception:
+    pass
 import auth.context as _auth_ctx  # per-request active-workspace DB routing (set by AuthMiddleware)
 import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
 import products  # per-workspace Product entities (container that owns a product's data; coverage toggles)
@@ -8958,7 +8962,7 @@ def chat_complete(req: CompleteReq):
                                                        thread_id=req.thread_id, cancel=cancel_ev):
                     if ev.get("type") == "route_single":
                         # the planner judged this trivial → don't waste a research team; single-pass it
-                        for sev in webtool.stream_web_chat(spec, msgs, last_user, thread_id=req.thread_id):
+                        for sev in webtool.stream_web_chat(spec, msgs, last_user, thread_id=req.thread_id, force_search=True):
                             if sev.get("type") == "done":
                                 continue
                             if sev.get("type") == "content" and sev.get("delta"):
@@ -9483,7 +9487,9 @@ def chat_complete(req: CompleteReq):
         # normal chat instead of breaking the turn.
         if route_web and webtool.web_enabled() and grounded is None:
             try:
-                for ev in webtool.stream_web_chat(spec, msgs, last_user, thread_id=req.thread_id):
+                # the ROUTER routed this turn to `web` → make the search AUTHORITATIVE (force_search): a
+                # correctly-routed web query can never silently no-op into a stale-memory/hallucinated answer.
+                for ev in webtool.stream_web_chat(spec, msgs, last_user, thread_id=req.thread_id, force_search=True):
                     if ev.get("type") == "done":
                         continue   # canonical done is emitted below
                     if ev.get("type") == "content" and ev.get("delta"):

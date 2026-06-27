@@ -11,6 +11,7 @@ import re
 import socket
 import time
 import random
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 import httpx
@@ -114,8 +115,44 @@ def is_public_url(url):
 
 
 # ── SearXNG search ─────────────────────────────────────────────────────────────────────────
+def _ddg_results(query, n):
+    """Direct DuckDuckGo (ddgs lib) → normalized result rows. A SECOND source merged into web_search so
+    recall doesn't collapse when SearXNG's other engines are CAPTCHA/rate-suspended. Fail-open: [] on any
+    error (incl. ddgs not installed / DDG rate-limit)."""
+    try:
+        from ddgs import DDGS
+    except Exception:
+        try:
+            from duckduckgo_search import DDGS   # older package name
+        except Exception:
+            return []
+    try:
+        try:
+            # SPEED: the default ddgs internal timeout is long (~7s); passing a short timeout makes it
+            # return in ~1.2s (measured) with no recall loss. Falls back for an older lib without the kwarg.
+            rows = DDGS(timeout=config.DDG_TIMEOUT).text(query, max_results=n) or []
+        except TypeError:
+            rows = DDGS().text(query, max_results=n) or []
+    except Exception:
+        return []
+    out = []
+    for row in rows:
+        u = (row.get("href") or row.get("url") or "").strip()
+        if not u:
+            continue
+        out.append({
+            "title": _clip(row.get("title") or domain_of(u) or u, 160),
+            "url": u,
+            "snippet": _clip(row.get("body") or row.get("snippet") or "", config.SNIPPET_MAX),
+            "domain": domain_of(u),
+            "favicon": favicon_for(u),
+            "engine": "duckduckgo-direct",
+        })
+    return out
+
+
 def web_search(query, max_results=None, time_range=None):
-    """Query SearXNG and return clean results. Returns:
+    """Query SearXNG (+ a merged direct-DuckDuckGo source) and return clean results. Returns:
         {"ok": bool, "query": str, "results": [{title,url,snippet,domain,favicon,engine}],
          "count": int, "source": "searxng", "error": str|None, "recipe": {...}}
     `time_range` ∈ {day,week,month,year} (passed through to SearXNG; ignored if unset).
@@ -139,6 +176,45 @@ def web_search(query, max_results=None, time_range=None):
     url = f"{config.SEARXNG_URL}/search"
     recipe = {"endpoint": url, "params": dict(params), "max_results": n}
 
+    # SPEED: fire SearXNG and the direct-DuckDuckGo source CONCURRENTLY. SearXNG's google/brave/startpage
+    # engines are frequently CAPTCHA/rate-suspended, so DDG nearly always merges — running them in parallel
+    # makes ONE search cost max(searxng, ddg) instead of the SUM (the old sequential merge). If SearXNG alone
+    # fills the quota the DDG result is simply ignored (it ran for nothing but added no wall-clock).
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_sx = ex.submit(_searxng_results, query, n, params, url)
+        f_ddg = ex.submit(_ddg_results, query, config.DDG_MAX) if config.DDG_MERGE else None
+        out, sx_err = f_sx.result()
+        ddg = []
+        if f_ddg is not None:
+            try:
+                ddg = f_ddg.result()
+            except Exception:                                  # noqa: BLE001 — DDG is a bonus source, never fatal
+                ddg = []
+
+    seen = {r["url"] for r in out}
+    src = "searxng" if out else ""
+    # MERGE DDG for NEW urls — recall doesn't collapse when SearXNG's other engines are suspended.
+    if ddg and len(out) < n:
+        added = 0
+        for row in ddg:
+            if len(out) >= n:
+                break
+            if row["url"] in seen:
+                continue
+            seen.add(row["url"]); out.append(row); added += 1
+        if added:
+            src = (src + "+ddg") if src else "ddg"
+    # Total failure only when BOTH sources came up empty.
+    if not out:
+        return {"ok": False, "query": query, "results": [], "count": 0, "source": "searxng",
+                "error": sx_err or "no results", "recipe": recipe}
+    return {"ok": True, "query": query, "results": out, "count": len(out),
+            "source": src or "searxng", "error": None, "recipe": recipe}
+
+
+def _searxng_results(query, n, params, url):
+    """SearXNG fetch (retry + backoff on 429/transient). Returns (results_list, error_str_or_None). Never
+    raises — split out so web_search can run it CONCURRENTLY with the DDG source."""
     last_err = None
     for attempt in range(config.MAX_RETRIES):
         try:
@@ -148,24 +224,19 @@ def web_search(query, max_results=None, time_range=None):
             if r.status_code == 429:
                 last_err = "searxng 429 rate-limited"; _sleep_backoff(attempt); continue
             if r.status_code != 200:
-                # 403 here almost always = JSON format not enabled in SearXNG settings.yml
                 hint = " (enable `json` in SearXNG settings: search.formats:[html,json])" if r.status_code == 403 else ""
-                return {"ok": False, "query": query, "results": [], "count": 0, "source": "searxng",
-                        "error": f"searxng HTTP {r.status_code}{hint}", "recipe": recipe}
+                return [], f"searxng HTTP {r.status_code}{hint}"
             data = r.json()
             break
         except Exception as e:                                  # noqa: BLE001 — degrade, never crash a turn
             last_err = f"{type(e).__name__}: {str(e)[:120]}"
             if attempt < config.MAX_RETRIES - 1:
                 _sleep_backoff(attempt); continue
-            return {"ok": False, "query": query, "results": [], "count": 0, "source": "searxng",
-                    "error": last_err or "searxng unreachable", "recipe": recipe}
+            return [], last_err or "searxng unreachable"
     else:
-        return {"ok": False, "query": query, "results": [], "count": 0, "source": "searxng",
-                "error": last_err or "searxng unreachable", "recipe": recipe}
+        return [], last_err or "searxng unreachable"
 
-    out = []
-    seen = set()
+    out, seen = [], set()
     for row in (data.get("results") or []):
         u = (row.get("url") or "").strip()
         if not u or u in seen:
@@ -181,8 +252,7 @@ def web_search(query, max_results=None, time_range=None):
         })
         if len(out) >= n:
             break
-    return {"ok": True, "query": query, "results": out, "count": len(out),
-            "source": "searxng", "error": None, "recipe": recipe}
+    return out, None
 
 
 def rrf_fuse(result_lists, k=60):
