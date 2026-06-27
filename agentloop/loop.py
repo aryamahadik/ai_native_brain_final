@@ -389,8 +389,15 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
             st["contents"].append({"role": "model", "parts": [{"text": text}]})  # next user-nudge alternates
     else:
         messages = list(msgs)
-        ntools = registry.nvidia_tools(tool_names)
-        _turn_fn = providers.stream_turn_mistral if provider == "mistral" else providers.stream_turn_nvidia
+        ntools = registry.nvidia_tools(tool_names)        # OpenAI tool schema (NVIDIA/Mistral/OpenRouter share it)
+        # Route by provider. OpenRouter (nemotron/gemma/laguna) is OpenAI-compatible → its own streamer; without
+        # this an openrouter spec hit stream_turn_nvidia → 404 → "the tools hit an error" (nemotron code-tool bug).
+        if provider == "mistral":
+            _turn_fn = providers.stream_turn_mistral
+        elif provider == "openrouter":
+            _turn_fn = providers.stream_turn_openrouter
+        else:
+            _turn_fn = providers.stream_turn_nvidia
 
         def stream(tc, light=False):
             return _turn_fn(spec, messages, tools=ntools, tool_choice=tc, light=light)

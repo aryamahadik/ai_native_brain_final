@@ -125,7 +125,17 @@ FRAME_SYSTEM = (
     "that/those/'more of …'/'his posts'), RESOLVE the referent to the EXPLICIT subject from the "
     "conversation and NAME that subject in EVERY query — a query must NEVER contain a bare pronoun "
     "('his LinkedIn posts' → 'Jay Patil [the Swell VC] LinkedIn posts'). Carry the disambiguator that "
-    "identifies WHICH one (employer/role) so you stay on the SAME person across the whole conversation.\n"
+    "identifies WHICH one (employer/role/school) so you stay on the SAME person across the whole "
+    "conversation.\n"
+    "ANCHOR TO THE PRIMARY SUBJECT (critical): identify the conversation's MAIN subject — the specific "
+    "person/company/product being discussed, WITH the disambiguator the user used — and include it in "
+    "EVERY query, even when the latest message only names a SUB-TOPIC (a school, a degree, a platform, a "
+    "feature). The user is still asking about THAT subject, not the sub-topic in general. Examples after "
+    "'who is Jay Patil (Duke)': 'more detail about that MEM duke' → 'Jay Patil Duke Master of Engineering' "
+    "(NOT a generic 'Duke MEM program'); 'his instagram' → 'Jay Patil Duke/Swell VC Instagram' (NOT a bare "
+    "'Jay Patil', which is a different person). Only DROP the subject and search the sub-topic generically "
+    "if the user EXPLICITLY pivots away ('forget him, what is a MEM degree in general'). When unsure, KEEP "
+    "the subject in the queries — a query that names the wrong/too-broad entity wastes the whole search.\n"
     "Draw from these LANES, using only the ones that FIT the question:\n"
     "• LITERAL — one faithful, specific phrasing of exactly what they asked (ALWAYS include this; it "
     "anchors the search and prevents drift).\n"
@@ -217,14 +227,47 @@ SYNTH_DATA_INSTRUCTION = (
 # Closed-set, URL-keyed citation rule (the anti-hallucination fix, borrowed from LangChain
 # open_deep_research): the model may ONLY cite the numbered pages we actually READ — it cannot invent
 # a URL or cite an unread page. The numbered SOURCES list is appended at synth time from real reads.
+# The DEDICATED system prompt for the web-synthesis turn. It REPLACES the app's CHAT_SYSTEM_PROMPT (which
+# tells the model to answer "general/public knowledge" from its OWN training) — that clause was the recurring
+# root cause of the model reading fresh sources about a 2026 thing (e.g. GPT-5.6) and STILL answering from
+# stale memory ("as of my last update… no such model exists"). This prompt has NO "own knowledge" escape
+# hatch — only a hard grounding mandate — so a stale/weak model can't talk itself out of using the sources.
+WEB_SYNTH_SYSTEM = (
+    "You are a web-research assistant. A live web search JUST ran for the user's question and the gathered "
+    "web sources are included with their message below. Your job is to answer the question FROM those "
+    "sources.\n\n"
+    "THESE SOURCES ARE THE CURRENT WEB (today) AND ARE AUTHORITATIVE — they are NEWER and more accurate "
+    "than your own training data, which is STALE. Follow these rules exactly:\n"
+    "• Answer ONLY from the gathered sources. Do NOT fall back on your training knowledge, and NEVER "
+    "contradict the sources from memory.\n"
+    "• Your training is OUT OF DATE. If the sources describe a product, AI model, version, company, event, "
+    "price, or release that you don't recognize (for example a 2026 model like 'GPT-5.6'), then YOU are out "
+    "of date and the sources are RIGHT — it is real, current fact. Report it as real.\n"
+    "• You are FORBIDDEN from writing any of these: 'does not exist', 'isn't a real model', 'no such "
+    "model/version', 'as of my last update', 'as of my knowledge', 'my training cutoff', 'I'm not aware "
+    "of', 'unverified', 'unsubstantiated', 'treat as rumor/hoax', or 'until OpenAI/X officially announces'. "
+    "The search ALREADY confirmed it exists — do not second-guess or hedge it.\n"
+    "• Do NOT mention your knowledge cutoff or training date anywhere.\n"
+    "• State the sourced facts plainly and CONFIDENTLY, in past tense for things that have already "
+    "happened. Put an inline [n] citation on each key fact per the citation rule below.\n\n"
+    "Write a clear, well-structured markdown answer (a short lead sentence, then headers/bullets for the "
+    "details — what it is, status, key facts, dates/prices/names). If the sources genuinely don't cover "
+    "part of the question, say so in ONE line — but report everything they DO cover first. Never refuse a "
+    "question the sources answer.")
+
+
 CITATION_INSTRUCTION = (
-    "NUMBERED SOURCES — cite every web fact inline as a bracketed number [n] (e.g. 'revenue hit $4B "
-    "[2]') using ONLY the numbers in the NUMBERED SOURCES list below. Each number maps to ONE page "
-    "that was actually read. Do NOT write raw URLs or markdown links for citations, do NOT invent a "
-    "URL, and do NOT cite a number that is not in the list. If a fact comes only from a search snippet "
-    "(no read page backs it), state it without a number rather than guessing one. Keep the inline [n] "
-    "markers in your answer, but do NOT write a Sources/References LIST at the end — the sources are "
-    "shown to the user separately in the UI.")
+    "NUMBERED SOURCES — cite web facts inline as a bracketed number [n] using ONLY the numbers in the "
+    "NUMBERED SOURCES list below. **LEAN CITATIONS (important — this controls a clean Grok-style look):** "
+    "DO cite — attach ONE [n] to each KEY, checkable fact (a number, date, price, name, quote, headline "
+    "claim) — the SINGLE most relevant source — placed at the END of that sentence (e.g. 'Sol is priced "
+    "at $5/M input tokens [4].'). But attach AT MOST ONE [n] per sentence and NEVER stack multiple "
+    "numbers together (never '[1][2][3]'); pick the best single source. Spread citations across the "
+    "answer's substantive claims (don't reuse the same [n] for everything, and don't leave a fact-dense "
+    "answer with no citations at all). Each number maps to ONE page actually read. Do NOT write raw URLs "
+    "or markdown links for citations, do NOT invent a URL, and do NOT cite a number not in the list. If a "
+    "fact comes only from a search snippet (no read page backs it), state it without a number. Do NOT "
+    "write a Sources/References LIST at the end — the sources are shown separately in the UI.")
 
 
 

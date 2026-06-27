@@ -4,7 +4,7 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
-export async function streamChat({ messages, model, threadId, deep = false, thinking = null, effort = null, forceLane = null, signal, onStart, onReasoning, onRouteThought, onContent, onStep, onRoute, onWidget, onElicit, onError, onDone }) {
+export async function streamChat({ messages, model, threadId, deep = false, thinking = null, effort = null, forceLane = null, signal, onStart, onReasoning, onRouteThought, onContent, onStep, onRoute, onWidget, onElicit, onCitations, onError, onDone }) {
   let finished = false;
   const finish = () => { if (!finished) { finished = true; onDone?.(); } };
   const aborted = () => signal?.aborted;
@@ -54,6 +54,7 @@ export async function streamChat({ messages, model, threadId, deep = false, thin
         else if (evt.type === 'route') onRoute?.(evt);   // router escalated (e.g. → investigation)
         else if (evt.type === 'widget') onWidget?.(evt.widget);   // model-authored dashboard (full payload, upsert by id)
         else if (evt.type === 'elicit') onElicit?.(evt.elicit);   // tappable option cards (full payload, single-use)
+        else if (evt.type === 'citations') onCitations?.(evt.citations);   // ordered web citation set ([n] → lean source chips)
         else if (evt.type === 'error') onError?.(evt.message);
         else if (evt.type === 'done') finish();
       }

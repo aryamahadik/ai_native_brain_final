@@ -1646,7 +1646,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                   ) : null}
                   {m.text ? (
                     <div className="cw-answer">
-                      <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} />
+                      <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} citations={m.citations} />
                       {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
                     </div>
                   ) : null}

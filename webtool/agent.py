@@ -18,7 +18,8 @@ import time
 
 from . import config, providers, search, rerank
 from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, READ_SELECT_SYSTEM, SYNTH_DATA_INSTRUCTION,
-                     CITATION_INSTRUCTION, PAGE_DISTILL_SYSTEM, FACTCHECK_SYSTEM, today_line, route_hint)
+                     CITATION_INSTRUCTION, PAGE_DISTILL_SYSTEM, FACTCHECK_SYSTEM, WEB_SYNTH_SYSTEM,
+                     today_line, route_hint)
 
 
 def _distill(wspec, objective, title, text):
@@ -298,6 +299,9 @@ def _synth_stream(spec, messages):
         return providers.stream_turn_gemini(spec, contents, system, tools=None, mode="NONE")
     if prov == "mistral":
         return providers.stream_turn_mistral(spec, messages, tools=None, tool_choice="none")
+    if prov == "openrouter":   # nemotron/gemma/laguna — else an openrouter id hits NVIDIA → 404 → no-data fallback
+        # light=True → low reasoning so a heavy reasoner (nemotron) WRITES fast instead of thinking ~90s first
+        return providers.stream_turn_openrouter(spec, messages, tools=None, tool_choice="none", light=True)
     return providers.stream_turn_nvidia(spec, messages, tools=None, tool_choice="none")
 
 
@@ -347,16 +351,25 @@ _NO_SEARCH_RX = re.compile(
     re.I)
 
 
-def _convo_context(msgs, max_turns=6, max_chars=2000):
+def _convo_context(msgs, max_turns=8, max_chars=8000, per_turn=2600):
     """Recent conversation as plain text so the planner can DECONTEXTUALIZE a follow-up — resolve
-    'his/her/their/it/that/those/more of …' in the latest message to the ACTUAL subject discussed."""
+    'his/her/their/it/that/those/more of …' in the latest message to the ACTUAL subject discussed.
+    A referent ('that MEM duke', 'his instagram') often points at a DETAIL that sits DEEP in (even at
+    the END of) the prior answer — a tight 600-ch HEAD-only cap dropped it, so the frame lost the subject
+    and searched a generic topic ('Duke MEM program' instead of 'Jay Patil Duke MEM'). So we keep a big
+    budget AND, when a turn overflows, keep its HEAD + TAIL (a concluding note survives), not just the head."""
+    def _clip(txt, n):
+        if len(txt) <= n:
+            return txt
+        head = int(n * 0.6)
+        return txt[:head].rstrip() + " … " + txt[-(n - head - 3):].lstrip()
     turns = [m for m in (msgs or []) if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
     turns = turns[-(max_turns + 1):-1]      # exclude the latest message itself
     lines = []
     for m in turns:
         who = "User" if m["role"] == "user" else "Assistant"
         txt = re.sub(r"\s+", " ", m["content"]).strip()
-        lines.append(f"{who}: {txt[:600]}")
+        lines.append(f"{who}: {_clip(txt, per_turn)}")
     return ("\n".join(lines))[-max_chars:]
 
 
@@ -524,22 +537,22 @@ def _gather(wspec, msgs, trace, dossier, force_search=False):
                                                 "domain": src.get("domain", ""), "favicon": src.get("favicon", "")}}
             with ThreadPoolExecutor(max_workers=min(len(chunk), batch)) as ex:
                 pages = list(ex.map(lambda s: (s, _safe_read(s["url"])), chunk))
-            ok_pages = [(s, pg) for s, pg in pages if pg.get("ok")]
-            # REASON-IN-DOCUMENTS: distill each read page to ONLY its query-relevant spans, CONCURRENTLY,
-            # so the dossier holds clean cited findings (not 16k of boilerplate). NONE-pages are dropped.
-            distilled = {}
-            if ok_pages:
-                with ThreadPoolExecutor(max_workers=min(len(ok_pages), batch)) as ex:
-                    distilled = dict(ex.map(
-                        lambda sp: (sp[1]["url"], _distill(wspec, query, sp[1].get("title", ""), sp[1].get("text", ""))),
-                        ok_pages))
+            # EXTRACT-AND-STORE (no per-page LLM): a "read" now just EXTRACTS the page's readable text and
+            # STORES it RAW in the dossier — every successfully-read page is kept in full. After ALL reads
+            # finish, the SINGLE final synth LLM gets the WHOLE dossier at once and drafts the cited answer.
+            # This removes the per-page distill worker call (N LLM calls/turn → 0): faster, and the answer no
+            # longer depends on the worker model. Pages are already reader-cleaned + capped at READ_MAX_CHARS,
+            # so "raw" = clean readable text (not HTML soup); a per-page cap keeps the combined dossier sane.
             for src, pg in pages:
                 if pg.get("ok"):
                     got += 1
                     trace.append(("read", f"{src.get('domain', '')}({pg.get('via', '')})"))
-                    snip = distilled.get(pg["url"], "")
-                    if snip:                            # irrelevant (NONE) pages are dropped from the dossier
-                        dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{snip}")
+                    body = (pg.get("text") or "").strip()[:config.RAW_PAGE_MAX_CHARS]
+                    if body:
+                        dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{body}")
+                    else:                               # read OK but no extractable body → keep the snippet
+                        dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}): (no extractable page text) "
+                                       f"search snippet: {src.get('snippet', '')}")
                 else:
                     trace.append(("read-fail", src.get("domain", "")))
                     dossier.append(f"PAGE {src['url']} ({src.get('title', '')}): COULD NOT BE READ — "
@@ -624,36 +637,15 @@ def _synth_messages(msgs, dossier, reads=None):
         cite = ("\n\n" + CITATION_INSTRUCTION
                 + "\n\nNUMBERED SOURCES (the ONLY pages you may cite, as [n]):\n" + srcblock)
     out = [dict(m) for m in (msgs or [])]
-    # The SYNTHESIS model has NO tools — it answers ONLY from the gathered data. Strip WEB_SYSTEM (the
-    # tool instructions) from the system message so the model can't think it has web_search/read_page
-    # and emit a fake 'read_page(...)' tool-call as text (the leak), or refuse with 'I can't browse'.
-    # SOURCE-OF-TRUTH OVERRIDE — the base system prompt (CHAT_SYSTEM_PROMPT) tells the model to answer
-    # 'general/public knowledge' from its OWN training. In the web-synth turn that rule FIGHTS the gathered
-    # dossier: for a definition / model-spec / pricing / release-date question the model treats it as
-    # 'general knowledge', answers from STALE training, and can flatly DENY a real new product exists
-    # (the 'Claude Opus 4.8 doesn't exist, my cutoff is …' failure). This override DOMINATES that clause for
-    # the synth turn: a search just ran → the gathered data IS the source of truth, fresher than training.
-    _GROUNDING_OVERRIDE = (
-        "\n\n[WEB-SEARCH MODE — SOURCE-OF-TRUTH OVERRIDE] A live web search JUST ran for THIS turn and the "
-        "results are included with my message below. You MUST answer from that gathered web data — it is your "
-        "source of truth here. This OVERRIDES any earlier instruction about answering 'general/public "
-        "knowledge' from your own knowledge: even for a definition, a product/model spec, pricing, benchmarks, "
-        "a release date, or anything that feels like 'general knowledge', answer from the gathered data, NOT "
-        "from memory. The data is CURRENT and FRESHER than your training. If it describes a product, model, "
-        "version, company, or release your training does not recognize, TRUST THE DATA — it is real and newer "
-        "than what you know. NEVER claim the subject 'does not exist' / 'isn't a real model or version', NEVER "
-        "contradict the sources from memory, and NEVER mention or rely on a training cutoff. When the sources "
-        "state a fact, report it confidently."
-    )
-    sys_msgs = [m for m in out if m.get("role") == "system"]
-    for m in sys_msgs:
-        c = (m.get("content") or "")
-        if WEB_SYSTEM.strip() in c:
-            m["content"] = (c.replace(WEB_SYSTEM, "").replace(WEB_SYSTEM.strip(), "")).strip()
-    if sys_msgs:
-        sys_msgs[-1]["content"] = (sys_msgs[-1]["content"] + _GROUNDING_OVERRIDE).strip()
-    else:
-        out.insert(0, {"role": "system", "content": _GROUNDING_OVERRIDE.strip()})
+    # REPLACE the system prompt for the web-synth turn (do NOT just append an override). The app's
+    # CHAT_SYSTEM_PROMPT tells the model to answer 'general/public knowledge' from its OWN training — and a
+    # stale/weak model LATCHES onto that clause, ignores the gathered dossier, and DENIES a real 2026 thing
+    # exists ("as of my last update… no GPT-5.6 / Opus 4.8 exists"). Appending a counter-instruction wasn't
+    # enough (the model still quoted the 'own knowledge' clause in its reasoning). So we DROP every inherited
+    # system message and install ONE conflict-free grounding mandate (WEB_SYNTH_SYSTEM) — no 'own knowledge'
+    # escape hatch for the model to take. The conversation's USER/ASSISTANT turns are kept (context).
+    out = [m for m in out if m.get("role") != "system"]
+    out.insert(0, {"role": "system", "content": WEB_SYNTH_SYSTEM})
     no_tools = ("\n\nYou have NO tools here — the search is already DONE and the results are below. "
                 "Answer the user's request DIRECTLY from this data. NEVER write a tool call (no "
                 "'read_page(...)', no '<tool_call>', no 'let me fetch/open/read…') and NEVER say you "
@@ -673,7 +665,10 @@ def _factcheck(wspec, query, dossier, answer):
     issues (unsupported claims + overcautious hedges contradicted by the sources); [] if clean."""
     if not (config.FACTCHECK and answer.strip() and dossier):
         return []
-    data = ("\n\n---\n\n".join(dossier))[:config.DOSSIER_MAX_CHARS]
+    # Cap the dossier sent to the WORKER fact-checker separately (smaller than the synth cap): raw pages
+    # are big, and the worker model may be smaller than the selected synth model — this keeps fact-check
+    # fast + within the worker window (covers a typical full read set; trims only very large multi-round runs).
+    data = ("\n\n---\n\n".join(dossier))[:config.FACTCHECK_DOSSIER_MAX_CHARS]
     user = (f"{today_line()}\n\nQUESTION: {query}\n\nSOURCES:\n{data}\n\nANSWER:\n{answer[:6000]}\n\n"
             "Return the JSON.")
     try:
@@ -686,6 +681,19 @@ def _factcheck(wspec, query, dossier, answer):
         return issues[:5]
     except Exception:                                       # noqa: BLE001
         return []
+
+
+def _fallback_spec(spec):
+    """A RELIABLE synth model to retry on when the SELECTED model errors or returns empty (rate-limit,
+    reasoning-only, etc.). Prefer NVIDIA gpt-oss (decision_spec — the always-on infra key); only if that
+    IS the selected model do we fall to the worker. Never re-runs the model that just failed when an
+    alternative exists — this is what stops a rate-limited OpenRouter pick + a dead Mistral worker from
+    falling through to a no-web-data answer."""
+    ds = providers.decision_spec()
+    sp = spec or {}
+    if sp.get("id") != ds.get("id") or sp.get("provider") != ds.get("provider"):
+        return ds
+    return providers.worker_spec()
 
 
 def _run_two_tier(spec, msgs, trace, force_search=False):
@@ -701,6 +709,11 @@ def _run_two_tier(spec, msgs, trace, force_search=False):
     # selected model errors BEFORE producing any answer text, retry synthesis on the FAST WORKER model
     # over the SAME evidence, so the web answer still lands and the search is never broken.
     reads = _read_pages(dossier)                                # the CLOSED citation set (pages actually read)
+    if reads:                                                   # hand the UI the ORDERED citation set so it can
+        yield {"type": "citations", "citations": [              # render lean inline source chips ([n] → site name),
+            {"n": i + 1, "title": r.get("title") or r["url"], "url": r["url"],   # Grok-style, instead of raw [n].
+             "domain": search.domain_of(r["url"]), "favicon": search.favicon_for(r["url"])}
+            for i, r in enumerate(reads)]}
     synth_msgs = _synth_messages(msgs, dossier, reads)
     answer_parts = []
     try:
@@ -711,18 +724,21 @@ def _run_two_tier(spec, msgs, trace, force_search=False):
     except Exception as e:                                       # noqa: BLE001 — selected model died mid-synthesis
         if answer_parts:                                        # already streamed some answer → keep it, note the cut
             yield {"type": "content", "delta": f"\n\n_(synthesis was cut short: {str(e)[:120]})_"}
-        else:                                                   # nothing yet → fall back to the fast worker model
+        else:                                                   # nothing yet → fall back to a RELIABLE model
             trace.append(("synth-fallback", type(e).__name__))
-            for ev in _stream_answer(wspec, synth_msgs):
+            for ev in _stream_answer(_fallback_spec(spec), synth_msgs):
                 if ev.get("type") == "content" and ev.get("delta"):
                     answer_parts.append(ev["delta"])
                 yield ev
-    # EMPTY-but-NO-ERROR: hosted gpt-oss can finish a stream having emitted ONLY hidden reasoning and
-    # zero answer text (non-deterministic). The gather SUCCEEDED (sources were read), so we must NEVER
-    # ship a blank web answer — re-synthesize over the SAME evidence on the fast, reliable worker model.
+    # EMPTY-but-NO-ERROR: the selected model can finish a stream having emitted ONLY hidden reasoning and
+    # zero answer text (non-deterministic), OR a free-tier model can return empty when rate-limited. The
+    # gather SUCCEEDED (sources were read), so we must NEVER ship a blank web answer — re-synthesize over
+    # the SAME evidence on a RELIABLE fallback model (NVIDIA gpt-oss, not the worker, since the worker may
+    # be a down/expired-key Mistral — that's why a rate-limited OpenRouter pick used to fall through to a
+    # no-web-data answer).
     if not "".join(answer_parts).strip():
-        trace.append(("synth-empty-fallback", "worker"))
-        for ev in _stream_answer(wspec, synth_msgs):
+        trace.append(("synth-empty-fallback", "reliable"))
+        for ev in _stream_answer(_fallback_spec(spec), synth_msgs):
             if ev.get("type") == "content" and ev.get("delta"):
                 answer_parts.append(ev["delta"])
             yield ev

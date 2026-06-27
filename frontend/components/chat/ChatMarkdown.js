@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo, useState, cloneElement } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
@@ -170,8 +170,82 @@ function CodeBlock({ language, value, theme, highlight }) {
   );
 }
 
-function buildComponents(theme, highlight) {
+// ── LEAN inline citations (Grok-style) ───────────────────────────────────────
+// The model emits bracketed [n] markers mapping to the ordered read-source set. Instead of showing
+// raw "[1][2][3]" clutter, we render each [n] (and any consecutive run) as ONE subtle source chip:
+// a favicon + the site name (e.g. "Thurrott", "9to5Mac"), linking to the page. A run collapses to the
+// first source + "+N". Falls back to the raw [n] text if no citation map is available (old messages).
+function siteName(c) {
+  let d = (c.domain || '').replace(/^www\./, '');
+  if (!d && c.url) { try { d = new URL(c.url).hostname.replace(/^www\./, ''); } catch { /* keep */ } }
+  const sld = (d.split('.')[0] || d || 'source').trim();
+  return sld ? sld.charAt(0).toUpperCase() + sld.slice(1) : 'Source';
+}
+
+function CitationChip({ nums, cites }) {
+  const items = nums.map((n) => cites.find((c) => c.n === n)).filter(Boolean);
+  if (!items.length) return <>{nums.map((n) => `[${n}]`).join('')}</>;   // no map → keep raw markers
+  const primary = items[0];
+  const extra = items.length - 1;
+  return (
+    <a className="cw-cite" href={primary.url} target="_blank" rel="noopener noreferrer"
+       title={primary.title || primary.url}>
+      {primary.favicon
+        ? <img className="cw-cite-fav" src={primary.favicon} alt="" loading="lazy"
+               onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+        : <span className="cw-cite-dot" />}
+      <span className="cw-cite-name">{siteName(primary)}</span>
+      {extra > 0 ? <span className="cw-cite-more">+{extra}</span> : null}
+    </a>
+  );
+}
+
+// split a text string on runs of [n] markers → [text, <CitationChip/>, text, …]
+const CITE_RUN = /\[\d{1,3}\](?:\s*\[\d{1,3}\])*/g;
+function splitCites(str, cites, kb) {
+  CITE_RUN.lastIndex = 0;
+  const out = [];
+  let last = 0, m, k = 0;
+  while ((m = CITE_RUN.exec(str)) !== null) {
+    if (m.index > last) out.push(str.slice(last, m.index));
+    const nums = (m[0].match(/\d{1,3}/g) || []).map(Number);
+    out.push(<CitationChip key={`${kb}-c${k++}`} nums={nums} cites={cites} />);
+    last = m.index + m[0].length;
+  }
+  if (last < str.length) out.push(str.slice(last));
+  return out.length ? out : [str];
+}
+
+// recursively walk rendered children: split string nodes on [n], recurse into inline elements
+// (strong/em/a) — but never touch code (inline or block).
+function injectCitations(children, cites, kb = 'ic') {
+  if (!cites || !cites.length) return children;
+  const arr = Array.isArray(children) ? children : [children];
+  const out = [];
+  arr.forEach((child, i) => {
+    if (typeof child === 'string') {
+      out.push(...splitCites(child, cites, `${kb}-${i}`));
+    } else if (child && child.props && child.props.children != null) {
+      const cls = String(child.props.className || '');
+      if (cls.includes('icode') || cls.includes('cw-code') || cls.includes('cw-rec')) { out.push(child); return; }
+      out.push(cloneElement(child, { key: child.key ?? `${kb}-e${i}` },
+                            injectCitations(child.props.children, cites, `${kb}-${i}`)));
+    } else {
+      out.push(child);
+    }
+  });
+  return out;
+}
+
+function buildComponents(theme, highlight, cites) {
+  const ci = (children, kb) => injectCitations(children, cites, kb);
   return {
+    p({ children, ...rest }) {
+      return <p {...rest}>{ci(children, 'p')}</p>;
+    },
+    td({ children, ...rest }) {
+      return <td {...rest}>{ci(children, 'td')}</td>;
+    },
     pre({ children }) {
       const codeEl = Array.isArray(children) ? children[0] : children;
       const cls = codeEl?.props?.className || '';
@@ -192,7 +266,7 @@ function buildComponents(theme, highlight) {
     li({ children, node, ...rest }) {
       const rec = parseRecord(flattenText(children));
       if (rec) return <li className="cw-li-rec" {...rest}><RecordRow rec={rec} /></li>;
-      return <li {...rest}>{children}</li>;
+      return <li {...rest}>{ci(children, 'li')}</li>;
     },
   };
 }
@@ -210,8 +284,8 @@ function stripLeak(t) {
     .trimEnd();
 }
 
-function ChatMarkdown({ text, theme, streaming }) {
-  const components = useMemo(() => buildComponents(theme, !streaming), [theme, streaming]);
+function ChatMarkdown({ text, theme, streaming, citations }) {
+  const components = useMemo(() => buildComponents(theme, !streaming, citations), [theme, streaming, citations]);
   const md = useMemo(() => normalize(stripLeak(text || '')), [text]);
   return (
     <div className="cw-md">

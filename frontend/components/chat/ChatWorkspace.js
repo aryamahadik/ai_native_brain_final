@@ -178,11 +178,12 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
       if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
       // restore a chat turn's thinking (route decision + reasoning + lookup operation timeline) so the dropdown is preserved
-      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.widgets || inv.elicit)) {
+      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.widgets || inv.elicit || inv.citations)) {
         return { ...base, reasoning: inv.reasoning || '', routeThought: inv.routeThought || '',
                  lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs,
                  flow: inv.flow || undefined,                        // restore the interleaved think/step flow
-                 widgets: inv.widgets || undefined, elicit: inv.elicit || undefined };
+                 widgets: inv.widgets || undefined, elicit: inv.elicit || undefined,
+                 citations: inv.citations || undefined };            // restore lean inline source chips
       }
       return base;
     });
@@ -408,6 +409,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     let routedTo = null;       // set if the router escalated (e.g. → investigation)
     let accWidgets = [];       // model-authored dashboards (upsert by id) — persisted on done
     let accElicit = null;      // the elicitation payload (full replace; single-use)
+    let accCitations = null;   // ordered web citation set ([n] → lean source chips) — persisted on done
     await streamChat({
       model,
       messages: history,
@@ -466,6 +468,11 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         accElicit = e || null;
         patchMsg(tid, aMsg.id, (m) => ({ ...m, elicit: accElicit }));
       },
+      // ordered web citation set ([n] → lean inline source chips) — full replace, not a thinking event
+      onCitations: (c) => {
+        accCitations = Array.isArray(c) ? c : null;
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, citations: accCitations }));
+      },
       onContent: (d) => {
         if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; // thinking ends when the answer begins
         if (!genStart) genStart = Date.now();
@@ -520,11 +527,12 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       const ures = await addMessage(tid, 'user', bodyText, null, attMeta.length ? attMeta : null);
       if (ures?.id) patchMsg(tid, userMsg.id, (m) => ({ ...m, dbId: ures.id }));
       if (acc.trim() || accSteps.length || accWidgets.length || accElicit) {
-        const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit)
+        const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit || accCitations)
           ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
               lookupSteps: accSteps.length ? accSteps : undefined, thinkMs,
               flow: accFlow.length ? accFlow : undefined,            // interleaved think/step order (code turns)
-              widgets: accWidgets.length ? accWidgets : undefined, elicit: accElicit || undefined }
+              widgets: accWidgets.length ? accWidgets : undefined, elicit: accElicit || undefined,
+              citations: accCitations || undefined }                 // lean inline source chips
           : null;
         const ares = await addMessage(tid, 'assistant', acc, render);
         if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));

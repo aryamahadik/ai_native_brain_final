@@ -117,8 +117,8 @@ def _parse_openai_stream(r):
         except Exception:
             continue
         delta = ((d.get("choices") or [{}])[0]).get("delta") or {}
-        if delta.get("reasoning_content"):
-            yield ("reasoning", delta["reasoning_content"])
+        if delta.get("reasoning_content") or delta.get("reasoning"):   # NVIDIA/Mistral use reasoning_content; OpenRouter uses reasoning
+            yield ("reasoning", delta.get("reasoning_content") or delta.get("reasoning"))
         if delta.get("content"):
             yield ("content", delta["content"])
         for tc in (delta.get("tool_calls") or []):
@@ -175,6 +175,40 @@ def stream_turn_nvidia(spec, messages, tools=None, tool_choice="auto", effort=No
     timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
     with httpx.Client(timeout=timeout) as c:
         stream, r = _open_with_backoff(c, "POST", config.NVIDIA_CHAT_URL, headers=headers, json=body)
+        try:
+            yield from _parse_openai_stream(r)
+        finally:
+            stream.__exit__(None, None, None)
+
+
+# ── OpenRouter (OpenAI-compatible) — lets a web answer synthesize on an OpenRouter chat model ─────
+def stream_turn_openrouter(spec, messages, tools=None, tool_choice="auto", effort=None, light=False):
+    body = {
+        "model": spec["id"], "messages": messages,
+        "temperature": config.TEMPERATURE, "top_p": 1.0,
+        "max_tokens": min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT),
+        "stream": True, **(spec.get("extra") or {}),
+    }
+    _tools_on = bool(tools) and tool_choice != "none"
+    if light:
+        # WEB SYNTH (a writing task) — DISABLE reasoning so the model WRITES instead of thinking ~90s first
+        # (measured: {effort:'low'} barely helped at 84s; {enabled:False} → first token at 3.5s).
+        body["reasoning"] = {"enabled": False}
+    elif _tools_on:
+        # AGENT-LOOP tool round — the model must PLAN which tool/file to hit. Disabling reasoning entirely
+        # made nemotron fast but DUMB (it grabbed the frontend 'Investigation*' files instead of the backend
+        # pipeline). So CAP reasoning instead: enough budget to plan, without the 90s burn. 0 → fully off.
+        _rmax = config.OPENROUTER_AGENT_REASONING_MAX
+        body["reasoning"] = {"max_tokens": _rmax} if _rmax > 0 else {"enabled": False}
+    if _tools_on:
+        body["tools"] = tools
+        body["tool_choice"] = tool_choice
+    headers = {"Authorization": f"Bearer {config.OPENROUTER_API_KEY}",
+               "Content-Type": "application/json", "Accept": "text/event-stream",
+               "HTTP-Referer": "https://atmosphor.local", "X-Title": "Atmosphor"}
+    timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
+    with httpx.Client(timeout=timeout) as c:
+        stream, r = _open_with_backoff(c, "POST", config.OPENROUTER_CHAT_URL, headers=headers, json=body)
         try:
             yield from _parse_openai_stream(r)
         finally:
@@ -393,6 +427,8 @@ def complete_text(spec, messages, effort=None):
         gen = stream_turn_gemini(spec, contents, system, tools=None, mode="NONE")
     elif prov == "mistral":
         gen = stream_turn_mistral(spec, messages, tools=None, tool_choice="none")
+    elif prov == "openrouter":
+        gen = stream_turn_openrouter(spec, messages, tools=None, tool_choice="none")
     else:
         gen = stream_turn_nvidia(spec, messages, tools=None, tool_choice="none", effort=effort)
     for kind, data in gen:

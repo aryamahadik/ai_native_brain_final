@@ -39,6 +39,7 @@ DDG_TIMEOUT = int(os.environ.get("READ_WEB_DDG_TIMEOUT", "5"))    # ddgs interna
 SNIPPET_MAX = int(os.environ.get("READ_WEB_SNIPPET_MAX", "500"))   # chars of each result snippet (richer fallback when a read is blocked)
 READ_PAGE = _flag("READ_WEB_READ_PAGE", "1")                       # expose the read_page tool too
 READ_MAX_CHARS = int(os.environ.get("READ_WEB_READ_MAX_CHARS", "16000"))  # fetched-page text cap (big = real tables/schedules survive)
+RAW_PAGE_MAX_CHARS = int(os.environ.get("READ_WEB_RAW_PAGE_MAX_CHARS", "14000"))  # per-page cap when storing RAW read text in the dossier (no distill); max ~10 pages * 14k = 140k < DOSSIER_MAX_CHARS so every page survives the final synth
 REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "5"))   # TARGET # of SUCCESSFUL reads per round. 5 = fast (Grok/Claude-class) — the cross-encoder rerank makes the top-5 the BEST 5, so fewer reads+distills with no quality loss. Bump for max thoroughness.
 READ_POOL = int(os.environ.get("READ_WEB_READ_POOL", "20"))   # MAX candidate pages the selector hands the gatherer to read DOWN (skipping blocks) to hit REGULAR_READ_N; bigger pool = more distinct same-name candidates for ambiguous entity queries
 REGULAR_MAX_QUERIES = int(os.environ.get("READ_WEB_REGULAR_QUERIES", "8"))  # MAX queries per round (LLM decides how many it needs)
@@ -100,7 +101,7 @@ BURST_SLEEP = float(os.environ.get("READ_WEB_BURST_SLEEP", "0.4"))  # gap betwee
 
 # ── HTTP timeouts + 429 backoff (Gemini free tier ≈ 10-15 RPM / 1,500 RPD) ──────────────
 HTTP_TIMEOUT = float(os.environ.get("READ_WEB_HTTP_TIMEOUT", "12"))      # SearXNG / read_page GET
-MODEL_TIMEOUT = float(os.environ.get("READ_WEB_MODEL_TIMEOUT", "90"))    # one model turn (stream)
+MODEL_TIMEOUT = float(os.environ.get("READ_WEB_MODEL_TIMEOUT", "120"))    # one model turn (stream) — 120s safety net for slow free-tier models (a heavy reasoner can lag >90s between chunks)
 MAX_RETRIES = int(os.environ.get("READ_WEB_MAX_RETRIES", "4"))           # 429 / 5xx retries
 BACKOFF_BASE = float(os.environ.get("READ_WEB_BACKOFF_BASE", "1.6"))     # exp base: base**attempt seconds
 BACKOFF_CAP = float(os.environ.get("READ_WEB_BACKOFF_CAP", "30"))        # max single backoff sleep
@@ -109,6 +110,16 @@ BACKOFF_JITTER = float(os.environ.get("READ_WEB_BACKOFF_JITTER", "0.5")) # +up t
 # ── Provider endpoints / keys (read from the SAME env the server uses — no circular import) ─
 NVIDIA_CHAT_URL = os.environ.get("NVIDIA_CHAT_URL", "https://integrate.api.nvidia.com/v1/chat/completions")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
+# OpenRouter (OpenAI-compatible) — so a web answer can synthesize on an OpenRouter-selected chat model
+# (nemotron/gemma/laguna). Without this, an openrouter spec fell through to NVIDIA → 404 → the web turn
+# lost its sources and answered from stale training (the GPT-5.6 'doesn't exist' bug for those models).
+OPENROUTER_CHAT_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+# Agent-loop reasoning budget for a heavy OpenRouter reasoner (nemotron). DISABLING reasoning made it fast
+# but DUMB (couldn't plan which files to search → grabbed frontend 'Investigation*' instead of the backend
+# pipeline). Default reasoning is ~90s/round (unusable). A CAP gives it enough to PLAN tool calls without the
+# burn. 0 = fully disable (fastest, dumbest). ~1500 tok ≈ 25s/round with real planning.
+OPENROUTER_AGENT_REASONING_MAX = int(os.environ.get("READ_WEB_OPENROUTER_AGENT_REASONING", "2500"))
 GEMINI_BASE = os.environ.get("GEMINI_BASE", "https://generativelanguage.googleapis.com/v1beta")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
@@ -130,6 +141,7 @@ MISTRAL_KEYS = [k for k in (os.environ.get("MISTRAL_API_KEY_1", ""), os.environ.
                             os.environ.get("MISTRAL_API_KEY", "")) if k]
 MISTRAL_RPS = float(os.environ.get("READ_WEB_MISTRAL_RPS", "5"))      # rate cap PER KEY (Mistral free tier ≈ 5 rps)
 DOSSIER_MAX_CHARS = int(os.environ.get("READ_WEB_DOSSIER_MAX", "160000"))  # gathered-data cap fed to synth (big — the selected models hold 128k-256k tokens; 40k threw away most of the reads)
+FACTCHECK_DOSSIER_MAX_CHARS = int(os.environ.get("READ_WEB_FACTCHECK_DOSSIER_MAX", "80000"))  # smaller cap for the WORKER fact-checker (raw pages are big; keeps fact-check fast + within the worker window)
 
 
 def use_worker():
