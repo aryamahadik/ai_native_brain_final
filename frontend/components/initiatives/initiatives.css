@@ -7,6 +7,215 @@
    can't scroll and tall content (an expanded Validate correlation/hypothesis card) gets clipped. */
 .iv-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--s-7) var(--s-7) var(--s-8); width: 100%; color: var(--ink); }
 
+/* ── frontend_map editorial ACCENT, scoped to the Initiatives section ──
+   (.iv-page--shell = the table/list page · .iv-detail = the initiative detail incl.
+   the Identify stage; the rest of the app keeps its own accent until converted) */
+.iv-page--shell,
+.iv-detail {
+  --accent: #ff6300;
+  --accent-bright: #ff7d29;
+  --accent-weak: rgba(255, 99, 0, 0.12);
+  --accent-weak-line: rgba(255, 99, 0, 0.28);
+  --ring: 0 0 0 3px rgba(255, 99, 0, 0.28);
+}
+[data-theme="dark"] .iv-page--shell,
+[data-theme="dark"] .iv-detail {
+  --accent: #ff7a33;
+  --accent-bright: #ff9152;
+  --accent-weak: rgba(255, 122, 51, 0.16);
+  --accent-weak-line: rgba(255, 122, 51, 0.34);
+  --ring: 0 0 0 3px rgba(255, 122, 51, 0.32);
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
+   SHELL LAYOUT — sidebar + main (new Linear-style redesign)
+   ════════════════════════════════════════════════════════════════════════════ */
+.iv-page--shell { display: flex; flex-direction: row; padding: 0; overflow: hidden; }
+
+/* ── SIDEBAR ── */
+.iv-sidebar {
+  flex: none; width: 220px; min-height: 0; overflow-y: auto;
+  border-right: 1px solid var(--hairline); background: var(--parchment);
+  display: flex; flex-direction: column; padding-bottom: var(--s-6);
+}
+.iv-sb-brand {
+  padding: 20px 16px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.iv-sb-eyebrow {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 400;
+  letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-4);
+  margin-bottom: 5px;
+}
+.iv-sb-title {
+  font-family: var(--font-display); font-size: 18px; font-weight: 500;
+  letter-spacing: -0.02em; color: var(--ink); line-height: 1.1;
+}
+.iv-sb-nav { padding: var(--s-4) var(--s-3); display: flex; flex-direction: column; gap: 1px; }
+.iv-sb-section-lbl {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 400;
+  letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-4);
+  padding: 4px 10px 6px; margin-top: 2px;
+}
+.iv-sb-section-lbl--gap { margin-top: 14px; }
+.iv-sb-item {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--ink-3); font: inherit; font-size: 13.5px; font-weight: 450; text-align: left;
+  cursor: pointer; transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.iv-sb-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.iv-sb-item--on { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
+.iv-sb-item-label { flex: 1; min-width: 0; }
+.iv-sb-item-n {
+  flex: none; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  color: var(--ink-4); background: var(--sunken); padding: 1px 7px; border-radius: var(--r-pill);
+  font-variant-numeric: tabular-nums;
+}
+.iv-sb-item--on .iv-sb-item-n { color: var(--accent); background: var(--accent-weak); }
+/* warning-toned badge for "Needs validation" sidebar item */
+.iv-sb-item-n--warn { color: var(--warning, #b5781d); background: var(--warning-weak, #f6ecd9); }
+.iv-sb-stage-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+
+/* ── MAIN ── */
+.iv-main {
+  flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column;
+}
+
+/* ── page head (frontend_map .phead: eyebrow / title / sub stacked, actions right) ── */
+.iv-lhead {
+  flex: none; display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-4);
+  padding: 22px var(--s-7) 16px; background: var(--canvas);
+}
+.iv-lhead-left { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.iv-leyebrow { font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-4); }
+.iv-ltitle { font-family: var(--font-display); font-size: 28px; font-weight: 500; letter-spacing: -0.025em; line-height: 1.05; color: var(--ink); margin: 0; }
+.iv-lhead-stats { display: flex; align-items: center; gap: 8px; font-size: var(--t-xs); color: var(--ink-4); }
+.iv-lstat { color: var(--ink-4); }
+.iv-lstat-n { font-family: var(--font-mono); font-feature-settings: "tnum" 1; color: var(--ink-3); }
+.iv-lstat--warn { color: #b8862f; }
+.iv-lstat-dot { width: 7px; height: 7px; border-radius: 50%; background: #b8862f; flex: none; display: inline-block; }
+.iv-lstat-sep { color: var(--ink-4); }
+.iv-lhead-right { display: flex; align-items: center; gap: 8px; flex: none; }
+
+/* ── slim toolbar ── */
+.iv-ltoolbar {
+  flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px var(--s-7); border-bottom: 1px solid var(--hairline); background: var(--canvas);
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
+   INITIATIVES TABLE — 1:1 port of frontend_map app/css/app.css .ini-tbl
+   (exact paddings / type sizes / ladder + bar motifs; only colours mapped to
+   the live design tokens). Native <table>, auto layout, Initiative col 34%.
+   ════════════════════════════════════════════════════════════════════════════ */
+.iv-ltablewrap { padding: 4px var(--s-7) var(--s-8); overflow-x: auto; }
+.iv-itbl { width: 100%; border-collapse: collapse; }
+
+/* header — mono micro caps */
+.iv-itbl thead th {
+  position: sticky; top: 0; z-index: 3; background: var(--canvas);
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 500;
+  text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-4);
+  text-align: left; padding: 10px 10px 9px; white-space: nowrap;
+  border-bottom: 1px solid var(--hairline);
+}
+.iv-itbl thead th.iv-ith--right { text-align: right; }
+
+/* body rows */
+.iv-itbl tbody td { padding: 13px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
+.iv-itbl tbody tr { cursor: pointer; transition: background var(--dur-1) var(--ease); }
+.iv-itbl tbody tr:hover { background: var(--pearl); }
+.iv-itr--dim { opacity: 0.5; }
+
+/* Initiative name cell */
+.iv-iname { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.iv-iname-t { font-size: 13.5px; font-weight: 500; color: var(--ink); letter-spacing: -0.01em; line-height: 1.35; }
+.iv-itr:hover .iv-iname-t { color: var(--accent); }
+.iv-iname-m {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  font-family: var(--font-mono); font-size: 9.5px; color: var(--ink-4);
+  text-transform: uppercase; letter-spacing: 0.06em;
+}
+.iv-ent-code {
+  font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.04em;
+  color: var(--ink-4); background: var(--pearl); padding: 1px 5px; border-radius: 4px; flex: none;
+}
+.iv-idot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; background: var(--ink-4); }
+.iv-idot--danger { background: var(--danger, #b30000); }
+.iv-idot--info { background: var(--accent); }
+.iv-idot--warn { background: var(--warning, #b5781d); }
+.iv-isep { color: var(--ink-4); }
+
+/* Phase — ladder motif + mono label */
+.iv-itd--phase { white-space: nowrap; }
+.iv-iphase { display: flex; flex-direction: column; gap: 4px; }
+.iv-ladder { display: inline-flex; gap: 3px; align-items: center; }
+.iv-ladder-seg { width: 14px; height: 5px; border-radius: 2px; background: var(--sunken); transition: background var(--dur-2) var(--ease); }
+.iv-ladder-seg.is-done { background: var(--accent); }
+.iv-ladder-seg.is-current { background: var(--accent); box-shadow: 0 0 0 2px var(--accent-weak); }
+.iv-ilabel {
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 500;
+  text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-4);
+}
+
+/* Signals */
+.iv-itd--sig { text-align: right; font-family: var(--font-mono); font-feature-settings: "tnum" 1; color: var(--ink-3); white-space: nowrap; }
+
+/* Confidence — number then bar */
+.iv-iconf { display: flex; align-items: center; gap: 9px; }
+.iv-iconf-n { font-family: var(--font-mono); font-size: 15px; font-weight: 500; color: var(--ink); font-feature-settings: "tnum" 1; min-width: 34px; }
+.iv-iconf-n--ready { color: var(--accent); }
+.iv-iconf-n--low { color: var(--ink-4); }
+.iv-bar { height: 5px; border-radius: 999px; background: var(--sunken); overflow: hidden; flex: none; }
+.iv-bar-fill { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width var(--dur-3) var(--ease); }
+.iv-iconf-bar { width: 46px; }
+
+/* Team */
+.iv-iteam { display: inline-flex; align-items: center; }
+.iv-iteam > * + * { margin-left: -7px; }
+
+/* Updated */
+.iv-itd--upd { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-4); white-space: nowrap; }
+
+/* row menu — revealed on hover (like frontend_map .rowmenu) */
+.iv-itd--menu { text-align: right; width: 40px; }
+.iv-itd--menu .iv-iconbtn { opacity: 0; transition: opacity var(--dur-1) var(--ease); }
+.iv-itr:hover .iv-itd--menu .iv-iconbtn,
+.iv-itd--menu .iv-iconbtn[aria-expanded="true"] { opacity: 1; }
+
+/* archived group */
+.iv-larch { border-top: 1px solid var(--hairline); padding: 0 var(--s-7); }
+.iv-larch-toggle {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 11px 10px; border: 0;
+  background: transparent; color: var(--ink-3);
+  font: inherit; font-size: var(--t-sm); font-weight: 500;
+  cursor: pointer; text-align: left;
+  transition: color var(--dur-1) var(--ease);
+}
+.iv-larch-toggle:hover { color: var(--ink); }
+.iv-larch-chev { flex: none; transition: transform var(--dur-1) var(--ease); }
+.iv-larch-n {
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  color: var(--ink-4); background: var(--sunken);
+  padding: 1px 7px; border-radius: var(--r-pill);
+}
+.iv-itbl--arch thead { display: none; }
+
+/* responsive */
+@media (max-width: 1100px) {
+  .iv-sidebar { width: 190px; }
+}
+@media (max-width: 860px) {
+  .iv-page--shell { flex-direction: column; }
+  .iv-sidebar { width: 100%; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--hairline); padding: var(--s-3) var(--s-4); }
+  .iv-sb-brand { display: none; }
+  .iv-sb-nav { flex-direction: row; flex-wrap: wrap; padding: 0; gap: 3px; }
+  .iv-sb-section-lbl { display: none; }
+  .iv-ltablewrap { padding: 4px var(--s-4) var(--s-7); }
+}
+
 /* ── header ── */
 .iv-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-5); flex-wrap: wrap; margin-bottom: var(--s-6); padding-bottom: var(--s-5); border-bottom: 1px solid var(--hairline); }
 .iv-eyebrow { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: var(--t-xs); font-weight: 400; letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-4); margin-bottom: 10px; }
@@ -18,16 +227,20 @@
 .iv-sublink:hover { text-decoration: underline; text-underline-offset: 2px; }
 .iv-head-right { display: flex; align-items: center; gap: 8px; }
 
-/* segmented view toggle */
-.iv-viewtog { display: inline-flex; gap: 2px; background: var(--pearl); border: 1px solid var(--hairline); border-radius: var(--r-sm); padding: 3px; }
-.iv-viewbtn { border: 0; background: transparent; color: var(--ink-3); font: inherit; font-size: var(--t-sm); font-weight: 500; padding: 6px 13px; border-radius: var(--r-xs); cursor: pointer; transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
+/* segmented view toggle — frontend_map .seg.seg--box (subtle pill, elevated active) */
+.iv-viewtog { display: inline-flex; align-items: center; gap: 2px; padding: 2px; background: var(--pearl); border: 1px solid var(--hairline); border-radius: 7px; }
+.iv-viewbtn { height: 26px; padding: 0 12px; border: 0; background: transparent; color: var(--ink-3); font: inherit; font-size: var(--t-sm); font-weight: 500; border-radius: 4px; cursor: pointer; transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
 .iv-viewbtn:hover { color: var(--ink); }
-.iv-viewbtn.on { background: var(--canvas); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+.iv-viewbtn.on { background: var(--canvas); color: var(--ink); box-shadow: 0 1px 2px rgba(28, 23, 15, 0.06); }
 
 .iv-btn { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--hairline-strong); background: var(--canvas); color: var(--ink); font: inherit; font-size: var(--t-sm); font-weight: 500; padding: 8px 13px; border-radius: var(--r-sm); cursor: pointer; transition: border-color var(--dur-1) var(--ease), background var(--dur-1) var(--ease); }
 .iv-btn:hover { border-color: var(--ink-4); }
-.iv-btn--primary { background: var(--ink); color: var(--canvas); border-color: var(--ink); }
-.iv-btn--primary:hover { filter: brightness(1.18); border-color: var(--ink); }
+.iv-btn--primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.iv-btn--primary:hover { filter: brightness(1.06); border-color: var(--primary); }
+/* accent (orange) CTA — frontend_map .btn--accent.btn--pill */
+.iv-btn--accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+.iv-btn--accent:hover { filter: brightness(1.06); background: var(--accent); border-color: var(--accent); }
+.iv-btn--pill { border-radius: var(--r-pill); padding-left: 16px; padding-right: 16px; }
 .iv-btn:disabled { opacity: 0.5; cursor: default; }
 .iv-iconbtn { display: grid; place-items: center; width: 30px; height: 30px; border: 0; background: transparent; color: var(--ink-4); border-radius: var(--r-xs); cursor: pointer; }
 .iv-iconbtn:hover { background: var(--pearl); color: var(--ink); }
@@ -218,7 +431,83 @@ html[data-theme="dark"] .iv-pill--rose { color: #f0997b; }
 .iv-tab2.on { color: var(--ink); }
 .iv-tab2.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; background: var(--accent); border-radius: 2px; }
 
-/* ── Identify tab (full width) ── */
+/* ════════════════════════════════════════════════════════════════════════════
+   IDENTIFY STAGE — frontend_map editorial layout (detail-grid + drail)
+   ════════════════════════════════════════════════════════════════════════════ */
+.iv-idgrid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s-6); align-items: start; }
+.iv-idmain { min-width: 0; }
+.iv-idrail { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 8px; }
+
+/* mono micro eyebrow (frontend_map .eyebrow) */
+.iv-id-eyebrow2 { display: inline-flex; align-items: center; font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-4); }
+
+/* AI problem statement — framed card */
+.iv-idps { border: 1px solid var(--hairline-strong); border-radius: var(--r-lg); background: var(--parchment); padding: 15px 17px; margin-bottom: 22px; }
+.iv-idps-top { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }
+.iv-idps-lead { margin: 0; font-size: var(--t-lg, 15px); line-height: 1.55; color: var(--ink); }
+.iv-idps-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; }
+.iv-idps-mi { font-size: var(--t-sm); color: var(--ink-2); }
+.iv-idps-ml { font-family: var(--font-mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-4); margin-right: 5px; }
+.iv-idps-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.iv-mchip { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); border: 1px solid var(--hairline-strong); border-radius: var(--r-pill); padding: 3px 9px; white-space: nowrap; }
+
+/* thinking dots (the "AI is working" motif) */
+.iv-thinking { display: inline-flex; align-items: center; gap: 3px; }
+.iv-thinking i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); opacity: 0.4; animation: iv-think 1.2s var(--ease) infinite; }
+.iv-thinking i:nth-child(2) { animation-delay: 0.18s; }
+.iv-thinking i:nth-child(3) { animation-delay: 0.36s; }
+@keyframes iv-think { 0%, 100% { opacity: 0.3; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .iv-thinking i { animation: none; opacity: 0.6; } }
+
+/* block heads (Signal clusters / Captured signals) */
+.iv-idblock-head { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; }
+.iv-idblock-title { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 18px; font-weight: 500; letter-spacing: -0.02em; margin: 0; color: var(--ink); }
+.iv-idblock-n { font-family: var(--font-mono); font-size: 11px; color: var(--ink-4); background: var(--sunken); border-radius: var(--r-pill); padding: 1px 8px; }
+.iv-idblock-sub { font-size: var(--t-xs); color: var(--ink-4); line-height: 1.5; margin: 0 0 14px; }
+.iv-idblock-sub b { color: var(--ink-2); font-weight: 600; }
+.iv-idblock-head:not(:first-child) { margin-top: var(--s-6); }
+
+/* signal cluster cards */
+.iv-idcl-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: var(--s-5); }
+.iv-idcl { border: 1px solid var(--hairline); border-radius: var(--r-lg); background: var(--canvas); padding: 13px 15px; }
+.iv-idcl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.iv-idcl-headl { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.iv-idcl-title { display: inline-flex; align-items: center; gap: 8px; font-size: var(--t-body); font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
+.iv-idcl-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.iv-idcl-src { font-family: var(--font-mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-4); }
+.iv-idcl-tag { display: inline-flex; align-items: center; gap: 4px; flex: none; font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); border: 1px solid var(--hairline-strong); border-radius: var(--r-pill); padding: 3px 8px; white-space: nowrap; }
+.iv-idcl-tag .iv-ic { color: var(--accent); }
+.iv-idcl-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--hairline); }
+.iv-idcl-metrics { display: flex; align-items: center; gap: 24px; }
+.iv-idcl-metric { display: flex; flex-direction: column; gap: 2px; }
+.iv-idcl-mlbl { font-family: var(--font-mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-4); }
+.iv-idcl-mval { font-family: var(--font-mono); font-size: 15px; font-weight: 500; color: var(--ink); font-feature-settings: "tnum" 1; }
+.iv-idcl-mix { margin-top: 12px; margin-bottom: 0; }
+
+/* right rail cards */
+.iv-idrail-card { border: 1px solid var(--hairline); border-radius: var(--r-lg); background: var(--parchment); padding: 13px 15px; }
+.iv-idrail-card .iv-id-eyebrow2 { display: block; margin-bottom: 10px; }
+.iv-idstats { display: flex; flex-direction: column; }
+.iv-idstat { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--hairline); }
+.iv-idstat:last-child { border-bottom: 0; }
+.iv-idstat-l { font-size: var(--t-sm); color: var(--ink-4); }
+.iv-idstat-v { font-family: var(--font-mono); font-size: 15px; font-weight: 500; color: var(--ink); font-feature-settings: "tnum" 1; }
+.iv-idmix { display: flex; flex-direction: column; gap: 11px; }
+.iv-idmix-row { display: flex; flex-direction: column; gap: 5px; }
+.iv-idmix-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--t-xs); color: var(--ink-2); }
+.iv-idmix-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iv-idmix-pct { font-family: var(--font-mono); color: var(--ink-3); flex: none; }
+.iv-idrail-note { display: flex; align-items: flex-start; gap: 9px; border: 1px solid var(--hairline); border-radius: var(--r-lg); background: var(--canvas); padding: 12px 14px; font-size: var(--t-xs); color: var(--ink-4); line-height: 1.55; }
+.iv-idrail-note b { color: var(--ink-2); font-weight: 600; }
+.iv-idrail-note .iv-thinking { margin-top: 4px; flex: none; }
+
+@media (max-width: 1000px) {
+  .iv-idgrid { grid-template-columns: 1fr; }
+  .iv-idrail { position: static; flex-direction: row; flex-wrap: wrap; }
+  .iv-idrail-card, .iv-idrail-note { flex: 1 1 240px; }
+}
+
+/* ── Identify tab (legacy full-width — kept for SignalEvidenceCluster chrome) ── */
 .iv-identify { width: 100%; }
 .iv-id-eyebrow { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: var(--t-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-4); margin-bottom: 12px; }
 .iv-id-eyebrow .iv-ic { color: var(--accent); }
