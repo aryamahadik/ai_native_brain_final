@@ -293,9 +293,13 @@ def _code_search(args, trace):
         _md += f" in {n_files} file{'s' if n_files != 1 else ''}"
     if capped:
         _md += " (capped)"
+    # SURFACE the first few hit LINES in the step so the timeline shows WHAT matched (file:line: text),
+    # not just a count — the user sees the actual hits inline, like Claude Code's grep result.
+    _hits = [{"file": f, "line": ln, "text": txt.strip()[:160]} for (f, ln, txt) in ordered[:8]]
     yield {"type": "step", "step": {"kind": "code_search", "title": f"Grep “{query[:60]}”",
                                     "detail": _md, "query": query, "matches": len(matches),
-                                    "match_files": n_files, "capped": capped, "path": _rel(root)}}
+                                    "match_files": n_files, "capped": capped, "path": _rel(root),
+                                    "hits": _hits}}
     if not matches:
         yield ("__result__", f"No matches for {query!r} in {_rel(root)}. The term may be phrased "
                              "differently in the code — try a synonym, a partial token, or a regex.")
@@ -739,6 +743,74 @@ def _use_local_codebase(args, trace):
     yield ("__result__", "Now analyzing the LOCAL project codebase again (this app's own source).")
 
 
+# ── codebase_search — SEMANTIC search (Cursor's codebase_search): hybrid BM25 + EmbeddingGemma ──
+# The big upgrade over grep-only: for a fuzzy/conceptual question ("where is the checkout flow
+# handled", "how does auth work") this finds the right functions even when the exact token isn't in
+# the query. De grades to BM25-only if the embedder is cold. Index is mtime-incremental + cached.
+def _codebase_search(args, trace):
+    from brain.code import index as _idx
+    query = (args.get("query") or "").strip()
+    sub = (args.get("path") or "").strip()
+    k = int(args.get("k") or _idx.DEFAULT_K)
+    root = _resolve(sub) or _active_root()
+    yield {"type": "step", "step": {"kind": "code_semantic", "title": f"Semantic search · {query[:60]}",
+                                    "detail": (f"in {_rel(root)}" if sub else "across the codebase"),
+                                    "query": query, "path": _rel(root)}}
+    if not query:
+        yield ("__result__", "codebase_search needs a non-empty `query` (a natural-language phrase or a "
+                             "symbol/term). It returns the most RELEVANT code chunks even when the exact "
+                             "word isn't in the code — use it for 'where is X handled / how does Y work'.")
+        return
+    hits = _idx.search_code(query, root, k=k, path_filter=(sub or None))
+    if not hits:
+        yield {"type": "step", "step": {"kind": "code_semantic", "title": f"Semantic search · {query[:60]}",
+                                        "detail": "no hits", "query": query, "matches": 0, "path": _rel(root)}}
+        yield ("__result__", f"No semantically similar code found for {query!r}. The index may be empty, "
+                             "the embedder may be cold (falling back to lexical-only), or the concept may "
+                             "be phrased differently. Try code_search (grep) with concrete tokens, or "
+                             "rephrase the query with the actual domain nouns the code would use.")
+        return
+    # RICH completion step: "8 chunks in 5 files (dense+bm25)"
+    n_files = len({h["path"] for h in hits})
+    top = hits[0]
+    _md = f"{len(hits)} chunk{'s' if len(hits) != 1 else ''} in {n_files} file{'s' if n_files != 1 else ''}"
+    if top.get("dense"):
+        _md += " (semantic)"
+    yield {"type": "step", "step": {"kind": "code_semantic", "title": f"Semantic search · {query[:60]}",
+                                    "detail": _md, "query": query, "matches": len(hits),
+                                    "match_files": n_files, "path": _rel(root),
+                                    "top": f"{top['path']}:{top['start']}-{top['end']}",
+                                    "score": top.get("score")}}
+    trace.append(("code_semantic", f"{query!r}->{len(hits)}",
+                  {"files": sorted({h["path"] for h in hits})}))
+    lines = [f"Top {len(hits)} code chunk(s) for {query!r} (ranked by semantic + lexical relevance):"]
+    for r, h in enumerate(hits, 1):
+        loc = f"{h['path']}:{h['start']}-{h['end']}"
+        sym = f" — `{h['symbol']}`" if h.get("symbol") else ""
+        lines.append(f"\n{r}. {loc}{sym}  (score {h['score']})")
+        # the chunk text's first line is its own `path:start-end symbol` header (kept for embedding context);
+        # drop it here so we don't echo the location twice — show just the code body.
+        body = h["text"]
+        nl = body.find("\n")
+        body = body[nl + 1:] if nl >= 0 else body
+        lines.append(body[:1400])
+    lines.append("\n(These are the most relevant code regions. Use read_file(path, start, end) to open the "
+                 "full region, or code_search (grep) to pinpoint exact lines.)")
+    yield ("__result__", _cap("\n".join(lines)))
+
+
+# ── repo_map — a bounded file-tree + orientation view (Aider's repo-map / Cursor's file tree) ─────
+def _repo_map(args, trace):
+    from brain.code import index as _idx
+    sub = (args.get("path") or "").strip()
+    root = _resolve(sub) or _active_root()
+    yield {"type": "step", "step": {"kind": "code_outline", "title": f"Mapped {_rel(root)}",
+                                    "detail": "file tree", "path": _rel(root)}}
+    tree = _idx.repo_map(root)
+    trace.append(("code_map", f"{_rel(root)}->tree"))
+    yield ("__result__", tree)
+
+
 # ── registration ──────────────────────────────────────────────────────────────────────────────────
 def register_all():
     if CLONE_ENABLED:
@@ -852,3 +924,31 @@ def register_all():
         parameters={"type": "object", "properties": {
             "symbol": {"type": "string", "description": "The symbol name."}}, "required": ["symbol"]},
         handler=_find_references)
+    registry.register(
+        "codebase_search",
+        description=("SEMANTIC codebase search (like Cursor's codebase_search) — find the most RELEVANT "
+                     "code regions for a NATURAL-LANGUAGE question or a fuzzy concept, even when the exact "
+                     "token isn't in the code. Hybrid: EmbeddingGemma dense similarity + BM25 lexical. "
+                     "Use this FIRST for conceptual questions: 'where is the checkout flow handled', 'how "
+                     "does the auth middleware work', 'what traces an error from the UI to the DB', 'find "
+                     "the code that schedules a sync'. Returns ranked code chunks with path:line ranges + "
+                     "the actual code, so you can read_file the top hit to confirm. For an EXACT string/"
+                     "symbol/regex, code_search (grep) is more precise — use codebase_search to DISCOVER "
+                     "the right area, then code_search/read_file to PINPOINT. Index is built on first use "
+                     "(a few seconds) and cached; subsequent searches are instant."),
+        parameters={"type": "object", "properties": {
+            "query": {"type": "string", "description": "A natural-language phrase or concept (e.g. 'where the checkout form is submitted', 'how errors get retried'). Domain nouns the code would use help (checkout, retry, webhook)."},
+            "path": {"type": "string", "description": "Optional subdirectory to scope (e.g. 'frontend/components')."},
+            "k": {"type": "integer", "description": "Max chunks to return (default 8, raise up to 20 if the first set is thin and you need more candidates)."}},
+            "required": ["query"]},
+        handler=_codebase_search)
+    registry.register(
+        "repo_map",
+        description=("A bounded FILE-TREE view of the codebase (or a subdirectory) so you can orient "
+                     "BEFORE searching — the project's layout at a glance. Use it first when you have no "
+                     "idea where to start, then codebase_search / code_search to drill in. Cheap, no "
+                     "indexing. (Aider's repo-map / Cursor's file tree.)"),
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "description": "Optional subdirectory (empty = repo root)."}},
+            "required": []},
+        handler=_repo_map)

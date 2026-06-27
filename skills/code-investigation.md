@@ -13,10 +13,13 @@ plan → retrieve → inspect → trace → answer loop with the code tools, the
    find X → read it → trace what it depends on → spot the bug.
 
 2. **Retrieve — find the right code.**
-   - Exact term known → `code_search("term")` (try variants: `applePay`, `apple_pay`, `ApplePayButton`).
-   - Don't know the term → `semantic_code_search("natural-language description")` — finds code by MEANING
-     (e.g. "the code that validates a checkout", "where webhooks are verified").
-   - Known partial filename → `find_files("*Checkout*")`; explore with `list_dir`.
+   - Exact term/symbol/string known → `code_search("term")` (regex: try variants `applePay|apple_pay|ApplePayButton`, or `word=true` to cut noise).
+   - Don't know the exact term (a conceptual/fuzzy question) → `codebase_search("natural-language description")` —
+     hybrid semantic+lexical search that finds code by MEANING (e.g. "the code that validates a checkout",
+     "where webhooks are verified", "how auth middleware works"). Returns ranked code chunks with path:line;
+     read_file the top hit to confirm, then code_search to pinpoint exact lines.
+   - Known partial filename → `find_files("*Checkout*")`; orient with `repo_map` or `list_dir` when you
+     don't know where to start.
 
 3. **Inspect — read it.** `read_file(path, start, end)` on the matches (use the line numbers the search
    returned). `code_outline(path)` first for a big file's symbol map.

@@ -382,6 +382,34 @@ def _make_app():
             return {"ok": False, "result": f"{name} failed: {type(e).__name__}: {str(e)[:200]}",
                     "steps": [], "receipt": None, "data": None, "error": str(e)[:300]}
 
+    # ── /embed — batch text → L2-normalized EmbeddingGemma vectors (same 768-d space as the KG).
+    # Reused by the codebase semantic index (brain/code/index.py) so the chat server (.venv, no torch)
+    # can build TRUE semantic code search without loading a second embedder. Bounded batch + cap per text
+    # so a huge chunk dump can't OOM the worker. Returns vectors as lists (JSON-safe). 503 (not 500) when
+    # the embedder is cold — the caller degrades to BM25-only, never crashes.
+    @app.post("/embed")
+    def embed(request: Request, body: dict = Body(default={})):
+        if not _auth_ok(request):
+            return JSONResponse({"ok": False, "vectors": [], "error": "unauthorized"}, status_code=401)
+        if not EMBED_READY:
+            return JSONResponse({"ok": False, "vectors": [], "error": "embedder not ready"},
+                                status_code=503)
+        texts = (body or {}).get("texts") or []
+        if not isinstance(texts, list) or not texts:
+            return {"ok": True, "vectors": [], "dim": 0, "error": None}
+        texts = [str(t)[:6000] for t in texts[:256]]          # cap count + per-text len (defense in depth)
+        try:
+            from .. import embedder
+            with _LOCK:                                       # embedder is not thread-safe; serialize
+                vecs = embedder.embed(texts)                  # [n, 768] L2-normalized float32
+            return {"ok": True,
+                    "vectors": [v.tolist() for v in (vecs if hasattr(vecs, "__iter__") else [vecs])],
+                    "dim": int(getattr(vecs, "shape", (0, 0))[1] if hasattr(vecs, "shape") else 0),
+                    "error": None}
+        except Exception as e:
+            return JSONResponse({"ok": False, "vectors": [], "error": f"embed failed: {str(e)[:200]}"},
+                                status_code=503)
+
     return app
 
 

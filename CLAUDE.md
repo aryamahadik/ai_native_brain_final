@@ -1767,6 +1767,81 @@ Prereq: **ArcadeDB up + load-test models.** Then: define vocab (13b) + create fr
 
 ---
 
+## 0ag. AGENTIC CODE ANALYST — Cursor/Claude-Code-grade codebase intelligence (BUILT 2026-06-27, read-only)
+
+The chat **codebase-analysis** lane (a question about THE CODE / the app's source / an external repo) is rebuilt
+to a Cursor + Claude Code grade: a STABLE, plan-first, semantically-grounded read-only code analyst. The
+existing tools (grep/glob/read/list/bash/outline/trace/clone) + the loop (leaked-call salvage, stuck-guard,
+context compaction, code self-verify, forced synth) + the citation verifier were already strong; the rebuild
+closes the gaps that made it "sparse, unstable, pulling anything, not in a good flow":
+
+- **SEMANTIC CODE SEARCH (`codebase_search`) — the Cursor feature that was missing.** A HYBRID retrieval index
+  (BM25 + EmbeddingGemma dense, fused + ranked) over the codebase, so a conceptual query ("where is the
+  checkout flow handled", "how does auth work") finds the right functions EVEN WHEN the exact token isn't in
+  the code — instead of forcing the model to guess exact tokens and loop on synonyms. **`brain/code/index.py`**
+  (runs in the chat server `.venv`, numpy only — NO torch import here): function/symbol-level chunking (def/class/
+  function/const/arrow/component boundaries, capped ~140 lines + overlap; sliding-window fallback), identifier-
+  split BM25 tokens (`handleCheckout`/`handle_checkout`/`handle-checkout` → {handle, checkout}), dense vectors
+  via the warm **EmbeddingGemma in the kg_worker** (NEW `/embed` endpoint — reused, not a second embedder),
+  mtime-incremental disk cache per codebase root under `~/.cache/atmos_kg/code_index/<root-sig>/`, hybrid score
+  `w_dense*dense + w_bm25*bm25` (min-max normalized), top-k with file- diversified results. **Degrades to
+  BM25-only if the embedder is cold** (still a big upgrade over blind grep); never raises into the loop.
+  `repo_map` — a bounded file-tree orientation view (Aider's repo-map / Cursor's file tree) for before-grep
+  orientation. Local project index pre-warmed in a background thread on agent bind.
+- **PLAN-FIRST discipline.** The rewritten `CODE_ANALYSIS` prompt block (`agentloop/prompts.py`) makes the
+  model write a 2-5 step plan as prose reasoning BEFORE the first tool call for non-trivial questions (Claude
+  Code's TodoWrite pattern), then DISCOVER (codebase_search) → PINPOINT (grep) → CONFIRM (read) → TRACE
+  (trace_calls). Trivial single lookups skip the plan. This is what makes the flow coherent instead of flailing.
+- **MODEL STABILIZER.** The user's "models behaving differently" complaint = the agent lane ran on whatever
+  model they picked, and each model's tool-calling quirks (leaked calls, wrong-file grabs, reason-eating the
+  budget) produced a different flailing flow. `server.py _code_lane_spec`: on a CODE turn, if the user's model
+  is weak-for-code (`minimax-m3`/`step-3.7-flash`/`gemini-3.1-flash-lite`/`gemma-4-31b`), silently swap to a
+  STABLE code model (`CODE_AGENT_MODEL`, default `gpt-oss-120b`, reasoning high); respect strong picks
+  (`gpt-oss-120b`/`kimi-k2.6`/`nemotron-3-super`/`glm-5.1`/`laguna-xs2`). Knobs: `CODE_AGENT_MODEL`,
+  `CODE_AGENT_FORCE=1` (override even strong picks). Non-code agent turns are unaffected.
+- **Tool set (the full Claude-Code belt, read-only):** `codebase_search` (semantic) · `code_search` (ripgrep)
+  · `find_files` (glob) · `read_file` (paginated line ranges) · `list_dir` · `code_outline` (symbol map) ·
+  `trace_calls`/`find_definition`/`find_references` (regex call graph, `brain/code/navigate.py`) · `run_bash`
+  (read-only, hardened: scrubbed env, destructive/interpreter/egress/secret denylists, path confinement) ·
+  `clone_repo`/`use_local_codebase` (external GitHub repo or back to local). All yield the `_exec_tool`
+  generator contract → the frontend timeline renders each with zero per-tool changes. Sensitive files
+  (`.env`/keys/creds/`.jsonl`/`.db`) never indexed/read/searched; symlink escape rejected.
+- **Grounding + anti-hallucination (unchanged, still load-bearing):** `agentloop/code_verify.py` — a PURE
+  deterministic citation gate that runs after every code answer: every `path:line` cite is checked against
+  the files actually read/searched this turn (VALID / SUSPECT / INVALID); INVALID cites (a file that isn't
+  there, a line past a read file's end, a symbol not in the cited file) are flagged to the user. The loop's
+  `CODE_SELFCHECK` forces one critical review round before the answer commits.
+- **Frontend:** new `code_semantic` step kind (sparkle icon, renders as a clean search row with `N chunks in M
+  files`); FIXES the "messed-up output" from the prior analysis — (1) `.cw-think-body:has(.cw-flow)` suppresses
+  the double rail on `TurnFlow` turns (was only fixed for `.cw-steps`); (2) the work-turn `ThinkingBlock` now
+  passes `bodyClass="cw-think-body--steps"` (was missing → step cards inherited `pre-wrap` + the body rail);
+  (3) `flowHasThink` guard fixes the reasoning DROP (a turn with steps-but-no-think segments silently lost
+  `m.reasoning`) AND the DUPLICATION (when the flow already carries reasoning as think segments, it's not
+  re-rendered below).
+- **Knobs:** `CODE_AGENT_MODEL`/`CODE_AGENT_FORCE`/`CODE_AGENT_MAX_TURNS` (model stabilizer + deeper code-turn
+  step budget, default 22 vs the agentloop 14 — a trace/explain needs more steps than a lookup) · `CODE_INDEX_*`
+  (chunking/cache/weights/batch caps in `brain/code/index.py`) · the existing `AGENTLOOP_MAX_TURNS`/`MAX_SEC`/
+  `STUCK_LIMIT`/`CONTEXT_BUDGET`/`CODE_SELFCHECK*`/`CODE_VERIFY_*`. **Loop stability (research-validated):**
+  the loop already had the identical-repeat (AAA) stuck-guard + wall-clock cap + context compaction + forced
+  synth + code self-check; added an **ABABAB alternating-cycle detector** (`_is_cycling`, rolling-20 call history,
+  cycles length 2–6 × ≥2 reps — the Roo Code pattern) so a ping-pong loop (search A → read B → search A → read B)
+  is blocked with the same visible `guarded` step + `[LOOP GUARD]` result as an identical-repeat. A `max_turns`
+  per-call override lets the server give code turns a deeper budget without raising the global cap. **Verified:**
+  `brain/code/index.py` BM25-only search over `agentloop/` returns the right functions for natural-language
+  queries ("agent loop tool call salvage" → `loop.py:_salvage_leaked`/`draft_turn`); the ABABAB detector unit-tests
+  PASS; all 36 agentloop tools import + register; NVIDIA + Gemini schemas build for the new tools; all edited
+  files compile + lint clean. **Research anchors (20-agent deep web research, 2026-06-27):** (1) grep-first with
+  semantic search as a fallback/scoping layer for conceptual or large-repo queries (Claude Code dropped vector
+  RAG for grep; Cursor found semantic+grep = +12.5% on ≥1k-file repos) — the prompt encodes exactly this
+  (code_search for exact tokens, codebase_search for conceptual); (2) gather-before-conclude + plan-first is the
+  single strongest predictor of agent success (SWE-bench: front-loaded action ρ=−0.78, delayed first action
+  ρ=+0.68) — the prompt mandates a 2-5 step plan before the first tool call; (3) read-before-cite + a structural
+  citation validator (the existing `code_verify` gate) is the read-only anti-hallucination core. Future upgrades
+  noted but NOT built (diminishing returns / new deps): tree-sitter AST chunking (vs the current regex symbol
+  chunker), RRF fusion + cross-encoder rerank (vs the current weighted hybrid), `voyage-code-3` embeddings (vs
+  the project's shared EmbeddingGemma), a real `TodoWrite` tool (vs prose plan), an `Explore` subagent for
+  context-economy breadth.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

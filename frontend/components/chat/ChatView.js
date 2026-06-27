@@ -385,6 +385,9 @@ function CodeBody({ s }) {
   else if (k === 'code_bash') { action = 'Ran command'; target = s.command || ''; mono = true; badge = ''; }
   else if (k === 'code_clone') { action = 'Cloned repo'; target = s.url || ''; }
   else if (k === 'code_trace') { action = 'Traced calls'; target = s.symbol || ''; }
+  // the actual hit LINES a grep returned (file:line: text) — shown inline so the user sees WHAT matched,
+  // not just a count. Same for a semantic search's top chunk (code_semantic carries `top` + `hits`).
+  const hits = Array.isArray(s.hits) ? s.hits.slice(0, 6) : null;
   return (
     <>
       <span className="cw-step-title">{action}</span>
@@ -398,6 +401,16 @@ function CodeBody({ s }) {
           ) : null}
           {badge ? <span className="cw-cstep-badge">{badge}</span> : null}
         </div>
+      ) : null}
+      {hits && hits.length ? (
+        <ul className="cw-cstep-hits">
+          {hits.map((h, i) => (
+            <li key={i} className="cw-cstep-hit">
+              <span className="cw-cstep-hit-loc">{h.file}:{h.line}</span>
+              <span className="cw-cstep-hit-txt">{h.text}</span>
+            </li>
+          ))}
+        </ul>
       ) : null}
     </>
   );
@@ -415,7 +428,7 @@ function LookupTimeline({ steps, live }) {
         }
         const isWebRead = s.kind === 'web_read';
         const isDeepPlan = s.kind === 'deep_plan';
-        const isCode = typeof s.kind === 'string' && s.kind.startsWith('code_');
+        const isCode = typeof s.kind === 'string' && s.kind.startsWith('code_') && s.kind !== 'code_semantic';
         const isWebish = isWebRead || isDeepPlan || s.kind === 'deep_finding'
           || s.kind === 'deep_round' || s.kind === 'deep_reflect' || s.kind === 'web_factcheck';
         return (
@@ -463,7 +476,7 @@ function TurnFlow({ flow, live }) {
         }
         const isWebRead = k === 'web_read';
         const isDeepPlan = k === 'deep_plan';
-        const isCode = k.startsWith('code_');
+        const isCode = k.startsWith('code_') && k !== 'code_semantic';   // code_semantic renders as a clean search row
         const isWebish = isWebRead || k.startsWith('deep') || k.startsWith('web');
         return (
           <li key={`s${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}${isCode ? ' cw-step--code' : ''}`}>
@@ -1600,12 +1613,20 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               const hasSteps = m.lookupSteps && m.lookupSteps.length > 0;
               const isDeepTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('deep'));
               const isWebTurn = isDeepTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web')));
-              const isCodeTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('code_'));
+              // CODE turn: prefer the router's explicit is_code flag (sent on the `start` event → m.isCodeTurn),
+              // so the label is correct from the FIRST token; fall back to inferring from code_* step kinds for
+              // old persisted turns saved before the flag existed, or any turn where the flag didn't arrive.
+              const isCodeTurn = !!m.isCodeTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('code_')));
               const isWorkTurn = !!m.elicit || hasSteps;
               // CONTENT-SAFE thinking: only count a part that has REAL text, so the box never renders empty.
               const routeTxt = (m.routeThought || '').trim();
               const reasonTxt = (m.reasoning || '').trim();
               const flowHasContent = Array.isArray(m.flow) && m.flow.some((x) => x && (x.kind === 'step' || (x.text && x.text.trim())));
+              // Does the flow already carry the model's reasoning as 'think' segments? If so, m.reasoning
+              // is ALREADY rendered inside TurnFlow — showing it again below would duplicate it. If the flow
+              // has only STEPS (no think), m.reasoning is NOT yet shown → render it (fixes the old drop: a
+              // turn with steps-but-no-think segments silently lost the model's reasoning).
+              const flowHasThink = Array.isArray(m.flow) && m.flow.some((x) => x && x.kind === 'think' && x.text && x.text.trim());
               // The ROUTER's decision-thought is shown ONLY on a WORK turn (where it's meaningful context
               // BEFORE the tool timeline / deterministic popup). On a PLAIN chat turn the answer model's OWN
               // reasoning is the thinking — showing the router thought there too made it "think twice"
@@ -1628,7 +1649,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       ThinkingBlock▸ToolDisclosure. Investigation keeps its own RjrTimeline (untouched). */}
                   {(hasThinking || (m.streaming && !m.text)) ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
-                      liveText={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching the web…' : isWebTurn ? 'Searching the web…' : hasSteps ? 'Looking it up…' : 'Thinking…'}
+                      bodyClass="cw-think-body--steps"
+                      liveText={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching…' : isWebTurn ? 'Searching the web…' : hasSteps ? 'Looking it up…' : 'Thinking…'}
                       doneText="Thought for" keepOpen={!!m.elicit}
                       tag={hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup') : ''}>
                       {showRouteThought ? <div className="cw-think-reason cw-think-route">{m.routeThought}</div> : null}
@@ -1639,8 +1661,11 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       ) : hasSteps ? (
                         <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
                       ) : null}
-                      {/* messages with NO flow (old persisted turns) — show the raw reasoning text. */}
-                      {reasonTxt && !flowHasContent
+                      {/* Show the model's reasoning when the FLOW doesn't already carry it as 'think'
+                          segments (flowHasThink=false covers: old persisted turns with no flow, AND a
+                          turn whose flow has only tool steps). When flowHasThink=true the reasoning is
+                          already inside TurnFlow, so we skip it here to avoid rendering it twice. */}
+                      {reasonTxt && !flowHasThink
                         ? <div className={`cw-think-reason${hasSteps ? ' cw-think-reason--after' : ''}`}>{m.reasoning}</div> : null}
                     </ThinkingBlock>
                   ) : null}

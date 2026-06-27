@@ -900,6 +900,9 @@ html[data-theme="dark"] .cw-rec-badge {
    get TWO parallel rails (the "double / overlapping timeline"). Suppress the body rail; the steps rail
    is the single timeline. */
 .cw-think-body:has(.cw-steps) { border-left-color: transparent; padding-left: 2px; }
+/* Same fix for TurnFlow (.cw-flow) — the alive interleaved think↔step flow draws its own accent rail on
+   each 'think' segment + the step rows carry their own icons, so the body rail must NOT double up. */
+.cw-think-body:has(.cw-flow) { border-left-color: transparent; padding-left: 2px; }
 /* The router's initial reasoning shown ABOVE the operation timeline / RJR stages (the "thought"
    that decided this lane) — same muted thinking voice, separated from the steps below. */
 .cw-think-reason {
@@ -1020,6 +1023,7 @@ html[data-theme="dark"] .cw-rec-badge {
 .cw-cstep-hits, .cw-cstep-files {
   margin-top: 5px; display: flex; flex-direction: column; gap: 3px;
   border-left: 2px solid var(--hairline); padding-left: 9px;
+  list-style: none; margin-left: 0; margin-bottom: 0;          /* it's a <ul> — drop the default bullets/padding */
 }
 .cw-cstep-hit { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .cw-cstep-hit-loc {

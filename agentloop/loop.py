@@ -80,6 +80,23 @@ def _call_sig(name, raw_args):
         return name + "|" + str(raw_args)[:240]
 
 
+def _is_cycling(history, sig, max_len=6, reps=2):
+    """ABABAB alternating-cycle detector (Roo Code pattern): would appending `sig` to `history` create a
+    repeating cycle of length 2..6 (≥2 reps)? Catches ping-pong loops the identical-repeat (AAA) detector
+    misses — e.g. search A → read B → search A → read B. Returns the cycle length (0 = no cycle)."""
+    seq = list(history) + [sig]
+    n = len(seq)
+    for L in range(2, max_len + 1):
+        need = L * reps
+        if n < need:
+            continue
+        tail = seq[-need:]
+        pattern = tail[:L]
+        if all(tail[i] == pattern[i % L] for i in range(need)):
+            return L
+    return 0
+
+
 # ── small local helpers (copied from webtool/agent.py so this package is self-contained) ──────
 def _parse_args(raw):
     if isinstance(raw, dict):
@@ -343,13 +360,14 @@ def _exec(name, args, trace):
 
 
 # ── the loop (structure lifted from webtool/agent.py::_run_single) ─────────────────────────────
-def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
+def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None):
     """Generic agent loop. `spec` = a model spec ({provider,id,max_tokens,extra}); `msgs` = the
     OpenAI-style message list (system + conversation); `tool_names` = which registered tools to expose
-    (None = all); `cancel_fn` = optional callable → True to stop (a STOP button). Yields SSE event
-    dicts."""
+    (None = all); `cancel_fn` = optional callable → True to stop (a STOP button); `max_turns` = optional
+    per-call override of MAX_TURNS (e.g. a deeper budget for a code trace). Yields SSE event dicts."""
     if trace is None:
         trace = []
+    _max_turns = int(max_turns) if max_turns else MAX_TURNS
 
     def _stop():
         try:
@@ -422,8 +440,9 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
 
     t_start = time.time()
     seen_calls = {}                                            # call signature -> times executed (stuck-detector)
+    call_history = []                                         # recent call sigs (rolling) for ABABAB cycle detect
     _selfchecks = 0                                            # CODE self-verification rounds done this turn
-    for _turn in range(MAX_TURNS):
+    for _turn in range(_max_turns):
         if _stop():
             return
         # WALL-CLOCK GUARD (reliability): a runaway/slow loop can't spin forever — once over budget, stop
@@ -489,17 +508,26 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None):
                 # 'vanished' from the timeline).
                 sig = _call_sig(c["name"], c["arguments"])
                 seen_calls[sig] = seen_calls.get(sig, 0) + 1
-                if seen_calls[sig] > STUCK_LIMIT:
+                # ABABAB alternating-cycle guard (reliability): catches ping-pong loops the identical-repeat
+                # detector misses — search A → read B → search A → read B. Detect a repeating cycle of length
+                # 2..6 (≥2 reps) over the rolling call history; block it with a visible step + a [LOOP GUARD]
+                # result so the model breaks the pattern (same surface as the identical-repeat guard below).
+                _cyc = _is_cycling(call_history, sig)
+                call_history.append(sig)
+                if len(call_history) > 24:
+                    call_history = call_history[-24:]
+                if seen_calls[sig] > STUCK_LIMIT or _cyc:
                     yield {"type": "step", "step": {
                         "kind": c["name"] if str(c["name"]).startswith("code_") else "tool",
                         "title": f"Skipped repeat · {c['name']}",
-                        "detail": "same call already run — loop guard",
+                        "detail": ("alternating-cycle loop guard" if _cyc else "same call already run — loop guard"),
                         "query": str(_args.get("query") or _args.get("pattern") or "")[:60],
                         "guarded": True, "sid": _sid}}
-                    results.append(f"[LOOP GUARD] You have already called {c['name']} with these exact "
-                                   "arguments several times — the result is the same. Do NOT call it again. "
-                                   "Use what the earlier results gave you, try a DIFFERENT tool or query, "
-                                   "or write your final answer now.")
+                    results.append(f"[LOOP GUARD] You are repeating a pattern of tool calls "
+                                   f"({'alternating A↔B cycle' if _cyc else 'same call several times'}) — "
+                                   "the results will not change. Do NOT repeat it. Use what the earlier "
+                                   "results gave you, try a DIFFERENT tool or query, or write your final "
+                                   "answer now.")
                     continue
                 res = ""
                 for ev in _exec(c["name"], _args, trace):

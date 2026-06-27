@@ -7021,6 +7021,37 @@ CHAT_MODELS = {
                               "max_tokens": int(os.environ.get("CHAT_LAGUNA_MAX", "32768")), "extra": {}},
 }
 DEFAULT_CHAT_MODEL = "gpt-oss-120b"
+# CODE-LANE MODEL STABILIZER — the user's complaint "models behaving differently, pulling anything, not
+# stable" is largely the agent lane running on whatever model they picked, and each model's tool-calling
+# quirks produce a different flailing flow. These models do NATIVE function-calling cleanly and reliably
+# for multi-step code analysis; the others leak tool calls as text / grab wrong files / reason-eat the
+# budget. When the user is on a WEAK-for-code model, a code turn silently swaps to a STRONG one (default
+# gpt-oss-120b) so the code-analysis FLOW is stable regardless of the chat model. Respect the user's pick
+# for strong models; override only for the weak ones. Both are knobs.
+CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "gpt-oss-120b")          # the stable code-lane model
+CODE_AGENT_FORCE = os.environ.get("CODE_AGENT_FORCE", "0") == "1"              # always override (even strong picks)
+# A code-analysis turn (trace a flow, find a bug, explain a system) legitimately needs MORE tool steps
+# than a quick lookup — the agentloop default MAX_TURNS=14 is "sparse" for a deep trace. Bump the budget
+# for code turns so the agent can chain Semantic→Grep→Read→Trace across several files without hitting the
+# forced-synthesis fallback mid-investigation. Knob; 0 = use the agentloop default.
+CODE_AGENT_MAX_TURNS = int(os.environ.get("CODE_AGENT_MAX_TURNS", "22"))
+_STRONG_CODE_MODELS = {"gpt-oss-120b", "kimi-k2.6", "nemotron-3-super", "glm-5.1", "laguna-xs2"}
+_WEAK_CODE_MODELS = {"minimax-m3", "step-3.7-flash", "gemini-3.1-flash-lite", "gemma-4-31b"}
+
+
+def _code_lane_spec(route, user_model, spec):
+    """For a CODE-analysis agent turn, return a STABLE model spec when the user picked a weak-for-code
+    model. Preserves the user's choice for strong models; never fires on non-code turns. Returns the
+    original spec unchanged when the pinned model isn't configured or the turn isn't code."""
+    if route.get("intent") != "agent" or not bool(route.get("is_code_turn")):
+        return spec
+    if not CODE_AGENT_FORCE and user_model in _STRONG_CODE_MODELS:
+        return spec                         # respect a strong pick (user knows what they're doing)
+    pinned = CHAT_MODELS.get(CODE_AGENT_MODEL)
+    if not pinned or CODE_AGENT_MODEL == user_model:
+        return spec
+    # the pinned code model reasons HIGH for the plan + tool-selection (a code turn is a "work" lane)
+    return _apply_thinking(CODE_AGENT_MODEL, pinned, True, "high")
 _CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
 
 # ── Per-model THINKING capability — VERIFIED live vs each provider (2026-06-16) ──────────────────
@@ -8242,6 +8273,44 @@ def _kg_worker_url():
 _agent_bound = False
 
 
+def _code_embed_client(texts):
+    """Batch-embed texts via the warm EmbeddingGemma in the kg_worker (`/embed` endpoint), reused by
+    brain.code.index for semantic code search. Returns a numpy [n, dim] matrix (L2-normalized) or None
+    (worker down/cold → the index degrades to BM25-only). Runs in the chat server process (.venv) —
+    no torch import here; the vectors come from the system-python3 worker that already has the model."""
+    try:
+        import numpy as _np
+        url = _kg_worker_url()                       # lazy-spawns the worker on first need
+        if not url:
+            return None
+        import httpx
+        r = httpx.post(f"{url}/embed", json={"texts": texts},
+                       headers=_internal_headers(), timeout=60.0)
+        if r.status_code != 200:
+            return None
+        d = r.json()
+        if not d.get("ok") or not d.get("vectors"):
+            return None
+        return _np.asarray(d["vectors"], dtype="float32")
+    except Exception as e:                            # noqa: BLE001 — never break a turn on embed
+        print("[code-embed] client failed:", type(e).__name__, str(e)[:120])
+        return None
+
+
+def _warm_code_index(root=None):
+    """Pre-build the semantic code index for `root` (default: the local project) in the background so
+    the first codebase_search is fast. Best-effort — a failure just means the first search builds it
+    lazily (still correct, just a few seconds slower on the first call)."""
+    try:
+        from brain.code import index as _idx
+        import agentloop.tools_code as _tc
+        r = root or _tc.CODE_ROOT
+        idx = _idx.get_index(r, embed_fn=_code_embed_client)
+        idx.build()
+    except Exception as e:                            # noqa: BLE001
+        print("[code-embed] warm failed:", type(e).__name__, str(e)[:120])
+
+
 def _ensure_agent_bound():
     """Wire the agentloop KG tools to this server's worker-url resolver (idempotent, lazy)."""
     global _agent_bound
@@ -8261,6 +8330,16 @@ def _ensure_agent_bound():
             _tc.bind(lambda: _AGENT_TURN.get("thread_id"))   # per-thread active codebase (cloned repo)
         except Exception as e:
             print("code-tools bind failed:", e)
+        # SEMANTIC CODE INDEX — bind the embed client so brain.code.index can RPC the warm
+        # EmbeddingGemma in the kg_worker (`/embed` endpoint) for true semantic code search, and
+        # pre-warm the LOCAL project's index in the background so the first codebase_search is fast.
+        # Degrades to BM25-only if the worker is down/cold (index.bind_embed(None) is safe).
+        try:
+            from brain.code import index as _cindex
+            _cindex.bind_embed(_code_embed_client)
+            threading.Thread(target=_warm_code_index, args=(None,), daemon=True).start()
+        except Exception as e:
+            print("code-index bind failed:", e)
         # Phase 2/3 server-side tools (need a thread + the DB): artifacts, integration registry, skills, memory
         agentloop.registry.register(
             "write_artifact",
@@ -8508,6 +8587,8 @@ def _agent_tool_names():
               # call-graphs are found WITH Grep (like Claude Code) — the old regex call-graph tools are gone.
               "clone_repo", "use_local_codebase",
               "code_search", "find_files", "read_file", "run_bash",
+              "codebase_search", "repo_map", "list_dir", "code_outline", "trace_calls",
+              "find_definition", "find_references",
               # AI WEB SCRAPING (chat-driven): search→classify, start, status, stop, query the scraped corpus
               "web_scrape_search", "web_scrape_start", "web_scrape_status", "web_scrape_stop",
               "external_scrape_search"]
@@ -9195,7 +9276,9 @@ def chat_complete(req: CompleteReq):
         # content events straight into SSE, supports STOP via webtool.cancel, and degrades to an honest
         # message if the data worker can't be reached (the KG handlers never fabricate a number).
         if route_agent:
-            yield sse({"type": "start", "model": req.model})
+            # `is_code` lets the frontend label a code-analysis turn "Analyzing the codebase…" from the FIRST
+            # token (the router already decided is_code_turn here) instead of waiting for a code_* step.
+            yield sse({"type": "start", "model": req.model, "is_code": bool(route.get("is_code_turn"))})
             if _thought_sse:
                 yield _thought_sse
             _AGENT_TURN["thread_id"] = req.thread_id        # scope deep_investigate to this turn's thread
@@ -9322,8 +9405,14 @@ def chat_complete(req: CompleteReq):
             try:
                 import agentloop
                 a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id, forced_pref=route.get("forced_pref"))
-                agent_gen = agentloop.run(spec, a_msgs, tool_names=_agent_tool_names(),
-                                          trace=a_trace, cancel_fn=cancel_ev.is_set)
+                _code_spec = _code_lane_spec(route, req.model, spec)   # stabilize code turns on a strong model
+                if _code_spec is not spec and _code_spec.get("id") != spec.get("id"):
+                    print(f"[agent] code turn: model {req.model} -> {CODE_AGENT_MODEL} (stable code lane)", flush=True)
+                # A code turn gets a DEEPER step budget (trace/explain needs more than a lookup); 0 = default.
+                _code_budget = CODE_AGENT_MAX_TURNS if bool(route.get("is_code_turn")) and CODE_AGENT_MAX_TURNS else None
+                agent_gen = agentloop.run(_code_spec, a_msgs, tool_names=_agent_tool_names(),
+                                          trace=a_trace, cancel_fn=cancel_ev.is_set,
+                                          max_turns=_code_budget)
                 for ev in agent_gen:
                     if cancel_ev.is_set():
                         stopped = True

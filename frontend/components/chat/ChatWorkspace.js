@@ -178,12 +178,13 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
       if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
       // restore a chat turn's thinking (route decision + reasoning + lookup operation timeline) so the dropdown is preserved
-      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.widgets || inv.elicit || inv.citations)) {
+      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.widgets || inv.elicit || inv.citations || inv.isCodeTurn)) {
         return { ...base, reasoning: inv.reasoning || '', routeThought: inv.routeThought || '',
                  lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs,
                  flow: inv.flow || undefined,                        // restore the interleaved think/step flow
                  widgets: inv.widgets || undefined, elicit: inv.elicit || undefined,
-                 citations: inv.citations || undefined };            // restore lean inline source chips
+                 citations: inv.citations || undefined,
+                 isCodeTurn: inv.isCodeTurn || undefined };            // restore the code-turn label flag
       }
       return base;
     });
@@ -419,6 +420,11 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       effort,              // chat-bar reasoning level for graded models
       forceLane: (forceLane === 'lookup' || forceLane === 'web' || forceLane === 'scrape') ? forceLane : null,  // chat-bar lane button (server forces it)
       signal,
+      onStart: (ev) => {   // the server's `start` event carries the router's is_code flag (agent lane) so the
+        // UI labels a code-analysis turn "Analyzing the codebase…" from the FIRST token — no waiting for a
+        // code_* step to stream (the old step-kind inference showed the wrong label early / for non-code tools).
+        if (ev && ev.is_code) patchMsg(tid, aMsg.id, (m) => ({ ...m, isCodeTurn: true }));
+      },
       onRoute: (r) => { routedTo = r; },
       onRouteThought: (d) => {   // router's routing decision — its own block, BEFORE the timeline
         if (!thinkStart) thinkStart = Date.now();
@@ -527,12 +533,13 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       const ures = await addMessage(tid, 'user', bodyText, null, attMeta.length ? attMeta : null);
       if (ures?.id) patchMsg(tid, userMsg.id, (m) => ({ ...m, dbId: ures.id }));
       if (acc.trim() || accSteps.length || accWidgets.length || accElicit) {
-        const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit || accCitations)
+        const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit || accCitations || aMsg.isCodeTurn)
           ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
               lookupSteps: accSteps.length ? accSteps : undefined, thinkMs,
               flow: accFlow.length ? accFlow : undefined,            // interleaved think/step order (code turns)
               widgets: accWidgets.length ? accWidgets : undefined, elicit: accElicit || undefined,
-              citations: accCitations || undefined }                 // lean inline source chips
+              citations: accCitations || undefined,                  // lean inline source chips
+              isCodeTurn: aMsg.isCodeTurn || undefined }             // persist the code-turn label flag
           : null;
         const ares = await addMessage(tid, 'assistant', acc, render);
         if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));
