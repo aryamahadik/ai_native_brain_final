@@ -257,24 +257,6 @@ button{font-family:inherit;cursor:pointer;}
 .toast-wrap{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:700;display:flex;flex-direction:column;gap:8px;align-items:center;}
 .toast{background:var(--primary);color:var(--on-primary);padding:10px 18px;border-radius:var(--r-pill);font-size:var(--t-sm);font-weight:500;box-shadow:var(--shadow-modal);animation:fadeIn var(--dur-2) var(--ease-out) both;}
 
-/* ===== docs panel ===== */
-.docs{max-width:1100px;margin:30px auto 50px;padding:0 40px;}
-.docs details{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);overflow:hidden;}
-.docs summary{cursor:pointer;padding:16px 20px;font-family:var(--font-display);font-weight:600;font-size:var(--t-subtitle);list-style:none;display:flex;align-items:center;gap:10px;}
-.docs summary::-webkit-details-marker{display:none;}
-.docs summary::before{content:"▸";color:var(--accent);transition:transform var(--dur-1);}
-.docs details[open] summary::before{transform:rotate(90deg);}
-.docs-body{padding:0 20px 22px;}
-.docs-body h4{font-family:var(--font-mono);font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:22px 0 10px;}
-.docs-body table{width:100%;border-collapse:collapse;font-size:var(--t-sm);}
-.docs-body th,.docs-body td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--hairline);vertical-align:top;}
-.docs-body th{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-4);}
-.docs-body td code{font-family:var(--font-mono);font-size:12px;color:var(--accent);background:var(--accent-weak);padding:1px 5px;border-radius:var(--r-xs);}
-.docs-body ol{padding-left:20px;line-height:1.8;}
-.docs-body p{color:var(--ink-2);line-height:1.7;}
-.flow-chain{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 4px;}
-.flow-step{font-family:var(--font-mono);font-size:11px;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);padding:5px 9px;background:var(--canvas);}
-.flow-arrow{color:var(--ink-4);}
 </style>
 </head>
 <body>
@@ -405,72 +387,6 @@ button{font-family:inherit;cursor:pointer;}
   </div>
 </div>
 
-<!-- docs panel (outside flex shell so it scrolls under) -->
-<div class="docs">
-  <details>
-    <summary>What this page does (actions &amp; data flow)</summary>
-    <div class="docs-body">
-      <p>This is the <b>application shell</b> — the persistent frame every section renders inside.
-      It is composed of the left <code>MasterPanel</code> rail, the top <code>TopBar</code>, and a content
-      area that swaps the active section component based on <code>activeSection</code> state in
-      <code>app/page.js</code>. Nothing here is a "page" of its own; it routes to one.</p>
-
-      <h4>Auth / onboarding gate order (app/page.js)</h4>
-      <div class="flow-chain">
-        <span class="flow-step">authLoading → &lt;auth-boot/&gt;</span><span class="flow-arrow">→</span>
-        <span class="flow-step">no session → AuthFlow</span><span class="flow-arrow">→</span>
-        <span class="flow-step">needs_plan → PlanSelection / Onboarding(join)</span><span class="flow-arrow">→</span>
-        <span class="flow-step">!onboarded → ProfileSetup</span><span class="flow-arrow">→</span>
-        <span class="flow-step">!entered → WorkspaceSelect / Onboarding</span><span class="flow-arrow">→</span>
-        <span class="flow-step">shell(content)</span>
-      </div>
-      <p>Switching/creating/joining/deleting a workspace plays the full-screen <code>WorkspaceTransition</code>
-      while the async work runs, then <code>prefetchWorkspaceData()</code> hits <code>/api/integrations</code>,
-      <code>/api/chat/threads</code>, <code>/api/data/facets</code> and reveals when they resolve. The
-      content area is <code>key={activeWorkspaceId}</code> so a switch <b>remounts every section</b> to
-      re-fetch that workspace's data.</p>
-
-      <h4>MasterPanel — controls &amp; what each triggers</h4>
-      <table>
-        <thead><tr><th>Control</th><th>Real action</th></tr></thead>
-        <tbody>
-          <tr><td>Workspace trigger / chevron</td><td>Opens the switcher dropdown. Collapsed rail → expands instead. <code>onSwitchWorkspace(id)</code> → <code>workspaceApi.switch</code> → <code>POST /api/workspaces/{id}/switch</code></td></tr>
-          <tr><td>Workspace row (switch)</td><td>Switches active workspace + plays transition; remounts shell content keyed by id</td></tr>
-          <tr><td>Create or join workspace</td><td><code>onAddWorkspace()</code> → opens the <code>&lt;Onboarding&gt;</code> overlay (<code>workspaceApi.create</code> / <code>.join</code>)</td></tr>
-          <tr><td>Delete this workspace (owner)</td><td><code>confirmDialog</code> → <code>onDeleteWorkspace</code> → <code>workspaceApi.remove</code> → <code>DELETE /api/workspaces/{id}</code> (drops its DB pair)</td></tr>
-          <tr><td>Leave this workspace (member)</td><td><code>confirmDialog</code> → <code>onLeaveWorkspace</code> → <code>workspaceApi.leave</code> → <code>POST /api/workspaces/{id}/leave</code></td></tr>
-          <tr><td>Nav item (×19)</td><td><code>onSectionChange(id)</code> → sets <code>activeSection</code>; the content area mounts that section's component (see mapping below)</td></tr>
-          <tr><td>Inbox badge</td><td>Live unread count from <code>inboxUnread()</code> → <code>/api/meetings/inbox</code> (polled on focus + every 45s)</td></tr>
-          <tr><td>Account row</td><td><code>onOpenAccount()</code> → <code>openSettings('profile')</code> → Settings · Profile</td></tr>
-          <tr><td>Account avatar (status dot)</td><td>Opens the presence menu. <code>setPresence(id)</code> / custom status → <code>lib/presence</code> (read by Live chat WS + the notification dispatcher; DND suppresses notifications)</td></tr>
-          <tr><td>Collapse</td><td><code>setCollapsed</code> + <code>localStorage 'masterCollapsed'</code>; rail goes 248px → 64px icon-only</td></tr>
-        </tbody>
-      </table>
-
-      <h4>TopBar</h4>
-      <p>UI-only in the real app: a global command search (<code>⌘K</code> placeholder), a Quick-add primary
-      button, and a notifications bell. None are wired yet (per <code>TopBar.js</code> comment). The
-      theme toggle here is added for this map; in the real app theme lives in <code>app/page.js</code>.</p>
-
-      <h4>Section routing (app/page.js → mounted component)</h4>
-      <table>
-        <thead><tr><th>nav id</th><th>Component</th><th>State</th></tr></thead>
-        <tbody id="docsRouteRows"></tbody>
-      </table>
-
-      <h4>Data sources</h4>
-      <p><code>lib/authApi</code> (me / login / logout / confirmEmailChange), <code>lib/workspaceApi</code>
-      (create / join / switch / leave / remove / acceptInvite), <code>lib/meetingsApi.inboxUnread</code>,
-      <code>lib/presence</code> (getPresence / setPresence / custom status / heartbeat),
-      <code>lib/apiFetch</code> (cookie-credentialed fetch patch). Each section then loads its own
-      <code>/api/*</code> endpoints, scoped server-side to the active workspace via the auth contextvar.</p>
-
-      <h4>Graphs / visualizations</h4>
-      <p>The shell itself renders none — the presence dot glyphs and the workspace/avatar tiles are the
-      only graphical marks. Section components own their charts (e.g. Validation graph → force graph).</p>
-    </div>
-  </details>
-</div>
 
 <div class="toast-wrap" id="toastWrap"></div>
 

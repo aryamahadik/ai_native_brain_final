@@ -278,16 +278,6 @@ button{font-family:inherit;cursor:pointer;}
 .toast-host{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:var(--z-toast);display:flex;flex-direction:column;gap:8px;align-items:center;}
 .toast{background:var(--primary);color:var(--on-primary);padding:10px 16px;border-radius:var(--r-md);font-size:var(--t-sm);font-weight:500;box-shadow:var(--shadow-modal);animation:toast-in .2s var(--ease-out);}
 @keyframes toast-in{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:none;}}
-.actions-panel{max-width:1100px;margin:var(--s-7) auto 0;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
-.actions-panel>summary{cursor:pointer;list-style:none;padding:16px 20px;font-family:var(--font-display);font-weight:600;font-size:var(--t-lead);display:flex;align-items:center;gap:10px;}
-.actions-panel>summary::-webkit-details-marker{display:none;}
-.actions-panel>summary::before{content:"▸";color:var(--accent);transition:transform .15s;}
-.actions-panel[open]>summary::before{transform:rotate(90deg);}
-.actions-body{padding:0 20px 22px;font-size:var(--t-sm);line-height:1.65;color:var(--ink-2);}
-.actions-body h4{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:18px 0 8px;}
-.actions-body code{font-family:var(--font-mono);font-size:12px;background:var(--sunken);padding:1px 6px;border-radius:var(--r-xs);color:var(--accent);}
-.actions-body ul{margin:0;padding-left:18px;}
-.actions-body li{margin:5px 0;}
 @media (max-width:860px){.tm-invite-grid{grid-template-columns:1fr;}}
 @media (max-width:720px){
   .tm-page{padding:var(--s-5) var(--s-4) var(--s-8);}
@@ -479,54 +469,6 @@ button{font-family:inherit;cursor:pointer;}
 
   </div>
 </div>
-
-<!-- WHAT THIS PAGE DOES -->
-<details class="actions-panel">
-  <summary>What this page does (actions &amp; data flow)</summary>
-  <div class="actions-body">
-    <p>The <b>Team</b> section (<code>components/team/TeamPage.js</code>) manages who has access to the active workspace — members, roles, permissions, seats, and invitations. It is workspace-scoped (per-workspace ArcadeDB) and gated so only the workspace <b>owner</b> can mutate roles/permissions/members. It can also embed inside Settings → Members &amp; roles (<code>embedded</code> prop drops the page chrome).</p>
-
-    <h4>Inner sections</h4>
-    <ul>
-      <li><b>Header + workspace band</b> — eyebrow / display title / sub, then an identity band with display-face stats (members · seats used/limit · role count).</li>
-      <li><b>Tabs</b> — <code>Members</code> and <code>Roles &amp; permissions</code>.</li>
-      <li><b>Members tab</b> — Plan &amp; seats budget panel · Invite-by-email panel · Share-an-invite-link panel (defaults + super-invite + code) · Pending invitations list · Members roster table.</li>
-      <li><b>Roles tab</b> — five role cards (owner/admin/manager/engineer/viewer) + an editable color-coded permission matrix over the 9-key catalog grouped Administration / Work / Data.</li>
-    </ul>
-
-    <h4>Key buttons &amp; what they trigger</h4>
-    <ul>
-      <li><b>Tab switch</b> — local <code>setTab('members'|'roles')</code> state, no request.</li>
-      <li><b>Invite people / Invite headers</b> — <code>focusInvite()</code> scrolls to + focuses the email field.</li>
-      <li><b>Send invite</b> — <code>teamApi.invite(email, role, seat)</code> → <code>POST /api/team/invite</code>; returns refreshed team payload (+ a <code>dev_invite_link</code> when no SMTP configured).</li>
-      <li><b>Member Role select</b> (owner only) — <code>teamApi.setMemberRole(userId, role)</code> → <code>POST /api/team/members/{uid}/role</code>.</li>
-      <li><b>Member Seat select</b> — <code>teamApi.setSeatType(userId, seat)</code> → <code>POST /api/team/members/{uid}/seat</code> (Max seat = full AI chat, Power seat = data &amp; dashboards only).</li>
-      <li><b>Remove (trash)</b> (owner only) — <code>confirmDialog</code> then <code>teamApi.removeMember(userId)</code> → <code>DELETE /api/team/members/{uid}</code>.</li>
-      <li><b>Permission cell toggle</b> (owner only; owner column locked-on) — <code>teamApi.setRolePermissions(role, perms)</code> → <code>POST /api/team/roles/{role}/permissions</code>; persists the matrix override on <code>workspaces.role_permissions</code>, shows a transient "Saved" badge.</li>
-      <li><b>Join-defaults Save</b> — <code>teamApi.setJoinDefault(seat, role)</code> → <code>POST /api/team/join-default</code>.</li>
-      <li><b>Super invite toggle</b> — <code>teamApi.setOpenInvite(on)</code> → <code>POST /api/team/open-invite</code> (lets any email join the code, overriding the domain lock).</li>
-      <li><b>Copy</b> — <code>navigator.clipboard.writeText(invite_code)</code>.</li>
-      <li><b>Regenerate</b> — <code>workspaceApi.regenerateInvite(workspaceId)</code> → <code>POST /api/workspaces/{id}/regenerate-invite</code> then reloads.</li>
-      <li><b>Revoke</b> (pending invite) — <code>teamApi.revokeInvite(id)</code> → <code>DELETE /api/team/invitations/{id}</code>.</li>
-      <li><b>Upgrade</b> — fires <code>atmos:navigate → 'billing'</code> (or the <code>onUpgrade</code> prop) when at seat capacity / single-seat plan.</li>
-    </ul>
-
-    <h4>Data sources</h4>
-    <ul>
-      <li><code>GET /api/team</code> via <code>lib/teamApi.js</code> → <code>{members, roles, permissions, matrix, assignable_roles, seat_types, invitations, invite_code, default_role/seat, open_invite, org_domain, plan, seats, is_owner, can_manage_members, workspace}</code>.</li>
-      <li><code>lib/workspaceApi.js</code> — <code>regenerateInvite</code>.</li>
-      <li>Avatars are DiceBear (<code>lib/avatars</code>); presence dot via <code>StatusDot</code>; <code>lib/userProfile.openUserProfile</code> opens the profile card; <code>lib/notify.confirmDialog</code> for destructive confirms; <code>components/ui/Dropdown</code> for every themed select.</li>
-      <li>Backend: <code>auth/routes.py</code> <code>_team_payload</code> + the owner-gated role/permission/member endpoints; <code>auth/roles.py</code> role + 9-key permission catalog; persisted on <code>workspaces.role_permissions</code> (schemaless, no index).</li>
-    </ul>
-
-    <h4>Visualizations</h4>
-    <ul>
-      <li>Seat-budget <b>meter</b> — segmented pips for ≤12 seats, a slim bar for larger, an "Unlimited seats" pill when no limit (hand-rolled, not a chart lib).</li>
-      <li>Permission <b>matrix</b> — a grid of toggleable checkmark cells, color-tinted per role.</li>
-    </ul>
-    <p style="margin-top:14px;color:var(--ink-4)"><i>This is a static documentation recreation: all data is mock and in-memory; toggles/selects/forms mutate local state and show toasts instead of calling the real API.</i></p>
-  </div>
-</details>
 
 <div class="toast-host" id="toastHost"></div>
 

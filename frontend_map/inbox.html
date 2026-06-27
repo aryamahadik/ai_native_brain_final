@@ -190,17 +190,6 @@ button{font-family:inherit;cursor:pointer;}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--primary);color:var(--on-primary);padding:11px 18px;border-radius:var(--r-md);font-size:13.5px;font-weight:600;box-shadow:var(--shadow-modal);opacity:0;pointer-events:none;transition:all .25s var(--ease-out);z-index:var(--z-toast);}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 
-/* "what this page does" footer panel */
-.fn-panel{border-top:1px solid var(--hairline);background:var(--parchment);font-size:13px;color:var(--ink-2);}
-.fn-panel summary{cursor:pointer;padding:12px 18px;font-family:var(--font-mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);list-style:none;display:flex;align-items:center;gap:8px;}
-.fn-panel summary::-webkit-details-marker{display:none;}
-.fn-panel summary::before{content:'▸';transition:transform .15s;}
-.fn-panel[open] summary::before{transform:rotate(90deg);}
-.fn-body{padding:6px 22px 22px;max-width:1000px;line-height:1.6;}
-.fn-body h4{font-family:var(--font-display);font-size:15px;margin:16px 0 6px;color:var(--ink);}
-.fn-body code{font-family:var(--font-mono);font-size:11.5px;background:var(--accent-weak);color:var(--accent);border:1px solid var(--accent-weak-line);border-radius:var(--r-xs);padding:1px 5px;}
-.fn-body ul{margin:6px 0;padding-left:18px;}
-.fn-body li{margin:4px 0;}
 .theme-toggle{display:inline-flex;align-items:center;gap:7px;}
 @media (max-width: 900px){
   .ib-list-col { width: 100%; }
@@ -254,43 +243,6 @@ button{font-family:inherit;cursor:pointer;}
       <section class="ib-detail-col" id="detailCol"></section>
     </div>
   </div>
-
-  <!-- WHAT THIS PAGE DOES -->
-  <details class="fn-panel">
-    <summary>What this page does — actions &amp; data flow</summary>
-    <div class="fn-body">
-      <p>The <strong>Inbox</strong> (<code>components/inbox/InboxPage.js</code>) is a premium two-pane notification center for meeting activity — invites, RSVPs, time changes, "ready to start" reminders and live meetings. It is read-only over notification data plus two write actions (mark-read, open meeting).</p>
-
-      <h4>Inner sections / structure</h4>
-      <ul>
-        <li><strong>Left column</strong> — header (eyebrow + "Inbox" title + unread count pill), <strong>Refresh</strong> + <strong>Mark all read</strong> actions, a search box, the <strong>All / Unread / Meetings</strong> filter tabs, then a day-grouped (Today / Yesterday / This week / Earlier) scrollable list of rows. Each row = actor avatar + a per-kind colored type badge, title, 2-line body, a relative timestamp, a type chip, and an unread dot.</li>
-        <li><strong>Right column</strong> — empty state ("Select a notification") until you pick a row, then a rich <strong>detail pane</strong>: a back bar (chip + absolute time), actor head, title + body, and — for meeting notifications — a <strong>meeting card</strong> (icon, title, when, a state pill: Scheduled / Live now / Ended / Not held), an attendees list with RSVP badges (Going / Declined / Maybe / Organizer / Invited), and <strong>Join now</strong> / <strong>Open in calendar</strong> buttons.</li>
-      </ul>
-
-      <h4>Key buttons / actions (real effects)</h4>
-      <ul>
-        <li><strong>Refresh</strong> → <code>listInbox()</code> → <code>GET /api/inbox</code> → <code>{items, unread}</code>. Also auto-polls every 20s.</li>
-        <li><strong>Click a row</strong> → selects it, opens the detail pane, and if unread optimistically marks read + fires <code>markInboxRead([id])</code> → <code>POST /api/inbox/read {ids:[id]}</code>.</li>
-        <li><strong>Mark all read</strong> → <code>markInboxRead()</code> → <code>POST /api/inbox/read {ids:[]}</code> (empty ids = all). Disabled when nothing is unread.</li>
-        <li><strong>Search</strong> / <strong>filter tabs</strong> → purely client-side narrowing of the loaded list.</li>
-        <li><strong>Join now</strong> → <code>openMeeting(meeting_id)</code> → dispatches the global <code>atmos-join-meeting</code> CustomEvent; a global MeetingHost opens the meeting popup. Shown only when the item is <code>joinable</code>.</li>
-        <li><strong>Open in calendar</strong> → dispatches the global <code>atmos-open-calendar-event</code> CustomEvent → switches to the Calendar section and opens that event.</li>
-        <li><strong>Back</strong> (mobile only) → slides the detail pane back to reveal the list.</li>
-      </ul>
-
-      <h4>Data sources</h4>
-      <ul>
-        <li><code>lib/meetingsApi.js</code> → <code>listInbox()</code> (<code>GET /api/inbox</code>), <code>inboxUnread()</code> (<code>GET /api/inbox/unread</code> — drives the master-panel/topbar Inbox badge), <code>markInboxRead(ids)</code> (<code>POST /api/inbox/read</code>), <code>openMeeting(eid)</code> (dispatches <code>atmos-join-meeting</code>).</li>
-        <li>Items are enriched server-side with the triggering person (actor), the joinable flag, and the full meeting object (organizer + attendees with RSVP status, meeting_state, ended_reason).</li>
-        <li>Avatars: a real chosen <code>Avatar</code> (DiceBear, resolved from the users table) when the actor has one; honest <strong>initials tile</strong> otherwise; the Atmos "A" mark for pure system reminders (<code>meeting_ready</code>, <code>meeting_overtime</code>).</li>
-      </ul>
-
-      <h4>Visualizations</h4>
-      <ul>
-        <li>No charts. The visual richness is the avatar+badge composition, the day-grouped timeline, the pulsing live-dot, and the meeting card with stacked attendee RSVP rows.</li>
-      </ul>
-    </div>
-  </details>
 </div>
 
 <div class="toast" id="toast"></div>

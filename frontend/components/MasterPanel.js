@@ -35,9 +35,7 @@ export const NAV_GROUPS = [
     { id: 'calendar',     label: 'Calendar',          icon: 'i-calendar' },
   ] },
   { title: 'Knowledge', items: [
-    { id: 'sources',      label: 'Sources & scrapes', icon: 'i-layers' },
     { id: 'data',         label: 'Data',              icon: 'i-db' },
-    { id: 'graph',        label: 'Validation graph',  icon: 'i-share' },
     { id: 'reports',      label: 'Reports',           icon: 'i-chart' },
   ] },
   { title: 'Setup', items: [

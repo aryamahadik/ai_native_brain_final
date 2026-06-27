@@ -346,18 +346,6 @@ button{font-family:inherit;cursor:pointer;}
 /* theme toggle (map only) */
 .map-theme-toggle{position:fixed;top:16px;right:16px;z-index:var(--z-toast);display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid var(--hairline-strong);border-radius:var(--r-pill);background:var(--canvas);color:var(--ink-2);font-size:12px;font-weight:600;box-shadow:var(--shadow-pop);}
 
-/* docs panel */
-.docs{max-width:880px;margin:0 var(--s-7) var(--s-9);border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);overflow:hidden;}
-.docs>summary{list-style:none;cursor:pointer;padding:16px 22px;font-family:var(--font-display);font-weight:600;font-size:16px;display:flex;align-items:center;gap:10px;}
-.docs>summary::-webkit-details-marker{display:none;}
-.docs>summary::before{content:"▸";color:var(--accent);transition:transform var(--dur-1);}
-.docs[open]>summary::before{transform:rotate(90deg);}
-.docs-body{padding:0 22px 22px;font-size:13.5px;color:var(--ink-2);line-height:1.6;}
-.docs-body h4{font-family:var(--font-display);font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-4);margin:18px 0 8px;}
-.docs-body code{font-family:var(--font-mono);font-size:11.5px;background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-xs);padding:1px 5px;color:var(--accent);}
-.docs-body ul{margin:6px 0;padding-left:20px;}
-.docs-body li{margin:5px 0;}
-.docs-body .endpoint{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);}
 
 @media(max-width:880px){
   .set-page{grid-template-columns:1fr;}
@@ -441,58 +429,6 @@ button{font-family:inherit;cursor:pointer;}
   </main>
 </div>
 
-<!-- DOCS PANEL -->
-<details class="docs" id="docsPanel">
-  <summary>What this page does (actions &amp; data flow)</summary>
-  <div class="docs-body">
-    <p>The <b>Settings</b> hub (<code>components/settings/SettingsPage.js</code>) is a left-rail navigator over 9 panes, each grounded in the live session + backend. The rail switches a single <code>cat</code> state; the dark control-center band shows the active group/crumb + the workspace identity. Every control mutates real state via auth/workspace/billing APIs.</p>
-
-    <h4>Inner sections (the 9 panes)</h4>
-    <ul>
-      <li><b>Profile</b> — identity card, avatar picker (<code>IdentityGrid</code>), display-name edit, 2-step email change, verified badge, delete-account modal.</li>
-      <li><b>Login &amp; security</b> — change-password form (signs out all other sessions), active-sessions list with per-device revoke + "sign out everywhere".</li>
-      <li><b>Notifications</b> — Delivery toggles (desktop/sound), per-type "Notify me about" toggles, and a status-policy card (presence overrides everything). Stored on-device via <code>lib/notifications</code>.</li>
-      <li><b>Workspace General</b> — rename/description, logo picker, read-only slug, owner/member/created facts, workspace switcher, leave/delete danger zone.</li>
-      <li><b>Members &amp; roles</b> — embeds <code>&lt;TeamPage embedded/&gt;</code>: members tab (role badges/selects) + roles &amp; permissions matrix.</li>
-      <li><b>Invitations</b> — invite code, copy, regenerate, "how joining works" steps; gated on <code>manage_members</code>.</li>
-      <li><b>Plan &amp; usage</b> — plan card + real usage bars (workspaces/seats/signals/scrapes); member-seat read-only view; <code>PlanSelection</code> picker.</li>
-      <li><b>Appearance</b> — theme cards (flip <code>data-theme</code> via <code>setTheme</code>) + "collapse sidebar by default" toggle (localStorage <code>masterCollapsed</code>).</li>
-      <li><b>Chat &amp; AI</b> — default model radio list, "show thinking" toggle, reasoning-effort segmented control (localStorage <code>atmos_chat_model/_thinking/_effort</code>).</li>
-    </ul>
-
-    <h4>Key buttons → endpoint + effect</h4>
-    <ul>
-      <li><span class="endpoint">POST /api/auth/profile</span> — Profile "Save" → <code>authApi.updateProfile(name)</code>, updates display name.</li>
-      <li><span class="endpoint">POST /api/auth/avatar</span> — avatar pick → <code>authApi.updateAvatar(id)</code>.</li>
-      <li><span class="endpoint">POST /api/auth/request-email-change</span> — "Send confirmation link" → <code>requestEmailChange(email,pw)</code>; dev returns the link inline.</li>
-      <li><span class="endpoint">DELETE /api/auth/account</span> — delete-account modal (password + type DELETE) → <code>deleteAccount(pw)</code>, drops owned workspace DBs, then logs out.</li>
-      <li><span class="endpoint">POST /api/auth/change-password</span> — "Update password" → revokes all other sessions.</li>
-      <li><span class="endpoint">GET /api/auth/sessions</span> · <span class="endpoint">DELETE /api/auth/sessions/{id}</span> · <span class="endpoint">POST /api/auth/sessions/revoke-others</span> — list/revoke devices.</li>
-      <li><span class="endpoint">GET/POST /api/workspaces/{id}</span> — workspace detail / rename+description (<b>POST not PATCH</b> — CORS has no PATCH; neutral SQL params <code>:wsname</code>/<code>:wsdesc</code> avoid the <code>:name</code>/DESC collision).</li>
-      <li><span class="endpoint">POST /api/workspaces/{id}/regenerate-invite</span> — Invitations "Regenerate code".</li>
-      <li><span class="endpoint">POST /api/workspaces/{id}/leave</span> — non-owner leave.</li>
-      <li><span class="endpoint">GET /api/billing/summary</span> — plan + usage; <code>PlanSelection</code> applies a plan immediately (mock; Stripe later).</li>
-      <li><b>Theme cards / toggles / model radios</b> — pure client state (<code>setTheme</code>, localStorage); no backend.</li>
-    </ul>
-
-    <h4>Data sources</h4>
-    <ul>
-      <li><code>lib/authApi.js</code> — profile, avatar, email change, password, sessions, delete account.</li>
-      <li><code>lib/workspaceApi.js</code> — workspace detail/update/leave/regenerate-invite.</li>
-      <li><code>lib/billingApi.js</code> + <code>components/billing/PlanSelection</code> — plan &amp; usage.</li>
-      <li><code>lib/chatModels.js</code> (CHAT_MODELS, EFFORT_LEVELS), <code>lib/notifications.js</code> (NOTIF_SETTINGS), <code>lib/presence.js</code> (PRESENCE_OPTIONS).</li>
-      <li><code>components/team/TeamPage</code> (Members &amp; roles), <code>components/identity/IdentityGrid</code>, <code>lib/avatars</code>, <code>lib/workspaceLogos</code>.</li>
-      <li>Session object (<code>session.user / .workspaces / .active_workspace_id / .billing</code>) passed down from <code>app/page.js</code>.</li>
-    </ul>
-
-    <h4>Visualizations</h4>
-    <ul>
-      <li>Plan &amp; usage <b>usage bars</b> (hand-rolled — fill % = used/limit, turns red ≥90%).</li>
-      <li>Roles &amp; permissions <b>matrix grid</b> (Members tab) — toggle cells per role.</li>
-      <li>Theme <b>preview cards</b> — mini light/dark mockups.</li>
-    </ul>
-  </div>
-</details>
 
 <script>
 /* ════════════════════════════════════════════════════════════════════════

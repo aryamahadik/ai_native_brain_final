@@ -186,17 +186,6 @@ button{font-family:inherit;cursor:pointer;}
 .map-toolbar { position: fixed; top: 14px; right: 18px; z-index: var(--z-toast); display:flex; gap:8px; }
 .map-toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px); z-index: var(--z-toast); background: var(--primary); color: var(--on-primary); padding: 10px 18px; border-radius: var(--r-pill); font-size: var(--t-sm); font-weight: 600; box-shadow: var(--shadow-modal); opacity:0; pointer-events:none; transition: opacity .25s, transform .25s; }
 .map-toast.show { opacity:1; transform: translateX(-50%) translateY(0); }
-.map-doc { max-width: 1100px; margin: var(--s-7) auto 0; border:1px solid var(--hairline); border-radius: var(--r-lg); background: var(--parchment); }
-.map-doc summary { cursor:pointer; padding: 16px 22px; font-family: var(--font-display); font-weight:600; font-size: var(--t-subtitle); list-style:none; display:flex; align-items:center; gap:10px; }
-.map-doc summary::-webkit-details-marker{ display:none; }
-.map-doc summary::before { content:"▸"; color:var(--accent); transition: transform .2s; }
-.map-doc[open] summary::before { transform: rotate(90deg); }
-.map-doc-body { padding: 4px 22px 24px; font-size: var(--t-sm); color: var(--ink-2); line-height:1.65; }
-.map-doc-body h4 { font-family: var(--font-mono); font-size: var(--t-2xs); text-transform:uppercase; letter-spacing:.1em; color: var(--ink-4); margin: 20px 0 8px; }
-.map-doc-body code { font-family: var(--font-mono); font-size:.86em; background: var(--accent-weak); color: var(--accent); padding: 1px 6px; border-radius: var(--r-xs); border:1px solid var(--accent-weak-line); }
-.map-doc-body ul { margin: 6px 0; padding-left: 20px; }
-.map-doc-body li { margin: 5px 0; }
-.map-doc-body b { color: var(--ink); }
 </style>
 </head>
 <body>
@@ -291,44 +280,6 @@ button{font-family:inherit;cursor:pointer;}
     </aside>
   </div>
 </div>
-
-<!-- ───────────────── annotation panel ───────────────── -->
-<details class="map-doc">
-  <summary>What this page does (actions &amp; data flow)</summary>
-  <div class="map-doc-body">
-    <p>The <b>Activity log</b> (nav id <code>activity</code>) is a per-workspace audit feed — a complete, time-stamped trail of every meaningful action taken in the active workspace. It is read-only (no mutations from this page) and renders <code>components/activity/ActivityLog.js</code>.</p>
-
-    <h4>Inner sections</h4>
-    <ul>
-      <li><b>Header</b> — eyebrow "Workspace", carved display title, a subtitle that shows the live total event count, and a <b>Refresh</b> button.</li>
-      <li><b>Search bar</b> — full-width, debounced 280ms, searches people / action titles / detail text.</li>
-      <li><b>Main column (the feed)</b> — events grouped by day (Today / Yesterday / weekday / date) under a 1px rail. Each row = a 34px node (integration brand logo OR mono line icon), a colored actor avatar, a "&lt;Actor&gt; &lt;action&gt;" sentence, a muted detail line, lowercase meta chips, and a relative timestamp (hover → absolute time). Ends with a <b>Load more</b> button or a "you've reached the beginning" marker.</li>
-      <li><b>Right rail (sticky)</b> — an <b>Overview</b> card (total events · distinct people · last-activity) and a <b>Filter by type</b> vertical category list with per-category counts.</li>
-      <li>Empty / skeleton / error states for the feed.</li>
-    </ul>
-
-    <h4>Key buttons &amp; what each triggers</h4>
-    <ul>
-      <li><b>Refresh</b> → re-fetches page 1: <code>GET /api/activity?limit=40&amp;offset=0&amp;category=…&amp;q=…</code>. The page also silently auto-polls this every 30s while the tab is visible (keeps the feed live).</li>
-      <li><b>Search input</b> → after a 280ms debounce, sets <code>qLive</code> and re-requests page 1 with <code>?q=</code>. The ✕ clears it.</li>
-      <li><b>Filter-by-type pills</b> (All + each non-empty category) → set <code>cat</code> and re-request with <code>?category=</code>. Categories: chat · investigations · web scrapes · data · integrations · team · workspace · account · other.</li>
-      <li><b>Load more</b> → paginates: <code>GET /api/activity?offset={events.length}</code>, appends the next 40 events.</li>
-    </ul>
-
-    <h4>Data sources</h4>
-    <ul>
-      <li><code>lib/activityApi.js → getActivity({limit, offset, category, q})</code> → <code>GET /api/activity</code> (workspace-scoped via the auth contextvar). Returns <code>{ events, counts, total, has_more }</code>.</li>
-      <li>Backend <code>activity/store.py</code> — events are recorded fire-and-forget by <code>activity.record(...)</code> across the app: chat thread create/rename/delete &amp; every chat turn (with the routed <i>lane</i>), investigations started, web scrapes started, AI-Brain runs, integration connect/disconnect/sync/purge, workspace create/join, team role/permission/member changes, and account login/logout/password/email changes. Stored in the active workspace DB's <code>activity_events</code> doc type (no index — ORDER BY seq DESC scan).</li>
-      <li>Actor avatars via <code>UserAvatar</code> / <code>lib/avatars</code>; integration brand logos via Iconify <code>logos:</code> set, keyed by <code>target.id</code> (the integration slug).</li>
-    </ul>
-
-    <h4>Graphs / visualizations</h4>
-    <ul>
-      <li>No charts — the visualization is the editorial <b>day-grouped timeline</b> itself (1px rail + node column). This map reproduces it faithfully with mock events; the brand-logo nodes load real Iconify SVGs when online and fall back to a mono icon offline.</li>
-    </ul>
-    <p style="color:var(--ink-4);font-size:var(--t-xs);margin-top:18px">This is a static documentation recreation — all data is mock and in-memory; no backend is called.</p>
-  </div>
-</details>
 
 <div class="map-toast" id="toast"></div>
 

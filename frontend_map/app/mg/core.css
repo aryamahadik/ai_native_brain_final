@@ -1,0 +1,184 @@
+/* ============================================================================
+   V7 MOTION-GRAPHIC CORE  ·  core.css
+   Tokens + shared primitives for every graphic. Do NOT fork these values —
+   every graphic inherits this file so the whole gallery reads as one system.
+   ========================================================================== */
+:root{
+  /* ---- the ONE accent ---- */
+  --orange:#ff6300;
+  --orange-2:#ff8a4d;          /* hover / secondary highlight */
+  --orange-soft:rgba(255,99,0,.12);
+
+  /* ---- ink + ground ---- */
+  --ink:#292929;               /* mine-shaft, headings */
+  --ink-2:#6c665e;             /* body */
+  --ink-3:#9a948c;             /* meta */
+  --paper:#efece8;             /* cell ground (Desert Storm, a hair deeper) */
+  --paper-2:#f4f1ee;
+  --frame:#d4d0ca;             /* dashed technical frame */
+
+  /* ---- the near-black forms (warm) ---- */
+  --form:#1b1815;              /* primary form fill */
+  --form-lit:#28241f;          /* lit / near face */
+  --form-dk:#131110;           /* shaded / far face */
+  --surface:#f3f0ec;           /* light interior tray / readout panel */
+
+  /* ---- construction strokes ---- */
+  --line:#36312b;              /* thin construction stroke on light ground */
+  --line-soft:rgba(54,49,43,.34);
+  --line-hair:rgba(54,49,43,.16);
+  --on-dark:rgba(255,255,255,.82);     /* stroke/label on a dark form */
+  --on-dark-soft:rgba(255,255,255,.34);
+
+  /* ---- point-cloud ---- */
+  --dot:#8c867d;               /* inert grey data point */
+  --dot-dk:#6f6960;            /* dot on a dark form */
+
+  /* ---- labels ---- */
+  --label:#8a857d;             /* mono micro-label */
+  --label-dk:#5c574f;
+  --green:#2f8e5e;             /* confirm / pass (use sparingly) */
+
+  /* ---- type ---- */
+  --font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,Monaco,Consolas,monospace;
+
+  /* ---- motion ---- */
+  --ease:cubic-bezier(.22,.61,.36,1);          /* default settle */
+  --ease-out:cubic-bezier(.16,1,.3,1);          /* long decel */
+  --spring:cubic-bezier(.34,1.4,.5,1);          /* gentle overshoot */
+}
+
+*{box-sizing:border-box}
+.mg-reset{margin:0;padding:0}
+
+/* ============================================================================
+   THE CELL  —  every graphic mounts in one of these (mirrors the site media cell)
+   ========================================================================== */
+.mg-cell{
+  position:relative;width:100%;min-height:460px;
+  background:var(--paper);border-radius:14px;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+}
+.mg-cell::before{                 /* the dashed technical frame, inset */
+  content:"";position:absolute;inset:18px;border:1px dashed var(--frame);
+  border-radius:6px;pointer-events:none;z-index:0;
+}
+.mg-cell svg{width:100%;height:auto;display:block;position:relative;z-index:1}
+.mg-stage{width:100%;max-width:560px;padding:30px}
+
+/* graphic SVGs use a 560x420 viewBox by convention; geometry must sit centered
+   and fill >=90% of it, with NOTHING clipped by the edges. */
+.mg-svg text{font-family:var(--mono)}
+
+/* ============================================================================
+   SHARED ANIMATION PRIMITIVES
+   The svg carries class `is-on` while in view (toggled by core.js). All reveals
+   key off `.is-on`. Play-once-and-settle; re-arms when scrolled away & back.
+   ========================================================================== */
+
+/* DRAW-IN a stroke. Element must have inline --len set to its real path length
+   (core.js setDraw() does this via getTotalLength). NEVER use SVG pathLength —
+   browsers read stroke-dasharray:1 as 1px, not 1 path-unit. */
+.mg-draw{
+  stroke-dasharray:var(--len,1000);stroke-dashoffset:var(--len,1000);
+  transition:stroke-dashoffset .95s var(--ease) var(--dl,0s);
+}
+.is-on .mg-draw{stroke-dashoffset:0}
+
+/* FADE+RISE a solid (face, card, group). */
+.mg-rise{opacity:0;transform:translateY(14px);
+  transition:opacity .6s var(--ease) var(--dl,0s),transform .7s var(--spring) var(--dl,0s);}
+.is-on .mg-rise{opacity:1;transform:translateY(0)}
+
+/* POP a small mark in (dots, nodes). transform-box keeps scale centered. */
+.mg-pop{opacity:0;transform:scale(0);transform-box:fill-box;transform-origin:center;
+  transition:opacity .4s var(--ease) var(--dl,0s),transform .55s var(--spring) var(--dl,0s);}
+.is-on .mg-pop{opacity:1;transform:scale(1)}
+
+/* DROP a point in from above (point-cloud settle). */
+.mg-drop{opacity:0;transform:translateY(-16px);
+  transition:opacity .45s var(--ease) var(--dl,0s),transform .55s var(--spring) var(--dl,0s);}
+.is-on .mg-drop{opacity:1;transform:translateY(0)}
+
+/* DASHED LEADER line reveal — keeps a dotted pattern, slides the dots in.
+   (Do not use mg-draw on a dashed line; the draw trick overwrites the pattern.) */
+.mg-lead{stroke-dasharray:4 3;stroke-dashoffset:42;opacity:0;
+  transition:stroke-dashoffset .6s var(--ease) var(--dl,0s),opacity .3s var(--dl,0s);}
+.is-on .mg-lead{stroke-dashoffset:0;opacity:.85}
+
+/* SLIDE a tooltip / label group in. */
+.mg-slide{opacity:0;transform:translate(6px,-4px);
+  transition:opacity .45s var(--ease) var(--dl,0s),transform .5s var(--spring) var(--dl,0s);}
+.is-on .mg-slide{opacity:1;transform:translate(0,0)}
+
+/* GROW a bar / fill along X (confidence, progress). origin-left. */
+.mg-grow{transform:scaleX(0);transform-origin:left;
+  transition:transform .7s var(--ease) var(--dl,0s);}
+.is-on .mg-grow{transform:scaleX(1)}
+
+/* continuous, restrained halo for ONE focal mark (never on many at once). */
+.mg-halo{transform-box:fill-box;transform-origin:center;opacity:0;
+  transition:opacity .5s var(--ease) var(--dl,0s);}
+.is-on .mg-halo{opacity:.55;animation:mg-halo 2.6s var(--ease) infinite}
+@keyframes mg-halo{0%,100%{transform:scale(1);opacity:.5}50%{transform:scale(1.5);opacity:0}}
+
+/* a single live status dot. */
+.mg-live{transform-box:fill-box;transform-origin:center}
+.is-on .mg-live{animation:mg-pulse 1.9s var(--ease) infinite}
+@keyframes mg-pulse{0%{box-shadow:0 0 0 0 var(--orange-soft)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+
+/* ============================================================================
+   SHARED TEXT PRIMITIVES (SVG)
+   ========================================================================== */
+.mg-lab{font-family:var(--mono);fill:var(--label);letter-spacing:.12em;font-size:9.5px}
+.mg-lab-dk{fill:var(--label-dk)}
+.mg-lab-on-dark{fill:var(--on-dark-soft)}
+.mg-bracket{font-family:var(--mono);fill:var(--orange);letter-spacing:.06em;font-size:11px;font-weight:500}
+.mg-val{font-family:var(--mono);fill:var(--ink);font-weight:500;letter-spacing:-.01em}
+
+/* tooltip recipe (dark) */
+.mg-tip-bg{fill:var(--form)}
+.mg-tip-k{fill:#fff;font-size:10px;letter-spacing:.03em}
+.mg-tip-v{fill:var(--orange);font-size:9px;letter-spacing:.12em}
+
+/* ============================================================================
+   GALLERY CHROME (the page that holds the cells) — not part of a graphic
+   ========================================================================== */
+body.mg-gallery{font-family:var(--font);color:var(--ink);background:#fff;line-height:1.5;letter-spacing:-.011em;margin:0}
+.mg-wrap{max-width:1180px;margin:0 auto;padding:0 40px}
+.mg-row{padding:54px 0;border-top:1px solid #eceae7}
+.mg-grid2{display:grid;grid-template-columns:.78fr 1.22fr;gap:54px;align-items:center}
+@media(max-width:880px){.mg-grid2{grid-template-columns:1fr;gap:26px}}
+.mg-eyebrow{font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--orange);display:flex;align-items:center;gap:9px}
+.mg-eyebrow::before{content:"";width:16px;height:1px;background:var(--orange)}
+.mg-h{font-size:clamp(24px,3.3vw,34px);font-weight:600;letter-spacing:-.024em;line-height:1.1;margin:13px 0 0}
+.mg-h .m{color:#b4aea6;font-weight:500}
+.mg-lead{font-size:15.5px;color:var(--ink-2);max-width:44ch;margin-top:13px}
+.mg-meta{margin-top:18px;display:flex;flex-direction:column;gap:5px}
+.mg-meta .k{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3)}
+.mg-meta .v{font-size:13.5px;color:var(--ink-2)}
+.mg-idx{font-family:var(--mono);font-size:11px;color:var(--ink-3);letter-spacing:.1em}
+
+@media(prefers-reduced-motion:reduce){
+  .mg-draw,.mg-rise,.mg-pop,.mg-drop,.mg-slide,.mg-grow,.mg-halo,.mg-live{transition:none!important;animation:none!important}
+  .mg-draw{stroke-dashoffset:0}
+  .mg-rise{opacity:1;transform:none}
+  .mg-pop,.mg-drop,.mg-slide{opacity:1;transform:none}
+  .mg-grow{transform:scaleX(1)}
+  .mg-halo{opacity:.4}
+}
+
+/* ============================================================================
+   STATIC MOUNT — fully revealed, no motion (decorative product tiles)
+   ========================================================================== */
+.mg-static *{transition:none!important;animation:none!important}
+.mg-static .mg-draw{stroke-dashoffset:0}
+.mg-static .mg-rise{opacity:1;transform:none}
+.mg-static .mg-pop,.mg-static .mg-drop,.mg-static .mg-slide{opacity:1;transform:none}
+.mg-static .mg-grow{transform:scaleX(1)}
+.mg-static .mg-lead{stroke-dashoffset:0;opacity:.85}
+.mg-static .mg-halo{opacity:0}
+/* product tiles: graphics-only, no text labels/brackets/tooltips */
+.mg-static text{display:none!important}
+.mg-static .mg-tip-bg{display:none!important}

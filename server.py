@@ -9922,12 +9922,19 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
     offset = (page - 1) * page_size
 
     wparts, params = [], {}
-    nt = (node_type or "").strip().lower()
-    if nt and nt != "all":
-        if nt == "topic":   # the "Topics" tab folds umbrellas in with leaf topics
-            wparts.append("(node_type='topic' OR node_type='umbrella')")
-        else:
-            wparts.append("node_type = :nt"); params["nt"] = nt
+    # node_type accepts ONE type or a COMMA LIST (multi-select tabs → mix & match).
+    # "topic" folds umbrellas in. Empty / "all" = every node type.
+    nts = [x for x in _split_csv(node_type) if x and x != "all"]
+    if nts:
+        expanded = []
+        for x in nts:
+            if x == "topic":
+                expanded += ["topic", "umbrella"]
+            else:
+                expanded.append(x)
+        # dedupe while preserving order
+        seen = set(); expanded = [t for t in expanded if not (t in seen or seen.add(t))]
+        wparts.append(_kg_in_clause("node_type", expanded, params, "nt"))
     integ = _split_csv(integration)
     if integ:
         wparts.append(_kg_in_clause("integration", integ, params, "integ"))

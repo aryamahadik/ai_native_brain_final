@@ -112,17 +112,6 @@ button{font-family:inherit;cursor:pointer;}
 .feed .t{color:var(--ink-3);font-size:var(--t-xs);margin-left:auto;flex:none;}
 .bar-row:hover rect.b{filter:brightness(1.15);}
 .tip{position:fixed;pointer-events:none;background:var(--primary);color:var(--on-primary);font-size:var(--t-xs);padding:4px 8px;border-radius:var(--r-xs);opacity:0;transition:opacity .1s;z-index:var(--z-tooltip);font-family:var(--font-mono);}
-.foot{max-width:1180px;margin:30px auto 60px;padding:0 28px;}
-details.about{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
-details.about summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--t-sm);list-style:none;display:flex;align-items:center;gap:8px;}
-details.about summary::-webkit-details-marker{display:none;}
-details.about summary::before{content:"▸";color:var(--ink-4);}
-details.about[open] summary::before{content:"▾";}
-.about-body{padding:4px 18px 18px;font-size:var(--t-sm);color:var(--ink-2);line-height:1.6;}
-.about-body h4{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:16px 0 6px;}
-.about-body code{font-family:var(--font-mono);font-size:12px;background:var(--pearl);padding:1px 5px;border-radius:3px;color:var(--accent);}
-.about-body ul{margin:4px 0;padding-left:18px;}
-.about-body li{margin:4px 0;}
 .themed{margin-left:8px;}
 @media(max-width:900px){.kpis{grid-template-columns:repeat(2,1fr);}.grid2{grid-template-columns:1fr;}}
 </style>
@@ -187,39 +176,6 @@ details.about[open] summary::before{content:"▾";}
       <ul class="feed" id="feed"></ul>
     </div>
   </div>
-</div>
-
-<div class="foot">
-  <details class="about">
-    <summary>What this page does (actions &amp; data flow)</summary>
-    <div class="about-body">
-      <p><b>Status:</b> <span class="fn-note">PLACEHOLDER</span> The <code>dashboard</code> nav id has no dedicated component in <code>app/page.js</code> — it falls through to the generic <code>&lt;div className="placeholder-page"&gt;</code> (title from <code>NAV_LABELS[activeSection]</code> + "Coming soon — this section isn't built yet."). Everything below the dashed banner here is an illustrative mock, not in the real app.</p>
-      <h4>Inner sections (mock)</h4>
-      <ul>
-        <li><b>KPI tiles</b> — total signals, entities resolved, open investigations, integrations connected, each with a sparkline + delta.</li>
-        <li><b>Signals by integration</b> — hand-rolled SVG bar chart.</li>
-        <li><b>Route mix</b> — hand-rolled SVG donut of S/T/H lanes.</li>
-        <li><b>Investigations trend</b> — hand-rolled SVG line chart.</li>
-        <li><b>Recent activity</b> — feed list.</li>
-      </ul>
-      <h4>Key controls (mock)</h4>
-      <ul>
-        <li><b>7d / 30d / 90d</b> → would re-query the metrics endpoint by range; here it re-renders the mock charts.</li>
-        <li><b>Filter activity</b> → client-side filter of the feed list.</li>
-        <li><b>Refresh</b> → would re-poll the data sources; here it reshuffles mock numbers + toasts.</li>
-        <li><b>Bar click</b> → mock "drill in" toast (would scope the Data/Graph section).</li>
-      </ul>
-      <h4>Data sources it WOULD use (if built)</h4>
-      <ul>
-        <li><code>GET /api/activity</code> — the per-workspace activity feed (real, see Activity log).</li>
-        <li><code>GET /api/graph/meta</code>, <code>GET /api/data/facets</code> — node/integration counts.</li>
-        <li><code>GET /api/brain/status</code> — KG counts (triples/entities/nodes/topics).</li>
-        <li>lib: <code>activityApi.js</code>, <code>graphApi.js</code>, <code>dataApi.js</code>.</li>
-      </ul>
-      <h4>Graphs</h4>
-      <ul><li>All charts here are hand-rolled inline SVG (bar, donut, line, sparklines) — no chart library, renders fully offline.</li></ul>
-    </div>
-  </details>
 </div>
 
 <div class="tip" id="tip"></div>

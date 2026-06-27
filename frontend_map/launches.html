@@ -119,17 +119,6 @@ button{font-family:inherit;cursor:pointer;}
 .track .bar{position:absolute;top:11px;height:18px;border-radius:var(--r-pill);display:flex;align-items:center;padding:0 9px;font-size:10px;color:#fff;font-weight:600;white-space:nowrap;cursor:pointer;}
 .track .grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(6,1fr);}
 .track .grid span{border-left:1px solid var(--hairline-soft);}
-.foot{max-width:1240px;margin:30px auto 60px;padding:0 28px;}
-details.about{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
-details.about summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--t-sm);list-style:none;display:flex;align-items:center;gap:8px;}
-details.about summary::-webkit-details-marker{display:none;}
-details.about summary::before{content:"▸";color:var(--ink-4);}
-details.about[open] summary::before{content:"▾";}
-.about-body{padding:4px 18px 18px;font-size:var(--t-sm);color:var(--ink-2);line-height:1.6;}
-.about-body h4{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:16px 0 6px;}
-.about-body code{font-family:var(--font-mono);font-size:12px;background:var(--pearl);padding:1px 5px;border-radius:3px;color:var(--accent);}
-.about-body ul{margin:4px 0;padding-left:18px;}
-.about-body li{margin:4px 0;}
 /* drawer */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s;z-index:var(--z-modal);}
 .scrim.on{opacity:1;pointer-events:auto;}
@@ -188,31 +177,6 @@ details.about[open] summary::before{content:"▾";}
       <div id="ganttRows"></div>
     </div>
   </div>
-</div>
-
-<div class="foot">
-  <details class="about">
-    <summary>What this page does (actions &amp; data flow)</summary>
-    <div class="about-body">
-      <p><b>Status:</b> <span class="fn-note">PLACEHOLDER</span> The <code>launches</code> nav id has no dedicated component in <code>app/page.js</code> — it falls through to the generic <code>placeholder-page</code> ("Coming soon — this section isn't built yet."). The launch tracker below is an illustrative mock.</p>
-      <h4>Inner sections (mock)</h4>
-      <ul>
-        <li><b>Board</b> — Discover / In build / In review / Shipped kanban columns; cards are draggable between stages.</li>
-        <li><b>Timeline</b> — gantt bars across a 6-month axis; hover a bar for dates.</li>
-        <li><b>Detail drawer</b> — opens on card click (slide-in panel + scrim + ✕ + Esc).</li>
-      </ul>
-      <h4>Key controls (mock)</h4>
-      <ul>
-        <li><b>Board / Timeline</b> → switches the view (segmented control).</li>
-        <li><b>Drag card → column</b> → would <code>POST /api/launches/{id}/stage</code> to move a launch's stage; here it re-parents the card.</li>
-        <li><b>+ New launch</b> → would open a create form / <code>POST /api/launches</code>.</li>
-        <li><b>Card click</b> → opens the detail drawer.</li>
-      </ul>
-      <h4>Data sources it WOULD use (if built)</h4>
-      <ul><li><code>GET /api/launches</code> (list), <code>POST /api/launches/{id}/stage</code> (move), tied to the Initiatives + Act sections for execution. lib: <code>launchesApi.js</code> (not yet built).</li></ul>
-      <h4>Graphs</h4><ul><li>Hand-rolled gantt (inline HTML/SVG positioned bars) — no chart library.</li></ul>
-    </div>
-  </details>
 </div>
 
 <div class="scrim" id="scrim"></div>

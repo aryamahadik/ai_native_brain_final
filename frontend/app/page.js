@@ -6,9 +6,7 @@ import './App.css';
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
 import IntegrationsPage from '@/components/IntegrationsPage';
-import GraphPage from '@/components/GraphPage';
 import ChatWorkspace from '@/components/chat/ChatWorkspace';
-import SourcesPage from '@/components/SourcesPage';
 import TeamPage from '@/components/team/TeamPage';
 import ActivityLog from '@/components/activity/ActivityLog';
 import ProductsPage from '@/components/products/ProductsPage';
@@ -373,7 +371,6 @@ export default function App() {
   let content = null;
   if (entered) {
     if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
-    else if (activeSection === 'graph') content = <GraphPage />;
     // Chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so a live
     // investigation / streaming turn keeps running and stays visible on return). Here `content` is
     // only the no-seat placeholder; when canChat, content stays null and the persistent chat shows.
@@ -385,7 +382,6 @@ export default function App() {
           <p>Your workspace seat is a Power seat (data &amp; dashboards). Ask a workspace owner or admin for a Max seat to use the AI chat and investigations.</p>
         </div>
       );
-    else if (activeSection === 'sources') content = <SourcesPage />;
     else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;

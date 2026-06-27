@@ -2,15 +2,16 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import './data.css';
-import { getDataFacets, getDataRows, getGraphNode } from '@/lib/dataApi';
+import { getDataFacets, getDataRows, getGraphNode, getScrapedData } from '@/lib/dataApi';
 import Dropdown from '@/components/ui/Dropdown';
+import DataGraphView from './DataGraphView';
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   Data — a full-screen, premium browser over ALL knowledge-graph nodes for the
-   active workspace. Node-type tabs · rich filter rail (integration / entity type /
-   stream / route) · live search · 50-rows-a-page with Prev/Next · a row-detail
-   drawer (full signal text, source payload, facts, neighbors). Workspace-scoped
-   server-side via arcade_kg, exactly like the Graph explorer.
+   Data — the single hub for ALL of this workspace's data. KG node tabs
+   (All / Signals / Entities / Topics) + a "Scraped" tab over the web-scraped
+   corpus. A top-left Table ⇄ Graph toggle re-renders the SAME filtered scope as
+   the interactive validation graph. Rich filter rail · live search · pagination ·
+   a row-detail drawer. Workspace-scoped server-side via arcade_kg.
    ──────────────────────────────────────────────────────────────────────────── */
 
 const PAGE_SIZE = 50;
@@ -59,12 +60,16 @@ function toScalar(v) {
   }
   return v.name || v.displayName || v.login || v.title || v.email || v.value || null;
 }
+const SENTIMENT_COLOR = { positive: '#52b86e', negative: '#e8593f', neutral: '#9aa0a6', mixed: '#e0a740' };
+const sentClass = (s) => { const v = (s || '').toLowerCase(); return v === 'positive' ? 'positive' : v === 'negative' ? 'negative' : v === 'mixed' ? 'mixed' : 'neutral'; };
+function hostOf(url) { try { return new URL(url).hostname.replace('www.', ''); } catch { return url || ''; } }
 
 const TABS = [
   { id: '', label: 'All', totalKey: 'nodes' },
   { id: 'signal', label: 'Signals', totalKey: 'signals' },
   { id: 'entity', label: 'Entities', totalKey: 'entities' },
   { id: 'topic', label: 'Topics', totalKey: 'topics' },
+  { id: 'scraped', label: 'Scraped', totalKey: 'scraped' },
 ];
 const SORTS = [
   { id: 'label', label: 'Name (A–Z)' },
@@ -86,7 +91,8 @@ function TypeBadge({ row }) {
 
 export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   const [facets, setFacets] = useState(null);
-  const [tab, setTab] = useState('');             // '' = all
+  const [selTypes, setSelTypes] = useState([]);   // multi-select tabs; [] = All. ids ⊂ {signal,entity,topic,scraped}
+  const [view, setView] = useState('table');      // table | graph
   const [searchInput, setSearchInput] = useState('');
   const [searchQ, setSearchQ] = useState('');
   const [integrations, setIntegrations] = useState([]);
@@ -101,9 +107,26 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const [selected, setSelected] = useState(null);  // node id
+  // scraped corpus (the former Sources & scrapes section, now a tab here)
+  const [scraped, setScraped] = useState(null);    // {items, status, query, ...}
+  const [scrapedLoading, setScrapedLoading] = useState(false);
+  const [sentiments, setSentiments] = useState([]); // scraped sentiment filter
+  const [scrapedTypes, setScrapedTypes] = useState([]); // scraped type filter
+
+  const [selected, setSelected] = useState(null);  // node id (KG) | scraped item
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [scrapedSel, setScrapedSel] = useState(null); // a scraped item being viewed
+
+  // ── derived multi-select state ──
+  const isAll = selTypes.length === 0;                          // nothing picked = All KG node types
+  const kgTypes = useMemo(() => selTypes.filter((x) => x !== 'scraped'), [selTypes]);
+  const wantScraped = selTypes.includes('scraped');
+  const onlyScraped = wantScraped && kgTypes.length === 0;       // scraped-only view
+  const showKg = isAll || kgTypes.length > 0;                    // render the KG table?
+  const isScraped = onlyScraped;                                 // back-compat alias (scraped-only)
+  const colKey = kgTypes.length === 1 ? kgTypes[0] : '';         // table columns: single type → its cols, else All
+  const kgTypeParam = isAll ? '' : kgTypes.join(',');            // node_type list for the server
 
   // facets once
   useEffect(() => { getDataFacets().then(setFacets); }, []);
@@ -117,7 +140,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   // consume a deep-link filter (from an Identify signal-cluster → show its exact signals here)
   useEffect(() => {
     if (!openFilters) return;
-    if (openFilters.tab != null) setTab(openFilters.tab);
+    if (openFilters.tab != null) setSelTypes(openFilters.tab ? [openFilters.tab] : []);
     if (Array.isArray(openFilters.integrations)) setIntegrations(openFilters.integrations.filter(Boolean));
     if (Array.isArray(openFilters.nodeIds)) setNodeIds(openFilters.nodeIds);
     setScopeLabel(openFilters.title ? `Cluster · ${openFilters.title}` : 'Filtered from an initiative');
@@ -126,47 +149,94 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
     // eslint-disable-next-line
   }, [openFilters]);
 
-  // fetch a page whenever the query changes
+  // fetch a KG page whenever the query changes (table view, when KG types are in scope)
   useEffect(() => {
+    if (!showKg) return;
     let live = true;
     setLoading(true);
-    getDataRows({ nodeType: tab, integrations, entityTypes, streams, routes, nodeIds, q: searchQ, page, pageSize: PAGE_SIZE, sort })
+    getDataRows({ nodeType: kgTypeParam, integrations, entityTypes, streams, routes, nodeIds, q: searchQ, page, pageSize: PAGE_SIZE, sort })
       .then((d) => { if (live) { setData(d); setLoading(false); } });
     return () => { live = false; };
-  }, [tab, integrations, entityTypes, streams, routes, nodeIds, searchQ, sort, page]);
+  }, [showKg, kgTypeParam, integrations, entityTypes, streams, routes, nodeIds, searchQ, sort, page]);
 
-  const activeFilterCount = integrations.length + entityTypes.length + streams.length + routes.length;
+  // load the scraped corpus on demand (first time the Scraped chip is selected)
+  const loadScraped = useCallback(() => {
+    setScrapedLoading(true);
+    getScrapedData().then((d) => { setScraped(d); setScrapedLoading(false); });
+  }, []);
+  useEffect(() => { if (wantScraped && !scraped) loadScraped(); }, [wantScraped, scraped, loadScraped]);
+
+  // scraped facets (sentiment / type) derived from the corpus
+  const scrapedFacets = useMemo(() => {
+    const items = scraped?.items || [];
+    const sent = {}; const typ = {};
+    for (const it of items) {
+      const s = (it.sentiment || '').toLowerCase(); if (s) sent[s] = (sent[s] || 0) + 1;
+      const ty = (it.type || '').toLowerCase(); if (ty) typ[ty] = (typ[ty] || 0) + 1;
+    }
+    const toArr = (o) => Object.entries(o).map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count);
+    return { sentiments: toArr(sent), types: toArr(typ) };
+  }, [scraped]);
+
+  const scrapedFiltered = useMemo(() => {
+    let items = scraped?.items || [];
+    if (sentiments.length) items = items.filter((it) => sentiments.includes((it.sentiment || '').toLowerCase()));
+    if (scrapedTypes.length) items = items.filter((it) => scrapedTypes.includes((it.type || '').toLowerCase()));
+    if (searchQ) { const q = searchQ.toLowerCase(); items = items.filter((it) => `${it.title || ''} ${it.text || ''} ${it._url || ''}`.toLowerCase().includes(q)); }
+    return items;
+  }, [scraped, sentiments, scrapedTypes, searchQ]);
+
   const toggle = (arr, setArr, v) => { setArr(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]); setPage(1); };
-  const switchTab = (id) => {
-    setTab(id); setPage(1);
-    // drop filters that don't apply to the new tab so the rail + query stay coherent
-    if (id === 'entity' || id === 'topic') { setIntegrations([]); setStreams([]); setRoutes([]); }
-    if (id === 'signal' || id === 'topic') setEntityTypes([]);
+  const selectAll = () => { setSelTypes([]); setPage(1); };   // the "All" chip = clear the multi-select
+  const toggleType = (id) => {
+    setSelTypes((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      // a scraped-ONLY selection has no graph → fall back to the table
+      if (next.includes('scraped') && next.filter((x) => x !== 'scraped').length === 0) setView('table');
+      return next;
+    });
+    setPage(1);
   };
-  const clearFilters = () => { setIntegrations([]); setEntityTypes([]); setStreams([]); setRoutes([]); setNodeIds([]); setScopeLabel(''); setPage(1); };
+  const activeFilterCount =
+    (showKg ? integrations.length + entityTypes.length + streams.length + routes.length : 0) +
+    (wantScraped ? sentiments.length + scrapedTypes.length : 0);
+  const clearFilters = () => {
+    setIntegrations([]); setEntityTypes([]); setStreams([]); setRoutes([]); setNodeIds([]); setScopeLabel('');
+    setSentiments([]); setScrapedTypes([]); setPage(1);
+  };
   const clearScope = () => { setNodeIds([]); setScopeLabel(''); setPage(1); };
 
   const openRow = useCallback(async (id) => {
-    setSelected(id); setDetail(null); setDetailLoading(true);
+    setScrapedSel(null); setSelected(id); setDetail(null); setDetailLoading(true);
     const d = await getGraphNode(id);
     setDetail(d); setDetailLoading(false);
   }, []);
   const closeDetail = () => { setSelected(null); setDetail(null); };
 
-  // which filter groups are relevant for the current tab
-  const showInteg = tab === '' || tab === 'signal';
-  const showStreams = tab === '' || tab === 'signal';
-  const showRoutes = tab === '' || tab === 'signal';
-  const showEntityTypes = tab === '' || tab === 'entity';
+  // which filter groups are relevant for the current selection
+  const hasSignal = isAll || kgTypes.includes('signal');
+  const hasEntity = isAll || kgTypes.includes('entity');
+  const showInteg = hasSignal;
+  const showStreams = hasSignal;
+  const showRoutes = hasSignal;
+  const showEntityTypes = hasEntity;
+
+  // node-types passed to the embedded graph, derived from the selection (adaptive scope)
+  const graphNodeTypes = isAll ? [] : kgTypes.flatMap((x) => (x === 'topic' ? ['topic', 'umbrella'] : [x]));
 
   const rows = data?.rows || [];
-  const total = data?.total || 0;
-  const totalPages = data?.total_pages || 1;
+  // unified table totals — KG comes from the server, scraped is client-side
+  const total = isScraped ? scrapedFiltered.length : (data?.total || 0);
+  const totalPages = isScraped ? Math.max(1, Math.ceil(scrapedFiltered.length / PAGE_SIZE)) : (data?.total_pages || 1);
+  const scrapedRows = scrapedFiltered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const startN = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const endN = Math.min(page * PAGE_SIZE, total);
-  const wsTotal = facets?.totals?.nodes;
+  const tableLoading = isScraped ? scrapedLoading : loading;
 
-  // dark-band stat strip — the Cohere signature: tabular totals on a navy field
+  // scraped tab count for the tab strip
+  const scrapedCount = scraped?.itemCount ?? (scraped?.items?.length ?? null);
+  const tabCount = (tt) => (tt.id === 'scraped' ? (scrapedCount != null ? fmtNum(scrapedCount) : '') : fmtNum(facets?.totals?.[tt.totalKey]));
+
   const STATS = [
     { key: 'nodes', label: 'Records' },
     { key: 'signals', label: 'Signals' },
@@ -176,14 +246,14 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
 
   return (
     <div className="data-page">
-      {/* ── dark command band: title + tabular stat strip (Cohere signature) ── */}
+      {/* ── dark command band: title + tabular stat strip ── */}
       <header className="data-band">
         <div className="data-band-inner">
           <div className="data-band-titles">
             <span className="eyebrow data-eyebrow">Knowledge graph · explorer</span>
             <h1 className="data-title">Data <span className="data-title-2">browser</span></h1>
             <p className="data-band-lead">
-              Every signal, entity and topic in this workspace’s knowledge graph — search, filter and inspect the source-grounded record behind each node.
+              Every signal, entity, topic and web-scraped source in this workspace — search, filter, inspect the source-grounded record, or visualize the validation graph.
             </p>
           </div>
           <dl className="data-stats">
@@ -197,35 +267,61 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
         </div>
       </header>
 
-      {/* ── command bar: search + node-type tabs + sort ── */}
+      {/* ── command bar: view toggle + search + node-type tabs + sort ── */}
       <div className="data-commandbar">
+        {/* top-left: Table ⇄ Graph (visualize) toggle — hidden on the scraped tab */}
+        {!isScraped && (
+          <div className="data-viewtoggle" role="tablist" aria-label="View mode">
+            <button role="tab" aria-selected={view === 'table'}
+              className={`data-vt${view === 'table' ? ' data-vt--on' : ''}`} onClick={() => setView('table')}>
+              <Icon id="i-db" /> Table
+            </button>
+            <button role="tab" aria-selected={view === 'graph'}
+              className={`data-vt${view === 'graph' ? ' data-vt--on' : ''}`} onClick={() => setView('graph')}>
+              <Icon id="i-share" /> Graph
+            </button>
+          </div>
+        )}
+
         <div className="data-search">
           <Icon id="i-search" />
           <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search records by name…" aria-label="Search data" />
+            placeholder={isScraped ? 'Search scraped sources…' : 'Search records by name…'} aria-label="Search data" />
           {searchInput
             ? <button className="data-search-x" onClick={() => setSearchInput('')} aria-label="Clear search"><Icon id="i-x" /></button>
             : <kbd className="data-search-kbd">/</kbd>}
         </div>
 
-        <div className="data-tabs" role="tablist">
-          {TABS.map((t) => (
-            <button key={t.id || 'all'} role="tab" aria-selected={tab === t.id}
-              className={`data-tab${tab === t.id ? ' data-tab--on' : ''}`} onClick={() => switchTab(t.id)}>
-              {t.label}
-              <span className="data-tab-count">{fmtNum(facets?.totals?.[t.totalKey])}</span>
-            </button>
-          ))}
+        {/* multi-select chips — pick any combination to mix & match (All = clear) */}
+        <div className="data-tabs" role="group" aria-label="Data type (select any to combine)">
+          {TABS.map((tt) => {
+            const on = tt.id === '' ? isAll : selTypes.includes(tt.id);
+            return (
+              <button key={tt.id || 'all'} type="button" aria-pressed={on}
+                className={`data-tab${on ? ' data-tab--on' : ''}`}
+                onClick={() => (tt.id === '' ? selectAll() : toggleType(tt.id))}>
+                {tt.label}
+                <span className="data-tab-count">{tabCount(tt)}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <label className="data-sort">
-          <span className="data-sort-lbl">Sort</span>
-          <Dropdown className="data-dd" value={sort} onChange={(v) => { setSort(v); setPage(1); }} ariaLabel="Sort"
-            options={SORTS.map((s) => ({ value: s.id, label: s.label }))} />
-        </label>
+        {!onlyScraped && view === 'table' && (
+          <label className="data-sort">
+            <span className="data-sort-lbl">Sort</span>
+            <Dropdown className="data-dd" value={sort} onChange={(v) => { setSort(v); setPage(1); }} ariaLabel="Sort"
+              options={SORTS.map((s) => ({ value: s.id, label: s.label }))} />
+          </label>
+        )}
+        {wantScraped && (
+          <button className="data-refresh" onClick={loadScraped} disabled={scrapedLoading} title="Refresh scraped data">
+            <Icon id="i-refresh" /> Refresh
+          </button>
+        )}
       </div>
 
-      {/* ── body: filter rail + table ── */}
+      {/* ── body: filter rail + content ── */}
       <div className="data-body">
         <aside className="data-rail">
           <div className="data-rail-top">
@@ -233,71 +329,118 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
             {activeFilterCount > 0 && <button className="data-rail-clear" onClick={clearFilters}>Clear ({activeFilterCount})</button>}
           </div>
 
-          {showInteg && (
-            <FilterGroup title="Integration" items={facets?.integrations} selected={integrations}
-              onToggle={(v) => toggle(integrations, setIntegrations, v)}
-              dot={(v) => integColor(v)} label={(v) => integName(v)} />
+          {showKg && (
+            <>
+              {showInteg && (
+                <FilterGroup title="Integration" items={facets?.integrations} selected={integrations}
+                  onToggle={(v) => toggle(integrations, setIntegrations, v)}
+                  dot={(v) => integColor(v)} label={(v) => integName(v)} />
+              )}
+              {showEntityTypes && (
+                <FilterGroup title="Entity type" items={facets?.entity_types} selected={entityTypes}
+                  onToggle={(v) => toggle(entityTypes, setEntityTypes, v)}
+                  dot={(v) => ENTITY_COLORS[v] || '#9aa0a6'} label={(v) => titleCase(v)} />
+              )}
+              {showStreams && view === 'table' && (
+                <FilterGroup title="Stream" items={facets?.streams} selected={streams}
+                  onToggle={(v) => toggle(streams, setStreams, v)} label={(v) => titleCase(v)} max={10} />
+              )}
+              {showRoutes && view === 'table' && (
+                <FilterGroup title="Lane" items={facets?.routes} selected={routes}
+                  onToggle={(v) => toggle(routes, setRoutes, v)} label={(v) => ROUTE_NAME[v] || v} />
+              )}
+            </>
           )}
-          {showEntityTypes && (
-            <FilterGroup title="Entity type" items={facets?.entity_types} selected={entityTypes}
-              onToggle={(v) => toggle(entityTypes, setEntityTypes, v)}
-              dot={(v) => ENTITY_COLORS[v] || '#9aa0a6'} label={(v) => titleCase(v)} />
+          {wantScraped && (
+            <>
+              <FilterGroup title="Sentiment" items={scrapedFacets.sentiments} selected={sentiments}
+                onToggle={(v) => toggle(sentiments, setSentiments, v)}
+                dot={(v) => SENTIMENT_COLOR[v] || '#9aa0a6'} label={(v) => titleCase(v)} />
+              <FilterGroup title="Type" items={scrapedFacets.types} selected={scrapedTypes}
+                onToggle={(v) => toggle(scrapedTypes, setScrapedTypes, v)} label={(v) => titleCase(v)} max={12} />
+              {(scrapedFacets.sentiments.length === 0 && scrapedFacets.types.length === 0) && (
+                <p className="data-rail-note">Scraped filters appear once a scrape has collected data.</p>
+              )}
+            </>
           )}
-          {showStreams && (
-            <FilterGroup title="Stream" items={facets?.streams} selected={streams}
-              onToggle={(v) => toggle(streams, setStreams, v)} label={(v) => titleCase(v)} max={10} />
-          )}
-          {showRoutes && (
-            <FilterGroup title="Lane" items={facets?.routes} selected={routes}
-              onToggle={(v) => toggle(routes, setRoutes, v)} label={(v) => ROUTE_NAME[v] || v} />
+          {view === 'graph' && showKg && (
+            <p className="data-rail-note">Showing the validation graph for the selection above{(streams.length || routes.length) ? ' (stream / lane filters apply to the table only)' : ''}.</p>
           )}
         </aside>
 
         <section className="data-content">
-          {/* result-context strip — the dense table's mono caption line */}
-          {scopeLabel && (
-            <div className="data-scope">
-              <Icon id="i-share" className="ic" />
-              <span className="data-scope-label">{scopeLabel}</span>
-              <span className="data-scope-count">{nodeIds.length} signal{nodeIds.length === 1 ? '' : 's'}</span>
-              <button className="data-scope-x" onClick={clearScope} title="Clear this scope">Clear scope <Icon id="i-x" className="ic" /></button>
-            </div>
+          {/* GRAPH VIEW — the validation graph of the current selection (KG in scope) */}
+          {showKg && view === 'graph' ? (
+            <DataGraphView integrations={integrations} entityTypes={entityTypes} nodeTypes={graphNodeTypes} search={searchQ} />
+          ) : (
+            <>
+              {/* result-context strip */}
+              {showKg && scopeLabel && (
+                <div className="data-scope">
+                  <Icon id="i-share" className="ic" />
+                  <span className="data-scope-label">{scopeLabel}</span>
+                  <span className="data-scope-count">{nodeIds.length} signal{nodeIds.length === 1 ? '' : 's'}</span>
+                  <button className="data-scope-x" onClick={clearScope} title="Clear this scope">Clear scope <Icon id="i-x" className="ic" /></button>
+                </div>
+              )}
+
+              <div className="data-resultbar">
+                <span className="data-resultbar-count">
+                  {total === 0 && !wantScraped ? 'No records' : <><b>{fmtNum(total)}</b> {onlyScraped ? 'scraped source' + (total === 1 ? '' : 's') : (colKey ? (TABS.find((t) => t.id === colKey)?.label.toLowerCase() || 'records') : 'records')}</>}
+                  {showKg && wantScraped && <span className="data-resultbar-extra"> + {fmtNum(scrapedFiltered.length)} scraped</span>}
+                  {(activeFilterCount > 0 || searchQ || (showKg && scopeLabel)) && <span className="data-resultbar-filtered"> · filtered</span>}
+                </span>
+                {wantScraped && scraped?.query && <span className="data-resultbar-q">scrape: “{scraped.query}”</span>}
+                {!wantScraped && searchQ && <span className="data-resultbar-q">“{searchQ}”</span>}
+              </div>
+
+              <div className="data-table-wrap">
+                {onlyScraped ? (
+                  <ScrapedTable rows={scrapedRows} loading={scrapedLoading} selected={scrapedSel}
+                    onOpen={(it) => { setScrapedSel(it); setSelected(null); }} empty={!scrapedLoading && scrapedFiltered.length === 0}
+                    hasFilters={activeFilterCount > 0 || !!searchQ} hasAny={(scraped?.items?.length || 0) > 0} />
+                ) : (
+                  <>
+                    <DataTable tab={colKey} rows={rows} loading={loading} selected={selected} onOpen={openRow}
+                      empty={!loading && rows.length === 0 && !wantScraped} hasFilters={activeFilterCount > 0 || !!searchQ} />
+                    {wantScraped && (
+                      <div className="data-mixscraped">
+                        <div className="data-mixscraped-h"><Icon id="i-layers" className="ic" /> Scraped sources <span className="data-mixscraped-n">{fmtNum(scrapedFiltered.length)}</span></div>
+                        <ScrapedTable rows={scrapedFiltered} loading={scrapedLoading} selected={scrapedSel}
+                          onOpen={(it) => { setScrapedSel(it); setSelected(null); }} empty={!scrapedLoading && scrapedFiltered.length === 0}
+                          hasFilters={activeFilterCount > 0 || !!searchQ} hasAny={(scraped?.items?.length || 0) > 0} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* ── pagination (KG rows; scraped is shown in full) ── */}
+              <footer className="data-foot">
+                <span className="data-foot-count">
+                  {total === 0 ? (wantScraped ? `${fmtNum(scrapedFiltered.length)} scraped` : 'No records') : <>Showing <b>{fmtNum(startN)}–{fmtNum(endN)}</b> of <b>{fmtNum(total)}</b></>}
+                </span>
+                <div className="data-pager">
+                  <button className="data-pgbtn" disabled={page <= 1 || tableLoading} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                    <Icon id="i-chev-left" /> Prev
+                  </button>
+                  <span className="data-pgnum">Page {fmtNum(page)} <i>/ {fmtNum(totalPages)}</i></span>
+                  <button className="data-pgbtn" disabled={page >= totalPages || tableLoading} onClick={() => setPage((p) => p + 1)}>
+                    Next <Icon id="i-chev-right" />
+                  </button>
+                </div>
+              </footer>
+            </>
           )}
-
-          <div className="data-resultbar">
-            <span className="data-resultbar-count">
-              {total === 0 ? 'No records' : <><b>{fmtNum(total)}</b> {tab ? (TABS.find((t) => t.id === tab)?.label.toLowerCase() || 'records') : 'records'}</>}
-              {(activeFilterCount > 0 || searchQ || scopeLabel) && <span className="data-resultbar-filtered"> · filtered</span>}
-            </span>
-            {searchQ && <span className="data-resultbar-q">“{searchQ}”</span>}
-          </div>
-
-          <div className="data-table-wrap">
-            <DataTable tab={tab} rows={rows} loading={loading} selected={selected} onOpen={openRow}
-              empty={!loading && rows.length === 0} hasFilters={activeFilterCount > 0 || !!searchQ} />
-          </div>
-
-          {/* ── pagination ── */}
-          <footer className="data-foot">
-            <span className="data-foot-count">
-              {total === 0 ? 'No records' : <>Showing <b>{fmtNum(startN)}–{fmtNum(endN)}</b> of <b>{fmtNum(total)}</b></>}
-            </span>
-            <div className="data-pager">
-              <button className="data-pgbtn" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-                <Icon id="i-chev-left" /> Prev
-              </button>
-              <span className="data-pgnum">Page {fmtNum(page)} <i>/ {fmtNum(totalPages)}</i></span>
-              <button className="data-pgbtn" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)}>
-                Next <Icon id="i-chev-right" />
-              </button>
-            </div>
-          </footer>
         </section>
       </div>
 
-      {/* ── detail drawer ── */}
+      {/* ── detail drawers ── */}
       {selected && (
         <DetailDrawer detail={detail} loading={detailLoading} onClose={closeDetail} onOpen={openRow} />
+      )}
+      {scrapedSel && (
+        <ScrapedDrawer item={scrapedSel} onClose={() => setScrapedSel(null)} />
       )}
     </div>
   );
@@ -417,7 +560,86 @@ function DataTable({ tab, rows, loading, selected, onOpen, empty, hasFilters }) 
   );
 }
 
-/* ── detail drawer ── */
+/* ── scraped corpus table ── */
+function ScrapedTable({ rows, loading, selected, onOpen, empty, hasFilters, hasAny }) {
+  if (empty) {
+    return (
+      <div className="data-empty">
+        <Icon id="i-layers" className="data-empty-ico" />
+        <div className="data-empty-title">{hasFilters && hasAny ? 'No scraped sources match these filters' : 'No scraped data yet'}</div>
+        <p className="data-empty-sub">
+          {hasFilters && hasAny
+            ? 'Try clearing a filter or changing your search.'
+            : 'Ask the AI chat to scrape the web (e.g. “scrape reviews of …”). The collected sources land here.'}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className={`data-table data-table--scraped${loading ? ' data-table--loading' : ''}`}>
+      {rows.map((it, i) => (
+        <button key={i} className={`data-scard${selected === it ? ' data-scard--active' : ''}`} onClick={() => onOpen(it)}>
+          <div className="data-scard-head">
+            <span className="data-scrapebadge"><Icon id="i-layers" className="ic" /> Scraped</span>
+            {it.type && <span className="data-spill">{titleCase(it.type)}</span>}
+            {it.sentiment && <span className={`data-sent data-sent--${sentClass(it.sentiment)}`}>{titleCase(it.sentiment)}</span>}
+            {it.rating != null && <span className="data-srating">★ {it.rating}{it.scale ? ` / ${it.scale}` : ''}</span>}
+            {it.date && <span className="data-sdate">{it.date}</span>}
+            <Icon id="i-chev-right" className="ic data-scard-chev" />
+          </div>
+          {it.title && <div className="data-scard-title">{it.title}</div>}
+          {it.text && <div className="data-scard-text">{it.text}</div>}
+          {it._url && <span className="data-scard-src"><Icon id="i-link" className="ic" /> {hostOf(it._url)}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ── scraped item detail drawer ── */
+function ScrapedDrawer({ item, onClose }) {
+  const host = hostOf(item._url);
+  return (
+    <>
+      <div className="data-drawer-scrim" onClick={onClose} />
+      <aside className="data-drawer" role="dialog" aria-label="Scraped source detail">
+        <header className="data-drawer-head">
+          <span className="data-drawer-dot" style={{ background: SENTIMENT_COLOR[sentClass(item.sentiment)] }} />
+          <div className="data-drawer-titles">
+            <span className="data-drawer-kind">Scraped source{item.type ? ` · ${titleCase(item.type)}` : ''}</span>
+            <h2 className="data-drawer-title">{item.title || host || 'Scraped item'}</h2>
+          </div>
+          <button className="data-drawer-x" onClick={onClose} aria-label="Close"><Icon id="i-x" /></button>
+        </header>
+        <div className="data-drawer-body">
+          <div className="data-meta-grid">
+            {item.sentiment && <Meta k="Sentiment" v={titleCase(item.sentiment)} />}
+            {item.type && <Meta k="Type" v={titleCase(item.type)} />}
+            {item.rating != null && <Meta k="Rating" v={`${item.rating}${item.scale ? ` / ${item.scale}` : ''}`} />}
+            {item.date && <Meta k="Date" v={item.date} />}
+            {host && <Meta k="Source" v={host} />}
+          </div>
+          {item.text && (
+            <Section title="Content"><p className="data-text">{item.text}</p></Section>
+          )}
+          {item._url && (
+            <Section title="Link">
+              <a className="data-extlink" href={item._url} target="_blank" rel="noreferrer noopener">
+                <Icon id="i-link" className="ic" /> {item._url}
+              </a>
+            </Section>
+          )}
+          <details className="data-raw">
+            <summary>Raw item</summary>
+            <pre>{JSON.stringify(item, null, 2)}</pre>
+          </details>
+        </div>
+      </aside>
+    </>
+  );
+}
+
+/* ── KG node detail drawer ── */
 const PAYLOAD_KEYS = ['summary', 'title', 'subject', 'name', 'status', 'state', 'priority', 'type',
   'issuetype', 'amount', 'currency', 'level', 'assignee', 'reporter', 'author', 'event', 'event_type',
   'channel', 'space', 'project', 'team', 'labels', 'tags', 'merged', 'created', 'created_at',
@@ -436,7 +658,6 @@ function DetailDrawer({ detail, loading, onClose, onOpen }) {
     }
     return out;
   }, [src.payload]);
-  // the integration's REAL cleaned fields (every named field for this integration/stream)
   const fieldRows = useMemo(() => {
     const sf = src.structured_fields;
     if (!sf || typeof sf !== 'object') return [];
@@ -485,7 +706,6 @@ function DetailDrawer({ detail, loading, onClose, onOpen }) {
               <Section title="Signal text"><p className="data-text">{src.normalized_text}</p></Section>
             )}
 
-            {/* the integration's REAL named fields (Jira: priority/status/labels/assignee/…) — every field, every integration */}
             {fieldRows.length > 0 && (
               <Section title={`${integName(node.integration) || 'Integration'} fields`}>
                 <div className="data-kv">{fieldRows.map(([k, v]) => (

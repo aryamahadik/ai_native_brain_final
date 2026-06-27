@@ -109,16 +109,6 @@ button{font-family:inherit;cursor:pointer;}
 .alist li.open .ex{transform:rotate(90deg);}
 .empty{text-align:center;color:var(--ink-4);padding:30px;font-size:var(--t-sm);}
 .contact{margin-top:26px;padding:20px;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;}
-.foot{max-width:980px;margin:10px auto 60px;padding:0 28px;}
-details.about{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
-details.about summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--t-sm);list-style:none;display:flex;align-items:center;gap:8px;}
-details.about summary::-webkit-details-marker{display:none;}
-details.about summary::before{content:"▸";color:var(--ink-4);}
-details.about[open] summary::before{content:"▾";}
-.about-body{padding:4px 18px 18px;font-size:var(--t-sm);color:var(--ink-2);line-height:1.6;}
-.about-body h4{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:16px 0 6px;}
-.about-body code{font-family:var(--font-mono);font-size:12px;background:var(--pearl);padding:1px 5px;border-radius:3px;color:var(--accent);}
-.about-body ul{margin:4px 0;padding-left:18px;}.about-body li{margin:4px 0;}
 @media(max-width:760px){.cats{grid-template-columns:1fr;}}
 </style>
 </head>
@@ -163,33 +153,6 @@ details.about[open] summary::before{content:"▾";}
       <button class="btn btn--accent" title="Mock — would POST a support ticket" onclick="t('Ticket drafted (mock POST /api/support)')">Contact support</button>
     </div>
   </div>
-</div>
-
-<div class="foot">
-  <details class="about">
-    <summary>What this page does (actions &amp; data flow)</summary>
-    <div class="about-body">
-      <p><b>Status:</b> <span class="fn-note">PLACEHOLDER</span> The <code>help</code> nav id (label "Help &amp; docs", icon <code>i-help</code>) has no dedicated component in <code>app/page.js</code> — it falls through to the generic <code>placeholder-page</code> ("Coming soon — this section isn't built yet."). The help center below is an illustrative mock.</p>
-      <h4>Inner sections (mock)</h4>
-      <ul>
-        <li><b>Search</b> — live client-side filter across all article titles + bodies.</li>
-        <li><b>Categories</b> — Getting started / Integrations / Investigations / Workspace &amp; team / Billing / Troubleshooting — clicking one filters the list.</li>
-        <li><b>Article list</b> — accordion rows that expand inline.</li>
-        <li><b>Contact</b> — live chat + support buttons.</li>
-      </ul>
-      <h4>Key controls (mock)</h4>
-      <ul>
-        <li><b>Search box</b> → filters articles client-side (would hit a docs search index / Algolia if built).</li>
-        <li><b>Category card</b> → scopes the article list to that category (toggle to clear).</li>
-        <li><b>Article row</b> → expands the answer inline.</li>
-        <li><b>Live chat</b> → would open the Live chat section / Intercom messenger.</li>
-        <li><b>Contact support</b> → would <code>POST /api/support</code> to open a ticket.</li>
-      </ul>
-      <h4>Data sources it WOULD use (if built)</h4>
-      <ul><li>A static docs/MDX content set or a help-desk API (Intercom / Zendesk). No endpoint exists yet — this is a placeholder.</li></ul>
-      <h4>Graphs</h4><ul><li>None — text-and-search help center.</li></ul>
-    </div>
-  </details>
 </div>
 
 <script>

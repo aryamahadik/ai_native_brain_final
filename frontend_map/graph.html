@@ -207,20 +207,6 @@ button{font-family:inherit;cursor:pointer;}
 .nd-raw summary{cursor:pointer;color:var(--ink-3);font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.05em;padding:var(--s-1) 0;user-select:none;}
 .nd-raw summary:hover{color:var(--ink);}
 .nd-raw pre{margin-top:var(--s-2);padding:var(--s-3);background:var(--sunken);border:1px solid var(--hairline);border-radius:var(--r-sm);font-family:var(--font-mono);font-size:var(--t-2xs);line-height:1.55;color:var(--ink-3);overflow-x:auto;max-height:320px;white-space:pre-wrap;word-break:break-all;}
-
-/* what-this-page-does panel */
-.about{position:fixed;bottom:0;left:0;right:0;z-index:50;border-top:1px solid var(--hairline-strong);background:var(--parchment);max-height:62vh;overflow-y:auto;box-shadow:0 -8px 30px -12px rgba(0,0,0,.3);}
-.about>summary{list-style:none;cursor:pointer;padding:12px 24px;display:flex;align-items:center;gap:10px;font-family:var(--font-mono);font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--accent);background:var(--canvas);}
-.about>summary::-webkit-details-marker{display:none;}
-.about>summary::before{content:"▸";display:inline-block;transition:transform var(--dur-1);}
-.about[open]>summary::before{transform:rotate(90deg);}
-.about-body{padding:8px 24px 28px;max-width:1100px;}
-.about-body h4{font-family:var(--font-display);font-size:var(--t-lead);margin:18px 0 8px;}
-.about-body p,.about-body li{font-size:var(--t-sm);color:var(--ink-2);line-height:1.6;}
-.about-body code{font-family:var(--font-mono);font-size:var(--t-xs);background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-xs);padding:1px 5px;color:var(--accent);}
-.about-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:10px;}
-.about-card{border:1px solid var(--hairline);border-radius:var(--r-md);background:var(--canvas);padding:14px 16px;}
-.about-card .eyebrow{display:block;margin-bottom:8px;}
 .toast{position:fixed;bottom:64px;left:50%;transform:translateX(-50%) translateY(20px);z-index:600;background:var(--primary);color:var(--on-primary);padding:10px 18px;border-radius:var(--r-pill);font-size:var(--t-sm);font-weight:600;box-shadow:var(--shadow-modal);opacity:0;pointer-events:none;transition:opacity var(--dur-2),transform var(--dur-2);}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 </style>
@@ -338,44 +324,6 @@ button{font-family:inherit;cursor:pointer;}
   <!-- node detail injected here -->
   <div id="detailMount"></div>
 </div>
-
-<!-- ── WHAT THIS PAGE DOES ── -->
-<details class="about">
-  <summary>What this page does · actions &amp; data flow</summary>
-  <div class="about-body">
-    <p>The <b>Validation graph (KG explorer)</b> is a premium interactive viewer over the company knowledge graph built by the AI Brain write-path. The real app renders the node graph with <code>react-force-graph-2d</code> (a force-directed d3 simulation on a canvas). This map hand-rolls the same surface in inline SVG so it works offline — every filter, the legend, the toolbar, the node-detail sheet and the neighbor-highlight are wired against mock data.</p>
-
-    <h4>Inner sections</h4>
-    <div class="about-grid">
-      <div class="about-card"><span class="eyebrow">Filter rail</span><p>Title + a 3-up stat strip (nodes/edges/facts from <code>/api/graph/meta</code>), a node search, and 5 filter groups: <b>Node type</b> (entity/signal/topic/umbrella), <b>Integrations</b> (18), <b>Entity type</b> (13), <b>Edge type</b>, and a <b>Max nodes</b> slider.</p></div>
-      <div class="about-card"><span class="eyebrow">Canvas</span><p>A near-flat toolbar band (live node/edge count + status + theme/color/fit actions) over the force-directed graph. Nodes colored by entity_type/integration, sized by degree. A glass <b>legend</b> bottom-left.</p></div>
-      <div class="about-card"><span class="eyebrow">Node detail sheet</span><p>Slides in on node click: type kicker, title, metric strip (connections/sources/stream), full signal text, per-integration source summary, resolved-from mentions (entities), facts, clickable inbound/outbound neighbors, and a raw-payload toggle.</p></div>
-    </div>
-
-    <h4>Key buttons &amp; what each triggers</h4>
-    <ul>
-      <li><b>Node search</b> → sets the <code>search=</code> param, debounced 250ms → <code>GET /api/graph</code> re-fetches the filtered subgraph (server LIKE-matches node labels).</li>
-      <li><b>Filter checkboxes</b> (node-type / integration / entity-type / edge-type) → each toggles a query-param array on <code>GET /api/graph</code>. Selecting an integration <i>neighbor-expands</i> on the server (seeds that tool's signals, pulls 1-hop neighbors incl. topics).</li>
-      <li><b>Max-nodes slider</b> → <code>limit=</code> param; the server sorts by connectivity and keeps the top-N (badge "Top by connectivity" shows when truncated). Full-right = load the whole graph.</li>
-      <li><b>Clear filters</b> → resets all client filter state and re-fetches the default view.</li>
-      <li><b>Click a node</b> → highlights its 1-hop neighborhood + <code>GET /api/graph/node/{id}</code> → opens the detail sheet (inbound/outbound, facts, source payload).</li>
-      <li><b>Neighbor rows</b> in the sheet → navigate to that node (re-fetch its detail + refocus).</li>
-      <li><b>Fit</b> → <code>zoomToFit()</code> re-centers the viewport. <b>Theme</b> → flips <code>data-theme</code> on <code>&lt;html&gt;</code> (canvas resolves concrete colors from THEME map). <b>Color-by</b> → re-runs <code>nodeColor()</code>.</li>
-      <li><b>Raw payload</b> <code>&lt;details&gt;</code> → expands the verbatim integration_raw JSON for that signal.</li>
-    </ul>
-
-    <h4>Data sources</h4>
-    <ul>
-      <li><code>lib/graphApi.js</code> → <code>getGraph()</code>, <code>getGraphMeta()</code>, <code>getGraphNode(id)</code>.</li>
-      <li><code>GET /api/graph?integrations&amp;nodeTypes&amp;entityTypes&amp;edgeTypes&amp;search&amp;limit</code> → <code>{nodes, links, truncated}</code> (server.py via <code>arcade_kg</code> → <code>atmos_kg</code>).</li>
-      <li><code>GET /api/graph/meta</code> → totals + per-filter counts (node_types, integrations, entity_types, edge_types).</li>
-      <li><code>GET /api/graph/node/{id}</code> → <code>{source, facts, inbound, outbound, resolved_from}</code>. <b>ArcadeDB gotcha:</b> edge endpoints in SELECT/WHERE must use <code>outV()/inV()</code> — <code>out.x</code> silently returns null.</li>
-    </ul>
-
-    <h4>Graphs / visualizations</h4>
-    <p>One force-directed node-link graph (real app: react-force-graph-2d on canvas; here: hand-rolled SVG force simulation). Node color encodes entity_type or integration; node radius encodes degree; edges colored by type (MENTIONS grey · SHARED_ENTITY blue · REL_* green · focused-neighborhood bright blue). Hover = tooltip; click = neighbor-highlight + detail sheet.</p>
-  </div>
-</details>
 
 <div class="toast" id="toast"></div>
 

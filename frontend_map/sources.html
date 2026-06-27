@@ -221,18 +221,6 @@ button{font-family:inherit;cursor:pointer;}
 .toast{background:var(--primary);color:var(--on-primary);padding:10px 18px;border-radius:var(--r-md);font-size:13px;font-weight:500;box-shadow:var(--shadow-modal);animation:toast-in .25s var(--ease-out);}
 @keyframes toast-in{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
 
-/* docs panel */
-.docs{margin:0 40px 48px;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);overflow:hidden;}
-.docs>summary{list-style:none;cursor:pointer;padding:16px 22px;display:flex;align-items:center;gap:10px;font-family:var(--font-display);font-weight:600;font-size:15px;}
-.docs>summary::-webkit-details-marker{display:none;}
-.docs>summary::before{content:"▸";color:var(--accent);transition:transform .2s;}
-.docs[open]>summary::before{transform:rotate(90deg);}
-.docs-body{padding:4px 24px 24px;border-top:1px solid var(--hairline);}
-.docs-body h4{font-family:var(--font-mono);font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-4);margin:20px 0 10px;}
-.docs-body ul{margin:0;padding-left:18px;}
-.docs-body li{font-size:13.5px;color:var(--ink-2);line-height:1.7;margin-bottom:4px;}
-.docs-body code{font-family:var(--font-mono);font-size:12px;background:var(--sunken);color:var(--accent);padding:1px 6px;border-radius:var(--r-xs);}
-.docs-body b{color:var(--ink);}
 
 @media (max-width:920px){
   .src-hero-grid{grid-template-columns:1fr;gap:28px;align-items:stretch;}
@@ -386,47 +374,6 @@ button{font-family:inherit;cursor:pointer;}
     </div>
   </div>
 
-  <!-- ── DOCS PANEL ── -->
-  <details class="docs">
-    <summary>What this page does (actions &amp; data flow)</summary>
-    <div class="docs-body">
-      <h4>Inner sections</h4>
-      <ul>
-        <li><b>Hero band</b> — query input + Search depth (Quick/Standard/Deep) + Pages-per-site stepper + Include-paid toggle + Start/Stop.</li>
-        <li><b>Status strip</b> — animated dot + state label (idle / running / done / stopped / error) + live item·page counts.</li>
-        <li><b>URL discovery</b> — public vs paid/API-gated source lists with per-domain rows (shown after a search resolves).</li>
-        <li><b>Live log</b> column — a status mini-widget (Items · Pages · Sources · Elapsed), a terminal-style streaming log, and a Recent-activity table of per-site results.</li>
-        <li><b>Extracted data</b> column — structured result cards (type · sentiment · rating · date · title · text · source host) + a corpus search/sort bar.</li>
-      </ul>
-
-      <h4>Key buttons &amp; what they trigger</h4>
-      <ul>
-        <li><b>Start scrape</b> → <code>POST /api/webscrape/start</code> <code>{query, max_pages, intensity}</code>. Spawns <code>ai_web_scraper.py</code> (SearXNG + DuckDuckGo search → stealth-Chrome opens each URL → Mistral extracts structured JSON). Then begins polling.</li>
-        <li><b>Stop</b> → <code>POST /api/webscrape/stop</code> — halts the background task; status → <code>stopped</code>.</li>
-        <li><b>Poll loop</b> (every 1.8s while running) → <code>GET /api/webscrape/status</code> (status + log buffer + error) and <code>GET /api/webscrape/result</code> (items + page_count).</li>
-        <li><b>Search depth / Pages / Include-paid</b> — set the <code>intensity</code>, <code>max_pages</code>, <code>include_paid</code> params sent on start; persisted to <code>localStorage['atmos_scrape_form']</code> so they survive navigation + reload.</li>
-        <li><b>Corpus search</b> — client-side filter of loaded cards; the live app also exposes <code>GET /api/webscrape/lookup?q=</code> to search the scraped corpus server-side.</li>
-        <li><b>URL discovery (public/paid)</b> — populated by <code>POST /api/webscrape/search</code> which classifies discovered URLs before committing to a full scrape.</li>
-      </ul>
-
-      <h4>Restore-on-mount</h4>
-      <ul>
-        <li>The backend owns the scrape (status + log buffer + result file), so navigating away and back <b>re-pulls</b> the live state via <code>/status</code> + <code>/result</code> and resumes polling if still running.</li>
-      </ul>
-
-      <h4>Data sources</h4>
-      <ul>
-        <li>Endpoints: <code>POST /api/webscrape/start</code>, <code>POST /api/webscrape/stop</code>, <code>GET /api/webscrape/status</code>, <code>GET /api/webscrape/result</code>, <code>POST /api/webscrape/search</code>, <code>GET /api/webscrape/lookup</code>.</li>
-        <li>Client: <code>lib/webscrapeApi.js</code> · component <code>components/SourcesPage.js</code> + <code>sources.css</code>.</li>
-        <li>Pipeline: <code>ai_web_scraper.py</code> (SearXNG/DuckDuckGo gather → <code>ai_filter_urls</code> quality + junk-domain denylist + domain-diversity cap → stealth Chrome per URL → codestral/Mistral structured extraction). Scraped items persist to <code>external_scrape_sources</code> and are also queryable from chat via the agent’s <code>external_scrape_search</code> tool.</li>
-      </ul>
-
-      <h4>Visualizations</h4>
-      <ul>
-        <li>No charts — the live page is a streaming terminal log + a structured-card result feed. This map adds a status mini-widget and a hand-rolled favicon/domain discovery list to surface the search → classify → scrape pipeline.</li>
-      </ul>
-    </div>
-  </details>
 
 </div>
 

@@ -287,6 +287,33 @@ button{font-family:inherit;cursor:pointer;}
 .iv-tsx-time{font-size:11px;color:var(--ink-4);white-space:nowrap;}
 .iv-cluster-viewall{display:flex;width:100%;align-items:center;justify-content:center;gap:6px;border:none;border-top:1px solid var(--hairline);background:var(--parchment);color:var(--accent);padding:9px;font-size:12px;font-weight:600;cursor:pointer;}
 .iv-cluster-viewall:hover{background:var(--accent-weak);}
+/* files pane */
+.iv-drop{display:flex;flex-direction:column;align-items:center;gap:7px;border:1.5px dashed var(--hairline-strong);border-radius:var(--r-lg);padding:26px;text-align:center;cursor:pointer;margin-bottom:6px;transition:border-color var(--dur-2) var(--ease),background var(--dur-2) var(--ease);}
+.iv-drop:hover{border-color:var(--accent);background:var(--accent-weak);}
+.iv-drop-ic{width:42px;height:42px;border-radius:var(--r-pill);display:flex;align-items:center;justify-content:center;background:var(--sunken);color:var(--ink-3);transition:background var(--dur-2) var(--ease),color var(--dur-2) var(--ease);}
+.iv-drop:hover .iv-drop-ic{background:var(--accent);color:#fff;}
+.iv-drop-t{font-size:14px;font-weight:600;color:var(--ink);}
+.iv-drop-s{font-size:12px;color:var(--ink-4);}
+.iv-files-head{display:flex;align-items:baseline;gap:8px;margin:20px 0 10px;}
+.iv-files-eyebrow{font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-4);}
+.iv-files-count{font-family:var(--font-mono);font-size:11px;color:var(--accent);}
+.iv-files{display:grid;gap:8px;margin-bottom:28px;}
+.iv-file{display:flex;align-items:center;gap:14px;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--canvas);padding:12px 15px;cursor:pointer;transition:border-color var(--dur-2) var(--ease),box-shadow var(--dur-2) var(--ease);}
+.iv-file:hover{border-color:var(--hairline-strong);box-shadow:var(--shadow-pop);}
+.iv-fbadge{flex:none;width:42px;height:42px;border-radius:var(--r-md);display:flex;align-items:center;justify-content:center;font-family:var(--font-mono);font-size:10.5px;font-weight:700;letter-spacing:.02em;}
+.iv-file-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;}
+.iv-file-top{display:flex;align-items:center;gap:9px;min-width:0;}
+.iv-file-name{font-size:14px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.iv-file-note{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-3);min-width:0;}
+.iv-file-note .iv-ic{flex:none;}
+.iv-file-note-tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.iv-file-note--upd{color:var(--success);}
+.iv-file-note b{font-family:var(--font-mono);font-weight:600;}
+.iv-file-side{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:5px;}
+.iv-file-meta{font-family:var(--font-mono);font-size:11px;color:var(--ink-4);white-space:nowrap;}
+.iv-fpill{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;border-radius:var(--r-xs);padding:2px 7px;white-space:nowrap;}
+.iv-fpill--upd{color:var(--success);background:var(--success-weak);}
+.iv-fpill--ref{color:var(--ink-4);background:var(--sunken);}
 
 /* records table */
 .iv-records-head{display:flex;align-items:flex-start;gap:16px;margin-bottom:16px;}
@@ -775,18 +802,6 @@ button{font-family:inherit;cursor:pointer;}
 .act-launch-step{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink-2);}
 .act-launch-stepn{width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none;}
 
-/* what-this-page panel */
-.wt-panel{margin-top:36px;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);overflow:hidden;}
-.wt-sum{display:flex;align-items:center;gap:9px;padding:14px 18px;font-family:var(--font-display);font-weight:600;font-size:15px;cursor:pointer;list-style:none;}
-.wt-sum::-webkit-details-marker{display:none;}
-.wt-sum::before{content:'▸';color:var(--ink-4);transition:transform .2s;}
-.wt-panel[open] .wt-sum::before{transform:rotate(90deg);}
-.wt-body{padding:0 20px 22px;font-size:13.5px;color:var(--ink-2);line-height:1.65;}
-.wt-body h4{font-family:var(--font-mono);font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--accent);margin:18px 0 8px;}
-.wt-body ul{margin:0;padding-left:20px;}
-.wt-body li{margin-bottom:6px;}
-.wt-body code{font-family:var(--font-mono);font-size:11.5px;background:var(--sunken);border-radius:var(--r-xs);padding:1px 5px;color:var(--ink);}
-.wt-body b{color:var(--ink);}
 
 /* toast */
 .toast-host{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:var(--z-toast);display:flex;flex-direction:column;gap:8px;align-items:center;}
@@ -1495,11 +1510,35 @@ function renderDecide(){
 }
 
 /* ---- FILES ---- */
+const FILE_TINT={ pdf:['#b30000','#fbe9e9'], doc:['#1863dc','#f1f5ff'], docx:['#1863dc','#f1f5ff'],
+  xls:['#1d7a48','#edfce9'], xlsx:['#1d7a48','#edfce9'], csv:['#1d7a48','#edfce9'],
+  png:['#7c3aed','#f3eefe'], jpg:['#7c3aed','#f3eefe'], jpeg:['#7c3aed','#f3eefe'], gif:['#7c3aed','#f3eefe'] };
+function fileBadge(name){ const ext=(name.split('.').pop()||'').toLowerCase(); const [c,bg]=FILE_TINT[ext]||['#616161','#eeece7'];
+  return `<span class="iv-fbadge" style="color:${c};background:${bg}">${esc(ext.toUpperCase())}</span>`; }
 function renderFiles(){
+  const files=[
+    {name:'QA audit — promo failures.pdf', eng:'PP-OCRv5', size:'2.1 MB', when:'2d ago', upd:true,  note:'Confidence <b>66% → 74%</b> · added insight on the v2.2.1 rounding regression'},
+    {name:'Checkout sync notes.docx',      eng:'Kreuzberg', size:'48 KB', when:'5d ago', upd:false, note:'No fresh evidence — stored for reference'}
+  ];
   return `<div class="iv-dec"><p class="iv-dec-intro">Attach a file regarding the investigation that created this initiative. The whole file is read (PP-OCRv5 / Kreuzberg) on the server, stored as a <b>Notion-like page</b>, and an LLM judges whether it brings fresh evidence — if so it <b>auto-updates</b> this initiative.</p>
-    <div style="border:1.5px dashed var(--hairline-strong);border-radius:var(--r-lg);padding:30px;text-align:center;color:var(--ink-3);margin-bottom:18px;cursor:pointer" data-fileup title="POST /api/initiatives/{id}/files (uploadInitiativeFile)">${ic('download',24)}<div style="font-weight:600;color:var(--ink);margin-top:10px">Drop a file or click to upload</div><div style="font-size:12.5px;margin-top:4px">PDF · DOCX · images · sheets — read in full, judged for fresh evidence</div></div>
-    <div class="iv-clusters">
-      ${[['QA audit — promo failures.pdf','PP-OCRv5','2.1 MB',true],['Checkout sync notes.docx','Kreuzberg','48 KB',false]].map(([n,eng,sz,upd])=>`<section class="iv-cluster"><div class="iv-cluster-head" style="cursor:default"><span class="iv-cluster-name">${ic('external',16)} ${esc(n)}${upd?`<span class="iv-tsx-upd">updated initiative</span>`:''}</span><span class="iv-cluster-n">${eng} · ${sz}</span></div><div class="iv-sigs"><div class="iv-sig" style="border-top:none"><span class="iv-sig-label" style="color:var(--ink-3)">${upd?'Confidence 66% → 74% · added insight on the v2.2.1 rounding regression':'No fresh evidence — stored for reference'}</span></div></div></section>`).join('')}
+    <div class="iv-drop" data-fileup title="POST /api/initiatives/{id}/files (uploadInitiativeFile)">
+      <span class="iv-drop-ic">${ic('download',20)}</span>
+      <div class="iv-drop-t">Drop a file or click to upload</div>
+      <div class="iv-drop-s">PDF · DOCX · images · sheets — read in full, judged for fresh evidence</div>
+    </div>
+    <div class="iv-files-head"><span class="iv-files-eyebrow">Attached files</span><span class="iv-files-count">[${files.length}]</span></div>
+    <div class="iv-files">
+      ${files.map(f=>`<section class="iv-file" data-fileopen title="Open ${esc(f.name)}">
+        ${fileBadge(f.name)}
+        <div class="iv-file-body">
+          <div class="iv-file-top"><span class="iv-file-name">${esc(f.name)}</span></div>
+          <div class="iv-file-note${f.upd?' iv-file-note--upd':''}">${f.upd?ic('spark',13):''}<span class="iv-file-note-tx">${f.note}</span></div>
+        </div>
+        <div class="iv-file-side">
+          <span class="iv-fpill iv-fpill--${f.upd?'upd':'ref'}">${f.upd?'Updated initiative':'Reference'}</span>
+          <span class="iv-file-meta">${esc(f.eng)} · ${esc(f.size)} · ${esc(f.when)}</span>
+        </div>
+      </section>`).join('')}
     </div></div>`;
 }
 
@@ -1661,6 +1700,7 @@ function wireDetail(){
   app.querySelectorAll('[data-decact]').forEach(b=>b.onclick=()=>{toast('Moved to Act — AI planning tasks (POST /api/act/move)');S.detailTab='Act';render();});
   app.querySelectorAll('[data-decaddact]').forEach(b=>b.onclick=()=>toast('Added to Act as a task (POST /api/act/tasks)'));
   const fu=app.querySelector('[data-fileup]'); if(fu)fu.onclick=()=>toast('File uploaded → read (PP-OCRv5) → judged for fresh evidence (POST /api/initiatives/{id}/files)');
+  app.querySelectorAll('[data-fileopen]').forEach(f=>f.onclick=()=>toast('Open file → Notion-like page (GET /api/initiatives/{id}/files/{fileId})'));
   // act
   app.querySelectorAll('[data-actview]').forEach(b=>b.onclick=()=>{S.actView=b.dataset.actview;render();});
   app.querySelectorAll('[data-actflow]').forEach(b=>b.onclick=()=>{S.actFlow=b.dataset.actflow;render();});
@@ -1689,7 +1729,6 @@ function wireDetail(){
 function render(){
   if(S.openId){ renderDetail(); if(S.actTask){ const d=document.createElement('div'); d.innerHTML=renderTaskDrawer(); while(d.firstChild)app.appendChild(d.firstChild); wireDrawerOnly(); } }
   else { renderList(); }
-  renderWhatPanel();
 }
 function wireDrawerOnly(){
   app.querySelectorAll('[data-actclose]').forEach(b=>b.onclick=()=>{S.actTask=null;render();});
@@ -1699,47 +1738,6 @@ function wireDrawerOnly(){
   app.querySelectorAll('[data-actgate]').forEach(b=>b.onclick=()=>{const t=ACT.tasks.find(x=>x.id===S.actTask);t.status='done';toast('Gate cleared → Done');render();});
   app.querySelectorAll('[data-actfilebug]').forEach(b=>b.onclick=()=>toast('Sub-bug filed — parent bounced'));
   app.querySelectorAll('[data-actdel]').forEach(b=>b.onclick=()=>{if(confirm('Delete this task and its sub-bugs?')){ACT.tasks=ACT.tasks.filter(x=>x.id!==S.actTask&&x.parent_id!==S.actTask);S.actTask=null;toast('Task deleted');render();}});
-}
-function renderWhatPanel(){
-  let p=document.getElementById('whatPanel'); if(p)p.remove();
-  p=document.createElement('details'); p.id='whatPanel'; p.className='wt-panel';
-  p.innerHTML=`<summary class="wt-sum">${ic('spark',16)} What this page does (actions &amp; data flow)</summary>
-  <div class="wt-body">
-    <p>The <b>Initiatives</b> page is the PM workflow surface: a filterable master list of initiatives (each created from a completed investigation via chat's "Generate initiative"), opening into a per-initiative <b>Identify → Validate → Decide → Act → Measure → Files</b> workspace.</p>
-    <h4>Inner sections</h4>
-    <ul>
-      <li><b>List</b> — Table / Kanban / Graph views; filter chips (Type, Category, Impact, Accuracy), Product/Stage/Owner dropdowns, search, "Has validation" toggle, archived bin, CSV Export, New-initiative modal.</li>
-      <li><b>Identify</b> — AI-drafted problem statement (Who/What/When/Impact) + signal clusters (KG investigation clusters with a source-mix bar) + "🎯 Captured signals" (chat tags / transcripts / pages, AI-split Related vs Unrelated). Click a cluster → paginated records table + record drawer.</li>
-      <li><b>Validate</b> — confidence half-gauge + a force-directed correlation <b>graph</b> (problem → clusters → shared entities → signals, with live chat/meeting signals), a confidence-factor breakdown rail, plus sub-tabs <b>Correlations</b> (R/10 evidence scoring, mark-as-evidence) and <b>Hypotheses</b> (confidence gauges, anchor, solution-alignment flow board).</li>
-      <li><b>Decide</b> — choose the current solution; each carries worth-verdict signals; "Make current" / "Move to Act" / "Add to Act".</li>
-      <li><b>Act</b> — the Jira-like execution cockpit: red overrun banner, meta bar, Plan table (set hours/deps/owners → Compute), <b>Board</b> kanban (Tech git-auto columns), self-computing <b>Gantt</b> (swimlanes, dependency arrows, color-state bars, hover popover), <b>RollupRail</b> (progress ring, critical chain, gates, Ship), and the <b>TaskDrawer</b> (transitions, git/verify gate, sub-bugs, simulate-incoming-event seam).</li>
-      <li><b>Files</b> — Notion-like attached docs read with PP-OCRv5/Kreuzberg; an LLM judges fresh evidence and auto-updates the initiative.</li>
-    </ul>
-    <h4>Key buttons → real effect</h4>
-    <ul>
-      <li><b>New initiative</b> → <code>POST /api/initiatives</code> (createInitiative).</li>
-      <li><b>Row menu · Advance / Archive / Assign</b> → <code>PATCH /api/initiatives/{id}</code>; <b>Delete</b> → <code>DELETE /api/initiatives/{id}</code>.</li>
-      <li><b>Open cluster → records</b> → <code>GET /api/initiatives/{id}/clusters/{idx}</code> (getClusterRecords); row delete → <code>deleteInitiativeSignal</code>.</li>
-      <li><b>Validate Hypotheses · Anchor</b> → <code>POST /api/initiatives/{id}/hypotheses/{hid}/anchor</code>; <b>Correlations · Mark as evidence</b> → <code>POST /api/initiatives/{id}/evidence/{fid}/mark</code>.</li>
-      <li><b>Decide · Make current</b> → <code>POST /api/initiatives/{id}/decide</code> (selectSolution); <b>Move to Act</b> → <code>moveToAct</code>; <b>Add to Act</b> → <code>addSolutionTask</code>.</li>
-      <li><b>Act · Compute schedule</b> → <code>POST /api/act/schedule/{id}</code>; <b>Task transition</b> → <code>POST /api/act/tasks/{id}/transition</code>; <b>Verify gate</b> → <code>/api/act/tasks/{id}/verify</code>; <b>Simulate event</b> → <code>POST /api/act/hooks</code>; <b>Ship</b> → <code>POST /api/act/launch/{id}</code>.</li>
-      <li><b>Files · Upload</b> → <code>POST /api/initiatives/{id}/files</code> (uploadInitiativeFile).</li>
-    </ul>
-    <h4>Data sources</h4>
-    <ul>
-      <li><code>lib/initiativesApi.js</code> — listInitiatives · getInitiative · getClusterRecords · getHypotheses/anchorHypothesis · getEvidence/markEvidence · getSolutions/selectSolution · getInitiativeFiles/uploadInitiativeFile.</li>
-      <li><code>lib/actApi.js</code> — getCockpit · createTasks · schedule · transitionTask · verifyTask · hook · launchAct · moveToAct · addSolutionTask.</li>
-      <li><code>lib/productsApi.js</code> (products), <code>lib/teamApi.js</code> (members/assignees), <code>lib/avatars.js</code>.</li>
-    </ul>
-    <h4>Graphs / visualizations</h4>
-    <ul>
-      <li><b>Validate force-graph</b> — react-force-graph-2d in the real app; here hand-rolled inline SVG (radial layout, click-to-highlight neighbors).</li>
-      <li><b>Confidence gauges</b> — inline SVG half-rings (overall + per-hypothesis).</li>
-      <li><b>Act Gantt</b> — hand-rolled day/month grid with swimlanes, dependency arrows, color-state bars (blocked = hatch, contention = dots), today marker, hover tooltip.</li>
-      <li><b>RollupRail progress ring</b>, <b>TC snapshot</b> mini-bars, <b>source-mix</b> + <b>correlation R</b> strength bars, <b>dual sparklines</b>.</li>
-    </ul>
-  </div>`;
-  app.appendChild(p);
 }
 
 /* theme toggle */

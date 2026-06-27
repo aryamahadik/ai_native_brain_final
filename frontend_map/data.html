@@ -124,6 +124,34 @@ html,body{height:100%;}
 .data-sort select:focus{outline:none;border-color:var(--accent-bright);box-shadow:var(--ring);}
 .data-sort-chev{position:absolute;right:11px;color:var(--ink-4);pointer-events:none;}
 
+/* VIEW TOGGLE — Table vs Validation graph (shares all filters) */
+.data-viewtoggle{display:inline-flex;gap:2px;padding:3px;background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-md);flex:none;}
+.data-vbtn{display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink-3);font-size:var(--t-sm);font-weight:500;letter-spacing:-.006em;font-family:inherit;cursor:pointer;white-space:nowrap;transition:background var(--dur-1) var(--ease),color var(--dur-1) var(--ease),box-shadow var(--dur-1) var(--ease);}
+.data-vbtn .ic{width:15px;height:15px;color:var(--ink-4);transition:color var(--dur-1) var(--ease);}
+.data-vbtn:hover{color:var(--ink);}
+.data-vbtn:hover .ic{color:var(--ink-3);}
+.data-vbtn--on{background:var(--canvas);color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--hairline-strong);}
+.data-vbtn--on .ic{color:var(--accent);}
+
+/* VALIDATION GRAPH CANVAS */
+.data-graph-wrap{position:relative;flex:1;min-height:0;overflow:hidden;background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--accent) 5%,transparent),transparent 62%),var(--parchment);}
+.data-graph-wrap[hidden]{display:none;}
+#dataGraphSvg{display:block;width:100%;height:100%;cursor:grab;}
+#dataGraphSvg .gnode{cursor:pointer;transition:stroke var(--dur-1) var(--ease);}
+.gnode-label{fill:var(--ink-2);font-family:var(--font-sans);font-weight:500;paint-order:stroke;stroke:var(--canvas);stroke-width:3px;stroke-linejoin:round;pointer-events:none;}
+.data-gtip{position:absolute;z-index:6;display:none;max-width:280px;padding:8px 11px;border-radius:var(--r-sm);background:var(--primary);color:var(--on-primary);font-size:var(--t-xs);line-height:1.4;box-shadow:var(--shadow-pop);pointer-events:none;}
+.data-gtip b{font-weight:700;display:block;margin-bottom:2px;color:var(--on-primary);}
+.data-gtip .gt-sub{font-family:var(--font-mono);font-size:10px;opacity:.72;}
+.data-graph-bar{position:absolute;top:14px;right:18px;z-index:5;display:inline-flex;align-items:center;gap:10px;padding:6px 8px 6px 13px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--canvas) 86%,transparent);backdrop-filter:blur(8px);border:1px solid var(--hairline);box-shadow:var(--shadow-pop);}
+.data-graph-live{font-family:var(--font-mono);font-size:var(--t-2xs);letter-spacing:.02em;color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.data-graph-trunc{font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-weak-line);border-radius:var(--r-pill);padding:2px 8px;}
+.data-graph-fit{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:var(--r-pill);border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink-2);font-size:var(--t-xs);font-weight:600;font-family:inherit;cursor:pointer;transition:background var(--dur-1) var(--ease),color var(--dur-1) var(--ease);}
+.data-graph-fit .ic{width:13px;height:13px;color:var(--ink-4);}
+.data-graph-fit:hover{background:var(--pearl);color:var(--ink);}
+.data-graph-legend{position:absolute;left:18px;bottom:16px;z-index:5;padding:7px 12px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--canvas) 82%,transparent);backdrop-filter:blur(8px);border:1px solid var(--hairline);}
+.data-graph-legend-meta{font-family:var(--font-mono);font-size:9px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-4);}
+.data-graph-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:var(--s-7);}
+
 /* BODY */
 .data-body{display:flex;flex:1;min-height:0;}
 .data-rail{flex:none;width:272px;border-right:1px solid var(--hairline);overflow-y:auto;padding:var(--s-5) var(--s-4) var(--s-7);background:var(--parchment);}
@@ -256,19 +284,6 @@ html,body{height:100%;}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(60px);z-index:var(--z-toast);background:var(--primary);color:var(--on-primary);padding:10px 18px;border-radius:var(--r-pill);font-size:var(--t-sm);font-weight:600;box-shadow:var(--shadow-modal);opacity:0;transition:transform var(--dur-3) var(--ease-out),opacity var(--dur-3) var(--ease-out);pointer-events:none;}
 .toast.show{transform:translateX(-50%) translateY(0);opacity:1;}
 
-/* actions panel at bottom */
-.actions-panel{margin:var(--s-6) var(--s-7) var(--s-7);border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
-.actions-panel>summary{cursor:pointer;list-style:none;padding:16px 22px;font-family:var(--font-display);font-weight:600;font-size:var(--t-lead);color:var(--ink);display:flex;align-items:center;gap:10px;}
-.actions-panel>summary::-webkit-details-marker{display:none;}
-.actions-panel>summary::before{content:"▸";color:var(--accent);font-size:14px;transition:transform var(--dur-2);}
-.actions-panel[open]>summary::before{transform:rotate(90deg);}
-.actions-body{padding:0 22px 22px;font-size:var(--t-sm);line-height:1.65;color:var(--ink-2);}
-.actions-body h4{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-4);margin:18px 0 8px;}
-.actions-body ul{margin:0;padding-left:18px;}
-.actions-body li{margin-bottom:6px;}
-.actions-body code{font-family:var(--font-mono);font-size:var(--t-xs);background:var(--sunken);padding:1px 6px;border-radius:var(--r-xs);color:var(--accent);}
-.actions-body .ep{font-family:var(--font-mono);font-size:var(--t-xs);color:var(--success);}
-
 @media (max-width:1080px){
   .data-band-inner{flex-direction:column;align-items:flex-start;gap:var(--s-5);}
   .data-stats{width:100%;grid-auto-flow:row;grid-template-columns:repeat(4,1fr);}
@@ -294,6 +309,9 @@ html,body{height:100%;}
   <symbol id="i-chev-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
   <symbol id="i-chev-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-db" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="18" cy="18" r="2.4"/><path d="M8.1 11l7.8-4M8.1 13l7.8 4"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></symbol>
 </svg>
 
 <button class="theme-toggle" id="themeBtn" title="Toggle light / dark theme (UI only — not in the real app)">🌙 Dark</button>
@@ -314,6 +332,16 @@ html,body{height:100%;}
 
   <!-- COMMAND BAR -->
   <div class="data-commandbar">
+    <div class="data-viewtoggle" id="viewToggle" role="tablist" aria-label="Visualize data" data-fn>
+      <span class="ann">view mode · shares filters</span>
+      <button class="data-vbtn data-vbtn--on" data-view="table" role="tab" aria-selected="true" title="Tabular records view">
+        <svg class="ic"><use href="#i-table"/></svg>Table
+      </button>
+      <button class="data-vbtn" data-view="graph" role="tab" aria-selected="false" title="Same filtered records, plotted as a force-directed validation graph">
+        <svg class="ic"><use href="#i-share"/></svg>Validation graph
+      </button>
+    </div>
+
     <div class="data-search" data-fn>
       <span class="ann">live filter</span>
       <svg class="ic"><use href="#i-search"/></svg>
@@ -355,11 +383,24 @@ html,body{height:100%;}
         <span class="data-resultbar-q" id="resultQ"></span>
       </div>
 
-      <div class="data-table-wrap">
+      <div class="data-table-wrap" id="tableWrap">
         <div class="data-table-wrap-inner" id="tableHost"></div>
       </div>
 
-      <footer class="data-foot">
+      <div class="data-graph-wrap" id="graphWrap" hidden>
+        <svg id="dataGraphSvg" aria-label="Validation graph of filtered records"></svg>
+        <div class="data-gtip" id="graphTip"></div>
+        <div class="data-graph-bar">
+          <span class="data-graph-live" id="graphLive">0 nodes · 0 edges</span>
+          <span class="data-graph-trunc" id="graphTrunc" hidden>Top by connections</span>
+          <button class="data-graph-fit" id="graphFit" title="Re-center & fit the graph"><svg class="ic"><use href="#i-target"/></svg>Fit</button>
+        </div>
+        <div class="data-graph-legend">
+          <span class="data-graph-legend-meta">color = type · size = connections · edges = shared facet</span>
+        </div>
+      </div>
+
+      <footer class="data-foot" id="dataFoot">
         <span class="data-foot-count" id="footCount"></span>
         <div class="data-pager">
           <button class="data-pgbtn" id="prevBtn" title="setPage(p-1) → GET /api/data?page="><svg class="ic"><use href="#i-chev-left"/></svg> Prev</button>
@@ -370,49 +411,6 @@ html,body{height:100%;}
     </section>
   </div>
 </div>
-
-<!-- WHAT THIS PAGE DOES -->
-<details class="actions-panel">
-  <summary>What this page does (actions &amp; data flow)</summary>
-  <div class="actions-body">
-    <p>The <b>Data</b> section is a full-width platform table over <b>every knowledge-graph node</b> in the active workspace. It is workspace-scoped server-side through ArcadeDB (<code>arcade_kg</code>), exactly like the Graph explorer. Component: <code>components/data/DataPage.js</code> + <code>data.css</code>; client lib: <code>lib/dataApi.js</code>.</p>
-
-    <h4>Inner sections</h4>
-    <ul>
-      <li><b>Dark command band</b> — eyebrow + display title + a tabular stat strip (Records / Signals / Entities / Topics totals).</li>
-      <li><b>Command bar</b> — debounced search input, node-type tab segmented control (All / Signals / Entities / Topics with counts), and a Sort dropdown.</li>
-      <li><b>Filter rail</b> — contextual checkbox groups: Integration, Entity type, Stream, Lane (route). Shown per active tab.</li>
-      <li><b>Result table</b> — columns adapt per tab; 50 rows/page; sticky mono header; categorical dot per row.</li>
-      <li><b>Pagination footer</b> — “Showing X–Y of N”, Prev / Next.</li>
-      <li><b>Detail drawer</b> — opens on row click; meta grid + signal text + source payload + resolved-from / keywords + facts + clickable neighbors + raw payload.</li>
-    </ul>
-
-    <h4>Key buttons &amp; what each triggers</h4>
-    <ul>
-      <li><b>Node-type tabs</b> → <code>switchTab()</code> sets <code>node_type</code>, resets page, drops irrelevant filters, then <span class="ep">GET /api/data</span> (adapts COLS + rows).</li>
-      <li><b>Search input</b> → debounced 280ms → <code>setSearchQ</code> → <span class="ep">GET /api/data?q=</span> (server LIKE on <code>label.toLowerCase()</code>).</li>
-      <li><b>Sort dropdown</b> → <span class="ep">GET /api/data?sort=</span> = label | recent | sources (ORDER BY label / created_at / source_count).</li>
-      <li><b>Filter checkboxes</b> → toggle integration / entity_type / stream / route arrays → <span class="ep">GET /api/data</span> with <code>col IN [...]</code> WHERE.</li>
-      <li><b>Clear (N)</b> → <code>clearFilters()</code> empties all filter arrays.</li>
-      <li><b>Prev / Next</b> → <code>setPage()</code> → <span class="ep">GET /api/data?page=&amp;page_size=50</span> (count(*) + SKIP/LIMIT).</li>
-      <li><b>Row click</b> → <code>openRow(id)</code> → <span class="ep">GET /api/graph/node/{id}</span> (<code>getGraphNode</code>) → fills the drawer.</li>
-      <li><b>Neighbor button (in drawer)</b> → <code>onOpen(e.id)</code> re-runs <span class="ep">GET /api/graph/node/{id}</span> to chase the graph.</li>
-      <li><b>Drawer ✕ / scrim / Esc</b> → <code>closeDetail()</code>.</li>
-    </ul>
-
-    <h4>Data sources</h4>
-    <ul>
-      <li><span class="ep">GET /api/data/facets</span> — node_types / integrations / entity_types / streams / routes counts + totals (drives stat strip, tabs, filter rail). via <code>lib/dataApi.js → getDataFacets()</code>.</li>
-      <li><span class="ep">GET /api/data</span> — paginated rows: <code>?node_type&amp;integration&amp;entity_type&amp;stream&amp;route&amp;q&amp;page&amp;page_size&amp;sort</code> → <code>{rows,total,page,total_pages,has_more}</code>. via <code>getDataRows()</code>. NOTE: deliberately omits <code>both().size() degree</code> (costly on a paginated scan) — uses stored <code>source_count</code>/<code>member_count</code>.</li>
-      <li><span class="ep">GET /api/graph/node/{id}</span> — full node detail (source payload, normalized_text, facts, inbound/outbound neighbors). via <code>getGraphNode()</code>.</li>
-    </ul>
-
-    <h4>Graphs / visualizations</h4>
-    <ul>
-      <li>No charts on this page — it is a dense data table. The drawer reuses the Graph explorer’s color maps (golden-angle integration colors, entity-type colors) for visual consistency. Real KG (3663 nodes) lives in the global <code>atmos_kg</code>; fresh workspaces show empty until the AI Brain runs in-workspace.</li>
-    </ul>
-  </div>
-</details>
 
 <div class="toast" id="toast"></div>
 
@@ -533,15 +531,15 @@ const FACETS=buildFacets();
    STATE
    ════════════════════════════════════════════════════════════════════════════ */
 const PAGE_SIZE=50;
-const state={tab:'',searchInput:'',searchQ:'',integrations:[],entityTypes:[],streams:[],routes:[],sort:'label',page:1,selected:null};
+const state={view:'table',tab:'',searchInput:'',searchQ:'',integrations:[],entityTypes:[],streams:[],routes:[],sort:'label',page:1,selected:null};
 let searchTimer=null;
 
 const TABS=[{id:'',label:'All',totalKey:'nodes'},{id:'signal',label:'Signals',totalKey:'signals'},{id:'entity',label:'Entities',totalKey:'entities'},{id:'topic',label:'Topics',totalKey:'topics'}];
 const COLS={'':['name','type','integration','stream','route'],signal:['name','integration','stream','route','when'],entity:['name','etype','mentions','when'],topic:['name','members']};
 const COL_HEAD={name:'Name',type:'Type',integration:'Integration',stream:'Stream',route:'Lane',when:'Added',etype:'Entity type',mentions:'Mentions',members:'Members'};
 
-/* query the mock store (mirrors GET /api/data) */
-function queryRows(){
+/* full filtered + sorted set — the single source both Table and Validation graph draw from */
+function filteredAll(){
   let rows=NODES.slice();
   if(state.tab) rows=rows.filter(n=>state.tab==='topic'?(n.node_type==='topic'||n.node_type==='umbrella'):n.node_type===state.tab);
   if(state.integrations.length) rows=rows.filter(n=>state.integrations.includes(n.integration));
@@ -553,6 +551,15 @@ function queryRows(){
   if(state.sort==='label')rows.sort((a,b)=>cleanLabel(a.label).localeCompare(cleanLabel(b.label)));
   else if(state.sort==='recent')rows.sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
   else if(state.sort==='sources')rows.sort((a,b)=>(b.source_count||b.member_count||0)-(a.source_count||a.member_count||0));
+  return rows;
+}
+/* signature of the active filter set — used to know when the graph must be rebuilt */
+function filterSig(){return JSON.stringify([state.tab,state.integrations,state.entityTypes,state.streams,state.routes,state.searchQ]);}
+function hasActiveFilters(){return state.integrations.length+state.entityTypes.length+state.streams.length+state.routes.length>0||!!state.searchQ;}
+
+/* query the mock store (mirrors GET /api/data) — paginates the filtered set for the table */
+function queryRows(){
+  const rows=filteredAll();
   const total=rows.length;
   const total_pages=Math.max(1,Math.ceil(total/PAGE_SIZE));
   const page=Math.min(state.page,total_pages);
@@ -700,16 +707,25 @@ function render(){
   const total=data.total,totalPages=data.total_pages;
   const startN=total===0?0:(state.page-1)*PAGE_SIZE+1;
   const endN=Math.min(state.page*PAGE_SIZE,total);
-  const af=state.integrations.length+state.entityTypes.length+state.streams.length+state.routes.length;
-  const filtered=(af>0||state.searchQ);
+  const filtered=hasActiveFilters();
   const tabLabel=state.tab?(TABS.find(t=>t.id===state.tab)?.label.toLowerCase()||'records'):'records';
   document.getElementById('resultCount').innerHTML=total===0?'No records':`<b>${fmtNum(total)}</b> ${tabLabel}${filtered?'<span class="data-resultbar-filtered"> · filtered</span>':''}`;
   document.getElementById('resultQ').textContent=state.searchQ?`“${state.searchQ}”`:'';
-  renderTable(data);
-  document.getElementById('footCount').innerHTML=total===0?'No records':`Showing <b>${fmtNum(startN)}–${fmtNum(endN)}</b> of <b>${fmtNum(total)}</b>`;
-  document.getElementById('pgNum').innerHTML=`Page ${fmtNum(state.page)} <i>/ ${fmtNum(totalPages)}</i>`;
-  document.getElementById('prevBtn').disabled=state.page<=1;
-  document.getElementById('nextBtn').disabled=state.page>=totalPages;
+
+  const graphMode=state.view==='graph';
+  document.getElementById('tableWrap').hidden=graphMode;
+  document.getElementById('graphWrap').hidden=!graphMode;
+  document.getElementById('dataFoot').style.display=graphMode?'none':'';
+
+  if(graphMode){
+    renderGraph(total);
+  }else{
+    renderTable(data);
+    document.getElementById('footCount').innerHTML=total===0?'No records':`Showing <b>${fmtNum(startN)}–${fmtNum(endN)}</b> of <b>${fmtNum(total)}</b>`;
+    document.getElementById('pgNum').innerHTML=`Page ${fmtNum(state.page)} <i>/ ${fmtNum(totalPages)}</i>`;
+    document.getElementById('prevBtn').disabled=state.page<=1;
+    document.getElementById('nextBtn').disabled=state.page>=totalPages;
+  }
 }
 
 /* ── DRAWER ── */
@@ -763,6 +779,190 @@ function closeDrawerDom(){document.getElementById('drawerScrim')?.remove();docum
 function closeDetail(){state.selected=null;closeDrawerDom();render();}
 
 /* ════════════════════════════════════════════════════════════════════════════
+   VALIDATION GRAPH — the same filtered records as the Table, drawn as a
+   force-directed graph. Every filter (rail · search · node-type · search box)
+   flows through filteredAll(), so both views always show the identical set.
+   ════════════════════════════════════════════════════════════════════════════ */
+const GRAPH_LIMIT=110;
+const GSVG=document.getElementById('dataGraphSvg');
+const gtip=document.getElementById('graphTip');
+const G={nodes:[],links:[],byId:{},view:{tx:0,ty:0,k:1},raf:null,ticks:0,sig:null,focus:null,truncated:false};
+function gdeg(n){return n.source_count||n.member_count||1;}
+function gRadius(n){return 4*(1+Math.sqrt(gdeg(n)))*0.62+1.5;}
+function gEsc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function gShort(s,n=26){s=cleanLabel(s);if(s.length<=n)return s;const cut=s.slice(0,n),sp=cut.lastIndexOf(' ');return (sp>12?cut.slice(0,sp):cut).trimEnd()+'…';}
+
+/* cap the filtered set by connectivity, then synth edges from shared facets */
+function buildSubgraph(){
+  const all=filteredAll();
+  const truncated=all.length>GRAPH_LIMIT;
+  const rows=all.slice().sort((a,b)=>gdeg(b)-gdeg(a)).slice(0,GRAPH_LIMIT);
+  const nodes=rows.map(n=>({...n}));
+  const groups={};
+  nodes.forEach(n=>{
+    const key=n.node_type==='signal'?'i:'+(n.integration||'?')
+      :n.node_type==='entity'?'e:'+(n.entity_type||'?')
+      :'t:topic';
+    (groups[key]=groups[key]||[]).push(n);
+  });
+  const links=[],hubs=[];
+  Object.values(groups).forEach(g=>{
+    const hub=g.reduce((a,b)=>gdeg(b)>gdeg(a)?b:a,g[0]);
+    hubs.push(hub);
+    g.forEach(n=>{if(n.id!==hub.id)links.push({source:n.id,target:hub.id,rel:'shared'});});
+  });
+  hubs.sort((a,b)=>gdeg(b)-gdeg(a));
+  for(let i=1;i<hubs.length;i++)links.push({source:hubs[i].id,target:hubs[0].id,rel:'backbone'});
+  return {nodes,links,truncated};
+}
+function gStartSim(sub){
+  const W=GSVG.clientWidth||900,H=GSVG.clientHeight||560,rad=Math.min(W,H)*0.3;
+  G.byId={};
+  G.nodes=sub.nodes.map((n,i)=>{
+    const ang=(i/Math.max(1,sub.nodes.length))*Math.PI*2;
+    const node={...n,x:W/2+Math.cos(ang)*rad+(Math.random()-.5)*30,y:H/2+Math.sin(ang)*rad+(Math.random()-.5)*30,vx:0,vy:0};
+    G.byId[n.id]=node;return node;
+  });
+  G.links=sub.links.map(l=>({...l,s:G.byId[l.source],t:G.byId[l.target]})).filter(l=>l.s&&l.t);
+  G.truncated=sub.truncated;G.ticks=0;
+  cancelAnimationFrame(G.raf);gLoop();
+}
+function gLoop(){
+  const W=GSVG.clientWidth||900,H=GSVG.clientHeight||560,N=G.nodes;
+  for(let i=0;i<N.length;i++){const a=N[i];
+    for(let j=i+1;j<N.length;j++){const b=N[j];
+      let dx=a.x-b.x,dy=a.y-b.y,d2=dx*dx+dy*dy;if(d2<1)d2=1;const d=Math.sqrt(d2);
+      const rep=2600/d2,fx=dx/d*rep,fy=dy/d*rep;a.vx+=fx;a.vy+=fy;b.vx-=fx;b.vy-=fy;
+      const minD=gRadius(a)+gRadius(b)+7;
+      if(d<minD){const push=(minD-d)*0.5;a.vx+=dx/d*push;a.vy+=dy/d*push;b.vx-=dx/d*push;b.vy-=dy/d*push;}
+    }
+  }
+  G.links.forEach(l=>{let dx=l.t.x-l.s.x,dy=l.t.y-l.s.y,d=Math.sqrt(dx*dx+dy*dy)||1;const target=l.rel==='backbone'?120:62,f=(d-target)*0.045;l.s.vx+=dx/d*f;l.s.vy+=dy/d*f;l.t.vx-=dx/d*f;l.t.vy-=dy/d*f;});
+  N.forEach(n=>{n.vx+=(W/2-n.x)*0.004;n.vy+=(H/2-n.y)*0.004;n.vx*=0.86;n.vy*=0.86;if(!n._drag){n.x+=n.vx;n.y+=n.vy;}});
+  gDraw();G.ticks++;
+  if(G.ticks<240)G.raf=requestAnimationFrame(gLoop);
+  else gFit();
+}
+function gW2S(x,y){return [x*G.view.k+G.view.tx,y*G.view.k+G.view.ty];}
+function gFit(){
+  if(!G.nodes.length)return;
+  let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+  G.nodes.forEach(n=>{minx=Math.min(minx,n.x);miny=Math.min(miny,n.y);maxx=Math.max(maxx,n.x);maxy=Math.max(maxy,n.y);});
+  const W=GSVG.clientWidth||900,H=GSVG.clientHeight||560,pad=72;
+  const gw=Math.max(1,maxx-minx),gh=Math.max(1,maxy-miny);
+  G.view.k=Math.min((W-pad*2)/gw,(H-pad*2)/gh,2.2);
+  G.view.tx=W/2-(minx+maxx)/2*G.view.k;G.view.ty=H/2-(miny+maxy)/2*G.view.k;
+  gDraw();
+}
+function gColors(){
+  const dark=document.documentElement.getAttribute('data-theme')==='dark';
+  return dark
+    ?{edge:'rgba(140,142,150,0.22)',backbone:'rgba(123,160,240,0.30)',focus:'rgba(123,160,240,0.95)',fade:'rgba(140,142,150,0.06)',dim:'rgba(140,142,150,0.22)',sel:'#fff'}
+    :{edge:'rgba(120,120,130,0.30)',backbone:'rgba(24,99,220,0.28)',focus:'rgba(24,99,220,0.92)',fade:'rgba(120,120,130,0.10)',dim:'rgba(120,120,130,0.24)',sel:'#111'};
+}
+function gApplyFocus(){
+  if(!state.selected||!G.byId[state.selected]){G.focus=null;return;}
+  const f=new Set([state.selected]);
+  G.links.forEach(l=>{if(l.s.id===state.selected)f.add(l.t.id);if(l.t.id===state.selected)f.add(l.s.id);});
+  G.focus=f;
+}
+function gDraw(){
+  const c=gColors(),f=G.focus;
+  let edges='';
+  G.links.forEach(l=>{
+    let stroke=l.rel==='backbone'?c.backbone:c.edge,w=l.rel==='backbone'?1.5:1.1;
+    if(f){const inA=f.has(l.s.id),inB=f.has(l.t.id);if(inA&&inB){stroke=c.focus;w=2;}else{stroke=c.fade;w=0.5;}}
+    const [x1,y1]=gW2S(l.s.x,l.s.y),[x2,y2]=gW2S(l.t.x,l.t.y);
+    edges+=`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="${w}"/>`;
+  });
+  let nodes='';
+  G.nodes.forEach(n=>{
+    let fill=nodeColor(n);if(f&&!f.has(n.id))fill=c.dim;
+    const r=Math.max(2.4,gRadius(n)*G.view.k),[cx,cy]=gW2S(n.x,n.y),sel=n.id===state.selected;
+    const stroke=sel?c.sel:'rgba(0,0,0,0.16)';
+    nodes+=`<circle class="gnode" data-id="${n.id}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${fill}" stroke="${stroke}" stroke-width="${sel?2:0.7}"/>`;
+  });
+  let labels='';const showAll=G.view.k>=1.18;
+  G.nodes.forEach(n=>{
+    const inF=f&&f.has(n.id);if(f){if(!inF)return;}else if(!showAll)return;
+    const [cx,cy]=gW2S(n.x,n.y),r=gRadius(n)*G.view.k,fs=Math.max(9,Math.min(13,11*G.view.k));
+    labels+=`<text class="gnode-label" x="${cx.toFixed(1)}" y="${(cy+r+fs).toFixed(1)}" font-size="${fs.toFixed(1)}" text-anchor="middle">${gEsc(gShort(n.label))}</text>`;
+  });
+  GSVG.innerHTML=`<g>${edges}</g><g>${nodes}</g><g>${labels}</g>`;
+}
+function gEmpty(on){
+  let el=document.getElementById('graphEmpty');
+  if(on){
+    if(!el){el=document.createElement('div');el.id='graphEmpty';el.className='data-graph-empty';
+      el.innerHTML=`<svg class="ic data-empty-ico" style="width:30px;height:30px"><use href="#i-share"/></svg><div class="data-empty-title">No records match these filters</div><p class="data-empty-sub">Clear a filter or change your search — the graph shares the table’s filters.</p>`;
+      document.getElementById('graphWrap').appendChild(el);}
+  }else if(el)el.remove();
+}
+function renderGraph(){
+  const sub=buildSubgraph();
+  document.getElementById('graphLive').textContent=`${sub.nodes.length.toLocaleString()} ${sub.nodes.length===1?'node':'nodes'} · ${sub.links.length.toLocaleString()} ${sub.links.length===1?'edge':'edges'}`;
+  document.getElementById('graphTrunc').hidden=!sub.truncated;
+  if(sub.nodes.length===0){
+    G.sig=filterSig();G.focus=null;G.nodes=[];G.links=[];cancelAnimationFrame(G.raf);GSVG.innerHTML='';gEmpty(true);return;
+  }
+  gEmpty(false);
+  const sig=filterSig();
+  if(sig!==G.sig){
+    G.sig=sig;
+    gStartSim(sub);gApplyFocus();
+    setTimeout(gFit,70);setTimeout(gFit,820);
+  }else{
+    gApplyFocus();gDraw();
+  }
+}
+/* SVG interaction — click → shared drawer, hover tooltip, pan / zoom / node-drag */
+function gPick(evt){const el=evt.target;return (el.classList&&el.classList.contains('gnode'))?G.byId[el.dataset.id]:null;}
+GSVG.addEventListener('click',e=>{const n=gPick(e);if(n){openRow(n.id);}else if(state.selected){closeDetail();}});
+GSVG.addEventListener('mousemove',e=>{
+  const n=gPick(e);
+  GSVG.style.cursor=n?'pointer':(gPan?'grabbing':'grab');
+  if(n&&!gPan){
+    const sub=n.node_type==='signal'?integName(n.integration):n.node_type==='entity'?titleCase(n.entity_type||'entity'):NODE_TYPE_LABEL[n.node_type]||'topic';
+    gtip.innerHTML=`<b>${gEsc(cleanLabel(n.label))}</b><div class="gt-sub">${gEsc(sub)} · ${gdeg(n).toLocaleString()} connections</div>`;
+    gtip.style.display='block';
+    const wrap=document.getElementById('graphWrap').getBoundingClientRect();
+    gtip.style.left=Math.min(e.clientX-wrap.left+12,wrap.width-292)+'px';
+    gtip.style.top=(e.clientY-wrap.top+12)+'px';
+  }else gtip.style.display='none';
+});
+GSVG.addEventListener('mouseleave',()=>{gtip.style.display='none';});
+let gPan=false;
+GSVG.addEventListener('mousedown',e=>{
+  const n=gPick(e);
+  if(n){
+    n._drag=true;
+    const move=ev=>{const wrap=GSVG.getBoundingClientRect();n.x=(ev.clientX-wrap.left-G.view.tx)/G.view.k;n.y=(ev.clientY-wrap.top-G.view.ty)/G.view.k;gDraw();};
+    const up=()=>{n._drag=false;document.removeEventListener('mousemove',move);document.removeEventListener('mouseup',up);};
+    document.addEventListener('mousemove',move);document.addEventListener('mouseup',up);return;
+  }
+  gPan=true;const start={x:e.clientX,y:e.clientY,tx:G.view.tx,ty:G.view.ty};
+  const move=ev=>{if(!gPan)return;G.view.tx=start.tx+(ev.clientX-start.x);G.view.ty=start.ty+(ev.clientY-start.y);gDraw();};
+  const up=()=>{gPan=false;document.removeEventListener('mousemove',move);document.removeEventListener('mouseup',up);};
+  document.addEventListener('mousemove',move);document.addEventListener('mouseup',up);
+});
+GSVG.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const wrap=GSVG.getBoundingClientRect(),mx=e.clientX-wrap.left,my=e.clientY-wrap.top;
+  const factor=e.deltaY<0?1.12:1/1.12,wx=(mx-G.view.tx)/G.view.k,wy=(my-G.view.ty)/G.view.k;
+  G.view.k=Math.max(0.3,Math.min(5,G.view.k*factor));
+  G.view.tx=mx-wx*G.view.k;G.view.ty=my-wy*G.view.k;gDraw();
+},{passive:false});
+
+function setView(v){
+  if(state.view===v)return;
+  state.view=v;
+  document.querySelectorAll('.data-vbtn').forEach(b=>{const on=b.dataset.view===v;b.classList.toggle('data-vbtn--on',on);b.setAttribute('aria-selected',on?'true':'false');});
+  if(v==='table')gtip.style.display='none';
+  render();
+  if(v==='graph'){setTimeout(gFit,60);toast('Validation graph · '+(hasActiveFilters()?'filtered set':'all records'));}
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
    WIRING
    ════════════════════════════════════════════════════════════════════════════ */
 const searchInput=document.getElementById('searchInput');
@@ -783,6 +983,10 @@ document.getElementById('sortSel').onchange=e=>{state.sort=e.target.value;state.
 document.getElementById('clearFilters').onclick=()=>{state.integrations=[];state.entityTypes=[];state.streams=[];state.routes=[];state.page=1;renderRail();render();};
 document.getElementById('prevBtn').onclick=()=>{if(state.page>1){state.page--;render();}};
 document.getElementById('nextBtn').onclick=()=>{state.page++;render();};
+document.querySelectorAll('.data-vbtn').forEach(b=>b.onclick=()=>setView(b.dataset.view));
+document.getElementById('graphFit').onclick=gFit;
+let gResizeTimer=null;
+window.addEventListener('resize',()=>{if(state.view!=='graph')return;clearTimeout(gResizeTimer);gResizeTimer=setTimeout(gFit,160);});
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&state.selected)closeDetail();
   if(e.key==='/'&&document.activeElement!==searchInput){e.preventDefault();searchInput.focus();}
@@ -790,7 +994,7 @@ document.addEventListener('keydown',e=>{
 
 // theme toggle
 const themeBtn=document.getElementById('themeBtn');
-themeBtn.onclick=()=>{const dark=document.documentElement.getAttribute('data-theme')==='dark';document.documentElement.setAttribute('data-theme',dark?'light':'dark');themeBtn.textContent=dark?'☀️ Light':'🌙 Dark';};
+themeBtn.onclick=()=>{const dark=document.documentElement.getAttribute('data-theme')==='dark';document.documentElement.setAttribute('data-theme',dark?'light':'dark');themeBtn.textContent=dark?'☀️ Light':'🌙 Dark';if(state.view==='graph')gDraw();};
 
 // toast
 let toastTimer=null;

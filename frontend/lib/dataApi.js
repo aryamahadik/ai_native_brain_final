@@ -35,4 +35,25 @@ export async function getDataRows({
   } catch { return { rows: [], total: 0, page: 1, total_pages: 1, has_more: false }; }
 }
 
-export { getGraphNode } from './graphApi';
+// The web-scraped corpus (external sources) for the active workspace's latest scrape.
+// Returns {ok, status, page_count, item_count, items:[{title,text,type,sentiment,rating,scale,date,_url}], query}.
+export async function getScrapedData() {
+  try {
+    const [r, s] = await Promise.all([
+      fetch(`${API_BASE}/api/webscrape/result`).then((x) => x.json()).catch(() => null),
+      fetch(`${API_BASE}/api/webscrape/status`).then((x) => x.json()).catch(() => null),
+    ]);
+    const items = (r && Array.isArray(r.items)) ? r.items : [];
+    return {
+      items,
+      status: (s && s.status) || (r && r.status) || 'idle',
+      query: (s && s.query) || '',
+      pageCount: (r && r.page_count) || 0,
+      itemCount: (r && r.item_count) || items.length,
+    };
+  } catch {
+    return { items: [], status: 'idle', query: '', pageCount: 0, itemCount: 0 };
+  }
+}
+
+export { getGraphNode, getGraph, getGraphMeta } from './graphApi';

@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "atmos-static",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["/Users/jaypatil/Downloads/frontend_map/app/_serve.py"],
+      "port": 8799
+    },
+    {
+      "name": "act-explainer",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8810", "--directory", "/Users/jaypatil/Downloads/frontend_map"],
+      "port": 8810
+    },
+    {
+      "name": "tech-map",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8861", "--directory", "/Users/jaypatil/Downloads"],
+      "port": 8861
+    }
+  ]
+}

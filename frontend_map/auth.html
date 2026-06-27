@@ -299,19 +299,6 @@ button{font-family:inherit;cursor:pointer;}
 .toast{background:var(--primary);color:var(--on-primary);font-size:13px;font-weight:500;padding:10px 16px;border-radius:var(--r-md);box-shadow:var(--shadow-modal);animation:tin .25s var(--ease-out);max-width:440px;}
 @keyframes tin{from{opacity:0;transform:translateY(8px);}}
 
-/* docs panel */
-.docs{margin:8px 20px 40px;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);overflow:hidden;}
-.docs>summary{list-style:none;cursor:pointer;padding:14px 18px;font-family:var(--font-display);font-weight:600;font-size:15px;display:flex;align-items:center;gap:10px;}
-.docs>summary::-webkit-details-marker{display:none;}
-.docs>summary::before{content:"▸";color:var(--accent);transition:transform var(--dur-1);}
-.docs[open]>summary::before{transform:rotate(90deg);}
-.docs-body{padding:4px 18px 20px;border-top:1px solid var(--hairline);}
-.docs-body h4{font-size:12px;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.1em;color:var(--accent);margin:18px 0 8px;}
-.docs-body p,.docs-body li{font-size:13px;color:var(--ink-2);line-height:1.6;}
-.docs-body ul{margin:0 0 8px;padding-left:18px;}
-.docs-body code{font-family:var(--font-mono);font-size:11.5px;background:var(--sunken);padding:1px 5px;border-radius:var(--r-xs);color:var(--accent);}
-.docs-body b{color:var(--ink);}
-
 .hidden{display:none !important;}
 </style>
 </head>
@@ -625,67 +612,6 @@ button{font-family:inherit;cursor:pointer;}
     </main>
   </div>
 </section>
-
-<!-- ════════════ DOCS PANEL ════════════ -->
-<details class="docs">
-  <summary>What this page does (actions &amp; data flow)</summary>
-  <div class="docs-body">
-    <p>This is the <b>pre-app gate</b> — everything rendered before the workspace shell. The app root (<code>app/page.js</code>) decides which screen to show: not-signed-in → <b>AuthFlow</b>; no plan → <b>PlanSelection</b>; not onboarded → <b>ProfileSetup</b>; no active workspace → <b>WorkspaceSelect</b> / <b>Onboarding</b>; else → the shell.</p>
-
-    <h4>Screen 1 · AuthFlow</h4>
-    <ul>
-      <li><b>Sign in</b> → <code>authApi.login(email,pw)</code> = POST /api/auth/login (Argon2id + httpOnly session cookie) → <code>onAuthed(payload)</code>.</li>
-      <li><b>Create account</b> → <code>authApi.signup(email,pw,name)</code> = POST /api/auth/signup. Client checks passwords match first.</li>
-      <li><b>Forgot password?</b> → mode <code>forgot</code> → <code>authApi.forgot(email)</code> = POST /api/auth/forgot (no-enumeration; dev returns <code>dev_reset_link</code>).</li>
-      <li><b>Reset</b> (opened via <code>?reset_token=</code>) → <code>authApi.reset(token,pw)</code> = POST /api/auth/reset → revokes sessions, back to login.</li>
-      <li><b>Continue with Google</b> → full-page redirect to <code>authApi.googleLoginUrl()</code> = GET /api/auth/google/login (OAuth2 Authorization-Code + PKCE). Shown only if <code>authApi.providers().google</code>.</li>
-    </ul>
-
-    <h4>Screen 2 · PlanSelection</h4>
-    <ul>
-      <li>Loads the 4-tier catalog with <code>billingApi.plans()</code> = GET /api/billing/plans.</li>
-      <li>Each <b>Choose &lt;plan&gt;</b> → <code>billingApi.selectPlan(key)</code> = POST /api/billing/select (MOCK checkout, no Stripe) → returns refreshed session.</li>
-      <li>"Use an invite instead" → <code>onJoinInstead()</code> jumps to the Onboarding join form (no plan needed).</li>
-    </ul>
-
-    <h4>Screen 3 · ProfileSetup</h4>
-    <ul>
-      <li>Live preview header (avatar + name + role) updates as you type.</li>
-      <li>Avatar grid is always-open and pre-selected (compulsory). <b>Continue</b> → <code>authApi.onboard({name,title,bio,avatar})</code> = POST /api/auth/onboard (marks <code>users.onboarded</code>, saves <code>title/bio/avatar</code>).</li>
-    </ul>
-
-    <h4>Screen 4 · Onboarding (create / join)</h4>
-    <ul>
-      <li>Two choice cards switch the form between <b>create</b> and <b>join</b>.</li>
-      <li><b>Create</b> → name + IdentityGrid pixel logo → <code>onSubmit({mode:'create',name,logo,avatar})</code> → POST /api/workspaces → <code>CREATE DATABASE ws_&lt;slug&gt;</code> + <code>ws_&lt;slug&gt;_kg</code> (blank clone), tagged <b>created</b>.</li>
-      <li><b>Join</b> → invite code → <code>onSubmit({mode:'join',code,...})</code> → POST /api/workspaces/join, tagged <b>joined</b> (a seat).</li>
-      <li>The pixel-logo + avatar pickers use <b>IdentityGrid</b> (100 logos / 100 DiceBear avatars + Shuffle + Default).</li>
-    </ul>
-
-    <h4>Screen 5 · WorkspaceSelect</h4>
-    <ul>
-      <li>Lists the user's workspaces (logo · name · role · created/joined tag). Click a card → <code>onEnter(id)</code> = POST /api/workspaces/switch → sets the per-request workspace contextvar → shell remounts keyed by workspace id (re-fetches that workspace's blank data).</li>
-      <li>"Create or join a workspace" → <code>onCreate()</code> reveals Onboarding.</li>
-    </ul>
-
-    <h4>IdentityGrid (shared by Onboarding + ProfileSetup)</h4>
-    <ul>
-      <li><code>kind='avatar'</code> → 100 cartoon avatars (<code>lib/avatars.js</code>, AVATAR_IDS); <code>kind='workspace'</code> → 100 pixel logos (<code>lib/workspaceLogos.js</code>, LOGO_IDS).</li>
-      <li><b>Shuffle</b> picks a random id; <b>Default</b> clears the choice → seed-derived auto pick (dashed ring). The chosen tile gets an accent ring.</li>
-    </ul>
-
-    <h4>Data sources</h4>
-    <ul>
-      <li><code>lib/authApi.js</code> → /api/auth/{providers, login, signup, forgot, reset, google/login, onboard, logout}</li>
-      <li><code>lib/billingApi.js</code> → /api/billing/{plans, select}</li>
-      <li><code>lib/workspaceApi.js</code> → /api/workspaces (create), /api/workspaces/join, /api/workspaces/switch</li>
-      <li><code>lib/avatars.js</code>, <code>lib/workspaceLogos.js</code> → identity art catalogs (local SVG)</li>
-    </ul>
-    <h4>Visualizations</h4>
-    <p>No charts on this gate — the only "graphics" are the brand-panel grid/console motif and the identity-art grids (hand-rolled SVG swatches stand in for the real DiceBear avatars / pixel-logo illustrations here).</p>
-    <p style="color:var(--ink-4);font-size:12px;margin-top:10px">This map is a faithful interactive recreation over MOCK in-memory state — no backend is called. Every endpoint above is what the <b>real</b> control triggers.</p>
-  </div>
-</details>
 
 <div class="toast-wrap" id="toastWrap"></div>
 

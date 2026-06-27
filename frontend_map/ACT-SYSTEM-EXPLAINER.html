@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act — System Explainer (v7 + Reprioritization Engine)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#ffffff; --bg-elev:#f7f6f5; --fill:#f7f6f5; --fill-2:#efece8; --over:#fff;
+  --border:#e7e3de; --hairline:rgba(34,23,11,.09); --frame:#d4d0ca;
+  --text-strong:#1b1815; --text:#292929; --text-2:#6c665e; --text-3:#9a948c;
+  --accent:#ff6300; --accent-weak:rgba(255,99,0,.12);
+  --success:#2f8e5e; --success-weak:rgba(47,142,94,.12);
+  --warn:#b8791f; --danger:#c0432f; --danger-weak:rgba(192,67,47,.12);
+  --blue:#5a93dd; --blue-do:#3f7fd0; --blue-done:#2f6fc0; --blue-prev:#7bb0ec;
+  --purple:#8b5cf6;
+  --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+  --dw:26px; /* day width */
+  --r:7px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:13.5px;line-height:1.55;letter-spacing:-.011em;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{font-family:var(--sans);color:var(--text-strong);margin:0;font-weight:500;letter-spacing:-.022em;line-height:1.14}
+h1{font-size:32px;letter-spacing:-.032em}
+h2{font-size:22px;letter-spacing:-.028em}
+h3{font-size:16px}
+h4{font-size:13.5px}
+p{margin:0 0 10px}
+a{color:var(--accent);text-decoration:none}
+code,.mono{font-family:var(--mono);font-feature-settings:"tnum" 1}
+.eyebrow{font-family:var(--mono);font-size:10px;font-weight:500;text-transform:uppercase;letter-spacing:.14em;color:var(--text-3)}
+.eyebrow--accent{color:var(--accent)}
+.faint{color:var(--text-3)} .muted{color:var(--text-2)} .strong{color:var(--text-strong);font-weight:500}
+
+/* layout */
+.wrap{display:grid;grid-template-columns:224px 1fr;max-width:1180px;margin:0 auto;gap:0}
+.toc{position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto;padding:28px 18px 40px;border-right:1px solid var(--hairline)}
+.toc__brand{display:flex;align-items:center;gap:8px;margin-bottom:20px}
+.diamond{width:11px;height:11px;background:var(--accent);transform:rotate(45deg);border-radius:2px}
+.toc a{display:block;color:var(--text-2);padding:5px 9px;border-radius:6px;font-size:12.5px;margin-bottom:1px}
+.toc a:hover{background:var(--fill);color:var(--text-strong)}
+.toc a.sub{padding-left:20px;font-size:12px;color:var(--text-3)}
+.main{padding:36px 44px 120px;min-width:0}
+section{padding-top:34px;margin-top:30px;border-top:1px solid var(--hairline)}
+section:first-of-type{border-top:none;margin-top:0;padding-top:0}
+.sec-h{display:flex;align-items:baseline;gap:12px;margin-bottom:14px}
+.sec-h .n{font-family:var(--mono);font-size:12px;color:var(--accent)}
+.lead{font-size:15px;color:var(--text-2);line-height:1.55;max-width:62ch}
+
+/* cards & boxes */
+.card{border:1px solid var(--hairline);border-radius:var(--r);padding:16px 18px;background:var(--over);margin:14px 0}
+.note{border-left:2px solid var(--accent);background:var(--accent-weak);padding:10px 14px;border-radius:0 6px 6px 0;margin:12px 0;font-size:13px}
+.note--ok{border-color:var(--success);background:var(--success-weak)}
+.note--bad{border-color:var(--danger);background:var(--danger-weak)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:820px){.wrap{grid-template-columns:1fr}.toc{display:none}.grid2{grid-template-columns:1fr}}
+.chip{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10.5px;padding:2px 7px;border-radius:5px;border:1px solid var(--frame);color:var(--text-2);background:var(--over)}
+.chip--ok{color:var(--success);border-color:var(--success);background:var(--success-weak)}
+.chip--bad{color:var(--danger);border-color:var(--danger);background:var(--danger-weak)}
+.chip--accent{color:var(--accent);border-color:var(--accent);background:var(--accent-weak)}
+.kbd{font-family:var(--mono);font-size:11px;background:var(--fill-2);border:1px solid var(--frame);border-radius:4px;padding:1px 5px}
+
+/* flow ladder */
+.ladder{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}
+.ladder .st{font-family:var(--mono);font-size:11px;padding:4px 9px;border-radius:999px;background:var(--fill-2);color:var(--text-strong);border:1px solid var(--frame)}
+.ladder .st--done{background:var(--text-strong);color:#fff;border-color:var(--text-strong)}
+.ladder .st--gate{border-color:var(--accent);color:var(--accent)}
+.ladder .arr{color:var(--text-3);font-size:11px}
+
+/* legend swatches */
+.legend{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:14px 0}
+.lg{display:flex;gap:11px;align-items:flex-start;padding:9px 11px;border:1px solid var(--hairline);border-radius:6px}
+.lg__sw{width:54px;height:20px;border-radius:4px;flex:none;margin-top:1px}
+.lg__t{font-size:12.5px}
+.lg__t b{color:var(--text-strong);font-weight:500}
+
+/* ---- gantt ---- */
+.gantt{border:1px solid var(--hairline);border-radius:var(--r);overflow-x:auto;background:var(--over);margin:14px 0}
+.gx-head{display:flex;border-bottom:1px solid var(--hairline);background:var(--bg-elev)}
+.gx-lbl{width:168px;flex:none;padding:8px 12px;font-family:var(--mono);font-size:10px;color:var(--text-3);text-transform:uppercase;letter-spacing:.1em;position:sticky;left:0;background:var(--bg-elev);z-index:3;border-right:1px solid var(--hairline)}
+.gx-days{display:flex}
+.gx-day{width:var(--dw);flex:none;text-align:center;font-family:var(--mono);font-size:9px;color:var(--text-3);padding:8px 0}
+.gx-day.w{color:var(--accent);background:rgba(255,99,0,.07)}
+.gx-day.f{color:var(--accent);font-weight:600;background:rgba(255,99,0,.16)}
+.gx-day.t{color:var(--accent);font-weight:600}
+.grow{display:flex;align-items:center;border-bottom:1px solid var(--hairline);min-height:40px}
+.grow:last-child{border-bottom:none}
+.grow:hover{background:var(--fill)}
+.glbl{width:168px;flex:none;padding:0 12px;display:flex;align-items:center;gap:8px;position:sticky;left:0;background:inherit;z-index:2;border-right:1px solid var(--hairline);min-height:40px}
+.grow:hover .glbl{background:var(--fill)}
+.glbl__t{font-size:12px;color:var(--text-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gtrack{position:relative;display:flex;align-items:center;min-height:40px;flex:1;
+  background-image:repeating-linear-gradient(90deg,transparent,transparent calc(var(--dw) - 1px),var(--hairline) calc(var(--dw) - 1px),var(--hairline) var(--dw))}
+.gbar{display:flex;height:22px;border-radius:4px;overflow:visible;position:relative}
+.seg{height:22px;position:relative;display:flex;align-items:center;justify-content:center}
+.seg:first-child{border-top-left-radius:4px;border-bottom-left-radius:4px}
+.seg:last-child{border-top-right-radius:4px;border-bottom-right-radius:4px}
+.seg--work{background:var(--blue)}
+.seg--doing{background:var(--blue-do)}
+.seg--done{background:var(--blue-done)}
+.seg--prev{background:var(--blue-prev)}
+.seg--ooo{background:var(--accent)}
+.seg--risk{background:var(--danger)}
+.seg--saved{background:var(--success)}
+.seg--spare{background:transparent}
+.seg--spare::before{content:"";position:absolute;left:2px;right:2px;top:50%;border-top:2px dashed var(--success)}
+.seg--overdue{background:transparent}
+.seg--overdue::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px dashed var(--danger)}
+.seg--vacant{background:transparent}
+.seg--vacant::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px dashed var(--purple)}
+.seg--block{background:repeating-linear-gradient(45deg,var(--danger),var(--danger) 4px,#e3a99f 4px,#e3a99f 8px)}
+.seg--draft{background:repeating-linear-gradient(45deg,var(--fill-2),var(--fill-2) 5px,var(--bg) 5px,var(--bg) 10px);box-shadow:inset 0 0 0 1px var(--frame)}
+.seg__tk{font-family:var(--mono);font-size:8.5px;color:#fff;padding:0 3px;white-space:nowrap}
+.seg--overdue .seg__tk,.seg--block .seg__tk{position:relative;z-index:1;background:var(--danger);border-radius:3px}
+/* deadline tick */
+.gdead{position:absolute;top:6px;bottom:6px;width:2px;background:var(--text-strong);z-index:4}
+.gdead::after{content:"◆";position:absolute;top:-12px;left:-4px;font-size:8px;color:var(--text-strong)}
+.gnote{position:absolute;top:-2px;font-family:var(--mono);font-size:8.5px;color:var(--text-2);white-space:nowrap}
+
+/* avatar */
+.av{width:17px;height:17px;border-radius:999px;flex:none;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:8px;color:#fff;font-weight:500}
+.av--ng{background:#c0432f}.av--sl{background:#2f8e5e}.av--jm{background:#3f7fd0}.av--pk{background:#b8791f}.av--al{background:#6c5ce7}.av--dh{background:#0a8a8a}
+.seg .av{position:absolute;left:3px;top:50%;transform:translateY(-50%);box-shadow:0 0 0 1.5px rgba(255,255,255,.6)}
+
+/* queue list */
+.q{border:1px solid var(--hairline);border-radius:var(--r);overflow:hidden;margin:14px 0}
+.q__h{display:flex;align-items:center;gap:10px;padding:11px 14px;background:var(--bg-elev);border-bottom:1px solid var(--hairline);font-size:12.5px}
+.qrow{display:grid;grid-template-columns:26px 1fr 92px 120px 96px;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid var(--hairline);font-size:12.5px;transition:background .25s}
+.qrow:last-child{border-bottom:none}
+.qrow__rk{font-family:var(--mono);color:var(--text-3);font-size:11px;text-align:center}
+.qrow__nm{display:flex;align-items:center;gap:7px;min-width:0}
+.qrow__nm span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qrow .mono{font-size:11px;color:var(--text-2)}
+.qrow--red{background:var(--danger-weak)}
+.qrow--green{background:var(--success-weak)}
+.qrow--drag{box-shadow:inset 2px 0 0 var(--accent)}
+.feas{font-family:var(--mono);font-size:10.5px;text-align:right}
+.feas--ok{color:var(--success)} .feas--bad{color:var(--danger)}
+
+/* proposal thread */
+.thread{border:1px solid var(--hairline);border-radius:var(--r);overflow:hidden;margin:14px 0}
+.msg{padding:11px 14px;border-bottom:1px solid var(--hairline);display:flex;gap:10px}
+.msg:last-child{border-bottom:none}
+.msg__b{flex:1;min-width:0}
+.msg__top{display:flex;align-items:center;gap:7px;margin-bottom:3px}
+.msg__top b{font-size:12.5px;color:var(--text-strong);font-weight:500}
+.msg__date{font-family:var(--mono);font-size:10.5px;color:var(--text-2);background:var(--fill);border-radius:4px;padding:1px 6px}
+.msg__txt{font-size:12.5px;color:var(--text)}
+.msg--sys{background:var(--bg-elev)}
+.acts{display:flex;gap:7px;margin-top:8px}
+.btn{font-family:var(--sans);font-size:12px;font-weight:500;border-radius:var(--r);padding:5px 11px;border:1px solid var(--border);background:var(--over);color:var(--text);cursor:pointer}
+.btn:hover{background:var(--fill)}
+.btn--accent{background:var(--text-strong);color:#fff;border-color:var(--text-strong)}
+.btn--ok{color:var(--success);border-color:var(--success)}
+.btn--bad{color:var(--danger);border-color:var(--danger)}
+
+/* tables */
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:12.5px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--hairline);vertical-align:top}
+th{font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--text-3);font-weight:500}
+td code{font-size:11px;color:var(--accent)}
+
+/* stepper / interactive */
+.demo{border:1px dashed var(--frame);border-radius:var(--r);padding:14px 16px;margin:14px 0;background:var(--bg-elev)}
+.demo__bar{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.demo__bar .eyebrow{margin-right:auto}
+.pill{font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent);border-radius:999px;padding:3px 10px}
+.flowmap{display:flex;flex-direction:column;gap:0}
+.fstep{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--hairline)}
+.fstep:last-child{border-bottom:none}
+.fstep__i{width:24px;height:24px;flex:none;border-radius:999px;background:var(--text-strong);color:#fff;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:11px}
+.fstep--bug .fstep__i{background:var(--danger)}
+.fstep--gate .fstep__i{background:var(--accent)}
+.foot{margin-top:50px;padding-top:24px;border-top:2px solid var(--text-strong)}
+.legend-mini{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+.legend-mini .lm{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-2)}
+.legend-mini .sw{width:22px;height:12px;border-radius:3px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- ============ TOC ============ -->
+<nav class="toc">
+  <div class="toc__brand"><span class="diamond"></span><b style="font-weight:500;color:var(--text-strong)">Act — System</b></div>
+  <div class="eyebrow" style="margin:0 9px 6px">v7 + Reprioritization</div>
+  <a href="#overview">Overview</a>
+  <a href="#bar">1 · The bar = a state machine</a>
+  <a href="#hierarchy">2 · Hierarchy &amp; 3 flows</a>
+  <a href="#sequence">3 · How a schedule is built</a>
+  <a href="#clocks">4 · Two clocks &amp; the calendar</a>
+  <a href="#engine">5 · The live schedule</a>
+  <a href="#reassign">6 · Reassignment</a>
+  <a href="#deps">7 · Dependency propagation</a>
+  <a href="#repri">8 · Reprioritization engine</a>
+  <a href="#repri" class="sub">Queue list</a>
+  <a href="#drag" class="sub">Drag → green/red</a>
+  <a href="#ideal" class="sub">Ideal-rank</a>
+  <a href="#proposal" class="sub">Proposals</a>
+  <a href="#autobug">9 · Auto-bug loop &amp; gate</a>
+  <a href="#rollup">10 · Rollup &amp; critical chain</a>
+  <a href="#gaming">11 · Anti-gaming</a>
+  <a href="#edges">12 · Edge cases</a>
+  <a href="#walk">13 · End-to-end walkthrough</a>
+  <a href="#decisions">14 · Open decisions</a>
+</nav>
+
+<!-- ============ MAIN ============ -->
+<main class="main">
+
+<!-- OVERVIEW -->
+<section id="overview" style="border:none">
+  <div class="eyebrow eyebrow--accent">ACT — AI-NATIVE INITIATIVE TRACKER</div>
+  <h1 style="margin:8px 0 14px">A schedule that computes itself, and names every reason it slipped.</h1>
+  <p class="lead">Initiatives come from the AI brain. The owner finalizes the tasks, sets hours, and assigns people — and the Gantt schedules itself. A regression files its own bug to whoever shipped it and ripples the timeline. Three rigid flows, no configuration. This page shows, visually, exactly how every part behaves end-to-end — including every edge case — so you can approve the model before we rebuild Act against it.</p>
+  <div class="grid2" style="margin-top:18px">
+    <div class="card"><div class="eyebrow">MECHANIC ONE</div><h3 style="margin:6px 0">The self-computing Gantt</h3><p class="muted" style="margin:0">Dev-hours + dependencies + real calendars + each person's workload turn estimates into a live schedule where <b class="strong">every color is a state</b> and <b class="strong">every slip names its cause</b>.</p></div>
+    <div class="card"><div class="eyebrow">MECHANIC TWO</div><h3 style="margin:6px 0">The auto-bug loop</h3><p class="muted" style="margin:0">A regression files itself, assigns to whoever shipped it, gates the task from Done, and ripples the schedule. <b class="strong">No triage, no routing</b> — the break owns itself.</p></div>
+  </div>
+  <div class="note"><b class="strong">Two non-negotiables behind everything:</b> &nbsp;(1) <b>Deterministic</b> — the same inputs always produce the same bars. (2) <b>Honest by construction</b> — you cannot make a late thing look on-time by editing a field. Every gaming path is a closed loophole, not a rule we trust people to follow.</div>
+</section>
+
+<!-- 1 · BAR STATE MACHINE -->
+<section id="bar">
+  <div class="sec-h"><span class="n">01</span><h2>The bar is a state machine — six states, nothing more</h2></div>
+  <p class="lead">The old design grew to eleven visual states on one 20px bar. Nobody could read it. v7 locks it to <b class="strong">six</b>. If a human can't decode a bar at a glance, it carries no information — so it's cut. Audit detail lives in the activity log, never on the bar. <b class="strong">All fills are solid</b>, except the two green "projection" lines and the gray draft hatch.</p>
+
+  <div class="legend">
+    <div class="lg"><span class="lg__sw seg--work" style="height:20px"></span><div class="lg__t"><b>WORK — blue</b><br><span class="muted">Assigned / in-progress effort. Up to two shades: current owner, plus one lighter shade for a previous owner's work after a handoff. Carries the assignee avatar + ticket id.</span></div></div>
+    <div class="lg"><span class="lg__sw" style="height:20px;background:repeating-linear-gradient(45deg,var(--danger),var(--danger) 4px,#e3a99f 4px,#e3a99f 8px)"></span><div class="lg__t"><b>BLOCKED / OVERDUE — red</b><br><span class="muted">A lead before work starts. Striped = held by an unfinished dependency (names the blocker + its owner). Dashed = a not-started task past its expected start. <b class="strong">Never anonymous.</b></span></div></div>
+    <div class="lg"><span class="lg__sw" style="height:20px;background:transparent;border-top:2px dashed var(--purple);border-radius:0;align-self:center"></span><div class="lg__t"><b>VACANT — purple dotted</b><br><span class="muted">The gap after a reassignment: from the frozen handoff day to when the new owner can actually start. A historical fact; doesn't erase as the clock moves.</span></div></div>
+    <div class="lg"><span class="lg__sw seg--saved" style="height:20px"></span><div class="lg__t"><b>SAVED — solid green</b><br><span class="muted">Realized saved time: the task is <b class="strong">Done before its deadline</b>. The banked span from completion to the deadline fills solid green.</span></div></div>
+    <div class="lg"><span class="lg__sw" style="height:20px;background:transparent;border-top:2px dashed var(--success);border-radius:0;align-self:center"></span><div class="lg__t"><b>SPARE — green dotted</b><br><span class="muted">Projected slack: an in-progress / early-started task whose work-end lands under the deadline. The bar keeps its length; the gap to the deadline is a dotted line.</span></div></div>
+    <div class="lg"><span class="lg__sw seg--risk" style="height:20px"></span><div class="lg__t"><b>AT-RISK — solid red</b><br><span class="muted">Realized work landing <b class="strong">at or past</b> the committed deadline. One treatment, no cross-hatch / future-vs-past flips.</span></div></div>
+    <div class="lg"><span class="lg__sw seg--ooo" style="height:20px"></span><div class="lg__t"><b>NON-WORKING — orange</b><br><span class="muted">Weekend, festival, or that person's OOO inside the work span. Work pauses and resumes after. Orange <b class="strong">wins every non-working day</b>, even inside a red or purple lead.</span></div></div>
+    <div class="lg"><span class="lg__sw" style="height:20px;background:var(--text-strong);width:6px;margin-left:24px"></span><div class="lg__t"><b>DEADLINE TICK — neutral dark ◆</b><br><span class="muted">The frozen committed deadline. A 1px dark mark drawn on top — deliberately <b class="strong">not green</b>, so it never blends into the spare line. The one fixed truth on the bar.</span></div></div>
+  </div>
+
+  <div class="note"><b class="strong">Precedence when states collide on one day</b> (the renderer walks the lead day-by-day, top rank wins): &nbsp; <span class="chip chip--accent">1 · orange</span> → <span class="chip chip--bad">2 · blocked</span> → <span class="chip" style="color:var(--purple);border-color:var(--purple)">3 · vacant</span> → <span class="chip chip--bad">4 · overdue</span> → <span class="chip chip--bad">5 · at-risk</span> → <span class="chip">6 · work / spare</span> → <span class="chip">tick on top</span>. &nbsp;A non-working day is <b>always</b> orange; red is reserved for <i>cause</i> states; red and orange never share a day.</div>
+
+  <h4 style="margin-top:18px">A single bar, fully annotated</h4>
+  <p class="muted">T2 — assigned to Sofia, started a touch late, crosses a weekend, and is projected to finish two days under its deadline:</p>
+  <div class="gantt">
+    <div class="gx-head"><div class="gx-lbl">Task</div><div class="gx-days" id="ax1"></div></div>
+    <div class="grow">
+      <div class="glbl"><span class="av av--sl">SL</span><span class="glbl__t">T2 · Pre-warm pool</span></div>
+      <div class="gtrack" style="--dw:30px">
+        <div class="gbar" style="margin-left:60px">
+          <span class="seg seg--overdue" style="width:30px"><span class="seg__tk">late 1d</span></span>
+          <span class="seg seg--work" style="width:60px"><span class="av av--sl">SL</span><span class="seg__tk">T2</span></span>
+          <span class="seg seg--ooo" style="width:60px"></span>
+          <span class="seg seg--work" style="width:30px"></span>
+          <span class="seg seg--spare" style="width:60px"></span>
+        </div>
+        <div class="gdead" style="left:300px"></div>
+        <div class="gnote" style="left:246px;top:24px">spare → deadline</div>
+      </div>
+    </div>
+  </div>
+  <div class="legend-mini">
+    <span class="lm"><span class="sw seg--overdue" style="background:transparent;border-top:2px dashed var(--danger)"></span>started 1d late</span>
+    <span class="lm"><span class="sw seg--work"></span>Sofia's work</span>
+    <span class="lm"><span class="sw seg--ooo"></span>weekend (paused)</span>
+    <span class="lm"><span class="sw" style="background:transparent;border-top:2px dashed var(--success)"></span>projected spare</span>
+    <span class="lm"><span class="sw" style="background:var(--text-strong);width:4px"></span>◆ committed deadline</span>
+  </div>
+</section>
+
+<!-- 2 · HIERARCHY + FLOWS -->
+<section id="hierarchy">
+  <div class="sec-h"><span class="n">02</span><h2>Hierarchy &amp; the three rigid flows</h2></div>
+  <p class="lead">Two real levels, recursive bugs, and exactly three flows — no custom workflows, ever. Priority and Label are set on the initiative and <b class="strong">hard-cascade</b> to every task (read-only there).</p>
+  <div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <span class="chip chip--accent">Initiative</span><span class="arr">→</span>
+    <span class="chip">Task</span><span class="arr">→</span>
+    <span class="chip chip--bad">Sub-bug</span><span class="arr">→</span>
+    <span class="chip chip--bad">Sub-sub-bug</span><span class="faint" style="font-size:11px">recursive, unlimited depth · nothing reaches Done with an open child</span>
+  </div>
+  <div class="grid2">
+    <div class="card"><div class="eyebrow eyebrow--accent">TECH FLOW</div>
+      <div class="ladder"><span class="st">To Do</span><span class="arr">→</span><span class="st">In Progress</span><span class="arr">→</span><span class="st">In Review</span><span class="arr">→</span><span class="st">Merged</span><span class="arr">→</span><span class="st st--gate">Verifying</span><span class="arr">→</span><span class="st st--done">Done</span></div>
+      <p class="muted" style="font-size:12px;margin:0">In&nbsp;Progress auto-fires on git branch · In&nbsp;Review on PR open · Merged on PR merge · Verifying = deployed gate window · Done = gate clear + no open children.</p></div>
+    <div class="card"><div class="eyebrow">NON-TECH FLOW</div>
+      <div class="ladder"><span class="st">To Do</span><span class="arr">→</span><span class="st">In Progress</span><span class="arr">→</span><span class="st st--done">Done</span></div>
+      <p class="muted" style="font-size:12px;margin:0">No gates — so Done can't be flipped before the estimated end without a logged "early close" (closes a gaming path, §11).</p>
+      <div class="eyebrow" style="margin-top:12px">DESIGN FLOW</div>
+      <div class="ladder"><span class="st">To Do</span><span class="arr">→</span><span class="st">In Progress</span><span class="arr">→</span><span class="st">In Review</span><span class="arr">→</span><span class="st st--gate">Approved</span><span class="arr">→</span><span class="st st--done">Done</span></div></div>
+  </div>
+  <p class="muted" style="font-size:12px"><b class="strong">Overlay flags</b> (not flow states, sit on top of any flow): <span class="chip">Blocked</span> <span class="chip">In Progress but Blocked</span> <span class="chip">Canceled</span>. Even when Blocked, you can still pick <i>which</i> task is the blocker from the status bar.</p>
+</section>
+
+<!-- 3 · BUILD SEQUENCE -->
+<section id="sequence">
+  <div class="sec-h"><span class="n">03</span><h2>How an initiative gets scheduled — the gated sequence</h2></div>
+  <p class="lead">Nothing schedules until the list is finalized, hours are in, and people are assigned. Clean gating, in this order:</p>
+  <div class="flowmap card">
+    <div class="fstep"><div class="fstep__i">1</div><div><b class="strong">AI drafts the task list</b> automatically from the initiative. Each suggestion shows <span class="chip">based on N similar past tasks</span> so accepting is a real decision, not a rubber stamp.</div></div>
+    <div class="fstep"><div class="fstep__i">2</div><div><b class="strong">Owner finalizes</b> — accept / edit / remove tasks.</div></div>
+    <div class="fstep"><div class="fstep__i">3</div><div><b class="strong">Owner sets dev-hours</b> per task. AI recommends (<code>devH_ai</code>, immutable); the owner's working estimate (<code>devH</code>) can differ but is logged — and <b class="strong">all deadline math uses <code>devH_ai</code></b>, so padding hours banks zero fake buffer.</div></div>
+    <div class="fstep"><div class="fstep__i">4</div><div><b class="strong">Owner sets blocked-by / dependencies.</b> Clicking a task highlights everything it's blocked by in the Gantt.</div></div>
+    <div class="fstep"><div class="fstep__i">5</div><div><b class="strong">AI ranks people best→worst</b> per task by who knows the initiative best (past-task history). <b>Skill-ranked, not availability-ranked</b> — availability shows on hover so the owner trades off "expert but later" vs "free but sooner."</div></div>
+    <div class="fstep"><div class="fstep__i">6</div><div><b class="strong">Hover a person</b> → their earliest start given current workload + OOO, shown in <b>calendar days</b> ("+5d · starts Mon").</div></div>
+    <div class="fstep fstep--gate"><div class="fstep__i">7</div><div><b class="strong">Owner assigns</b> → the Gantt computes instantly. One mutation → one recompute → one full re-render. Nothing is ever half-stale.</div></div>
+  </div>
+</section>
+
+<!-- 4 · TWO CLOCKS -->
+<section id="clocks">
+  <div class="sec-h"><span class="n">04</span><h2>Two clocks — the thing that fixes the weekend math</h2></div>
+  <div class="grid2">
+    <div class="card"><div class="eyebrow eyebrow--accent">WORKING TIME → duration</div><p class="muted" style="margin:0">How long work takes. <code>workDays = ceil(devH_ai / 6)</code>. Weekends, festivals, and the assignee's OOO are skipped — they are not working time.</p></div>
+    <div class="card"><div class="eyebrow">CALENDAR TIME → every number on screen</div><p class="muted" style="margin:0">Where bars sit and how "late/early" reads. <b class="strong">Every "+Nd", "can start in N", "ships N late" is calendar days</b> — real elapsed time, weekends included.</p></div>
+  </div>
+  <div class="note"><b class="strong">The example that proves it:</b> the best candidate is free Wednesday; this person is free Friday but can only start Monday (weekend between). The working gap is 3 days — but it's shown as <b>+5d</b> (Thu, Fri, Sat, Sun, Mon), because that's the real wait a human feels. Capacity math = working days; everything on screen = calendar days.</div>
+  <h4>Laying 3 working days starting Friday</h4>
+  <div class="gantt">
+    <div class="gx-head"><div class="gx-lbl">Mon-start grid</div><div class="gx-days" id="ax2"></div></div>
+    <div class="grow"><div class="glbl"><span class="av av--jm">JM</span><span class="glbl__t">3 working days</span></div>
+      <div class="gtrack" style="--dw:34px">
+        <div class="gbar" style="margin-left:136px">
+          <span class="seg seg--work" style="width:34px"></span>
+          <span class="seg seg--ooo" style="width:68px"></span>
+          <span class="seg seg--work" style="width:68px"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="muted" style="font-size:12px">Fri (work) · Sat+Sun (orange, paused) · Mon+Tue (work) → ends Tuesday. Calendar span = 5 days, work = 3. A start <b>never</b> lands on a non-working day — it snaps forward. Festivals are per-region (a missing region falls back to weekends-only — never a silently-wrong date).</p>
+</section>
+
+<!-- 5 · ENGINE -->
+<section id="engine">
+  <div class="sec-h"><span class="n">05</span><h2>The live schedule — one initiative, every state at once</h2></div>
+  <p class="lead">This is the heart. Each task's real start = the latest of <span class="mono">its ready day</span>, <span class="mono">every unfinished blocker's end</span>, and <span class="mono">the assignee's next free working day</span> — snapped to a working day. The bar slides whenever <i>anything</i> changes. Below, one initiative shipping toward <code>◆ deadline</code>, showing the full palette:</p>
+  <div class="gantt">
+    <div class="gx-head"><div class="gx-lbl">Task · 6</div><div class="gx-days" id="ax3"></div></div>
+    <!-- T1 done early -->
+    <div class="grow"><div class="glbl"><span class="av av--sl">SL</span><span class="glbl__t">T1 · Coupon cache</span></div>
+      <div class="gtrack"><div class="gbar" style="margin-left:0">
+        <span class="seg seg--done" style="width:78px"><span class="av av--sl">SL</span><span class="seg__tk">T1</span></span>
+        <span class="seg seg--saved" style="width:52px"></span>
+      </div><div class="gdead" style="left:130px"></div></div></div>
+    <!-- T2 in progress, spare -->
+    <div class="grow"><div class="glbl"><span class="av av--jm">JM</span><span class="glbl__t">T2 · Validator pool</span></div>
+      <div class="gtrack"><div class="gbar" style="margin-left:52px">
+        <span class="seg seg--doing" style="width:52px"><span class="av av--jm">JM</span><span class="seg__tk">T2</span></span>
+        <span class="seg seg--ooo" style="width:52px"></span>
+        <span class="seg seg--doing" style="width:26px"></span>
+        <span class="seg seg--spare" style="width:52px"></span>
+      </div><div class="gdead" style="left:234px"></div></div></div>
+    <!-- T3 blocked by T2 -->
+    <div class="grow"><div class="glbl"><span class="av av--ng">NG</span><span class="glbl__t">T3 · Async tax recompute</span></div>
+      <div class="gtrack"><div class="gbar" style="margin-left:104px">
+        <span class="seg seg--block" style="width:78px"><span class="av av--jm">JM</span><span class="seg__tk">by T2</span></span>
+        <span class="seg seg--work" style="width:78px"><span class="av av--ng">NG</span><span class="seg__tk">T3</span></span>
+        <span class="seg seg--ooo" style="width:52px"></span>
+        <span class="seg seg--work" style="width:26px"></span>
+      </div><div class="gdead" style="left:286px"></div></div></div>
+    <!-- T4 at risk -->
+    <div class="grow"><div class="glbl"><span class="av av--ng">NG</span><span class="glbl__t">T4 · Token persistence</span></div>
+      <div class="gtrack"><div class="gbar" style="margin-left:156px">
+        <span class="seg seg--work" style="width:104px"><span class="av av--ng">NG</span><span class="seg__tk">T4</span></span>
+        <span class="seg seg--risk" style="width:52px"><span class="seg__tk">+2d</span></span>
+      </div><div class="gdead" style="left:260px"></div></div></div>
+    <!-- T5 overdue todo -->
+    <div class="grow"><div class="glbl"><span class="av av--pk">PK</span><span class="glbl__t">T5 · Load test</span></div>
+      <div class="gtrack"><div class="gbar" style="margin-left:78px">
+        <span class="seg seg--overdue" style="width:52px"><span class="seg__tk">overdue</span></span>
+        <span class="seg seg--work" style="width:52px"><span class="av av--pk">PK</span><span class="seg__tk">T5</span></span>
+        <span class="seg seg--spare" style="width:26px"></span>
+      </div><div class="gdead" style="left:208px"></div></div></div>
+    <!-- T6 draft -->
+    <div class="grow"><div class="glbl"><span class="glbl__t" style="color:var(--text-3)">T6 · NEW (draft)</span><span class="chip" style="font-size:9px;padding:1px 5px">NEW</span></div>
+      <div class="gtrack"><div class="gbar" style="margin-left:234px">
+        <span class="seg seg--draft" style="width:78px"></span>
+      </div></div></div>
+  </div>
+  <div class="legend-mini">
+    <span class="lm"><span class="sw seg--done"></span>done early (T1)</span>
+    <span class="lm"><span class="sw seg--saved"></span>saved (solid)</span>
+    <span class="lm"><span class="sw" style="background:transparent;border-top:2px dashed var(--success)"></span>spare (dotted)</span>
+    <span class="lm"><span class="sw seg--block"></span>blocked — named</span>
+    <span class="lm"><span class="sw seg--ooo"></span>weekend/OOO</span>
+    <span class="lm"><span class="sw seg--risk"></span>at-risk</span>
+    <span class="lm"><span class="sw" style="background:transparent;border-top:2px dashed var(--danger)"></span>overdue</span>
+    <span class="lm"><span class="sw seg--draft"></span>draft</span>
+    <span class="lm"><span class="sw" style="background:var(--text-strong);width:4px"></span>◆ deadline</span>
+  </div>
+  <div class="note"><b class="strong">Read it:</b> T1 finished early → solid-green saved span to its tick. T2 is in progress with projected spare. T3 sits behind a <b>named</b> red stripe ("by T2", with Jamie's face — the person who must finish to unblock it). T4 is the only genuinely at-risk task (solid red past its tick). T5 is an overdue To-Do (started after its expected day). T6 is a gray draft, not yet in the live schedule.</div>
+</section>
+
+<!-- 6 · REASSIGN -->
+<section id="reassign">
+  <div class="sec-h"><span class="n">06</span><h2>Reassignment — the bar must visibly move, and keep its history</h2></div>
+  <p class="lead">This was the recurring bug: picking a new person changed nothing. The contract now: selecting a candidate immediately moves the bar to that person's earliest working start, recolors the work, and keeps the handoff history — <b class="strong">the preview you hover is byte-identical to the result you commit</b>.</p>
+  <div class="demo">
+    <div class="demo__bar"><span class="eyebrow">LIVE DEMO · reassign T4 from Nadia → Derek</span><button class="btn" id="reBtn">Reassign →</button><span class="pill" id="reState">before</span></div>
+    <div class="gantt" style="margin:0">
+      <div class="grow"><div class="glbl"><span class="av" id="reAv" style="background:#c0432f">NG</span><span class="glbl__t">T4 · Token persistence</span></div>
+        <div class="gtrack" style="--dw:30px"><div class="gbar" id="reBar" style="margin-left:60px">
+          <span class="seg seg--work" style="width:120px"><span class="av av--ng">NG</span><span class="seg__tk">T4</span></span>
+          <span class="seg seg--spare" style="width:30px"></span>
+        </div><div class="gdead" style="left:210px"></div></div></div>
+    </div>
+    <p class="muted" id="reCap" style="font-size:12px;margin:8px 0 0">Nadia owns it; on plan, small spare to the deadline.</p>
+  </div>
+  <div class="note"><b class="strong">After reassign:</b> the bar shows <span class="chip" style="color:var(--blue-prev);border-color:var(--blue-prev)">light blue</span> = Nadia's work so far → <span class="chip" style="color:var(--purple);border-color:var(--purple)">purple vacant</span> = the handoff gap (left edge frozen at the handoff day, so it never erodes as the clock moves) → <span class="chip" style="color:var(--blue);border-color:var(--blue)">darker blue</span> = Derek's work, his avatar on it. The deadline tick never moves. The full lossless owner history lives in the activity log — the bar shows only the most-recent handoff (≤2 shades) so it stays readable.</div>
+  <p class="muted" style="font-size:12px"><b class="strong">Drag-to-reschedule is removed.</b> You cannot move a bar by holding it — the schedule is computed, not hand-placed. Reranking happens through the queue (§8), which is discrete and explained.</p>
+</section>
+
+<!-- 7 · DEPS -->
+<section id="deps">
+  <div class="sec-h"><span class="n">07</span><h2>Dependency propagation — clears and slides automatically</h2></div>
+  <p class="lead">A blocked task waits behind its blocker's end. The moment the blocker is marked Done, the block clears and the dependent <b class="strong">slides left</b> — and the whole chain recomputes.</p>
+  <div class="demo">
+    <div class="demo__bar"><span class="eyebrow">LIVE DEMO · mark T2 (blocker) Done</span><button class="btn" id="blkBtn">Mark T2 Done →</button><span class="pill" id="blkState">T3 blocked</span></div>
+    <div class="gantt" style="margin:0">
+      <div class="grow"><div class="glbl"><span class="av av--jm">JM</span><span class="glbl__t">T2 · Validator pool</span></div>
+        <div class="gtrack" style="--dw:30px"><div class="gbar" id="t2bar" style="margin-left:0">
+          <span class="seg seg--doing" style="width:90px"><span class="av av--jm">JM</span><span class="seg__tk">T2</span></span></div><div class="gdead" style="left:120px"></div></div></div>
+      <div class="grow"><div class="glbl"><span class="av av--ng">NG</span><span class="glbl__t">T3 · Async tax</span></div>
+        <div class="gtrack" style="--dw:30px"><div class="gbar" id="t3bar" style="margin-left:90px;transition:margin-left .5s">
+          <span class="seg seg--block" id="t3lead" style="width:90px"><span class="av av--jm">JM</span><span class="seg__tk">by T2</span></span>
+          <span class="seg seg--work" style="width:90px"><span class="av av--ng">NG</span><span class="seg__tk">T3</span></span></div><div class="gdead" style="left:240px"></div></div></div>
+    </div>
+  </div>
+  <table>
+    <tr><th>Situation</th><th>Behavior</th></tr>
+    <tr><td>Blocker still within its deadline</td><td>Dependent slides to the blocker's current end; lead = the calendar gap, shown red + named.</td></tr>
+    <tr><td>Blocker marked Done / Canceled</td><td>Block clears; dependent slides left. <b>Canceled = non-blocking</b> (it no longer freezes the chain).</td></tr>
+    <tr><td>Blocker's deadline passes, no update</td><td>Dependent freezes with a red start until the blocker re-dates.</td></tr>
+    <tr><td>Blocker re-dated later</td><td>Dependents recompute off the new date, keep blocked status, move forward.</td></tr>
+    <tr><td>Circular dependency (A→B→A)</td><td>Detected before scheduling; the softest edge is dropped for timing and a "circular dependency" banner shows. The iteration cap is never the resolver.</td></tr>
+  </table>
+</section>
+
+<!-- 8 · REPRIORITIZATION -->
+<section id="repri">
+  <div class="sec-h"><span class="n">08</span><h2>The reprioritization &amp; proposal engine</h2></div>
+  <p class="lead">When one person holds several tasks, you don't get blind auto-serialization. Each person owns one explicit <b class="strong">priority queue</b> spanning every initiative. The engine lays that queue across their real calendar; a task is <b class="strong">feasible</b> if it finishes before <i>its own</i> initiative's deadline. Everything below — drag, ideal-rank, proposals — is <b class="strong">deterministic math, not AI</b>. The only "AI" is a button that runs a classic scheduling sort.</p>
+
+  <h4>The Queue List — one person, across initiatives, verdict first</h4>
+  <div class="q">
+    <div class="q__h"><span class="av av--pk">PK</span><b class="strong">Priya — capacity queue</b><span class="chip chip--bad">2 of 6 at risk</span><span class="chip">worst T7 +3d</span><span class="faint mono" style="font-size:10px;margin-left:auto">bottleneck: 54h committed before D11 vs 36h available</span></div>
+    <div class="qrow"><span class="qrow__rk">1</span><span class="qrow__nm"><span class="chip" style="font-size:9px;padding:1px 5px">INI-A</span><span>T2 · Validator pool</span></span><span class="mono">18h · 3wd</span><span class="mono">D5 → D8</span><span class="feas feas--ok">✓ ships ≤ D8</span></div>
+    <div class="qrow qrow--red"><span class="qrow__rk">2</span><span class="qrow__nm"><span class="chip" style="font-size:9px;padding:1px 5px">INI-B</span><span>T7 · Confirmation polish</span></span><span class="mono">12h · 2wd</span><span class="mono">D9 → D13</span><span class="feas feas--bad">✗ +3d past D11</span></div>
+    <div class="qrow"><span class="qrow__rk">3</span><span class="qrow__nm"><span class="chip" style="font-size:9px;padding:1px 5px">INI-A</span><span>T9 · Migration guide</span></span><span class="mono">24h · 4wd</span><span class="mono">D13 → D19</span><span class="feas feas--ok">✓ ships ≤ D20</span></div>
+  </div>
+  <p class="muted" style="font-size:12px">Header collapses the whole queue to one sentence. Each row says whether it still beats <b>its own</b> initiative's deadline. <code>devH_ai</code> drives every date — not the editable hours.</p>
+
+  <h4 id="drag" style="margin-top:22px">Drag to rerank → live green/red feasibility</h4>
+  <p class="muted">Dragging a task up/down recomputes on a deep clone and shows — before you commit — exactly which other tasks turn red (now breach) or green (now save). At scale, only the <b class="strong">deltas</b> animate, never a 15-row repaint.</p>
+  <div class="demo">
+    <div class="demo__bar"><span class="eyebrow">LIVE DEMO · prioritize T7 to rank 1</span><button class="btn" id="dragBtn">Prioritize T7 →</button><button class="btn" id="dragReset" style="display:none">Reset</button></div>
+    <div class="q" style="margin:0" id="dragQ">
+      <div class="qrow" data-q="t7"><span class="qrow__rk">2</span><span class="qrow__nm"><span class="chip" style="font-size:9px;padding:1px 5px">INI-B</span><span>T7 · Confirmation polish</span></span><span class="mono">D9 → D13</span><span></span><span class="feas feas--bad">✗ +3d</span></div>
+      <div class="qrow" data-q="t2"><span class="qrow__rk">1</span><span class="qrow__nm"><span class="chip" style="font-size:9px;padding:1px 5px">INI-A</span><span>T2 · Validator pool</span></span><span class="mono">D5 → D8</span><span></span><span class="feas feas--ok">✓</span></div>
+      <div class="qrow" data-q="t9"><span class="qrow__rk">3</span><span class="qrow__nm"><span class="chip" style="font-size:9px;padding:1px 5px">INI-A</span><span>T9 · Migration guide</span></span><span class="mono">D13 → D19</span><span></span><span class="feas feas--ok">✓</span></div>
+    </div>
+    <p class="muted" id="dragCap" style="font-size:12px;margin:8px 0 0">Current order: T7 breaches by 3 days.</p>
+  </div>
+  <div class="note note--bad"><b class="strong">Cross-initiative fairness:</b> if your drag would push <i>another</i> initiative's <b>accepted or pinned</b> task into the red, the commit doesn't just land — it enters <span class="chip">pending-cross-consent</span>, and that task's owner gets a turn to accept, counter, or reject. The person who bears the cost consents; nobody gets silently dumped on.</div>
+
+  <h4 id="ideal" style="margin-top:22px">Ideal-rank — deterministic, verdict-first</h4>
+  <div class="grid2">
+    <div class="card"><div class="eyebrow eyebrow--accent">FEASIBLE RESULT</div><p class="muted" style="margin:6px 0 0">"Queue is feasible — all 6 tasks ship on or before their deadlines. 3 tasks move." → <span class="chip chip--ok">Apply</span> <span class="chip">Review changes</span></p></div>
+    <div class="card"><div class="eyebrow" style="color:var(--danger)">INFEASIBLE RESULT</div><p class="muted" style="margin:6px 0 0">"No order ships everything on time. Best case: <b class="strong">T7 breaches +3d</b> — bottleneck Priya (54h committed before D11 vs 36h available). Options: cut scope · move a deadline · reassign · add capacity."</p></div>
+  </div>
+  <p class="muted" style="font-size:12px">The button runs <b class="strong">Earliest-Due-Date (EDD)</b> — a classic single-resource sort that provably minimizes the worst lateness. If a feasible order exists, EDD finds one; if not, it returns the smallest possible breach and <b>names the bottleneck</b>. It never hides a breach behind "the AI reordered it." No model computes a date or a rank — only a sort.</p>
+
+  <h4 id="proposal" style="margin-top:22px">Proposals — a two-sided conversation where every date is computed</h4>
+  <p class="muted"><b class="strong">The default is frictionless:</b> assigning to someone with a clean slot just schedules it — zero dialogs. A proposal appears only when (a) the reporter attaches a text request, (b) the task itself would breach, or (c) it would push an existing accepted/pinned task red. Then a thread opens — and the assignee can <b class="strong">never type a date</b>; they pick a rank, the engine computes the earliest they can truthfully deliver.</p>
+  <div class="thread">
+    <div class="msg"><span class="av av--al">AL</span><div class="msg__b"><div class="msg__top"><b>Alex</b><span class="faint" style="font-size:11px">reporter · proposes T7</span></div><div class="msg__txt">"Can we get the confirmation polish in before the launch review? Adding it to your plate."</div><div class="msg__top" style="margin-top:6px"><span class="msg__date">engine: rank 4 · earliest D9 → D13</span><span class="chip chip--bad">✗ breaches D11 by 2d</span></div></div></div>
+    <div class="msg"><span class="av av--pk">PK</span><div class="msg__b"><div class="msg__top"><b>Priya</b><span class="faint" style="font-size:11px">assignee · counters</span></div><div class="msg__txt">"Earliest I can hit D11 is if this jumps ahead of T9. That pushes T9, but T9 still lands by its deadline."</div><div class="msg__top" style="margin-top:6px"><span class="msg__date">engine: rank 2 · earliest D9 → D11</span><span class="chip chip--ok">✓ ships D11</span><span class="chip">T9 → D21 still ✓</span></div></div></div>
+    <div class="msg msg--sys"><span class="av" style="background:var(--text-3)">i</span><div class="msg__b"><div class="msg__txt muted" style="font-size:12px">Every date in this thread is engine-computed from <code>devH_ai</code> + the real queue + working days. Counter = a rank choice; the date is derived, never typed. Counter cap 2 · SLA 2 working days → auto-schedules at the computed earliest if it stalls.</div></div></div>
+    <div class="msg"><span class="av av--al">AL</span><div class="msg__b"><div class="msg__top"><b>Alex</b><span class="msg__date">accept rank 2 · D11</span></div><div class="acts"><button class="btn btn--ok">Accept D11</button><button class="btn">Counter</button><button class="btn btn--bad">Reject → escalate</button></div><p class="muted" style="font-size:11px;margin:7px 0 0">On accept, D11 becomes a feasibility floor: a later <i>human</i> rerank past it needs Priya's OK; an upstream <i>blocker slip</i> is allowed and turns the bar honestly red.</p></div></div>
+  </div>
+  <div class="note note--ok"><b class="strong">Why this is honest:</b> the assignee can't claim a fake-late "earliest" to dodge work — the date is derived from their real queue, so it's truthful by construction. And the reporter can't weaponize a bump to silently breach someone else — that routes through cross-consent. Stalling can't deadlock — the SLA auto-schedules at the computed earliest, which is undisputable because nobody typed it.</div>
+</section>
+
+<!-- 9 · AUTO-BUG -->
+<section id="autobug">
+  <div class="sec-h"><span class="n">09</span><h2>The auto-bug loop &amp; the Verifying gate</h2></div>
+  <p class="lead">The core mechanic. A tech task that ships then breaks files its own regression — no human decides who owns the break. Step through it:</p>
+  <div class="demo">
+    <div class="demo__bar"><span class="eyebrow">LIVE DEMO · regression lifecycle</span><button class="btn" id="bugBtn">Next step →</button><button class="btn" id="bugReset" style="display:none">Reset</button></div>
+    <div class="flowmap" id="bugFlow">
+      <div class="fstep fstep--gate" data-bs="0"><div class="fstep__i">1</div><div><b class="strong">T1 reaches Verifying.</b> The gate holds until <b>both</b> clear: automated (CI pass + no Sentry in the watch window) <b>and</b> human QA (only shown if a QA role exists — tester hits Pass/Fail).</div></div>
+      <div class="fstep fstep--bug" data-bs="1" style="opacity:.3"><div class="fstep__i">2</div><div><b class="strong">Sentry fires</b> (or QA hits Fail). Identical mechanic. The task carries its git context (branch / PR / commit) automatically.</div></div>
+      <div class="fstep fstep--bug" data-bs="2" style="opacity:.3"><div class="fstep__i">3</div><div><b class="strong">Sub-bug B1 auto-created</b> under T1, auto-assigned to T1's assignee, visible to assignee + initiative owner. T1 <b>bounces out of Verifying</b> and B1 becomes a first-class <b>blocker</b> of T1 — so T1 shows a named red lead "held by B1", not an anonymous overrun.</div></div>
+      <div class="fstep fstep--bug" data-bs="3" style="opacity:.3"><div class="fstep__i">4</div><div><b class="strong">B1 runs the full Tech flow</b> and can spawn its own sub-sub-bug. Bugs ripple <b>down</b>; closure ripples <b>up</b>.</div></div>
+      <div class="fstep fstep--gate" data-bs="4" style="opacity:.3"><div class="fstep__i">5</div><div><b class="strong">B1 closes → T1 RE-ENTERS its own Verifying</b> (gates reset to pending). It never jumps straight to Done. Nothing reaches Done with an open blocking child.</div></div>
+      <div class="fstep" data-bs="5" style="opacity:.3"><div class="fstep__i">✓</div><div><b class="strong">Gates clear → Done.</b> The regression cost real schedule time — T1's bar grew red — and every dependent slid. The break owned itself, start to finish.</div></div>
+    </div>
+  </div>
+  <div class="note"><b class="strong">Escape hatches (so it doesn't deadlock a real org):</b> a departed/moved assignee → the bug routes to the initiative owner ("orphaned"). A trivial cosmetic sub-bug can be dispositioned <span class="chip">ship-anyway</span> (logged) so it doesn't gate the launch — but a <b>machine-detected regression</b> needs reporter/QA co-sign to wave through (the overrunning owner can't dismiss their own break).</div>
+</section>
+
+<!-- 10 · ROLLUP -->
+<section id="rollup">
+  <div class="sec-h"><span class="n">10</span><h2>Rollup &amp; the critical chain — the "are we going to make it" answer</h2></div>
+  <p class="lead">All the per-task math rolls up to one answer at the top. The moment any task's computed completion crosses its committed deadline (or a blocker pushes it past target), the initiative goes red — and surfaces the <b class="strong">exact chain that broke it</b>, not just "you're late."</p>
+  <div class="card" style="border-left:2px solid var(--danger);background:var(--danger-weak)">
+    <div style="display:flex;gap:10px;align-items:center"><span style="color:var(--danger);font-size:16px">⚑</span><div><b class="strong">Initiative ships ~3 days late.</b> <span class="muted">Critical chain:</span> <span class="mono" style="font-size:11.5px;color:var(--text-strong)">T2 overran → blocked T3 → contention on Priya (T7) → ships D24, 3d past target.</span></div></div>
+  </div>
+  <p class="muted" style="font-size:12px">This number is <b class="strong">computed live</b> from the real schedule (no hardcoded string), and the same single predicate — "completion ≥ committed deadline" — drives both the at-risk count and the red banner, so they can never disagree. The owner sees the <b>one chain to fix</b>.</p>
+</section>
+
+<!-- 11 · ANTI-GAMING -->
+<section id="gaming">
+  <div class="sec-h"><span class="n">11</span><h2>Anti-gaming — every loophole closed by construction</h2></div>
+  <p class="lead">Honest-by-construction means you can't make a late thing look on-time by editing a field. Each row is a way someone tried to game it, and the deterministic rule that closes it.</p>
+  <table>
+    <tr><th>The exploit</th><th>Closed by</th></tr>
+    <tr><td>Pad dev-hours to bank a fake green buffer</td><td>The deadline &amp; buffer compute from immutable <code>devH_ai</code>, not the editable <code>devH</code>. Padding produces <b>zero</b> fake buffer; any <code>devH &gt; devH_ai</code> needs owner approval + reason.</td></tr>
+    <tr><td>Set a far-future promised day so nothing reads late</td><td>Lateness anchors to an <code>expectedStart</code> independent of the editable plan. A plan can't exceed <code>deadline − dev-span</code> without owner approval (real external-dependency tasks are exempt).</td></tr>
+    <tr><td>Mark Done early, grab green, then reopen</td><td>Done is rejected unless valid for the flow; the done-day is frozen at the first valid close and never improved by a reopen cycle.</td></tr>
+    <tr><td>Reassign to dump a doomed task and reset the clock</td><td>The committed deadline, original plan, and prior-owner overrun all survive the handoff as history. New start honors real availability.</td></tr>
+    <tr><td>Launder your own overrun as a "regression" sub-bug</td><td>The bug is a first-class blocker; the parent shows a named red lead, re-enters Verifying, and the child can't reset the parent's deadline. Machine regressions need co-sign to dismiss.</td></tr>
+    <tr><td>Park in "Blocked" to freeze the clock</td><td>Staleness is status-independent — but a task genuinely held by a dependency is attributed to that chain, not blamed on the assignee. No double-counting, no false blame.</td></tr>
+    <tr><td>Stall a proposal forever to avoid committing</td><td>Counter cap + a non-resetting SLA → auto-schedule at the engine's computed earliest. Stalling converges to truth instead of deadlocking.</td></tr>
+    <tr><td>Retroactively add OOO to recolor a past overrun orange</td><td>The past is immutable. OOO before today can't relabel already-realized work.</td></tr>
+  </table>
+</section>
+
+<!-- 12 · EDGE CASES -->
+<section id="edges">
+  <div class="sec-h"><span class="n">12</span><h2>Edge cases — every undefined case has one answer</h2></div>
+  <p class="lead">A scheduler with an undefined case produces a wrong date silently. These are resolved deterministically:</p>
+  <table>
+    <tr><th>Case</th><th>Resolution</th></tr>
+    <tr><td>Reassigned <b>and</b> blocked on the same lead</td><td>Segment day-by-day: <code>plan→blockerEnd</code> = striped blocked (named), <code>blockerEnd→new-start</code> = purple vacant. Both render.</td></tr>
+    <tr><td>Weekend inside an overdue / vacant / blocked lead</td><td><b>Orange</b> — it wins every non-working day, even inside a red or purple lead.</td></tr>
+    <tr><td>Circular blockers (including capacity edges)</td><td>Detected before layout; softest edge dropped for timing; "circular dependency" banner. The loop cap is never the resolver.</td></tr>
+    <tr><td>Promised day in the past, task not started</td><td>Overdue: start floors at today, the gap shows red-dotted and counts to at-risk past a 1-day grace. (If it's blocked, the blocker owns the lateness, not the assignee.)</td></tr>
+    <tr><td>Computed completion runs past the visible window</td><td>The window grows; the bar reads "beyond target · +Nd" — never clipped to the right edge.</td></tr>
+    <tr><td>Same person, two overlapping tasks</td><td>Serialized by their queue rank (§8) + an over-allocation badge on the avatar. Never a silent overlap; <b>never</b> moves an unrelated person's task.</td></tr>
+    <tr><td>OOO swallows a task's whole window</td><td>Explicit "no working day for {person} in window" — never a start inside a vacation.</td></tr>
+    <tr><td>Task re-opened then re-Done</td><td>Original done-day frozen; saved-time uses the <i>worse</i> of original vs new actual. The reopen can't preserve a too-early credit.</td></tr>
+    <tr><td>Cross-initiative blocker, status unknown</td><td>Rendered as an explicit "external · status unknown" lead and excluded from any on-track rollup. Never silently treated as unblocked.</td></tr>
+    <tr><td>Festival calendar missing for a region</td><td>Falls back to weekends-only and warns — the engine never invents a holiday or computes a wrong date.</td></tr>
+  </table>
+</section>
+
+<!-- 13 · WALKTHROUGH -->
+<section id="walk">
+  <div class="sec-h"><span class="n">13</span><h2>End-to-end walkthrough — one decision, fully traced</h2></div>
+  <p class="lead">Priya is overloaded across two initiatives. Watch the system stay honest through one real decision:</p>
+  <div class="flowmap card">
+    <div class="fstep"><div class="fstep__i">1</div><div>The engine lays Priya's queue: <b class="strong">T2 (Init A)</b> D5→D9 reads <span class="chip chip--bad">red +1</span>, <b class="strong">T7 (Init B)</b> D9→D13 over a weekend reads <span class="chip chip--bad">red +2</span>, <b class="strong">T9 (Init A)</b> D13→D19 is <span class="chip chip--ok">green</span>. Her avatar shows an over-allocation badge of 2.</div></div>
+    <div class="fstep"><div class="fstep__i">2</div><div>T7's reporter clicks <b class="strong">Ideal-rank</b> → verdict first: <i>"Infeasible — best case T7 +2d, bottleneck Priya (54h committed before D11 vs 36h available)."</i> No 15-click stepper; just the verdict + Apply / Review.</div></div>
+    <div class="fstep"><div class="fstep__i">3</div><div>The reporter instead <b class="strong">drags T7 to rank 1</b>. Delta-only preview: T7 goes <span class="chip chip--ok">green ✓</span>, but T2 goes <span class="chip chip--bad">red +5 past D8</span>. T2 is Init A's <b>accepted</b> task → the commit enters <span class="chip">pending-cross-consent</span>; Init A's owner gets a turn — not a buried notification.</div></div>
+    <div class="fstep"><div class="fstep__i">4</div><div>The reporter backs off and picks <b class="strong">cut scope</b> on T7 instead. Lowering the <i>display</i> hours does nothing (math uses <code>devH_ai</code>); a real cut means cutting <code>devH_ai</code> 12→6 — owner-approved, logged, with a ghost tick showing the old deadline.</div></div>
+    <div class="fstep fstep--gate"><div class="fstep__i">5</div><div>Recompute: T7 now D9→D10 <span class="chip chip--ok">✓</span>. A proposal goes to Priya at the computed earliest; she <b class="strong">accepts D10</b> (compare-and-swap on her queue version, so a concurrent change can't double-book her). One commit, one recompute, one re-render. Every step is in the activity log.</div></div>
+  </div>
+  <div class="note note--ok">No one typed a date. No LLM picked a number. Every slip named its cause, every person who bore a cost got a say, and the final schedule is the one true deterministic result of those inputs.</div>
+</section>
+
+<!-- 14 · DECISIONS -->
+<section id="decisions">
+  <div class="sec-h"><span class="n">14</span><h2>Settings with sensible defaults (change anytime)</h2></div>
+  <p class="lead">Everything above is locked. These six knobs are tunable per-initiative — shown with their recommended defaults so the system works out of the box:</p>
+  <table>
+    <tr><th>Knob</th><th>Default</th><th>What it controls</th></tr>
+    <tr><td>Pinned-capacity cap</td><td><span class="chip chip--accent">50%</span></td><td>Max share of a person's hours-to-deadline that can be "pinned" (privileged hold), so pinning can't be hoarded to deflect work.</td></tr>
+    <tr><td>Counter cap</td><td><span class="chip chip--accent">2</span></td><td>How many times a proposal can ping-pong before only Accept / Reject remain.</td></tr>
+    <tr><td>Proposal SLA</td><td><span class="chip chip--accent">2 working days</span></td><td>Window before an un-accepted proposal auto-schedules at the computed earliest.</td></tr>
+    <tr><td>Idle-gap backfill</td><td><span class="chip chip--accent">OFF</span></td><td>OFF = a person waiting on a blocker reads honestly idle; ON = the engine fills the gap with the next-best task that fits.</td></tr>
+    <tr><td>Ideal-rank rule</td><td><span class="chip chip--accent">EDD</span></td><td>Earliest-Due-Date (min worst-lateness) by default; a "respect pins &amp; critical chain" variant is available.</td></tr>
+    <tr><td>Direct-assign grace</td><td><span class="chip chip--accent">1 working day</span></td><td>How long an assignee can contest a clean, no-dialog direct assignment before it settles.</td></tr>
+  </table>
+</section>
+
+<!-- FOOTER -->
+<div class="foot">
+  <div class="eyebrow eyebrow--accent">REVIEW GATE</div>
+  <h3 style="margin:6px 0 10px">This is the model. Approve it, and Act gets deleted and rebuilt against it.</h3>
+  <p class="muted" style="max-width:64ch">Full written contract: <code>ACT-SCHEDULING-RULES-v7.md</code> (engine, §R reprioritization, anti-gaming, every edge case). This page is its visual companion. Once you've walked through it and it matches what's in your head, the rebuild proceeds in dependency order: (a) the pixel coordinate frame + single render path + six-state bar, (b) the immutable-baseline / anti-gaming engine, (c) the reprioritization queue + drag-impact, (d) proposals + the repaired auto-bug loop — each stage verified in the live preview before the next.</p>
+</div>
+
+</main>
+</div>
+
+<script>
+// build day axes
+function axis(id,n,opts){opts=opts||{};var el=document.getElementById(id);if(!el)return;var h='';for(var d=0;d<n;d++){var c='';var lbl='D'+d;if(opts.wknd&&opts.wknd.indexOf(d)>-1){c='w';lbl='S';}if(opts.fest&&opts.fest.indexOf(d)>-1){c='f';lbl='F';}if(opts.today===d){c+=' t';}h+='<div class="gx-day '+c+'">'+lbl+'</div>';}el.innerHTML=h;}
+axis('ax1',12,{wknd:[5,6],today:1});
+axis('ax2',10,{wknd:[4,5]}); // Mon-start: indices 4,5 = Sat,Sun in a Fri-start window... keep simple
+axis('ax3',13,{wknd:[5,6,12],fest:[],today:4});
+
+// reassign demo
+var reBtn=document.getElementById('reBtn'),reState=document.getElementById('reState'),reBar=document.getElementById('reBar'),reCap=document.getElementById('reCap'),reAv=document.getElementById('reAv'),reOn=false;
+reBtn&&reBtn.addEventListener('click',function(){
+  reOn=!reOn;
+  if(reOn){
+    reBar.style.marginLeft='60px';
+    reBar.innerHTML='<span class="seg seg--prev" style="width:60px"><span class="av av--ng">NG</span></span>'+
+      '<span class="seg seg--vacant" style="width:30px"></span>'+
+      '<span class="seg seg--work" style="width:120px;background:#2f6fc0"><span class="av av--dh">DH</span><span class="seg__tk">T4</span></span>';
+    reState.textContent='after';reBtn.textContent='↺ Revert';
+    reCap.innerHTML='Light blue = Nadia’s work so far · purple = frozen handoff gap · darker blue = Derek’s work. Deadline tick unmoved; full history in the log.';
+  }else{
+    reBar.innerHTML='<span class="seg seg--work" style="width:120px"><span class="av av--ng">NG</span><span class="seg__tk">T4</span></span><span class="seg seg--spare" style="width:30px"></span>';
+    reState.textContent='before';reBtn.textContent='Reassign →';
+    reCap.textContent='Nadia owns it; on plan, small spare to the deadline.';
+  }
+});
+
+// blocker-done demo
+var blkBtn=document.getElementById('blkBtn'),blkState=document.getElementById('blkState'),t3bar=document.getElementById('t3bar'),t3lead=document.getElementById('t3lead'),t2bar=document.getElementById('t2bar'),blkOn=false;
+blkBtn&&blkBtn.addEventListener('click',function(){
+  blkOn=!blkOn;
+  if(blkOn){
+    t2bar.firstElementChild.className='seg seg--done';
+    t3lead.style.width='0px';t3lead.style.overflow='hidden';
+    t3bar.style.marginLeft='0px';
+    blkState.textContent='T3 slid left';blkBtn.textContent='↺ Reset';
+  }else{
+    t2bar.firstElementChild.className='seg seg--doing';
+    t3lead.style.width='90px';t3lead.style.overflow='';
+    t3bar.style.marginLeft='90px';
+    blkState.textContent='T3 blocked';blkBtn.textContent='Mark T2 Done →';
+  }
+});
+
+// drag-impact demo
+var dragBtn=document.getElementById('dragBtn'),dragReset=document.getElementById('dragReset'),dragQ=document.getElementById('dragQ'),dragCap=document.getElementById('dragCap');
+function qrow(k){return dragQ.querySelector('[data-q="'+k+'"]');}
+dragBtn&&dragBtn.addEventListener('click',function(){
+  var t7=qrow('t7'),t2=qrow('t2'),t9=qrow('t9');
+  dragQ.insertBefore(t7,t2);
+  t7.querySelector('.qrow__rk').textContent='1';t2.querySelector('.qrow__rk').textContent='2';t9.querySelector('.qrow__rk').textContent='3';
+  t7.className='qrow qrow--green qrow--drag';t7.querySelector('.feas').className='feas feas--ok';t7.querySelector('.feas').textContent='✓ ships D11';t7.querySelector('.mono').textContent='D5 → D7';
+  t2.className='qrow qrow--red';t2.querySelector('.feas').className='feas feas--bad';t2.querySelector('.feas').textContent='✗ +5d';t2.querySelector('.mono').textContent='D9 → D13';
+  dragCap.innerHTML='Prioritizing T7 fixes it (now green) — but T2 (Init A, <b>accepted</b>) goes red. Commit → cross-consent to Init A’s owner.';
+  dragBtn.style.display='none';dragReset.style.display='';
+});
+dragReset&&dragReset.addEventListener('click',function(){
+  var t7=qrow('t7'),t2=qrow('t2'),t9=qrow('t9');
+  dragQ.insertBefore(t7,t2);dragQ.insertBefore(t2,t7); // ensure t7 after... simplest: reset order t7,t2,t9 -> original was t7(rk2),t2(rk1),t9
+  dragQ.appendChild(t9);dragQ.insertBefore(t2,t7);
+  t7.querySelector('.qrow__rk').textContent='2';t2.querySelector('.qrow__rk').textContent='1';t9.querySelector('.qrow__rk').textContent='3';
+  t7.className='qrow';t7.querySelector('.feas').className='feas feas--bad';t7.querySelector('.feas').textContent='✗ +3d';t7.querySelector('.mono').textContent='D9 → D13';
+  t2.className='qrow';t2.querySelector('.feas').className='feas feas--ok';t2.querySelector('.feas').textContent='✓';t2.querySelector('.mono').textContent='D5 → D8';
+  dragCap.textContent='Current order: T7 breaches by 3 days.';
+  dragBtn.style.display='';dragReset.style.display='none';
+});
+
+// auto-bug stepper
+var bugBtn=document.getElementById('bugBtn'),bugReset=document.getElementById('bugReset'),bugStep=0,bugSteps=document.querySelectorAll('#bugFlow [data-bs]');
+bugBtn&&bugBtn.addEventListener('click',function(){
+  bugStep++;if(bugStep>5){return;}
+  bugSteps.forEach(function(s){var i=+s.getAttribute('data-bs');s.style.opacity=i<=bugStep?'1':'.3';});
+  if(bugStep>=1)bugReset.style.display='';
+  if(bugStep===5){bugBtn.textContent='— complete —';bugBtn.disabled=true;}
+});
+bugReset&&bugReset.addEventListener('click',function(){
+  bugStep=0;bugSteps.forEach(function(s){var i=+s.getAttribute('data-bs');s.style.opacity=i===0?'1':'.3';});
+  bugBtn.textContent='Next step →';bugBtn.disabled=false;bugReset.style.display='none';
+});
+</script>
+</body>
+</html>

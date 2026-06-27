@@ -193,17 +193,6 @@ button{font-family:inherit;cursor:pointer;}
   box-shadow:var(--shadow-modal);animation:tin .25s var(--ease-out);}
 @keyframes tin{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
 
-/* actions panel */
-.actions-panel{max-width:760px;margin:36px 0 0;border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
-.actions-summary{display:flex;align-items:center;gap:10px;padding:14px 18px;cursor:pointer;font-weight:600;font-size:var(--t-sm);list-style:none;}
-.actions-summary::-webkit-details-marker{display:none;}
-.actions-summary .tw{transition:transform var(--dur-2);}
-details[open] .actions-summary .tw{transform:rotate(90deg);}
-.actions-body{padding:0 18px 18px;font-size:var(--t-sm);color:var(--ink-2);}
-.actions-body h4{font-size:var(--t-xs);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-4);margin:16px 0 8px;}
-.actions-body ul{margin:0 0 8px;padding-left:18px;}
-.actions-body li{margin-bottom:6px;line-height:1.5;}
-.actions-body code{font-family:var(--font-mono);font-size:11px;background:var(--pearl);border:1px solid var(--hairline);border-radius:4px;padding:1px 5px;color:var(--accent);}
 .seg{display:inline-flex;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);overflow:hidden;}
 .seg button{border:none;background:transparent;color:var(--ink-3);padding:6px 12px;font-size:var(--t-xs);font-weight:600;}
 .seg button.is-active{background:var(--accent-weak);color:var(--accent);}
@@ -269,43 +258,6 @@ details[open] .actions-summary .tw{transform:rotate(90deg);}
         <p class="set-hint">Payments aren't wired yet — selecting a plan applies it immediately for testing. Stripe checkout drops in here later.</p>
       </div>
 
-      <!-- What this page does -->
-      <details class="actions-panel">
-        <summary class="actions-summary"><span class="tw">▸</span> What this page does (actions &amp; data flow)</summary>
-        <div class="actions-body">
-          <p>The <b>Billing</b> nav item opens <code>SettingsPage</code> on the <code>billing</code> pane (the <code>BillingPane</code> component). It renders one of four conditional branches based on the account's billing state — toggle them above to compare.</p>
-
-          <h4>Inner sections / render branches</h4>
-          <ul>
-            <li><b>Owner · metered</b> — the full pane: current-plan card, 4 live usage meters (workspaces / seats / signals today / scrapes today) drawn as bars vs caps, a Plan-features list, and a <b>Change plan</b> button that opens the <code>PlanSelection</code> tier-comparison overlay.</li>
-            <li><b>Member · seat</b> — non-owners hold a seat (Max / Power), not a plan; a read-only seat card, no picker.</li>
-            <li><b>Testing · bypass</b> — internal accounts (<code>BILLING_BYPASS_EMAILS</code> / admin flag) bypass billing; "Internal · unlimited (test)" card, every limit waived, no Change-plan button.</li>
-            <li><b>Self-hosted · off</b> — <code>BILLING_ENABLED=0</code>; the original "Atmos · Self-hosted, $0/mo" card, unlimited &amp; unmetered.</li>
-          </ul>
-
-          <h4>Key buttons &amp; what they trigger</h4>
-          <ul>
-            <li><b>Change plan / Choose a plan</b> → opens <code>PlanSelection</code> overlay → on tier click calls <code>billingApi.selectPlan(key)</code> → <code>POST /api/billing/select {plan}</code> (MOCK checkout, no Stripe) → returns the refreshed session payload <code>{user, workspaces, active_workspace_id, billing}</code> → <code>applyPayload()</code> updates the app + the pane reloads its summary.</li>
-            <li><b>Choose &lt;Tier&gt;</b> (in the picker) → same <code>selectPlan</code>; the current plan's button is disabled and labelled "Current plan".</li>
-            <li><b>Cancel</b> (picker top bar) → <code>onClose()</code> closes the overlay without changing the plan.</li>
-            <li><b>Set seat type</b> (owner-only, on members elsewhere) → <code>billingApi.setSeatType(user_id, 'chat'|'power')</code> → <code>POST /api/billing/members/seat-type</code>.</li>
-          </ul>
-
-          <h4>Data sources</h4>
-          <ul>
-            <li><code>lib/billingApi.js</code> → <code>GET /api/billing/summary</code> (plan + live usage + can_manage_billing + is_workspace_owner + seat_type + enabled/bypass), <code>GET /api/billing/plans</code> (selectable tier catalog), <code>POST /api/billing/select</code>, <code>POST /api/billing/members/seat-type</code>.</li>
-            <li>Falls back to <code>session.billing</code> (the payload the app root already holds) before the summary loads.</li>
-            <li>Plan tiers come from the backend <code>billing/plans.py</code> (<code>starter / growth / build / enterprise</code> + the hidden <code>internal</code>). Usage caps &amp; metering live in <code>billing/entitlements.py</code> — workspaces / seats / signals_per_day are hard-capped (fail-closed); scrapes are metered with no cap.</li>
-          </ul>
-
-          <h4>Graphs / visualizations</h4>
-          <ul>
-            <li>4 inline <b>usage meter bars</b> (hand-rolled): <code>width = used/limit</code>, turns red ≥ 90% (matches <code>_pct()</code> in BillingPane). "Unlimited" caps draw no bar.</li>
-            <li>The <code>PlanSelection</code> overlay is a <b>4-column tier-comparison grid</b> with a "Most popular" badge on the highlighted tier.</li>
-          </ul>
-          <p style="color:var(--ink-4)"><b>Mock note:</b> all data here is in-memory. No Stripe — <code>selectPlan</code> just assigns the tier and returns a fresh session. This map is a faithful, clickable recreation of the real surface.</p>
-        </div>
-      </details>
     </main>
   </div>
 </div>

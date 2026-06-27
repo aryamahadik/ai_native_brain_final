@@ -455,18 +455,6 @@ form.ig-modal-body{padding-top:0;}
 .intg-card-count{font-size:var(--t-xs);color:var(--ink-4);}
 .intg-card-dot{width:8px;height:8px;border-radius:var(--r-pill);background:var(--success);flex-shrink:0;}
 
-/* docs panel at bottom */
-.doc-panel{max-width:1240px;margin:36px auto 60px;padding:0 28px;}
-.doc-panel details{border:1px solid var(--hairline);border-radius:var(--r-xl);background:var(--parchment);overflow:hidden;}
-.doc-panel summary{cursor:pointer;padding:16px 20px;font-family:var(--font-display);font-weight:600;font-size:var(--t-body);color:var(--ink);list-style:none;}
-.doc-panel summary::-webkit-details-marker{display:none;}
-.doc-panel summary::before{content:"▸ ";color:var(--accent);}
-.doc-panel details[open] summary::before{content:"▾ ";}
-.doc-body{padding:4px 22px 22px;font-size:var(--t-sm);color:var(--ink-3);line-height:1.6;}
-.doc-body h4{font-family:var(--font-mono);font-size:var(--t-2xs);text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:18px 0 8px;}
-.doc-body code{font-family:var(--font-mono);font-size:var(--t-xs);background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-xs);padding:1px 5px;color:var(--accent);}
-.doc-body ul{margin:0;padding-left:18px;}
-.doc-body li{margin-bottom:5px;}
 .fade{animation:fadein .35s var(--ease) both;}
 @keyframes fadein{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:translateY(0);}}
 </style>
@@ -500,60 +488,6 @@ form.ig-modal-body{padding-top:0;}
 <!-- modal / drawer host -->
 <div id="modal-host"></div>
 <div class="ig-toast" id="toast"></div>
-
-<!-- ===== docs panel ===== -->
-<div class="doc-panel">
-  <details>
-    <summary>What this page does (actions &amp; data flow)</summary>
-    <div class="doc-body">
-      <p>The <b>Integrations (Connect &amp; Sync)</b> page is an Airbyte-style connector lifecycle over all 18 SaaS sources. Two top-level tabs (local state): <b>Connect &amp; Sync</b> (the catalog + per-connection workspace) and <b>Run AI Brain</b> (the write-path pipeline runner). Component tree: <code>IntegrationsPage.js → IntegrationConnect.js → {Catalog, AddPicker, Detail, FieldSelector, ConnectModal, ProductAccessTab}</code>.</p>
-
-      <h4>Inner sections</h4>
-      <ul>
-        <li><b>Catalog</b> — stat line (connected/records/streams), <b>Sync all</b> + <b>Add integration</b>, integrations grouped by category as cards with brand logo, connected tick / + add, stream count.</li>
-        <li><b>Add picker (modal)</b> — searchable list of all 18 integrations; pick → opens that connection detail.</li>
-        <li><b>Detail</b> — header (crumb · base URL · health pill · action buttons), tab bar: Overview · Events · Field mapping · Products · Webhooks · Logs · Permissions · Settings.</li>
-        <li><b>Overview tab</b> — KPI stats (last sync, events today, uptime, latency, sync-frequency dropdown), About-connection facts grid, 14-day sync-activity bar chart, recent-activity list, right rail (quick actions / product access / docs).</li>
-        <li><b>Field mapping tab</b> — left stream list (toggle + selected-field count), right recursive tri-state <b>FieldSelector</b> tree (search, All/None, fill-rate bars, id/cursor/doc badges, edge-cases drawer), sync bar.</li>
-        <li><b>Products tab</b> — which workspace products this integration feeds (enable/disable/remove toggles, add-product picker).</li>
-        <li><b>Connect modal</b> — data-driven credentials form (one input per <code>auth_fields</code> entry, secret→password), collapsible "how to get these credentials" setup guide.</li>
-        <li><b>Run AI Brain tab</b> — hero + <b>Run AI Brain</b> button, KG/dedup stat tiles, live 15-stage progress, the "watch one record flow through the brain" walkthrough, Sources grid.</li>
-      </ul>
-
-      <h4>Key buttons → endpoints &amp; effects</h4>
-      <ul>
-        <li><b>Add integration / pick</b> → opens Detail (no call) · feeds from <code>GET /api/integrations/catalog</code>.</li>
-        <li><b>Connect</b> (modal submit) → <code>POST /api/integrations/{slug}/connect</code> — saves creds to <code>connections.auth_config</code>, seeds <code>connection_streams</code>.</li>
-        <li><b>Test sync</b> → <code>POST /api/integrations/{slug}/test</code> — one real authenticated GET to the API base; returns live / rejected.</li>
-        <li><b>Sync now</b> → <code>POST /api/integrations/{slug}/sync {dry_run:false}</code> — fetches live (or snapshot) records, projects to selected fields, loads <code>integration_raw</code>.</li>
-        <li><b>Sync all</b> → loops <code>POST .../sync</code> over every connected integration sequentially.</li>
-        <li><b>Pause / Resume</b> → toggles auto-sync (local UI state in this map; real app persists the interval).</li>
-        <li><b>Sync frequency dropdown</b> → persists the auto-sync interval on the connection.</li>
-        <li><b>Stream toggle</b> + <b>field checkboxes</b> → <code>POST /api/integrations/{slug}/streams/{stream}/selection</code> — persists <code>connection_streams.field_map</code>.</li>
-        <li><b>Disconnect</b> → <code>POST /api/integrations/{slug}/disconnect</code> — deletes the connection + selections (keeps data).</li>
-        <li><b>Purge synced data</b> → <code>POST /api/integrations/{slug}/purge</code> — deletes raw + signal + KG rows in both DBs (keeps connection).</li>
-        <li><b>Products toggle</b> → product↔integration coverage map (<code>POST /api/products/...</code>).</li>
-        <li><b>Run AI Brain</b> → <code>POST /api/brain/run</code> spawns <code>python3 -m brain.run_all</code>; progress polled via <code>GET /api/brain/status</code>; <b>Another example</b> → <code>GET /api/brain/trace</code>.</li>
-      </ul>
-
-      <h4>Data sources</h4>
-      <ul>
-        <li><code>lib/integrationsApi.js</code> → <code>getCatalog</code>, <code>getIntegrationDetail</code>, <code>getStreamFields</code>, <code>saveStreamSelection</code>, <code>syncIntegration</code>, <code>getSyncStatus</code>, <code>connectIntegration</code>, <code>testConnection</code>, <code>disconnectIntegration</code>, <code>purgeIntegrationData</code></li>
-        <li><code>lib/chatApi.js</code> → <code>getIntegrations</code>, <code>runBrain</code>, <code>getBrainStatus</code>, <code>getBrainTrace</code></li>
-        <li><code>lib/productsApi.js</code> → product list + coverage; <code>lib/integrationDocs.js</code> → per-integration setup guide</li>
-        <li>Backend: <code>ingest/api_routes.py</code> (lifecycle), <code>server.py</code> brain endpoints (<code>brain.run_all</code>, <code>brain_status</code> doc, <code>/api/brain/trace</code>)</li>
-      </ul>
-
-      <h4>Graphs / visualizations</h4>
-      <ul>
-        <li><b>Sync activity chart</b> — 14-day bar chart bucketed from real <code>sync_runs</code> (ok / none / fail color).</li>
-        <li><b>Fill-rate bars</b> — per-field population % in the FieldSelector.</li>
-        <li><b>Live brain pipeline</b> — 15-stage progress timeline with per-stage real stats; record-flow walkthrough cards.</li>
-      </ul>
-      <p style="margin-top:14px;font-size:var(--t-xs);color:var(--ink-4);">This standalone map runs entirely on in-memory mock data — no backend. Endpoints above are the real ones the live page calls.</p>
-    </div>
-  </details>
-</div>
 
 <script>
 /* ============================================================================

@@ -375,17 +375,6 @@ button{font-family:inherit;cursor:pointer;}
 .mtg-end{background:#5f2120;color:#fff;border:none;font-weight:600;padding:10px 16px;border-radius:var(--r-pill);}
 .mtg-leave{display:inline-flex;align-items:center;gap:6px;background:#d93025;color:#fff;border:none;font-weight:600;padding:10px 18px;border-radius:var(--r-pill);}
 
-/* doc panel */
-.doc-toggle{position:fixed;right:18px;bottom:18px;z-index:var(--z-toast);background:var(--primary);color:var(--on-primary);border:none;border-radius:var(--r-pill);padding:11px 18px;font-weight:600;font-size:var(--t-sm);box-shadow:var(--shadow-modal);display:inline-flex;gap:8px;align-items:center;}
-.doc-panel{position:fixed;right:18px;bottom:72px;width:min(560px,92vw);max-height:74vh;overflow-y:auto;z-index:var(--z-toast);background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-xl);box-shadow:var(--shadow-modal);padding:20px 22px;display:none;}
-.doc-panel.open{display:block;}
-.doc-panel h2{font-size:18px;margin-bottom:4px;}
-.doc-panel h3{font-size:13px;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;color:var(--accent);margin:16px 0 6px;}
-.doc-panel p,.doc-panel li{font-size:var(--t-sm);color:var(--ink-2);line-height:1.55;}
-.doc-panel ul{margin:0;padding-left:18px;}
-.doc-panel code{font-family:var(--font-mono);font-size:11px;background:var(--accent-weak);color:var(--accent);padding:1px 5px;border-radius:var(--r-xs);}
-.doc-panel li{margin-bottom:7px;}
-
 /* toast */
 .toast-host{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:var(--z-toast);display:flex;flex-direction:column;gap:8px;align-items:center;}
 .toast{background:var(--primary);color:var(--on-primary);padding:10px 18px;border-radius:var(--r-sm);font-size:var(--t-sm);font-weight:500;box-shadow:var(--shadow-modal);animation:toastin .2s var(--ease-out);}
@@ -467,53 +456,6 @@ button{font-family:inherit;cursor:pointer;}
     <!-- popovers mount here -->
     <div id="popoverHost"></div>
   </div>
-</div>
-
-<button class="doc-toggle" id="docToggle">ⓘ What this page does</button>
-<div class="doc-panel" id="docPanel">
-  <h2>Calendar — actions &amp; data flow</h2>
-  <p>A premium Google-Calendar-style scheduling surface on the Atmos theme. A 3-column shell: left panel (Create · mini-month · "Meet&nbsp;with" people · inline scheduler), the main Month/Week/Day grid, and floating event cards. No modal create flow — the editor lives <b>in the left panel</b>.</p>
-
-  <h3>Inner sections</h3>
-  <ul>
-    <li><b>Header</b> — Today, prev/next nav, range label, notifications bell, Month/Week/Day segment.</li>
-    <li><b>Left sidebar</b> (<code>CalendarSidebar</code>) — Create button + type menu, <code>MiniMonth</code>, <code>MeetWith</code> people picker, and (contextually) the <code>InlineScheduler</code> form or the <code>ProposalPanel</code>.</li>
-    <li><b>Main grid</b> — <code>MonthView</code> (42-cell month) or <code>TimeGrid</code> (week 7-col / day 1-col, 24h time column; teams day-columns when people are added).</li>
-    <li><b>Floating cards</b> — <code>EventPopover</code> (click an event), <code>DayPopover</code> (month "+N more"), <code>MeetingRoom</code> (join a video meeting).</li>
-    <li><code>AvailabilityPanel</code> — everyone's busy bars + AI "Suggested times" inside the scheduler once guests are added.</li>
-  </ul>
-
-  <h3>Key buttons → what they trigger</h3>
-  <ul>
-    <li><b>Today / prev / next</b> → <code>setCursor</code>; recomputes the visible range.</li>
-    <li><b>Month/Week/Day</b> → <code>setView</code>; remaps the grid.</li>
-    <li><b>Create ▸ (Event/Video&nbsp;meeting/Focus/Out&nbsp;of&nbsp;office)</b> → <code>openScheduler(kind)</code> — opens the in-panel form with that preset.</li>
-    <li><b>Click a day / empty slot</b> → <code>onSlot</code> → opens the scheduler at that time (or, while scheduling, just sets the time).</li>
-    <li><b>Save</b> → <code>POST /api/calendar/events</code> (create) or <code>POST /api/calendar/events/{id}</code> (update — POST not PATCH, per the hardened CORS) via <code>calendarApi.createEvent / updateEvent</code>; renders a block.</li>
-    <li><b>Delete</b> → <code>DELETE /api/calendar/events/{id}</code> (<code>calendarApi.deleteEvent</code>).</li>
-    <li><b>Drag an event block</b> → <code>rescheduleEvent</code> → <code>updateEvent</code> (optimistic snap + reload).</li>
-    <li><b>Going? Yes/No/Maybe</b> → <code>rsvpMeeting(eid,status)</code> (<code>meetingsApi</code>) — optimistic recolor + reload.</li>
-    <li><b>Propose a new time</b> (guest) → <code>proposeTime(eid,start,end)</code>; <b>Accept/Decline</b> (organizer) → <code>acceptProposal / declineProposal</code> (accept reschedules for everyone).</li>
-    <li><b>Join meeting</b> → <code>openMeeting(eid)</code> — opens the <code>MeetingRoom</code> overlay (LiveKit tiles, mic/cam/share/chat/record).</li>
-    <li><b>Meet with ▸ add person</b> → overlays that member's calendar in their color (compare up to 8).</li>
-  </ul>
-
-  <h3>Data sources</h3>
-  <ul>
-    <li><code>lib/calendarApi.js</code> — <code>listEvents</code>, <code>createEvent</code>, <code>updateEvent</code>, <code>deleteEvent</code> → <code>/api/calendar/events</code> (per-workspace; backend pkg <code>calevents/</code>, cols <code>starts_at</code>/<code>ends_at</code>/<code>recurrence</code> to dodge reserved words).</li>
-    <li><code>lib/meetingsApi.js</code> — <code>listWorkspaceMembers</code>, <code>rsvpMeeting</code>, <code>proposeTime</code>, <code>acceptProposal</code>, <code>declineProposal</code>, <code>openMeeting</code>.</li>
-    <li><code>lib/initiativesApi.js</code> — <code>listInitiatives</code> (link a meeting to an initiative → its owner becomes a required guest).</li>
-    <li>Recurring events are expanded <b>client-side</b> (<code>expandEvents</code>); the calendar refetches on focus + a 60s poll so RSVPs sync.</li>
-  </ul>
-
-  <h3>Visualizations (hand-rolled here)</h3>
-  <ul>
-    <li>42-cell <b>month grid</b> with per-day event chips + "+N more".</li>
-    <li><b>Week/Day time grid</b> — 24-hour column, absolutely-positioned event blocks with interval laning, an all-day strip, and a "now" line.</li>
-    <li><b>Availability timeline</b> — per-person busy bars + a proposed-slot band + AI suggested-time chips.</li>
-    <li><b>Meeting room</b> — speaker-grid video tiles + control bar.</li>
-  </ul>
-  <p style="margin-top:14px;color:var(--ink-4);font-size:11px;">This is a static, offline recreation with mock data — every control is wired with vanilla JS but calls no real backend.</p>
 </div>
 
 <div class="toast-host" id="toastHost"></div>
@@ -1358,13 +1300,12 @@ document.querySelectorAll('#createMenu [data-kind]').forEach(b=>b.onclick=()=>{d
 document.addEventListener('mousedown',e=>{const w=document.getElementById('createWrap');if(createMenuOpen&&w&&!w.contains(e.target)){createMenuOpen=false;document.getElementById('createMenu').classList.add('hidden');}});
 document.getElementById('bellBtn').onclick=()=>{const inv=EVENTS.find(e=>e.organizer&&e.organizer.id!=='me'&&(e.guests||[]).some(g=>g.user_id==='me'));if(inv){openDetail({...inv,_start:parseDT(inv.start),_end:parseDT(inv.end)});}else toast('No new invites',{type:'info'});};
 document.getElementById('themeBtn').onclick=()=>{const r=document.documentElement;r.setAttribute('data-theme',r.getAttribute('data-theme')==='dark'?'light':'dark');};
-document.getElementById('docToggle').onclick=()=>document.getElementById('docPanel').classList.toggle('open');
 // mini-month nav (delegated, re-rendered each time)
 document.getElementById('miniMonth').addEventListener('click',e=>{
   const arrow=e.target.closest('[data-mini]');if(arrow){miniView=addMonths(miniView,+arrow.dataset.mini);renderMiniMonth();return;}
   const day=e.target.closest('[data-md]');if(day){cursor=parseDT(day.dataset.md);renderAll();}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closePopover();const d=document.getElementById('docPanel');if(d)d.classList.remove('open');}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closePopover();}});
 
 renderAll();
 </script>

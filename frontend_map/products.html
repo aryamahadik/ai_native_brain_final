@@ -304,18 +304,6 @@ button{font-family:inherit;cursor:pointer;}
 .cd-foot{display:flex;justify-content:flex-end;gap:9px;}
 .cd-danger{background:var(--danger);color:#fff;border-color:transparent;}
 
-/* docs panel */
-.docs{border-top:1px solid var(--hairline);background:var(--parchment);}
-.docs-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 20px;background:none;border:none;font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--ink);cursor:pointer;}
-.docs-toggle .ic{width:16px;height:16px;color:var(--ink-3);transition:transform var(--dur-2);}
-.docs.open .docs-toggle .ic{transform:rotate(180deg);}
-.docs-body{display:none;padding:0 20px 28px;max-width:1100px;}
-.docs.open .docs-body{display:block;}
-.docs h4{font-family:var(--font-mono);font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--accent);margin:20px 0 8px;}
-.docs ul{margin:0 0 8px;padding-left:18px;}
-.docs li{font-size:13px;color:var(--ink-2);line-height:1.6;margin-bottom:4px;}
-.docs code{font-family:var(--font-mono);font-size:11.5px;background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-xs);padding:1px 5px;color:var(--ink);}
-.docs p{font-size:13px;color:var(--ink-2);line-height:1.6;}
 </style>
 </head>
 <body>
@@ -354,54 +342,6 @@ button{font-family:inherit;cursor:pointer;}
 
 <div class="pr-page" id="prPage"></div>
 
-<!-- DOCS -->
-<div class="docs" id="docs">
-  <button class="docs-toggle" id="docsToggle">
-    <span>What this page does (actions &amp; data flow)</span>
-    <svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>
-  </button>
-  <div class="docs-body">
-    <p>A PM workspace for the company's <b>products</b>. A product is the container that owns everything done for it. Whole-screen master-detail layout (a left product navigator rail + a right detail pane) — deliberately not a centered chat column. Products are backend-backed and workspace-scoped.</p>
-
-    <h4>Inner sections (left rail + detail tabs)</h4>
-    <ul>
-      <li><b>Left rail — Catalog</b>: searchable list of this workspace's products, each with a categorical color swatch, status dot, and "{area} · {n} initiatives" meta. A <code>+</code> add button at the top.</li>
-      <li><b>Detail header</b>: product badge (initials), area eyebrow, status pill, title, description, and a meta strip (Owner avatar, Signals count, Initiatives count) + Edit / Delete actions.</li>
-      <li><b>Overview tab</b>: a KPI strip (Internal signals · Web signals · Initiatives — each clicks through to its tab), plus "Recent signals" and "Active initiatives" panels. (This map also surfaces the <b>integration coverage</b> grid the guidance asks for — see below.)</li>
-      <li><b>Signals tab</b>: internal signals table (Source · Signal · Type · When) with a live filter. Honest empty state until coverage lands.</li>
-      <li><b>Web signals tab</b>: external/scraped web mentions as cards (favicon · domain · sentiment · title · date) + "Scrape the web" button.</li>
-      <li><b>Initiatives tab</b>: the real initiatives generated from investigations run for this product, with stage / signals / confidence / owner / impact.</li>
-    </ul>
-
-    <h4>Key buttons &amp; what each triggers</h4>
-    <ul>
-      <li><b>+ Add product</b> (rail) / <b>Add product</b> (blank state) → opens the New product modal → on submit <code>POST /api/products</code> (note: <b>POST, not PATCH</b>) via <code>createProduct()</code>. New product starts <b>unlinked</b> — coverage is added per integration.</li>
-      <li><b>Edit</b> (detail header) → opens the modal pre-filled → <code>POST /api/products/{id}</code> via <code>updateProduct()</code> (POST, not PATCH).</li>
-      <li><b>Delete</b> (trash icon) → <code>confirmDialog()</code> → <code>DELETE /api/products/{id}</code> via <code>deleteProduct()</code>. Optimistic remove with revert-on-failure; its coverage + filed data are removed from the workspace.</li>
-      <li><b>Product row</b> (rail) → selects the product, resets the detail to the Overview tab (local state).</li>
-      <li><b>Search products</b> (rail) → local filter over name / area / description.</li>
-      <li><b>Detail tabs / KPI tiles</b> → switch the active detail tab (local <code>tab</code> state).</li>
-      <li><b>Coverage toggle</b> (per integration) → in the real app this lives on each integration's <b>Products tab</b> (<code>ProductAccessTab</code> in <code>IntegrationConnect.js</code>): toggling ON wires that integration to feed this product's investigation KG traversal. Persisted via the products / integration coverage endpoints. Shown here on the Overview for the map.</li>
-      <li><b>Filter signals</b> (Signals tab) → local filter over the signals table.</li>
-      <li><b>Scrape the web</b> (Web tab) → kicks the web-scrape flow for this product (placeholder wiring).</li>
-    </ul>
-
-    <h4>Data sources</h4>
-    <ul>
-      <li><code>lib/productsApi.js</code> → <code>listProducts</code> / <code>createProduct</code> / <code>updateProduct</code> / <code>deleteProduct</code> → <code>/api/products</code> (workspace-scoped; POST is used for both create and update — no PATCH because the hardened CORS allowlist omits PATCH).</li>
-      <li><code>lib/initiativesApi.js</code> → <code>listInitiatives(product.id)</code> → <code>/api/initiatives</code> (the Initiatives tab; filters out archived).</li>
-      <li><code>lib/notify.js</code> → <code>confirmDialog()</code> (in-app confirm, never a native window.confirm).</li>
-      <li><code>components/ui/Dropdown.js</code> (themed select for the modal Status field — the app never uses raw &lt;select&gt;).</li>
-      <li><code>lib/avatars.js</code> (DiceBear owner avatar) · Iconify <code>logos:</code> brand logos for the 18 integrations · Google favicons for web signals.</li>
-    </ul>
-
-    <h4>Graphs / visualizations</h4>
-    <ul>
-      <li>KPI strip + a hand-rolled donut <b>coverage ring</b> (inline SVG) showing linked-integration share. No chart library.</li>
-      <li>Owner avatars are DiceBear; integration logos are Iconify SVG. In this offline map both are rendered as inline initial chips/tiles so nothing depends on the network.</li>
-    </ul>
-  </div>
-</div>
 
 <div id="toast-wrap"></div>
 
@@ -1062,8 +1002,6 @@ document.getElementById('themeToggle').onclick=()=>{
   document.getElementById('themeIcon').setAttribute('href', dark?'#i-sun':'#i-moon');
   document.getElementById('themeLabel').textContent= dark?'Light':'Dark';
 };
-const docs=document.getElementById('docs');
-document.getElementById('docsToggle').onclick=()=>docs.classList.toggle('open');
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if(state.modal) closeModal(); const cd=document.querySelector('.cd-modal'); if(cd) cd.closest('.pr-modal-overlay').remove(); } });
 
 render();

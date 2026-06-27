@@ -364,17 +364,6 @@ textarea.lc-input{resize:vertical;min-height:60px;}
 .toast.error{background:var(--danger);color:#fff;}
 @keyframes toast-in{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
 
-/* what-this-does panel */
-.about{margin-top:26px;border:1px solid var(--hairline);border-radius:var(--r-lg);overflow:hidden;}
-.about>summary{cursor:pointer;padding:14px 18px;font-family:var(--font-display);font-weight:600;font-size:15px;list-style:none;display:flex;align-items:center;gap:8px;background:var(--lc-sidebar);}
-.about>summary::-webkit-details-marker{display:none;}
-.about[open]>summary{border-bottom:1px solid var(--hairline);}
-.about-body{padding:18px;}
-.about-body h4{font-size:13px;font-family:var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin:18px 0 8px;}
-.about-body h4:first-child{margin-top:0;}
-.about-body ul{margin:0 0 6px;padding-left:18px;}
-.about-body li{font-size:13.5px;color:var(--ink-2);margin-bottom:6px;line-height:1.5;}
-.about-body code{font-family:var(--font-mono);font-size:12px;background:var(--lc-sidebar);border:1px solid var(--lc-line);border-radius:var(--r-xs);padding:1px 5px;color:var(--accent);}
 .legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
 </style>
 </head>
@@ -391,45 +380,6 @@ textarea.lc-input{resize:vertical;min-height:60px;}
 
   <div class="lc-root" id="lcRoot"></div>
 
-  <details class="about">
-    <summary>▸ What this page does (actions &amp; data flow)</summary>
-    <div class="about-body">
-      <h4>Inner sections (the layout)</h4>
-      <ul>
-        <li><b>Server rail</b> (far left) — toggles between the Server (channels) view and Direct Messages view. The "DM" button and the workspace-initials button switch <code>mode ∈ {server, dm}</code>.</li>
-        <li><b>Sidebar</b> — in <i>server</i> mode: <code>ServerSidebar</code> (collapsible categories + public/private/announcement channels, unread dots + mention badges, admin "+ create channel" / "trash delete"). In <i>dm</i> mode: <code>DirectSidebar</code> (existing DM/group rooms + a "Members" list to start a new DM).</li>
-        <li><b>Chat area</b> (<code>ChatArea</code>) — header (channel icon + title + topic + E2EE badge + search + pins + members toggle), the message list (day dividers, NEW-MESSAGES divider, grouped messages, reply refs, reactions, tagged-initiative chips, GIF/sticker/attachments), the typing indicator, and the composer.</li>
-        <li><b>Member list</b> (<code>MemberList</code>, channels only) — presence groups Online / Offline, owner 👑 crown, click → profile card.</li>
-      </ul>
-
-      <h4>Key buttons → what they trigger</h4>
-      <ul>
-        <li><b>Select channel / DM</b> → <code>openChannel</code>/<code>openRoom</code> → <code>GET /api/livechat/messages?scope&amp;parent_id&amp;limit=80</code> (livechatApi <code>listMessages</code>) + marks read via <code>POST /api/livechat/messages-read</code>.</li>
-        <li><b>Send</b> (Enter / send button) → optimistic append + <code>POST /api/livechat/messages</code> (<code>sendMessage</code>); the real-time copy arrives back over <code>/api/livechat/ws</code> and replaces the optimistic temp by nonce.</li>
-        <li><b>Add reaction</b> (hover toolbar / picker) → <code>POST /api/livechat/messages/{id}/react</code> / <code>…/unreact</code> (<code>addReaction</code>/<code>removeReaction</code>).</li>
-        <li><b>Reply / Edit / Delete / Pin / Forward</b> → <code>POST …/edit</code>, <code>DELETE …</code>, <code>POST …/pin</code>; Forward opens <code>ForwardModal</code> (2+ people creates a group via <code>POST /api/livechat/groups</code>).</li>
-        <li><b>Pins</b> → <code>GET /api/livechat/pins</code> (<code>listPins</code>); <b>Search</b> → <code>GET /api/livechat/search</code> (<code>searchMessages</code>).</li>
-        <li><b>Create channel</b> (admin +) → <code>CreateChannelModal</code> → <code>POST /api/livechat/channels</code> (<code>createChannel</code>; private channels carry member_ids).</li>
-        <li><b>New conversation</b> (DM +) → <code>NewConversationModal</code> → 1 person = <code>POST /api/livechat/dm</code> (<code>openDM</code>); 2+ = <code>POST /api/livechat/groups</code> (<code>createGroup</code>).</li>
-        <li><b>Members toggle</b> → local <code>membersOpen</code> state (shows/hides MemberList).</li>
-        <li><b>Composer extras</b> — "+" attach → <code>POST /api/livechat/upload</code> (<code>uploadFile</code>); 🙂 → <code>ExpressionPicker</code> (Emoji / GIF via <code>GET /api/livechat/gifs</code> / Stickers); <code>/initiatives</code> slash command → tag the message to an initiative (AI-organized chat signal).</li>
-      </ul>
-
-      <h4>Data sources</h4>
-      <ul>
-        <li><code>lib/livechatApi.js</code> — REST: <code>bootstrap</code>, <code>listMessages</code>, <code>sendMessage</code>, <code>editMessage</code>, <code>deleteMessage</code>, <code>pinMessage</code>, <code>addReaction</code>/<code>removeReaction</code>, <code>listPins</code>, <code>searchMessages</code>, <code>createChannel</code>/<code>deleteChannel</code>, <code>openDM</code>/<code>createGroup</code>, <code>getUnread</code>/<code>markRead</code>, <code>uploadFile</code>, <code>searchGifs</code>, <code>registerDevice</code>/<code>getDevices</code> (E2EE).</li>
-        <li><code>lib/livechatSocket.js</code> — native WebSocket <code>/api/livechat/ws</code> (events: <code>message</code>, <code>message_update</code>/<code>delete</code>, <code>reaction</code>, <code>typing</code>, <code>presence</code>, <code>read</code>, <code>channel_*</code>/<code>category_*</code>/<code>room_*</code>); reconnect + heartbeat + outbox.</li>
-        <li><code>lib/presence.js</code> (status mirrored from the MasterPanel), <code>lib/notifications.js</code> (off-view DM/mention toasts, DND-aware), <code>lib/e2ee.js</code> (Web-Crypto ECDH+AES-GCM for secret 1:1 DMs), <code>lib/initiativesApi.js</code> (the composer's tag picker), <code>lib/userProfile.js</code> (profile cards).</li>
-      </ul>
-
-      <h4>Realtime / encryption notes</h4>
-      <ul>
-        <li>Live delivery = a single uvicorn-worker in-process WebSocket manager (no external broker). The WS authenticates its own handshake from the <code>atmos_session</code> cookie + an Origin allowlist (CSWSH defense).</li>
-        <li>At-rest: <code>lc_messages.content</code> is AES-256-GCM encrypted (<code>lc1:</code> envelope). Per-workspace ArcadeDB <code>lc_*</code> doc types, no indexes.</li>
-        <li>Opt-in true E2EE for 1:1 DMs (server stores only <code>e2e:</code> ciphertext); a locked message shows "🔒 Encrypted message — your device can't read it."</li>
-      </ul>
-    </div>
-  </details>
 </div>
 
 <div class="toast-host" id="toastHost"></div>

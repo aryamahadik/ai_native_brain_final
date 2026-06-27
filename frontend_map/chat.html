@@ -374,17 +374,6 @@ html,body{height:100%;}
 .demo-lane{border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink-2);font-size:12px;font-weight:600;border-radius:var(--r-pill);padding:4px 11px;}
 .demo-lane:hover{border-color:var(--accent);color:var(--accent);}
 
-/* what-this-does panel */
-.wtd{max-width:980px;margin:24px auto 60px;padding:0 20px;}
-.wtd details{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);overflow:hidden;}
-.wtd summary{cursor:pointer;list-style:none;padding:14px 18px;font-family:var(--font-display);font-weight:600;font-size:16px;display:flex;align-items:center;gap:10px;}
-.wtd summary::-webkit-details-marker{display:none;}
-.wtd summary .ey{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-weak-line);border-radius:var(--r-pill);padding:2px 9px;}
-.wtd-body{padding:0 18px 20px;font-size:13.5px;line-height:1.65;color:var(--ink-2);}
-.wtd-body h4{font-family:var(--font-display);font-size:14px;margin:16px 0 6px;color:var(--ink);}
-.wtd-body code{font-family:var(--font-mono);font-size:12px;background:var(--canvas);border:1px solid var(--hairline);padding:1px 5px;border-radius:var(--r-xs);color:var(--accent);}
-.wtd-body ul{margin:4px 0 10px;padding-left:18px;}.wtd-body li{margin:4px 0;}
-.wtd-body .ep{font-family:var(--font-mono);font-size:11.5px;color:var(--success);}
 .scrollwrap{height:calc(100vh - 30px);overflow-y:auto;}
 </style>
 </head>
@@ -452,56 +441,6 @@ html,body{height:100%;}
     <!-- composer is appended here by JS -->
     <div id="composerHost"></div>
   </main>
-</div>
-
-<!-- WHAT THIS PAGE DOES -->
-<div class="wtd">
-  <details>
-    <summary><span class="ey">Docs</span> What this page does (actions &amp; data flow)</summary>
-    <div class="wtd-body">
-      <p>The flagship <b>Chat (AI workspace)</b> — a Claude-style multi-lane AI assistant over the user's 18 connected SaaS tools. One chat turn is dynamically routed by a pure-LLM router into one of several lanes, each streaming a live "thinking" timeline before the grounded answer.</p>
-
-      <h4>Inner sections / components</h4>
-      <ul>
-        <li><b>Thread panel</b> (<code>ChatThreadPanel.js</code>) — left rail: New chat, search-filter, Recents list, per-thread ⋯ menu (Rename / Delete), collapse toggle.</li>
-        <li><b>Conversation view</b> (<code>ChatView.js</code>) — user bubbles (with ✎ edit-resend) + assistant turns. Each assistant turn renders a master <b>ThinkingBlock</b> (shimmer "Thinking…" → "Thought for Xs · &lt;lane&gt;") whose body is the router-thought → tool timeline (step icons, web-source cards, code chips, deep-research plan) → reasoning. Below: the answer (markdown + citations + tables), embedded <b>dashboard widgets</b> (sandboxed iframe), <b>elicit option cards</b>, and the action toolbar (copy · 👍/👎 · regenerate · Generate initiative · <b>N sources</b> pill → right-side Sources panel).</li>
-        <li><b>Composer</b> (in <code>ChatView.js</code>) — model picker (GPT-OSS / GLM / Kimi / Gemini / MiniMax / Step) with per-model thinking/effort controls, the <code>+</code> tools menu (Attach file · force-lane Investigation/Lookup/Web · Deep research · AI Web scraping), the <code>/</code> slash-command palette, selected-tool chips, the <b>ContextMeter</b> ring, and Send/Stop.</li>
-        <li><b>ScrapeDock</b> (<code>ScrapeDock.js</code>) — a fixed background-task chip + right-docked live scrape panel.</li>
-        <li><b>ContextMeter</b> (<code>ContextMeter.js</code>) — context-window ring → popover with Usage breakdown and the Prompts tab.</li>
-      </ul>
-
-      <h4>Key buttons → what each triggers</h4>
-      <ul>
-        <li><b>New chat</b> → <span class="ep">POST /api/chat/threads</span> creates an empty thread; the first turn auto-names it.</li>
-        <li><b>Send</b> → router decides the lane, then <span class="ep">POST /api/chat/complete (SSE)</span> for chat/lookup/web (streams <code>route_thought</code> → <code>reasoning</code> → <code>step</code> → <code>content</code> → <code>widget</code>/<code>elicit</code>) OR escalates to <span class="ep">POST /api/investigate (SSE)</span> (the RJR R0→R11 pipeline) when routed to investigation.</li>
-        <li><b>Model picker</b> → sets the model for the next turn (ids match server <code>CHAT_MODELS</code>); thinking/effort flow as request params.</li>
-        <li><b>/slash palette</b> → attaches a one-shot directive chip: <code>/investigate /lookup /web</code> force the lane, <code>/scrape</code> the scrape flow, <code>/research</code> deep web research, <code>/initiatives</code> prefixes the query, <code>/help</code> sends a canned message.</li>
-        <li><b>+ menu lanes / Deep research / AI Web scraping</b> → force the router's lane (one at a time) past the auto-router; shown as a tool chip.</li>
-        <li><b>Scrape config wizard</b> (elicit cards) → pages → intensity → then the paid-source Include/Skip card → <span class="ep">POST /api/webscrape/start</span>.</li>
-        <li><b>N sources pill</b> → opens the right Sources panel listing every web page the turn used; cards link out.</li>
-        <li><b>Generate initiative</b> → <span class="ep">POST /api/initiatives (from investigation case-file)</span>.</li>
-        <li><b>⋯ Rename / Delete</b> → <span class="ep">POST /api/chat/threads/{id}/rename</span> · <span class="ep">DELETE /api/chat/threads/{id}</span>.</li>
-      </ul>
-
-      <h4>Data sources</h4>
-      <ul>
-        <li><code>lib/chatThreadsApi.js</code> — list / create / rename / delete threads, lazy-load messages (<span class="ep">/api/chat/threads*</span>).</li>
-        <li><code>lib/chatComplete.js</code> → <span class="ep">POST /api/chat/complete</span> (SSE streaming chat/lookup/web/agent; the router lives server-side in <code>_route_chat_turn</code>).</li>
-        <li><code>lib/investigateStream.js</code> → <span class="ep">POST /api/investigate</span> (SSE RJR investigation; spawns <code>brain.read.investigate_all</code>).</li>
-        <li><code>lib/chatMeta.js</code> → <span class="ep">/api/chat/tokens</span> + <span class="ep">/api/chat/prompts</span> (the ContextMeter).</li>
-        <li><code>lib/chatFiles.js</code> → <span class="ep">POST /api/chat/extract</span> (attachment OCR/extraction — PP-OCRv5 / Kreuzberg).</li>
-        <li><code>lib/chatModels.js</code> — the model catalog (GPT-OSS 120B, GLM 5.1, Kimi K2.6, Gemini 3.1 Flash Lite, MiniMax M3, Step 3.7 Flash).</li>
-        <li>KG tools served by the resident <code>brain/read/kg_worker.py</code> (kg_count / kg_breakdown / kg_sample / classify) for the lookup lane.</li>
-      </ul>
-
-      <h4>Graphs / visualizations</h4>
-      <ul>
-        <li><b>Embedded dashboard widget</b> — model-authored KPI tiles + horizontal bar chart + table, rendered in a sandboxed iframe (here hand-rolled inline SVG bars).</li>
-        <li><b>Investigation charts</b> — the answer's <code>[[CHART:key]]</code> markers expand to <code>VizPanel</code> timelines / force-graph / impact / hypotheses (here a mini SVG impact bar + node graph).</li>
-        <li><b>ContextMeter</b> — a stroke-dasharray SVG ring + a segmented usage bar.</li>
-      </ul>
-    </div>
-  </details>
 </div>
 
 <!-- Scrape dock chip (appears during a demo scrape run) -->
@@ -634,6 +573,114 @@ function scrapeWizardTurn(){
       { id:'intensity', prompt:'Scrape intensity?', options:[{label:'Low'},{label:'Medium'},{label:'High'}] },
     ] } };
 }
+
+/* ---- dynamic turn builders: derive the reasoning steps from the user's actual question ---- */
+/* deterministic per-text so the same question reproduces the same trace, different questions differ */
+function seed(text){ let h=2166136261>>>0; const s=String(text||''); for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
+function pick(text,lo,hi){ return lo+(seed(text)%(hi-lo+1)); }
+function topicOf(text){
+  let t=String(text||'').trim().replace(/\s+/g,' ');
+  [
+    /^(can|could|would|should|please|hey|hi)\s+(you\s+)?/i,
+    /^why\s+(are|is|did|do|does|has|have|was|were|aren'?t|isn'?t)\s+/i,
+    /^how\s+(many|much)\s+/i,
+    /^what('?s| is| are| was| were)\s+/i,
+    /^(the\s+)?(latest|news|update|status)\s+(on|about|for|of)\s+/i,
+    /^(tell|show|give)\s+me\s+(about\s+)?/i,
+    /^(search|look\s*up|find|get)\s+(the\s+web\s+)?(for\s+|me\s+)?/i,
+    /^visuali[sz]e\s+/i,
+  ].forEach(rx=>{ t=t.replace(rx,''); });
+  t=t.replace(/[?.!]+$/,'').replace(/\s+(are|is)\s+there$/i,'').trim();
+  return t||String(text||'').trim()||'your question';
+}
+function topicTitle(text){ return topicOf(text).split(' ').slice(0,4).map(w=>w?w[0].toUpperCase()+w.slice(1):w).join(' '); }
+function pickIntegration(text){
+  const t=String(text||'').toLowerCase();
+  const map=[
+    {id:'zendesk',label:'Zendesk',entity:'tickets',dim:'Status',rx:/zendesk|support ticket|support|complaint|csat|escalation|ticket/},
+    {id:'jira',label:'Jira',entity:'issues',dim:'Priority',rx:/jira|issue|bug|sprint|backlog|story|epic/},
+    {id:'stripe',label:'Stripe',entity:'charges',dim:'Status',rx:/stripe|charge|payment|dispute|refund|invoice|payout|mrr|revenue/},
+    {id:'mixpanel',label:'Mixpanel',entity:'events',dim:'Event',rx:/mixpanel|funnel|checkout|signup|conversion|retention|event|activation/},
+    {id:'slack',label:'Slack',entity:'messages',dim:'Channel',rx:/slack|message|thread|channel|dm/},
+    {id:'notion',label:'Notion',entity:'pages',dim:'Workspace',rx:/notion|doc|page|wiki|spec/},
+  ];
+  for(const m of map) if(m.rx.test(t)) return m;
+  return map[0];
+}
+function subQuestions(text){ const t=topicOf(text); return ['What changed around “'+t+'”?','What is the measured impact of '+t+'?','Which signals correlate in time with '+t+'?']; }
+function srcsFor(q){
+  const bank=[
+    {domain:'docs.stripe.com',title:'Official documentation'},{domain:'stackoverflow.com',title:'Stack Overflow'},
+    {domain:'github.com',title:'GitHub issue'},{domain:'news.ycombinator.com',title:'Hacker News'},
+    {domain:'reddit.com',title:'Reddit discussion'},{domain:'arxiv.org',title:'Research paper'},{domain:'martinfowler.com',title:'Engineering blog'},
+  ];
+  const out=[], base=seed(q), short=String(q).slice(0,46);
+  for(let i=0;i<3;i++){ const p=bank[(base+i*3)%bank.length]; out.push({url:'https://'+p.domain,domain:p.domain,favicon:favicon(p.domain),title:p.title+' — '+short}); }
+  return out;
+}
+function chatTurn(text){ const t=topicOf(text); return { id:'c'+Date.now(), role:'assistant', streaming:false, thinkMs:2200+pick(text,300,2400),
+  routeThought:'Builds on the conversation and needs no fresh data → route = chat. Answering “'+t+'” from context, no tool.',
+  reasoning:'No new data required — composing the answer to “'+t+'” from what’s already in this thread.',
+  text:'In short, on **'+t+'**: here’s the answer composed from the current thread context — no lookup or web call was needed.' }; }
+function lookupTurn(text){ const t=topicOf(text), ig=pickIntegration(text), total=pick(text,60,320), open=Math.max(4,Math.round(total*(0.3+pick(text,0,40)/100)));
+  const a=Math.round(open*0.18), b=Math.round(open*0.34), c=Math.round(open*0.30), d=Math.max(0,open-a-b-c);
+  return { id:'k'+Date.now(), role:'assistant', streaming:false, thinkMs:3800+pick(text,400,2600),
+    routeThought:'A scoped count/breakdown over your connected data → route = lookup. Single stream ('+ig.label+'), deterministic path.',
+    lookupSteps:[
+      {kind:'scope', title:'Scoped to '+ig.label+' · '+ig.entity, detail:'field_index discovered the ('+ig.id+', '+ig.entity+') schema'},
+      {kind:'search', title:'Filtered '+ig.entity+' for “'+t+'”', detail:'compile_filters → '+pick(text,120,1400)+' candidate rows'},
+      {kind:'count', title:'Counted matches', detail:'grouped by '+ig.dim.toLowerCase()},
+    ],
+    text:'You have **'+total+'** '+ig.label+' '+ig.entity+', of which **'+open+'** match “'+t+'”.\n\n| '+ig.dim+' | Count |\n|---|---|\n| Highest | '+a+' |\n| High | '+b+' |\n| Medium | '+c+' |\n| Low | '+d+' |\n\nSource: `kg_count` over `('+ig.id+', '+ig.entity+')` — every number carries its filter recipe.' }; }
+function webTurn(text){ const t=topicOf(text), q=topicTitle(text)+' best practices', s0=srcsFor(t)[0];
+  return { id:'w'+Date.now(), role:'assistant', streaming:false, thinkMs:9000+pick(text,2000,9000),
+    routeThought:'Needs current external facts not in your data → route = web. Searching the public web, then reading the strongest sources.',
+    reasoning:'Cross-checked the top sources for “'+t+'”; the consensus is consistent.',
+    lookupSteps:[
+      {kind:'web_query', query:q, sources:srcsFor(q)},
+      {kind:'web_read', url:'https://'+s0.domain, domain:s0.domain, favicon:favicon(s0.domain), detail:topicTitle(text)+' — overview'},
+      {kind:'web_factcheck', title:'Cross-checked claims against '+pick(text,2,4)+' sources'},
+    ],
+    text:'Here’s what the current web says about **'+t+'**. The strongest sources agree on the core points <span class="cite">[1]</span>, with one caveat worth verifying against your own setup <span class="cite">[2]</span>.' }; }
+function deepTurn(text){ const t=topicOf(text), subs=subQuestions(text);
+  return { id:'d'+Date.now(), role:'assistant', streaming:false, thinkMs:24000+pick(text,4000,16000),
+    routeThought:'Broad question needing many external sources → route = web (deep research). Decomposing “'+t+'” into sub-questions, then fanning out searches.',
+    reasoning:'Ran parallel searches per sub-question, read the strongest sources, distilled grounded findings, then synthesized.',
+    lookupSteps:[
+      {kind:'deep_plan', title:'Planned '+subs.length+' sub-questions', detail:subs.join('  ·  ')},
+      {kind:'web_query', query:subs[0], sources:srcsFor(subs[0])},
+      {kind:'deep_finding', title:'Finding · '+topicTitle(text)+' — primary signal identified'},
+      {kind:'web_query', query:subs[1], sources:srcsFor(subs[1])},
+      {kind:'deep_finding', title:'Finding · impact quantified across sources'},
+      {kind:'web_factcheck', title:'Cross-checked findings across all sources'},
+    ],
+    text:'**Deep research on '+t+'.** Synthesizing across '+subs.length+' sub-questions and the sources read: the evidence converges on a clear answer <span class="cite">[1]</span>, with supporting detail on impact <span class="cite">[2]</span> and timing <span class="cite">[3]</span>.' }; }
+function investigationTurn(text){ const t=topicOf(text), cand=pick(text,60,240), surv=pick(text,12,52);
+  return { id:'i'+Date.now(), role:'assistant', kind:'investigation', streaming:false, thinkMs:42000+pick(text,4000,14000),
+    routeThought:'A causal “why” about “'+t+'” over your connected data → route = investigation. Decompose, scope, recall, then ground hypotheses.',
+    reasoning:'Scoped to the most relevant topic cluster for “'+t+'”, ran Personalized PageRank from the anchors, and bounded the incident subgraph before hypothesizing.',
+    stages:[
+      {stage:'router', name:'R0 · Router', t:1, detail:'classified “'+t+'” as INVESTIGATION'},
+      {stage:'decompose', name:'R1 · Decompose', t:4, detail:subQuestions(text).length+' sub-questions'},
+      {stage:'scope', name:'R2/R3 · Scope', t:9, detail:'top topic: '+topicTitle(text)},
+      {stage:'recall', name:'R4 · PPR recall', t:18, detail:cand+' candidate nodes'},
+      {stage:'jury', name:'R5 · Node-Jury', t:30, detail:surv+' grounded survivors'},
+      {stage:'hypothesize', name:'R8 · Hypothesize', t:44, detail:'leading hypothesis ranked & ref-validated'},
+      {stage:'synthesize', name:'R10 · Synthesis', t:52, detail:'cited case file'},
+    ],
+    result:{ route:'investigation', confidence:'medium',
+      answer:'The most likely driver of **'+t+'** is a change that is `TEMPORAL_NEAR` the observed shift, corroborated by '+surv+' grounded signals across your integrations. <span class="cite">[1]</span>\n\nCausality here is a **hypothesis** (NLI-capped at *medium*) — the data shows correlation in time and shared entities, not a stored cause-effect fact. <span class="cite">[2]</span>' } }; }
+function widgetTurn(text){ const t=topicOf(text), ig=pickIntegration(text), ok=pick(text,30,80), bad=pick(text,5,30), other=pick(text,1,8);
+  return { id:'g'+Date.now(), role:'assistant', streaming:false, thinkMs:4200+pick(text,400,2400),
+    routeThought:'A “visualize / dashboard” request → route = agent (only it can render show_widget).',
+    lookupSteps:[
+      {kind:'scope', title:'Classified '+ig.label+' '+ig.entity+' by '+ig.dim.toLowerCase()},
+      {kind:'count', title:'Built dashboard spec', detail:ok+' ok · '+bad+' failed'},
+    ],
+    text:'Here’s a dashboard for **'+t+'**:',
+    widget:{ id:'wg'+seed(text), title:topicTitle(text)+' · '+ig.label,
+      kpis:[{label:'Total',value:String(ok+bad+other)},{label:'OK',value:String(ok),tone:'ok'},{label:'Failed',value:String(bad),tone:'bad'},{label:'Rate',value:Math.round(ok/(ok+bad)*100)+'%'}],
+      bars:[{label:'ok',value:ok,tone:'ok'},{label:'failed',value:bad,tone:'bad'},{label:'other',value:other,tone:'warn'}] } }; }
 
 /* ============================ HELPERS ============================ */
 function $(s,r){ return (r||document).querySelector(s); }
@@ -813,18 +860,20 @@ function renderThinking(m,opts){
   box.appendChild(head); box.appendChild(body);
   return box;
 }
+const RJR_ICONS={ router:'branch', decompose:'split', scope:'funnel', recall:'nodes', jury:'check', hypothesize:'spark', synthesize:'doc' };
+function rjrIcon(s){ if(s.stage&&RJR_ICONS[s.stage])return RJR_ICONS[s.stage]; const n=(s.name||'').toLowerCase(); if(/router|r0/.test(n))return 'branch'; if(/decompos|r1/.test(n))return 'split'; if(/scope|r2|r3/.test(n))return 'funnel'; if(/recall|ppr|r4/.test(n))return 'nodes'; if(/jury|r5|r6|r7/.test(n))return 'check'; if(/hypoth|debate|r8|r9/.test(n))return 'spark'; if(/synth|r10|r11/.test(n))return 'doc'; return 'nodes'; }
 function renderRjrTimeline(stages){
   const ol=el('ol','cw-steps');
   stages.forEach(s=>{
     const li=el('li','cw-step');
-    li.innerHTML='<span class="cw-step-ico-wrap"><svg class="cw-step-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="4" cy="5" r="1.5"/><circle cx="12" cy="4" r="1.5"/><circle cx="9" cy="12" r="1.5"/><path d="m5.4 5.6 5 4.9M5.6 4.7l4.9-.9"/></svg></span>'+
+    li.innerHTML='<span class="cw-step-ico-wrap"><svg class="cw-step-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">'+(STEP_PATHS[rjrIcon(s)]||STEP_PATHS.nodes)+'</svg></span>'+
       '<div class="cw-step-body"><span class="cw-step-title">'+esc(s.name)+'</span>'+(s.detail?'<span class="cw-step-detail">'+esc(s.detail)+'</span>':'')+'</div>';
     ol.appendChild(li);
   });
   return ol;
 }
-const STEP_PATHS={ search:'<circle cx="7" cy="7" r="4.3"/><path d="m13 13-2.8-2.8"/>', doc:'<path d="M4 2.5h4.8L12 5.7V13a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 4 13z"/><path d="M8.6 2.6V6H12"/>', funnel:'<path d="M2.5 3.5h11l-4.2 5v3.6l-2.6 1.3V8.5z"/>', count:'<path d="M3 13V8.5M7 13V4M11 13v-3"/>', check:'<path d="m3.5 8.4 3 3 6-6.3"/>', list:'<path d="M5.5 4.5h7.5M5.5 8h7.5M5.5 11.5h7.5"/>', dot:'<circle cx="8" cy="8" r="2.3"/>' };
-function stepIcon(s){ const k=s.kind||''; if(k==='web_query'||k==='web_sources')return 'search'; if(k==='web_read')return 'doc'; if(k==='deep_plan')return 'list'; if(k==='web_factcheck')return 'check'; const t=(s.title||'').toLowerCase(); if(/scop|filter|select/.test(t))return 'funnel'; if(/count|break|retriev/.test(t))return 'count'; if(/search|plan/.test(t))return 'search'; return 'dot'; }
+const STEP_PATHS={ search:'<circle cx="7" cy="7" r="4.3"/><path d="m13 13-2.8-2.8"/>', doc:'<path d="M4 2.5h4.8L12 5.7V13a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 4 13z"/><path d="M8.6 2.6V6H12"/>', funnel:'<path d="M2.5 3.5h11l-4.2 5v3.6l-2.6 1.3V8.5z"/>', count:'<path d="M3 13V8.5M7 13V4M11 13v-3"/>', check:'<path d="m3.5 8.4 3 3 6-6.3"/>', list:'<path d="M5.5 4.5h7.5M5.5 8h7.5M5.5 11.5h7.5"/>', dot:'<circle cx="8" cy="8" r="2.3"/>', spark:'<path d="M8 2.4 9.3 6.7 13.6 8 9.3 9.3 8 13.6 6.7 9.3 2.4 8 6.7 6.7z"/>', nodes:'<circle cx="4" cy="5" r="1.5"/><circle cx="12" cy="4" r="1.5"/><circle cx="9" cy="12" r="1.5"/><path d="m5.4 5.6 5 4.9M5.6 4.7 10.5 3.8"/>', branch:'<circle cx="4" cy="4" r="1.5"/><circle cx="4" cy="12" r="1.5"/><circle cx="12" cy="8" r="1.5"/><path d="M5.4 4.6Q9 5.4 10.6 7.2M5.4 11.4Q9 10.6 10.6 8.8"/>', split:'<path d="M2.5 8h3M5.5 8 12 4M5.5 8H12M5.5 8 12 12"/>' };
+function stepIcon(s){ const k=s.kind||''; const byKind={web_query:'search',web_sources:'search',web_read:'doc',web_factcheck:'check',deep_plan:'list',deep_query:'search',deep_finding:'spark',scope:'funnel',search:'search',count:'count',breakdown:'count',classify:'list'}; if(byKind[k])return byKind[k]; const t=(s.title||'').toLowerCase(); if(/scop|filter|select/.test(t))return 'funnel'; if(/count|break|retriev|tally/.test(t))return 'count'; if(/finding|insight/.test(t))return 'spark'; if(/read|page/.test(t))return 'doc'; if(/check|verif|cross/.test(t))return 'check'; if(/search|plan|quer/.test(t))return 'search'; return 'dot'; }
 function renderTimeline(steps){
   const ol=el('ol','cw-steps');
   steps.forEach(s=>{
@@ -1211,29 +1260,35 @@ function sendTurn(text, lane, deep){
   // record the user message
   th.messages.push({ id:'u'+Date.now(), role:'user', text });
   if(th.title==='New chat'){ th.title=text.slice(0,40); renderThreads(); }
-  // pick the demo turn for the routed/forced lane
-  let turn;
-  if(lane==='scrape'){ turn=scrapeWizardTurn(); }
-  else if(lane==='investigation' || /^why\b/i.test(text)){ const inv=investigationDemo(); turn=inv[1]; turn.id='i'+Date.now(); }
-  else if(lane==='lookup' || /how many|count/i.test(text)){ const lk=lookupDemo(); turn=lk[1]; turn.id='k'+Date.now(); }
-  else if(lane==='web' || /search the web|web search/i.test(text)){ turn=webDemoTurn(); }
-  else if(/dashboard|visuali|chart|show me/i.test(text)){ turn=widgetDemoTurn(); }
-  else { turn=chatDemoTurn(); }
+  // build a turn whose reasoning steps derive from THIS question (not canned)
+  const turn=buildTurn(text, lane, deep);
   busy=true; renderConversation();
   // simulate a brief stream
-  setTimeout(()=>{ busy=false; th.messages.push(turn); renderConversation(); toast(lane==='auto'?'Routed by the LLM router → '+(turn.kind==='investigation'?'investigation':turn.lookupSteps?'tool lane':'chat'):'Forced lane → '+lane); },900);
+  setTimeout(()=>{ busy=false; th.messages.push(turn); renderConversation(); toast(lane==='auto'?'Routed by the LLM router → '+routedLane(turn):'Forced lane → '+(deep?'deep research':lane)); },900);
 }
+/* resolve a forced/auto lane to a question-derived turn */
+function buildTurn(text, lane, deep){
+  if(lane==='scrape') return scrapeWizardTurn();
+  if(deep) return deepTurn(text);
+  if(lane==='investigation') return investigationTurn(text);
+  if(lane==='lookup') return lookupTurn(text);
+  if(lane==='web') return webTurn(text);
+  if(lane==='widget') return widgetTurn(text);
+  // auto: route by intent in the user's text
+  if(/^\s*why\b|root cause|because|caused|driving|drop(ped|ping)?|spike|regress/i.test(text)) return investigationTurn(text);
+  if(/dashboard|visuali[sz]e|chart|graph it|plot/i.test(text)) return widgetTurn(text);
+  if(/how many|count|number of|break\s?down|list (all|the|every)|total/i.test(text)) return lookupTurn(text);
+  if(/search|latest|news|current|online|google|web\b|docs?\b/i.test(text)) return webTurn(text);
+  return chatTurn(text);
+}
+function routedLane(turn){ if(turn.kind==='investigation')return 'investigation'; if(turn.elicit)return 'scrape'; if(turn.widget)return 'dashboard'; const k=(turn.lookupSteps||[]).map(s=>s.kind||'').join(','); if(/deep/.test(k))return 'deep research'; if(/web/.test(k))return 'web'; if(turn.lookupSteps)return 'lookup'; return 'chat'; }
 
-/* demo lane buttons (top) */
+/* demo lane buttons (top) — each opens with a sample question, then runs the SAME question-derived builders */
+const DEMO_SAMPLES={ chat:'Summarize that in short.', lookup:'How many open Jira tickets are there?', web:'Search the web for Stripe Radar best practices.', deep:'Compare vector databases for our RAG workload.', investigation:'Why are checkouts dropping?', scrape:'Scrape jiffy.com shirt reviews.', widget:'Visualize Stripe charges by status as a dashboard.' };
 function demoLane(lane){
   const th=activeThread()||(()=>{ newThread(); return activeThread(); })();
-  let userText, turn;
-  if(lane==='chat'){ userText='Summarize that in short.'; turn=chatDemoTurn(); }
-  else if(lane==='lookup'){ userText='How many open Jira tickets are there?'; const lk=lookupDemo(); turn=lk[1]; turn.id='k'+Date.now(); }
-  else if(lane==='web'){ userText='Search the web for Stripe Radar best practices.'; turn=webDemoTurn(); }
-  else if(lane==='investigation'){ userText='Why are checkouts dropping?'; const inv=investigationDemo(); turn=inv[1]; turn.id='i'+Date.now(); }
-  else if(lane==='scrape'){ userText='Scrape jiffy.com shirt reviews.'; turn=scrapeWizardTurn(); }
-  else if(lane==='widget'){ userText='Visualize Stripe charges by status as a dashboard.'; turn=widgetDemoTurn(); }
+  const userText=DEMO_SAMPLES[lane]||'Show me an example.';
+  const turn=buildTurn(userText, lane==='scrape'?'scrape':(lane==='deep'?'auto':lane), lane==='deep');
   th.messages.push({ id:'u'+Date.now(), role:'user', text:userText });
   if(th.title==='New chat'){ th.title=userText.slice(0,40); renderThreads(); }
   th.messages.push(turn);

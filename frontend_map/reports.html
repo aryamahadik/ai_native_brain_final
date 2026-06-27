@@ -140,16 +140,6 @@ button{font-family:inherit;cursor:pointer;}
 .report-appendix-body{margin-top:18px;}
 /* chart block */
 .chartbox{padding:6px 0;}
-.foot{max-width:840px;margin:10px auto 60px;padding:0 28px;}
-details.about{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
-details.about summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--t-sm);list-style:none;display:flex;align-items:center;gap:8px;}
-details.about summary::-webkit-details-marker{display:none;}
-details.about summary::before{content:"▸";color:var(--ink-4);}
-details.about[open] summary::before{content:"▾";}
-.about-body{padding:4px 18px 18px;font-size:var(--t-sm);color:var(--ink-2);line-height:1.6;}
-.about-body h4{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:16px 0 6px;}
-.about-body code{font-family:var(--font-mono);font-size:12px;background:var(--pearl);padding:1px 5px;border-radius:3px;color:var(--accent);}
-.about-body ul{margin:4px 0;padding-left:18px;}.about-body li{margin:4px 0;}
 /* citation panel */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s;z-index:var(--z-modal);}
 .scrim.on{opacity:1;pointer-events:auto;}
@@ -177,32 +167,6 @@ details.about[open] summary::before{content:"▾";}
 
 <!-- ============ ReportView reproduction ============ -->
 <div class="report-view" data-archetype="root_cause" id="reportView"></div>
-
-<div class="foot">
-  <details class="about">
-    <summary>What this page does (actions &amp; data flow)</summary>
-    <div class="about-body">
-      <p><b>Status:</b> <span class="fn-note">PLACEHOLDER + ReportView</span> The <code>reports</code> nav id has no dedicated component in <code>app/page.js</code> (generic <code>placeholder-page</code>). The body here reproduces <code>components/report/ReportView.js</code> + <code>SectionBlock.js</code>, which the app DOES use inside investigations to render the cited case-file report.</p>
-      <h4>ReportView structure (faithful)</h4>
-      <ul>
-        <li><b>LEAD sections</b> (<code>LEAD_IDS</code> = verdict / kpis / impact) render always-open with no accordion chrome (<code>forceOpen</code>).</li>
-        <li><b>BREAKDOWN</b> — every other section is tucked behind ONE quiet toggle: <i>"Show the full breakdown"</i> (<code>report-appendix-toggle</code>, <code>setShowBreakdown</code>).</li>
-        <li><b>SectionBlock</b> — each section shows a confidence pill, reason caption, provenance chips, a content-count label, and section actions; <code>layer 2/3</code> + the <code>timeline</code> are collapsible accordions (chevron header, collapsed by default).</li>
-        <li><b>Block registry</b> — <code>prose · kpi_row · timeline · chart · causal_chain · evidence_table · ruled_out · caveats · actions · coverage_strip</code>; <code>chart</code> is lazy-loaded.</li>
-      </ul>
-      <h4>Key controls</h4>
-      <ul>
-        <li><b>Show / hide full breakdown</b> → toggles the appendix (LEAD stays; breakdown sections reveal).</li>
-        <li><b>Section accordion chevrons</b> → expand/collapse a layer-2/3 or timeline section.</li>
-        <li><b>[n] citations</b> → call <code>onOpenCitation(node_id, ref)</code> → opens the CitationDetailPanel with the verbatim evidence span + source node (re-grounding). Here it opens a mock side panel.</li>
-        <li><b>Section actions</b> (Export / Create initiative / Dismiss) → non-functional stubs in the real app (<code>handleAction = no-op</code>); toast here.</li>
-      </ul>
-      <h4>Data sources</h4>
-      <ul><li>The <code>report</code> spec is built by the read path (<code>brain/read/</code>, R10 cited synthesis) and streamed via <code>POST /api/investigate</code> (SSE) into <code>components/Investigation.js</code>, which mounts <code>&lt;ReportView report=… onOpenCitation=… /&gt;</code>. No dedicated Reports endpoint exists yet.</li></ul>
-      <h4>Graphs</h4><ul><li><code>ChartBlock</code> (recharts in-app) — here recreated as hand-rolled inline SVG bar + donut for the "Measured impact" section. Coverage strip = 18-cell grid.</li></ul>
-    </div>
-  </details>
-</div>
 
 <div class="scrim" id="scrim"></div>
 <aside class="cpanel" id="cpanel">

@@ -435,18 +435,6 @@ button{font-family:inherit;cursor:pointer;}
 .piv-bar-track{flex:1;height:14px;background:var(--pearl);border-radius:var(--r-pill);overflow:hidden;}
 .piv-bar-fill{height:100%;border-radius:var(--r-pill);}
 .piv-bar-n{width:36px;text-align:right;font-size:var(--t-xs);color:var(--ink-3);font-variant-numeric:tabular-nums;}
-
-/* what-this-page-does panel */
-.docs-panel{max-width:1000px;margin:0 auto;padding:0 26px 60px;}
-.docs-panel details{border:1px solid var(--hairline);border-radius:var(--r-lg);background:var(--parchment);}
-.docs-panel summary{cursor:pointer;padding:16px 20px;font-family:var(--font-display);font-weight:600;font-size:var(--t-lead);list-style:none;display:flex;align-items:center;gap:8px;}
-.docs-panel summary::-webkit-details-marker{display:none;}
-.docs-body{padding:4px 22px 22px;font-size:var(--t-sm);color:var(--ink-2);line-height:1.7;}
-.docs-body h4{font-family:var(--font-mono);font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);margin:18px 0 8px;}
-.docs-body code{font-family:var(--font-mono);font-size:12px;background:var(--sunken);padding:1px 5px;border-radius:var(--r-xs);color:var(--accent);}
-.docs-body ul{margin:0;padding-left:18px;}
-.docs-body li{margin-bottom:6px;}
-.docs-body .ep{color:var(--accent);font-family:var(--font-mono);font-size:12px;}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);z-index:var(--z-toast);
   background:var(--primary);color:var(--on-primary);padding:11px 18px;border-radius:var(--r-md);font-size:var(--t-sm);
   font-weight:600;box-shadow:var(--shadow-modal);opacity:0;transition:opacity var(--dur-2),transform var(--dur-2);pointer-events:none;}
@@ -502,63 +490,6 @@ button{font-family:inherit;cursor:pointer;}
 
 <!-- floating layers -->
 <div id="floatLayer"></div>
-
-<!-- ────────── WHAT THIS PAGE DOES ────────── -->
-<div class="docs-panel">
-  <details>
-    <summary>📄 What this page does (actions &amp; data flow)</summary>
-    <div class="docs-body">
-      <p>A full <strong>Notion-grade documentation workspace</strong>. A nested page tree on the left (folders + sub-pages, drag-and-drop, two pinned folders), a block editor in the center, and right-hand drawers for comments/backlinks. Everything is stored as <strong>block trees in ArcadeDB</strong> (not files), scoped per workspace.</p>
-
-      <h4>Left rail — page tree</h4>
-      <ul>
-        <li><strong>New ▾</strong> menu — <span class="ep">POST /api/pages</span> creates a folder, a blank page, or a page seeded from a <strong>template</strong> (PRD · Meeting notes · Retrospective · Project tracker). Template blocks are written via <span class="ep">POST /api/pages/{id}/blocks</span>.</li>
-        <li><strong>Search / filter</strong> — flattens the tree to matching titles (client-side); the filter dropdown narrows by visibility/state (Public/Private/Verified/Locked).</li>
-        <li><strong>Twisties</strong> expand/collapse folders &amp; pages with children. <strong>Drag-and-drop</strong> moves an item under a new parent — <span class="ep">POST /api/pages/{id}/move</span> (cycle-safe; can't move the pinned folders).</li>
-        <li><strong>Row context menu / ⋯</strong> — New page/folder inside, Change icon (emoji picker → <span class="ep">PATCH /api/pages/{id}</span> meta), Rename (inline → updatePageMeta), Make folder public/private (CASCADES to contents), Delete (recursive → <span class="ep">DELETE /api/pages/{id}</span>).</li>
-        <li><strong>Pinned 🎯 Initiatives folder</strong> — "Add an initiative" picks a live initiative (<span class="ep">GET /api/initiatives</span>) and creates a dashboard page holding an <code>initiative_view</code> block (live counts by category, never raw signal text).</li>
-        <li><strong>Pinned Transcript folder</strong> — meeting transcripts land here.</li>
-      </ul>
-
-      <h4>Document editor (PageEditor)</h4>
-      <ul>
-        <li><strong>Header bar</strong>: breadcrumbs (root → page), word count, live "Saved/Saving…" status, cover image, title + emoji icon.</li>
-        <li><strong>Top tools</strong>: <strong>AI ▾</strong> (Summarize page / Extract action items → <span class="ep">POST /api/pages/{id}/ai</span>), <strong>🎯 Tag</strong> (send whole page to initiative(s) as a signal → <span class="ep">POST /api/pages/{id}/tag-initiatives</span>), <strong>💬 Comments</strong> (drawer), <strong>✔ Verify</strong>, <strong>🔒 Lock</strong> (read-only), <strong>🌐/🔒 Public/Private</strong>, <strong>⬆ Import</strong> (PDF/Word/Excel/… → page content via MarkItDown).</li>
-        <li><strong>Blocks</strong>: text, H1–H3, bulleted/numbered list, to-do, toggle, quote, callout, code, sub-page, simple grid, <strong>database</strong>, table-of-contents, equation, image, bookmark, divider. Each block has a hover gutter (+ add, ⠿ handle → menu: Ask AI / Turn into / Color / Duplicate / Move / Delete).</li>
-        <li><strong>Slash "/" menu</strong> inserts any block type; markdown shortcuts (<code># </code>, <code>- </code>, <code>[] </code>, <code>&gt; </code>) auto-convert. Inline selection toolbar = bold / italic / code.</li>
-        <li><strong>Block-level Ask AI</strong> (Improve / Fix / Shorten / Lengthen / Summarize / Simplify / Continue) → <span class="ep">POST /api/pages/{id}/ai</span> rewrites the block.</li>
-        <li>Edits auto-save (debounced) → <span class="ep">POST /api/pages/{id}/blocks</span> with a rev counter (optimistic concurrency).</li>
-      </ul>
-
-      <h4>Inline DATABASE block (PageDatabase)</h4>
-      <ul>
-        <li>Four views: <strong>Table · Board (Kanban) · Gallery · List</strong> — the segmented control switches the view.</li>
-        <li>14 property types incl. <strong>Formula</strong> (safe parser, no eval), Status/Select (colored options), Person, Date, Checkbox, URL/Email/Phone, Created/Last-edited time.</li>
-        <li>Column menu: edit/type, sort, filter, group, <strong>Calculate</strong> (footer aggregates: Sum/Avg/Min/Max/Count/% filled…), hide, freeze, insert L/R, duplicate, delete, AI-autofill.</li>
-        <li>Board view drags cards across Status columns to change the group property.</li>
-      </ul>
-
-      <h4>Comments drawer (PageComments)</h4>
-      <ul>
-        <li>Page-level &amp; per-block discussion — <span class="ep">GET/POST /api/pages/{id}/comments</span>, resolve/reopen/delete (<span class="ep">PATCH/DELETE /api/pages/comments/{cid}</span>).</li>
-        <li><strong>Linked from</strong> = backlinks scanned from sub-page / <code>[[id]]</code> references (<span class="ep">GET /api/pages/{id}/backlinks</span>).</li>
-      </ul>
-
-      <h4>Data sources</h4>
-      <ul>
-        <li><code>lib/pagesApi.js</code> → listPages · createPage · deletePage · saveBlocks · updatePageMeta · movePage · getTranscriptFolder · getInitiativesFolder</li>
-        <li><code>lib/initiativesApi.js</code> → listInitiatives (initiative picker + dashboard block)</li>
-        <li>Backend: <span class="ep">/api/pages*</span> (block trees in ArcadeDB, workspace-scoped), <span class="ep">/api/initiatives*</span>, <span class="ep">/api/pages/{id}/ai</span>, doc-import endpoint (MarkItDown).</li>
-      </ul>
-
-      <h4>Visualizations</h4>
-      <ul>
-        <li><strong>Initiative dashboard</strong> block — KPI tiles + horizontal bar charts of signal counts by integration / outcome / cluster (hand-rolled, scale-safe aggregates only).</li>
-        <li><strong>Database Board</strong> — Kanban columns; <strong>Gallery</strong> — card grid; <strong>Table</strong> — typed cells + calculate footer.</li>
-      </ul>
-    </div>
-  </details>
-</div>
 
 <div class="toast" id="toast"></div>
 
