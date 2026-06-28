@@ -1,12 +1,11 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import dynamic from 'next/dynamic';
+import { useState, useEffect, useCallback } from 'react';
 import './GraphPage.css';
+import '@/components/kg/kgLogoGraph.css';
+import KgLogoGraph from '@/components/kg/KgLogoGraph';
+import { preloadLogo } from '@/lib/kgGraphLogos';
 import { getGraph, getGraphMeta, getGraphNode } from '@/lib/graphApi';
-
-// react-force-graph-2d touches window → load client-only
-const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
 
 // ── palette ────────────────────────────────────────────────────────────────
 // THREE visually-separated CLASSES so it's clear "what is what":
@@ -47,43 +46,6 @@ function signalColor(integration) {
   if (!integration) return INTEGRATION_COLOR;
   return INTEGRATION_COLORS[integration] || `hsl(${hashHue(integration)} 47% 62%)`;
 }
-function nodeColor(n) {
-  if (n.node_type === 'entity') return ENTITY_COLORS[n.entity_type] || '#9aa0a6';
-  if (n.node_type === 'topic' || n.node_type === 'umbrella') return ENTITY_COLORS[n.node_type];
-  return signalColor(n.integration);
-}
-// Per-theme canvas palette. The React DOM uses CSS vars, but the <canvas> can't —
-// so we resolve concrete colors here from the active theme.
-// Canvas palette resolved to concrete values (the <canvas> can't read CSS vars). bg matches
-// --canvas so the graph blends into the page; edges stay quiet neutral with the single blue
-// accent reserved for the cross-integration backbone + the focused neighborhood.
-// Canvas chrome colors. The focus/shared-entity (cross-integration backbone) edges
-// are SIGNAL chrome, not categorical data — so they carry the single editorial accent
-// (Cohere action-blue var(--accent) #1863dc) per theme, matching the active/focused
-// convention used across the app. Categorical edge meaning (REL_ = green) stays semantic.
-// bg/label match the Cohere canvas (near-black #0e1014 dark / stark white #ffffff light)
-// + ink so the graph blends into the page; edges stay quiet neutral grey.
-const THEME = {
-  dark: {
-    bg: '#0e1014', label: '#e7e9ed', dimNode: 'rgba(140,142,150,0.16)',
-    edgeMentions: 'rgba(140,142,150,0.18)', edgeShared: 'rgba(111,147,238,0.22)',
-    edgeRel: 'rgba(86,184,110,0.30)', edgeBase: 'rgba(140,142,150,0.15)',
-    edgeFocus: 'rgba(111,147,238,0.95)', edgeFade: 'rgba(140,142,150,0.045)',
-  },
-  light: {
-    bg: '#ffffff', label: '#212121', dimNode: 'rgba(120,120,130,0.18)',
-    edgeMentions: 'rgba(120,120,130,0.26)', edgeShared: 'rgba(24,99,220,0.22)',
-    edgeRel: 'rgba(29,138,78,0.42)', edgeBase: 'rgba(120,120,130,0.22)',
-    edgeFocus: 'rgba(24,99,220,0.92)', edgeFade: 'rgba(120,120,130,0.10)',
-  },
-};
-function edgeColor(e, t) {
-  const et = e.edge_type || '';
-  if (et === 'MENTIONS') return t.edgeMentions;
-  if (et === 'SHARED_ENTITY') return t.edgeShared;
-  if (et.startsWith('REL_')) return t.edgeRel;
-  return t.edgeBase;
-}
 
 function fmt(n) { return n == null ? '…' : n.toLocaleString(); }
 // strip leaked markdown (**bold**, `code`) from any label — LLM topic names carried it.
@@ -99,9 +61,9 @@ function shortLabel(s, n = 30) {
 
 export default function GraphPage() {
   const [meta, setMeta] = useState(null);
-  const [data, setData] = useState({ nodes: [], links: [] });
+  const [data, setData] = useState({ nodes: [], links: [], truncated: false });
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState(null);     // node detail + focus highlight
+  const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
 
   // filters
@@ -110,56 +72,14 @@ export default function GraphPage() {
   const [fEntityTypes, setFEntityTypes] = useState([]);
   const [fEdgeTypes, setFEdgeTypes] = useState([]);
   const [search, setSearch] = useState('');
-  const [limit, setLimit] = useState(350);
-
-  const fgRef = useRef(null);
-  const wrapRef = useRef(null);
-  const fittedRef = useRef(false);   // auto-fit ONCE per data load — never steal the user's zoom after
-  const [dims, setDims] = useState({ w: 800, h: 600 });
-
-  // ── theme (reactive to the app-wide data-theme on <html>) ──
-  const [themeName, setThemeName] = useState('dark');
-  useEffect(() => {
-    const read = () => setThemeName(document.documentElement.getAttribute('data-theme') || 'dark');
-    read();
-    const ob = new MutationObserver(read);
-    ob.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    return () => ob.disconnect();
-  }, []);
-  const t = THEME[themeName] || THEME.dark;
-  const toggleTheme = () => {
-    const next = themeName === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    try { localStorage.setItem('theme', next); } catch { /* ignore */ }
-    setThemeName(next);
-  };
+  const [limit, setLimit] = useState(2000);
 
   useEffect(() => { getGraphMeta().then(setMeta); }, []);
 
-  // measure canvas
   useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return undefined;
-    const measure = () => {
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      // ignore degenerate mid-layout measurements (the initial stale-width race)
-      if (w > 0 && h > 0) {
-        setDims((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
-      }
-    };
-    measure();
-    // re-measure after first paint settles, and whenever the container resizes
-    const raf = requestAnimationFrame(measure);
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    window.addEventListener('resize', measure);
-    return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
+    const total = meta?.totals?.nodes;
+    if (total > 0) setLimit((prev) => (prev <= 350 ? total : prev));
+  }, [meta?.totals?.nodes]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -167,10 +87,12 @@ export default function GraphPage() {
       integrations: fInteg, nodeTypes: fNodeTypes, entityTypes: fEntityTypes,
       edgeTypes: fEdgeTypes, search, limit,
     });
-    // react-force-graph mutates nodes; give it fresh objects
-    fittedRef.current = false;   // new data → allow exactly one auto-fit
+    const nodes = (g.nodes || []).map((n) => ({ ...n }));
+    for (const n of nodes) {
+      if (n.integration) preloadLogo(n.integration, n.integration);
+    }
     setData({
-      nodes: (g.nodes || []).map((n) => ({ ...n })),
+      nodes,
       links: (g.links || []).map((l) => ({ ...l })),
       truncated: g.truncated,
     });
@@ -185,55 +107,6 @@ export default function GraphPage() {
     const d = await getGraphNode(node.id);
     setDetail(d);
   }, []);
-
-  // ANTI-OVERLAP + spread. The dense ball isn't just close spacing — nodes physically
-  // STACK on top of each other because d3 has no size/collision by default. Fix:
-  //  • forceCollide — gives every node a real radius (its visual size + padding) so two
-  //    nodes can't occupy the same spot → the overlap clears, the cluster "breathes".
-  //  • stronger charge + longer links → more open overall (zoom out to see it whole).
-  //  • distanceMax caps repulsion range so the satellite clusters keep their positions.
-  // The library re-creates forces on every graphData change, so re-apply + reheat here.
-  useEffect(() => {
-    const fg = fgRef.current;
-    if (!fg || !data.nodes.length) return;
-    const charge = fg.d3Force && fg.d3Force('charge');
-    if (charge) charge.strength(-95).distanceMax(560);
-    const link = fg.d3Force && fg.d3Force('link');
-    if (link) link.distance(42);
-    // collision radius ≈ the node's drawn radius (nodeRelSize 4 × nodeVal) + breathing room
-    import('d3-force-3d').then(({ forceCollide }) => {
-      if (!fgRef.current) return;
-      fgRef.current.d3Force('collide',
-        forceCollide((n) => 4 * (1 + Math.sqrt(n.degree || 1)) * 0.55 + 2.5).iterations(2));
-      fgRef.current.d3ReheatSimulation && fgRef.current.d3ReheatSimulation();
-    }).catch(() => { fg.d3ReheatSimulation && fg.d3ReheatSimulation(); });
-  }, [data]);
-
-  // Fit the view after a fresh data load. An interim fit at 500ms keeps the UI
-  // responsive; the AUTHORITATIVE fit happens at onEngineStop once the (now slower,
-  // more spread-out) simulation settles — and only that one locks `fittedRef`, so the
-  // ResizeObserver / mid-sim ticks can't snap the user's zoom back later.
-  useEffect(() => {
-    if (loading || !data.nodes.length) return undefined;
-    const id = setTimeout(() => {
-      if (!fittedRef.current) fgRef.current?.zoomToFit(400, 70);   // interim, does NOT lock
-    }, 500);
-    return () => clearTimeout(id);
-  }, [data.nodes.length, loading]);
-
-  // neighbor highlight set — driven by the CLICKED (selected) node, not hover.
-  const focusId = selected?.id || null;
-  const neighbors = useMemo(() => {
-    if (!focusId) return null;
-    const s = new Set([focusId]);
-    for (const l of data.links) {
-      const a = typeof l.source === 'object' ? l.source.id : l.source;
-      const b = typeof l.target === 'object' ? l.target.id : l.target;
-      if (a === focusId) s.add(b);
-      if (b === focusId) s.add(a);
-    }
-    return s;
-  }, [focusId, data.links]);
 
   const toggle = (arr, setArr, v) =>
     setArr(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
@@ -342,117 +215,20 @@ export default function GraphPage() {
       </aside>
 
       {/* ── canvas ── */}
-      <div className="graph-canvas" ref={wrapRef}>
-        {/* near-black Cohere toolbar band — display-face count + live status + actions */}
-        <div className="graph-canvas-bar">
-          <div className="gcb-lead">
-            <span className="gcb-eyebrow">{loading ? 'Loading' : 'Live view'}</span>
-            <span className="gcb-count">
-              {loading ? <span className="spin spin--sm gcb-spin" aria-hidden="true" /> : null}
-              {loading ? (
-                <span className="gcb-loading">Building graph…</span>
-              ) : (
-                <>
-                  <b className="gcb-num">{data.nodes.length.toLocaleString()}</b>
-                  <span className="gcb-unit">nodes</span>
-                  <span className="gcb-sep" />
-                  <b className="gcb-num">{data.links.length.toLocaleString()}</b>
-                  <span className="gcb-unit">edges</span>
-                </>
-              )}
-            </span>
-            {data.truncated ? <span className="gcb-trunc">Top by connectivity</span> : null}
-          </div>
-          <div className="gcb-actions">
-            <button onClick={toggleTheme} title="Toggle theme">
-              <svg className="ic"><use href={themeName === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
-              <span>{themeName === 'dark' ? 'Light' : 'Dark'}</span>
-            </button>
-            <button onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit to view">
-              <svg className="ic"><use href="#i-target" /></svg>
-              <span>Fit</span>
-            </button>
-          </div>
-        </div>
-        {dims.w > 0 && (
-          <ForceGraph2D
-            ref={fgRef}
-            graphData={data}
-            width={dims.w}
-            height={dims.h}
-            backgroundColor={t.bg}
-            nodeRelSize={4}
-            nodeVal={(n) => 1 + Math.sqrt(n.degree || 1)}
-            nodeLabel={(n) => `${cleanLabel(n.label)}  ·  ${n.node_type === 'entity' ? n.entity_type : n.integration || 'signal'}`}
-            nodeColor={(n) => {
-              if (neighbors && !neighbors.has(n.id)) return t.dimNode;
-              return nodeColor(n);
-            }}
-            linkColor={(l) => {
-              if (neighbors) {
-                const a = typeof l.source === 'object' ? l.source.id : l.source;
-                const b = typeof l.target === 'object' ? l.target.id : l.target;
-                if (neighbors.has(a) && neighbors.has(b)) return t.edgeFocus;
-                return t.edgeFade;
-              }
-              return edgeColor(l, t);
-            }}
-            linkWidth={(l) => {
-              if (neighbors) {
-                const a = typeof l.source === 'object' ? l.source.id : l.source;
-                const b = typeof l.target === 'object' ? l.target.id : l.target;
-                return (neighbors.has(a) && neighbors.has(b)) ? 2 : 0.5;
-              }
-              return (l.edge_type && l.edge_type.startsWith('REL_')) ? 1.6 : 1.1;
-            }}
-            linkDirectionalParticles={0}
-            onNodeHover={(n) => { if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default'; }}
-            onNodeClick={openNode}
-            onBackgroundClick={() => { setSelected(null); setDetail(null); }}
-            cooldownTicks={200}
-            onEngineStop={() => { fgRef.current?.zoomToFit(450, 70); fittedRef.current = true; }}
-            nodeCanvasObjectMode={() => 'after'}
-            nodeCanvasObject={(n, ctx, scale) => {
-              // Labels only when zoomed IN (scale ≥ 3) → clean when zoomed out to the
-              // full-graph view. When a node is selected (focus), label ONLY its
-              // highlighted neighborhood, readable at any zoom; hide all the rest.
-              const inFocus = neighbors && neighbors.has(n.id);
-              if (neighbors) { if (!inFocus) return; }
-              else if (scale < 3) return;
-              const size = Math.max(3.5, 11 / scale);
-              ctx.font = `${size}px ui-sans-serif, sans-serif`;
-              ctx.fillStyle = t.label;
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'top';
-              const r = 1 + Math.sqrt(n.degree || 1);
-              ctx.fillText(shortLabel(n.label, 30), n.x, n.y + r + 2 / scale);
-            }}
-          />
-        )}
-        {/* legend — three classes: topics, entity types, integrations (signals) */}
-        <div className="graph-legend">
-          <div className="gl-head">
-            <span className="eyebrow eyebrow--dot">Legend</span>
-            <span className="gl-head-meta">color = type · size = degree</span>
-          </div>
-          <div className="gl-title">Topics</div>
-          <div className="gl-items">
-            <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.umbrella }} />umbrella</span>
-            <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.topic }} />topic</span>
-          </div>
-          <div className="gl-title">Entities</div>
-          <div className="gl-items">
-            {Object.entries(ENTITY_COLORS).filter(([k]) => !['topic', 'umbrella'].includes(k)).map(([k, c]) => (
-              <span key={k} className="gl-item"><span className="gl-dot" style={{ background: c }} />{k}</span>
-            ))}
-          </div>
-          <div className="gl-title">Signals · by integration</div>
-          <div className="gl-items gl-items--scroll">
-            {INTEGRATIONS.map((slug) => (
-              <span key={slug} className="gl-item"><span className="gl-dot" style={{ background: INTEGRATION_COLORS[slug] }} />{slug}</span>
-            ))}
-          </div>
-        </div>
+      <div className="graph-canvas">
+        <KgLogoGraph
+          nodes={data.nodes}
+          links={data.links}
+          loading={loading}
+          truncated={data.truncated}
+          selectedId={selected?.id}
+          onNodeClick={openNode}
+          onBackgroundClick={() => { setSelected(null); setDetail(null); }}
+          minHeight={520}
+          className="graph-canvas-kg"
+          emptyMessage="No nodes match these filters."
+          emptyHint="Clear a filter or widen the max-nodes slider to load more of the graph."
+        />
       </div>
 
       {/* ── node detail panel ── */}

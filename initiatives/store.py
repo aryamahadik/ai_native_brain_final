@@ -435,6 +435,12 @@ def _shape(r, detail=False, target=None):
         "created_at": r.get("created_at"),
         "updated_at": r.get("updated_at"),
     }
+    m = r.get("measure") if isinstance(r.get("measure"), dict) else {}
+    if m.get("locked"):
+        out["measure"] = m
+    tm = r.get("tracking_metric") if isinstance(r.get("tracking_metric"), dict) else {}
+    if tm.get("metric_name"):
+        out["tracking_metric"] = tm
     if detail:   # heavy Identify fields — only on the single-initiative read, not the list
         out["problem_statement"] = r.get("problem_statement") if isinstance(r.get("problem_statement"), dict) else {}
         out["clusters"] = r.get("clusters") if isinstance(r.get("clusters"), list) else []

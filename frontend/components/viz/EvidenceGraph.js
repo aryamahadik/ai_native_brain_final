@@ -1,13 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
+import ForceGraph2D from '@/lib/forceGraphDynamic';
 import { cleanLabel, intColor, readTokens, refreshTokens, withAlpha } from './vizTheme';
 import InvSpinner from '../InvSpinner';
 
-const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
-
-// Trust-ordered link colors (§5): hard edges read in accent, weak edges recede
+// Trust-ordered link colors
 // to ink — so the eye follows the grounded relationships first.
 function linkColor(type, t) {
   const k = (type || '').toUpperCase();

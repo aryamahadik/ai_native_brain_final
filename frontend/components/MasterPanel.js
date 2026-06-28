@@ -18,7 +18,7 @@ const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0 };
 const STATUS_EMOJI = ['💬', '🎯', '☕', '🍽️', '🏠', '🌴', '🤒', '🎧', '🚀', '💻', '📅', '✈️'];
 
 // Grouped primary navigation (Pinned · Work · Knowledge · Setup). Items whose id maps to a
-// built page (chat · graph → "Validation graph" · integrations) route there; every other
+// built page (chat · data · integrations) route there; every other
 // item renders a "coming soon" placeholder (see app/page.js). Order/labels mirror the design.
 export const NAV_GROUPS = [
   { title: 'Pinned', items: [

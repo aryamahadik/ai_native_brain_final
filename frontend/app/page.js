@@ -21,6 +21,8 @@ import { resetMemberCache } from '@/lib/userProfile';
 import { initPresence, stopPresence } from '@/lib/presence';
 import InboxPage from '@/components/inbox/InboxPage';
 import DataPage from '@/components/data/DataPage';
+import LaunchesPage from '@/components/launches/LaunchesPage';
+import ReportsPage from '@/components/reports/ReportsPage';
 import StoragePage from '@/components/storage/StoragePage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
@@ -284,6 +286,9 @@ export default function App() {
   // Deep-link a Storage file (from a Page's storage-file block → "Open in Storage").
   const [pendingStorageFile, setPendingStorageFile] = useState(null);
 
+  // Deep-link an initiative from Launches (open at Measure tab).
+  const [initiativeDeepLink, setInitiativeDeepLink] = useState(null);
+
   // Deep-link the Data section with filters pre-applied (from an Identify signal-cluster click).
   const [pendingDataFilter, setPendingDataFilter] = useState(null);
   useEffect(() => {
@@ -385,7 +390,23 @@ export default function App() {
     else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
-    else if (activeSection === 'initiatives') content = <InitiativesPage workspaceId={activeWorkspaceId} onNavigate={setActiveSection} />;
+    else if (activeSection === 'initiatives') content = (
+      <InitiativesPage
+        workspaceId={activeWorkspaceId}
+        onNavigate={setActiveSection}
+        deepLink={initiativeDeepLink}
+        onDeepLinkConsumed={() => setInitiativeDeepLink(null)}
+      />
+    );
+    else if (activeSection === 'launches') content = (
+      <LaunchesPage
+        onOpenInitiative={(id) => {
+          setInitiativeDeepLink({ id, tab: 'Measure' });
+          setActiveSection('initiatives');
+        }}
+      />
+    );
+    else if (activeSection === 'reports') content = <ReportsPage />;
     else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
     else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} />;

@@ -1,12 +1,14 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import dynamic from 'next/dynamic';
 import '@/components/GraphPage.css';
-import { getGraph, getGraphMeta, getGraphNode } from '@/lib/dataApi';
+import ForceGraph2D from '@/lib/forceGraphDynamic';
+import { getGraph, getGraphNode } from '@/lib/dataApi';
+import { getKgTheme, edgeColor, displayLabel, ENTITY_COLORS, INTEGRATION_COLORS, signalColor } from '@/lib/kgGraphPalette';
+import { preloadLogo } from '@/lib/kgGraphLogos';
+import { drawKgNode, kgNodeRadius, shouldDrawKgLabel } from '@/lib/kgGraphDraw';
 
-// react-force-graph-2d touches window → load client-only
-const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false });
+// react-force-graph-2d touches window → loaded via forceGraphDynamic (client-only)
 
 /* ─────────────────────────────────────────────────────────────────────────────
    DataGraphView — the validation graph embedded INSIDE the Data section. It is the
@@ -17,72 +19,88 @@ const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false 
    when nothing is filtered, narrowed as filters apply).
    ──────────────────────────────────────────────────────────────────────────── */
 
-const ENTITY_COLORS = {
-  person: '#e8835a', customer: '#e0a740', company: '#bd7d4c',
-  product: '#5b9bd5', feature: '#52b86e', service: '#23b0a0',
-  version: '#9d7fd6', bug: '#e8593f', incident: '#cf3b32',
-  metric: '#36bccf', event: '#7d6cf2', file: '#9aa0a8', commit: '#8fa850',
-  topic: '#f5a623', umbrella: '#f6c46a',
-};
-const INTEGRATIONS = [
-  'jira', 'linear', 'github', 'gitlab', 'zendesk', 'intercom', 'slack', 'teams', 'notion',
-  'confluence', 'figma', 'gdrive', 'stripe', 'amplitude', 'mixpanel', 'posthog', 'datadog', 'sentry',
-];
-const INTEGRATION_COLORS = Object.fromEntries(
-  INTEGRATIONS.map((slug, i) => [slug, `hsl(${Math.round((i * 137.508) % 360)} 47% 62%)`]),
-);
-const INTEGRATION_COLOR = '#8a8680';
-function hashHue(s) { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
-function signalColor(integration) {
-  if (!integration) return INTEGRATION_COLOR;
-  return INTEGRATION_COLORS[integration] || `hsl(${hashHue(integration)} 47% 62%)`;
-}
 function nodeColor(n) {
   if (n.node_type === 'entity') return ENTITY_COLORS[n.entity_type] || '#9aa0a6';
   if (n.node_type === 'topic' || n.node_type === 'umbrella') return ENTITY_COLORS[n.node_type];
   return signalColor(n.integration);
 }
-const THEME = {
-  dark: {
-    bg: '#0e1014', label: '#e7e9ed', dimNode: 'rgba(140,142,150,0.16)',
-    edgeMentions: 'rgba(140,142,150,0.18)', edgeShared: 'rgba(111,147,238,0.22)',
-    edgeRel: 'rgba(86,184,110,0.30)', edgeBase: 'rgba(140,142,150,0.15)',
-    edgeFocus: 'rgba(111,147,238,0.95)', edgeFade: 'rgba(140,142,150,0.045)',
-  },
-  light: {
-    bg: '#ffffff', label: '#212121', dimNode: 'rgba(120,120,130,0.18)',
-    edgeMentions: 'rgba(120,120,130,0.26)', edgeShared: 'rgba(24,99,220,0.22)',
-    edgeRel: 'rgba(29,138,78,0.42)', edgeBase: 'rgba(120,120,130,0.22)',
-    edgeFocus: 'rgba(24,99,220,0.92)', edgeFade: 'rgba(120,120,130,0.10)',
-  },
-};
-function edgeColor(e, t) {
-  const et = e.edge_type || '';
-  if (et === 'MENTIONS') return t.edgeMentions;
-  if (et === 'SHARED_ENTITY') return t.edgeShared;
-  if (et.startsWith('REL_')) return t.edgeRel;
-  return t.edgeBase;
-}
 function fmt(n) { return n == null ? '…' : n.toLocaleString(); }
 function cleanLabel(s) { return (s || '').replace(/\*\*/g, '').replace(/`/g, ''); }
-function shortLabel(s, n = 30) {
-  s = cleanLabel(s);
-  if (s.length <= n) return s;
-  const cut = s.slice(0, n);
-  const sp = cut.lastIndexOf(' ');
-  return (sp > 12 ? cut.slice(0, sp) : cut).trimEnd() + '…';
+
+const LEGEND_TYPES = [
+  { key: 'topic', label: 'Topic', color: ENTITY_COLORS.topic },
+  { key: 'entity', label: 'Entity', color: ENTITY_COLORS.person },
+  { key: 'signal', label: 'Signal', color: '#1863dc' },
+];
+
+function KgCompactLegend({ integrations = [], className = '' }) {
+  const [open, setOpen] = useState(false);
+  const slugs = useMemo(() => [...new Set(integrations.filter(Boolean))].sort(), [integrations]);
+
+  return (
+    <div className={`graph-legend graph-legend--compact ${className}`.trim()}>
+      <div className="gl-compact-main">
+        {LEGEND_TYPES.map((t) => (
+          <span key={t.key} className="gl-compact-chip">
+            <span className="gl-dot" style={{ background: t.color }} />
+            {t.label}
+          </span>
+        ))}
+        <span className="gl-compact-hint">ring · logo = source</span>
+        {slugs.length > 0 && (
+          <button
+            type="button"
+            className="gl-compact-toggle"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+          >
+            {open ? 'Hide' : `${slugs.length} sources`}
+          </button>
+        )}
+      </div>
+      {open && slugs.length > 0 && (
+        <div className="gl-compact-sources">
+          {slugs.map((slug) => (
+            <span key={slug} className="gl-compact-src">
+              <span className="gl-dot" style={{ background: INTEGRATION_COLORS[slug] || '#8a8680' }} />
+              {slug}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
-export default function DataGraphView({ integrations = [], entityTypes = [], nodeTypes = [], search = '' }) {
-  const [data, setData] = useState({ nodes: [], links: [] });
+export default function DataGraphView({
+  integrations = [],
+  entityTypes = [],
+  nodeTypes = [],
+  search = '',
+  nodeIds = [],
+  corpusTotal = 0,
+  selectedId = null,
+  onNodeSelect,
+  onBackgroundClick,
+  onStats,
+  embedDetail = true,
+}) {
+  const [data, setData] = useState({ nodes: [], links: [], truncated: false });
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
-  const [limit, setLimit] = useState(500);
+  const [limit, setLimit] = useState(() => corpusTotal > 0 ? corpusTotal : 2000);
+
+  useEffect(() => {
+    if (corpusTotal > 0) setLimit((prev) => (prev <= 2000 ? corpusTotal : prev));
+  }, [corpusTotal]);
 
   const fgRef = useRef(null);
   const wrapRef = useRef(null);
   const fittedRef = useRef(false);
+  const graphCountsRef = useRef({ nodes: 0, links: 0 });
+  const onStatsRef = useRef(onStats);
+  onStatsRef.current = onStats;
   const [dims, setDims] = useState({ w: 800, h: 600 });
 
   // theme (reactive to the app-wide data-theme on <html>)
@@ -94,7 +112,9 @@ export default function DataGraphView({ integrations = [], entityTypes = [], nod
     ob.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => ob.disconnect();
   }, []);
-  const t = THEME[themeName] || THEME.dark;
+  const t = getKgTheme(themeName);
+
+  const focusId = selectedId || selected?.id || null;
 
   // measure canvas
   useEffect(() => {
@@ -113,50 +133,78 @@ export default function DataGraphView({ integrations = [], entityTypes = [], nod
     return () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('resize', measure); };
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const g = await getGraph({ integrations, nodeTypes, entityTypes, search, limit });
-    fittedRef.current = false;
-    setData({
-      nodes: (g.nodes || []).map((n) => ({ ...n })),
-      links: (g.links || []).map((l) => ({ ...l })),
-      truncated: g.truncated,
-    });
-    setLoading(false);
-  }, [integrations, nodeTypes, entityTypes, search, limit]);
+  const fetchKey = useMemo(() => JSON.stringify({
+    integrations,
+    nodeTypes,
+    entityTypes,
+    search,
+    nodeIds: nodeIds.length ? nodeIds : [],
+    limit,
+  }), [integrations, nodeTypes, entityTypes, search, nodeIds, limit]);
 
-  useEffect(() => { const id = setTimeout(load, 250); return () => clearTimeout(id); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    const id = setTimeout(async () => {
+      const hadNodes = graphCountsRef.current.nodes > 0;
+      if (!hadNodes) setLoading(true);
+      fittedRef.current = false;
+      try {
+        const g = await getGraph({
+          integrations,
+          nodeTypes,
+          entityTypes,
+          search,
+          nodeIds: nodeIds.length ? nodeIds : [],
+          limit,
+        });
+        if (cancelled) return;
+        const nodes = (g.nodes || []).map((n) => ({ ...n }));
+        const links = (g.links || []).map((l) => ({ ...l }));
+        setData({ nodes, links, truncated: g.truncated });
+        onStatsRef.current?.({ nodes: nodes.length, links: links.length, truncated: g.truncated });
+        for (const n of nodes) {
+          if (n.integration) preloadLogo(n.integration, n.integration);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 250);
+    return () => { cancelled = true; clearTimeout(id); };
+  }, [fetchKey]);
 
   const openNode = useCallback(async (node) => {
+    if (onNodeSelect) {
+      onNodeSelect(node.id);
+      return;
+    }
     setSelected(node);
     setDetail(null);
     const d = await getGraphNode(node.id);
     setDetail(d);
-  }, []);
+  }, [onNodeSelect]);
 
-  // anti-overlap forces + reheat (same tuning as the standalone graph)
+  // anti-overlap forces — reheat only when the graph payload size actually changes
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg || !data.nodes.length) return;
+    const prev = graphCountsRef.current;
+    const needsReheat = prev.nodes !== data.nodes.length || prev.links !== data.links.length;
     const charge = fg.d3Force && fg.d3Force('charge');
-    if (charge) charge.strength(-95).distanceMax(560);
+    if (charge) charge.strength(-42).distanceMax(420);
     const link = fg.d3Force && fg.d3Force('link');
-    if (link) link.distance(42);
+    if (link) link.distance(28).strength(0.35);
     import('d3-force-3d').then(({ forceCollide }) => {
       if (!fgRef.current) return;
       fgRef.current.d3Force('collide',
-        forceCollide((n) => 4 * (1 + Math.sqrt(n.degree || 1)) * 0.55 + 2.5).iterations(2));
-      fgRef.current.d3ReheatSimulation && fgRef.current.d3ReheatSimulation();
-    }).catch(() => { fg.d3ReheatSimulation && fg.d3ReheatSimulation(); });
-  }, [data]);
+        forceCollide((n) => kgNodeRadius(n) + 2).iterations(2));
+      if (needsReheat) fgRef.current.d3ReheatSimulation?.();
+      graphCountsRef.current = { nodes: data.nodes.length, links: data.links.length };
+    }).catch(() => {
+      if (needsReheat) fg.d3ReheatSimulation?.();
+      graphCountsRef.current = { nodes: data.nodes.length, links: data.links.length };
+    });
+  }, [data.nodes.length, data.links.length]);
 
-  useEffect(() => {
-    if (loading || !data.nodes.length) return undefined;
-    const id = setTimeout(() => { if (!fittedRef.current) fgRef.current?.zoomToFit(400, 70); }, 500);
-    return () => clearTimeout(id);
-  }, [data.nodes.length, loading]);
-
-  const focusId = selected?.id || null;
   const neighbors = useMemo(() => {
     if (!focusId) return null;
     const s = new Set([focusId]);
@@ -168,6 +216,23 @@ export default function DataGraphView({ integrations = [], entityTypes = [], nod
     }
     return s;
   }, [focusId, data.links]);
+
+  const handleBgClick = () => {
+    if (onBackgroundClick) onBackgroundClick();
+    else { setSelected(null); setDetail(null); }
+  };
+
+  const limitOptions = useMemo(() => {
+    const base = [350, 500, 1000, 2000, 3000, 5000, 100000];
+    if (corpusTotal > 0 && !base.includes(corpusTotal)) base.splice(3, 0, corpusTotal);
+    return base;
+  }, [corpusTotal]);
+
+  const integrationsPresent = useMemo(() => {
+    const s = new Set();
+    for (const n of data.nodes) if (n.integration) s.add(n.integration);
+    return [...s];
+  }, [data.nodes]);
 
   return (
     <div className="data-graph">
@@ -195,11 +260,12 @@ export default function DataGraphView({ integrations = [], entityTypes = [], nod
             <label className="data-graph-limit" title="Max nodes to render">
               <span>Max</span>
               <select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-                <option value={250}>250</option>
-                <option value={500}>500</option>
-                <option value={1000}>1,000</option>
-                <option value={3000}>3,000</option>
-                <option value={100000}>All</option>
+                {limitOptions.map((n) => (
+                  <option key={n} value={n}>
+                    {n >= 100000 ? 'All' : n.toLocaleString()}
+                    {corpusTotal > 0 && n === corpusTotal ? ' (full)' : ''}
+                  </option>
+                ))}
               </select>
             </label>
             <button onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit to view">
@@ -214,14 +280,11 @@ export default function DataGraphView({ integrations = [], entityTypes = [], nod
             graphData={data}
             width={dims.w}
             height={dims.h}
-            backgroundColor={t.bg}
-            nodeRelSize={4}
-            nodeVal={(n) => 1 + Math.sqrt(n.degree || 1)}
-            nodeLabel={(n) => `${cleanLabel(n.label)}  ·  ${n.node_type === 'entity' ? n.entity_type : n.integration || 'signal'}`}
-            nodeColor={(n) => {
-              if (neighbors && !neighbors.has(n.id)) return t.dimNode;
-              return nodeColor(n);
-            }}
+            backgroundColor={t.canvas}
+            nodeRelSize={3}
+            nodeVal={(n) => 0.35 + Math.sqrt(Math.min(n.degree || 1, 48)) * 0.12}
+            nodeLabel={(n) => `${displayLabel(n.label, 40)}  ·  ${n.node_type === 'entity' ? n.entity_type : n.integration || 'signal'}`}
+            nodeColor={() => t.canvas}
             linkColor={(l) => {
               if (neighbors) {
                 const a = typeof l.source === 'object' ? l.source.id : l.source;
@@ -235,28 +298,30 @@ export default function DataGraphView({ integrations = [], entityTypes = [], nod
               if (neighbors) {
                 const a = typeof l.source === 'object' ? l.source.id : l.source;
                 const b = typeof l.target === 'object' ? l.target.id : l.target;
-                return (neighbors.has(a) && neighbors.has(b)) ? 2 : 0.5;
+                return (neighbors.has(a) && neighbors.has(b)) ? 1.4 : 0.25;
               }
-              return (l.edge_type && l.edge_type.startsWith('REL_')) ? 1.6 : 1.1;
+              return (l.edge_type && l.edge_type.startsWith('REL_')) ? 0.65 : 0.4;
             }}
+            linkCurvature={0.14}
             linkDirectionalParticles={0}
-            onNodeHover={(n) => { if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default'; }}
+            onNodeHover={(n) => {
+              if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default';
+            }}
             onNodeClick={openNode}
-            onBackgroundClick={() => { setSelected(null); setDetail(null); }}
-            cooldownTicks={200}
-            onEngineStop={() => { fgRef.current?.zoomToFit(450, 70); fittedRef.current = true; }}
-            nodeCanvasObjectMode={() => 'after'}
+            onBackgroundClick={handleBgClick}
+            cooldownTicks={120}
+            d3AlphaDecay={0.022}
+            d3VelocityDecay={0.35}
+            onEngineStop={() => {
+              if (!fittedRef.current) {
+                fgRef.current?.zoomToFit(450, 70);
+                fittedRef.current = true;
+              }
+            }}
+            nodeCanvasObjectMode={() => 'replace'}
             nodeCanvasObject={(n, ctx, scale) => {
-              const inFocus = neighbors && neighbors.has(n.id);
-              if (neighbors) { if (!inFocus) return; }
-              else if (scale < 3) return;
-              const size = Math.max(3.5, 11 / scale);
-              ctx.font = `${size}px ui-sans-serif, sans-serif`;
-              ctx.fillStyle = t.label;
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'top';
-              const r = 1 + Math.sqrt(n.degree || 1);
-              ctx.fillText(shortLabel(n.label, 30), n.x, n.y + r + 2 / scale);
+              const labels = shouldDrawKgLabel(n, scale, neighbors, focusId);
+              drawKgNode(n, ctx, scale, t, neighbors, { labels });
             }}
           />
         )}
@@ -266,33 +331,10 @@ export default function DataGraphView({ integrations = [], entityTypes = [], nod
             <p>No knowledge-graph nodes match the current filters. Clear a filter or run the AI Brain to build this workspace’s graph.</p>
           </div>
         )}
-        {/* legend */}
-        <div className="graph-legend">
-          <div className="gl-head">
-            <span className="eyebrow eyebrow--dot">Legend</span>
-            <span className="gl-head-meta">color = type · size = degree</span>
-          </div>
-          <div className="gl-title">Topics</div>
-          <div className="gl-items">
-            <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.umbrella }} />umbrella</span>
-            <span className="gl-item"><span className="gl-dot" style={{ background: ENTITY_COLORS.topic }} />topic</span>
-          </div>
-          <div className="gl-title">Entities</div>
-          <div className="gl-items">
-            {Object.entries(ENTITY_COLORS).filter(([k]) => !['topic', 'umbrella'].includes(k)).map(([k, c]) => (
-              <span key={k} className="gl-item"><span className="gl-dot" style={{ background: c }} />{k}</span>
-            ))}
-          </div>
-          <div className="gl-title">Signals · by integration</div>
-          <div className="gl-items gl-items--scroll">
-            {INTEGRATIONS.map((slug) => (
-              <span key={slug} className="gl-item"><span className="gl-dot" style={{ background: INTEGRATION_COLORS[slug] }} />{slug}</span>
-            ))}
-          </div>
-        </div>
+        <KgCompactLegend integrations={integrationsPresent} />
       </div>
 
-      {selected && (
+      {embedDetail && selected && (
         <NodeDetail node={selected} detail={detail} onClose={() => { setSelected(null); setDetail(null); }} onOpen={openNode} />
       )}
     </div>

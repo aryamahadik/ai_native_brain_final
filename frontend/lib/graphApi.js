@@ -10,12 +10,13 @@ export async function getGraphMeta() {
   } catch { return null; }
 }
 
-export async function getGraph({ integrations = [], nodeTypes = [], entityTypes = [], edgeTypes = [], search = '', limit = 350 } = {}) {
+export async function getGraph({ integrations = [], nodeTypes = [], entityTypes = [], edgeTypes = [], search = '', nodeIds = [], limit = 350 } = {}) {
   const p = new URLSearchParams();
   if (integrations.length) p.set('integrations', integrations.join(','));
   if (nodeTypes.length) p.set('node_types', nodeTypes.join(','));
   if (entityTypes.length) p.set('entity_types', entityTypes.join(','));
   if (edgeTypes.length) p.set('edge_types', edgeTypes.join(','));
+  if (nodeIds.length) p.set('node_ids', nodeIds.join(','));
   if (search) p.set('search', search);
   p.set('limit', String(limit));
   try {

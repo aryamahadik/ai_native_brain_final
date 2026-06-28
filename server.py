@@ -10324,7 +10324,7 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
               page: int = 1, page_size: int = 50, sort: str = "label"):
     """One page of KG nodes matching the filters. Pagination is page/page_size (default 50)."""
     page = max(1, int(page or 1))
-    page_size = max(1, min(int(page_size or 50), 200))
+    page_size = max(1, min(int(page_size or 50), 5000))
     offset = (page - 1) * page_size
 
     wparts, params = [], {}
@@ -10403,7 +10403,7 @@ def _node_label(r):
 
 @app.get("/api/graph")
 def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
-          edge_types: str = "", search: str = "", limit: int = 350):
+          edge_types: str = "", search: str = "", node_ids: str = "", limit: int = 350):
     """Bounded {nodes, links} subgraph with ONE consistent FOCUS+CONNECT model, so every
     filter yields a CONNECTED view (no orphan dust, no silent no-ops):
       • no filter        → topic layer + top-`limit` nodes by degree (the overview).
@@ -10417,6 +10417,7 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
     ntypes = _split_csv(node_types)
     etypes = _split_csv(entity_types)
     edtypes = _split_csv(edge_types)
+    nid_seed = _split_csv(node_ids)
     search = (search or "").strip().lower()
 
     NODE_COLS = ("SELECT node_id, node_type, entity_type, label, integration, stream, "
@@ -10490,7 +10491,37 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
     truncated = False
 
     try:
-        if not has_node_filter and not edtypes:
+        if nid_seed:
+            for r in fetch_node_rows(nid_seed):
+                add_row(r)
+            truncated = len(nid_seed) > limit
+            seed_ids = [nid for nid in nid_seed if nid in nodes_by_id]
+            ceiling = limit
+            if seed_ids and len(nodes_by_id) < ceiling:
+                sids = seed_ids[:1500]
+                ecp = {}
+                idlist = _ql(sids, ecp, "gex")
+                nbr = set()
+                try:
+                    erows = arcade_kg(
+                        "SELECT outV().node_id as a, inV().node_id as b FROM kg_edges"
+                        " WHERE (outV().node_id IN [" + idlist + "] OR inV().node_id IN ["
+                        + idlist + "]) LIMIT 100000", ecp)
+                    sset = set(sids)
+                    for e in erows:
+                        a, b = e.get("a"), e.get("b")
+                        if a in sset and b and b not in nodes_by_id:
+                            nbr.add(b)
+                        if b in sset and a and a not in nodes_by_id:
+                            nbr.add(a)
+                except Exception as e:
+                    print("graph node_ids expand failed:", e)
+                for r in fetch_node_rows(list(nbr)):
+                    if len(nodes_by_id) >= ceiling:
+                        truncated = True
+                        break
+                    add_row(r)
+        elif not has_node_filter and not edtypes:
             # ── OVERVIEW: topic layer + top-N by degree, capped to `limit` TOTAL so the
             #     "max nodes" slider actually controls the size (members fill the rest below). ──
             # topics ≈ a third of the budget, so members (added 1-per-topic below) can match

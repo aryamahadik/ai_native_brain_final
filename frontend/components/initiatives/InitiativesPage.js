@@ -27,11 +27,7 @@ import Dropdown from "@/components/ui/Dropdown";
 import "./initiatives.css";
 import "@/components/act/act.css";
 import { confirmDialog, toast } from "@/lib/notify";
-
-// react-force-graph is client-only (canvas/window) — load with SSR off, like the Graph section.
-const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), {
-  ssr: false,
-});
+import ForceGraph2D from "@/lib/forceGraphDynamic";
 
 // ── Validate graph color maps (mirror lib/graphApi so the whole app reads consistently) ──
 const FG_INTEGRATIONS = [
@@ -585,7 +581,7 @@ function Select({ value, onChange, options, label }) {
   );
 }
 
-export default function InitiativesPage({ workspaceId, onNavigate }) {
+export default function InitiativesPage({ workspaceId, onNavigate, deepLink = null, onDeepLinkConsumed }) {
   const [items, setItems] = useState(null); // null = loading
   const [counts, setCounts] = useState({ total: 0, stale: 0, archived: 0 });
   const [products, setProducts] = useState([]);
@@ -594,6 +590,7 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
   const [view, setView] = useState("table"); // table | kanban | graph
   const [modal, setModal] = useState(false); // New initiative
   const [openId, setOpenId] = useState(null); // an open initiative DETAIL (master→detail)
+  const [openTab, setOpenTab] = useState(null); // optional tab when opened via deep link (e.g. Launches → Measure)
 
   // filters
   const [fType, setFType] = useState("all");
@@ -662,6 +659,14 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
     setItems(null);
     load();
   }, [workspaceId, load]);
+
+  useEffect(() => {
+    if (deepLink?.id) {
+      setOpenId(deepLink.id);
+      setOpenTab(deepLink.tab || null);
+      onDeepLinkConsumed?.();
+    }
+  }, [deepLink?.id, deepLink?.tab, onDeepLinkConsumed]);
 
   // workspace members → who an initiative can be assigned to (best-effort; empty = self-only)
   useEffect(() => {
@@ -914,8 +919,10 @@ export default function InitiativesPage({ workspaceId, onNavigate }) {
     return (
       <InitiativeDetail
         id={openId}
+        initialTab={openTab}
         onBack={() => {
           setOpenId(null);
+          setOpenTab(null);
           load();
         }}
         onNavigate={onNavigate}
@@ -2243,10 +2250,10 @@ const DETAIL_TABS = [
   "Activity",
 ];
 
-function InitiativeDetail({ id, onBack, onNavigate, members }) {
+function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null }) {
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
-  const [tab, setTab] = useState("Identify"); // Overview is empty for now → open on Identify
+  const [tab, setTab] = useState(initialTab || "Identify"); // Overview is empty for now → open on Identify
   const [openCluster, setOpenCluster] = useState(null); // expanded cluster → its records table
 
   useEffect(() => {
@@ -2254,6 +2261,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members }) {
     setData(null);
     setErr(null);
     setOpenCluster(null);
+    setTab(initialTab || "Identify");
     getInitiative(id)
       .then((it) => {
         if (live) setData(it);
@@ -2264,7 +2272,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members }) {
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, initialTab]);
 
   return (
     <div className="iv-page iv-detail">

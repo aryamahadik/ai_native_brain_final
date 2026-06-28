@@ -341,7 +341,15 @@
 .gf-clear:active { transform: scale(0.99); }
 
 /* ── canvas ──────────────────────────────────────────────────────────────── */
-.graph-canvas { flex: 1; position: relative; min-width: 0; overflow: hidden; background: var(--canvas); }
+.graph-canvas { flex: 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas); display: flex; flex-direction: column; }
+
+.graph-canvas-kg {
+  flex: 1;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
 
 /* ── COHERE TOOLBAR BAND — a full-width near-black strip framing the canvas top.
    This is the signature dark product band: display-face live count on the void,
@@ -522,6 +530,69 @@
   height: 8px;
   border-radius: 50%;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06) inset;
+}
+
+/* compact legend — single pill, optional source expand */
+.graph-legend--compact {
+  max-width: none;
+  max-height: none;
+  padding: 6px 10px;
+  border-radius: var(--r-pill);
+  overflow: visible;
+  animation: none;
+}
+.gl-compact-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.gl-compact-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--ink-3);
+  text-transform: capitalize;
+}
+.gl-compact-hint {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-4);
+  letter-spacing: 0.02em;
+}
+.gl-compact-toggle {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 22%, transparent);
+  border-radius: var(--r-pill);
+  padding: 2px 8px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.gl-compact-toggle:hover { background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.gl-compact-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  max-width: 280px;
+}
+.gl-compact-src {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  color: var(--ink-3);
+  text-transform: capitalize;
+}
+.graph-legend--compact .gl-dot {
+  width: 6px;
+  height: 6px;
 }
 
 /* ── node detail side sheet ──────────────────────────────────────────────── */
