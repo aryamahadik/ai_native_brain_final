@@ -3429,6 +3429,18 @@ def _refs_list(xs, cap=32):
     return out
 
 
+def _refs_ordered(xs, cap=48):
+    """Preserve every investigation cite in order (duplicates allowed — matches evidence_for_n)."""
+    out = []
+    for x in xs or []:
+        r = re.sub(r"[^A-Z0-9]", "", str(x).strip().upper())
+        if _REF_RX.match(r):
+            out.append(r)
+        if len(out) >= cap:
+            break
+    return out
+
+
 def _investigation_payload(it):
     """Full investigation result payload for an initiative (case file), or {}."""
     tid = ((it.get("source") or {}).get("thread_id") or "").strip()
@@ -3444,12 +3456,162 @@ def _investigation_payload(it):
     return {}
 
 
+def _parse_integration_fields(integration, stream, source_field):
+    integration = (integration or "").strip()
+    stream = (stream or "").strip()
+    src = (source_field or "").strip()
+    if not integration and "/" in src:
+        integration, stream = src.split("/", 1)
+        integration, stream = integration.strip(), stream.strip()
+    elif not integration and src:
+        integration = src
+    slug = re.sub(r"[^a-z0-9_]", "", integration.lower().replace(" ", "_")) if integration else ""
+    return integration[:80], stream[:80], slug[:40]
+
+
+def _refs_from_text(text):
+    return _refs_list(re.findall(r"\b([FE]\d+)\b", str(text or ""), re.I))
+
+
+def _stmt_key(s):
+    return re.sub(r"\W+", " ", (s or "").lower()).strip()[:140]
+
+
+def _match_raw_hypothesis(h, payload):
+    if not isinstance(payload, dict) or not isinstance(h, dict):
+        return None
+    hid = str(h.get("id") or "").strip()
+    raw_by_id = {
+        str(rh.get("id") or "").strip(): rh
+        for rh in (payload.get("hypotheses") or [])
+        if isinstance(rh, dict) and rh.get("id")
+    }
+    if hid and raw_by_id.get(hid):
+        return raw_by_id[hid]
+    if hid and "-" in hid:
+        suffix = hid.rsplit("-", 1)[-1].strip()
+        if suffix and raw_by_id.get(suffix):
+            return raw_by_id[suffix]
+    hk = _stmt_key(h.get("statement"))
+    if not hk:
+        return None
+    for rh in (payload.get("hypotheses") or []):
+        if not isinstance(rh, dict):
+            continue
+        rsk = _stmt_key(rh.get("statement"))
+        if rsk == hk or (len(hk) > 24 and hk in rsk) or (len(rsk) > 24 and rsk in hk):
+            return rh
+    return None
+
+
+def _hypothesis_counter_refs(h, raw=None):
+    raw = raw or {}
+    refs = _refs_ordered(raw.get("evidence_against"))
+    if not refs:
+        refs = _refs_ordered(h.get("evidence_against"))
+    return refs
+
+
+def _hypothesis_stmt_tokens(h, raw=None):
+    raw = raw or {}
+    text = " ".join([
+        h.get("statement") or "",
+        raw.get("statement") or "",
+        h.get("rationale") or "",
+        raw.get("rationale") or "",
+    ])
+    return {w for w in re.findall(r"[a-z0-9]{4,}", text.lower())}
+
+
+def _expand_refs_to_target(refs, target, ctr, payload, catalog, tokens, rationale):
+    """When stored counts exceed unique refs, pull additional cites from the case file chain."""
+    if not payload or target <= len(refs):
+        return refs
+    ctr = set(ctr or [])
+    scored = []
+    for row in payload.get("evidence_chain") or []:
+        if not isinstance(row, dict):
+            continue
+        ref = str(row.get("cite") or "").strip().upper()
+        if not ref or ref in ctr:
+            continue
+        if ref in refs:
+            continue
+        claim = (row.get("claim") or (catalog or {}).get(ref, {}).get("claim") or "").lower()
+        score = 0
+        if ref in _refs_from_text(rationale):
+            score += 5
+        score += sum(1 for w in tokens if w in claim)
+        if score > 0:
+            scored.append((score, ref))
+    for _, ref in sorted(scored, key=lambda x: -x[0]):
+        refs.append(ref)
+        if len(refs) >= target:
+            return refs
+    for row in payload.get("evidence_chain") or []:
+        ref = str((row or {}).get("cite") or "").strip().upper()
+        if ref and ref not in refs and ref not in ctr:
+            refs.append(ref)
+        if len(refs) >= target:
+            break
+    return refs
+
+
+def _hypothesis_support_refs(h, raw=None, payload=None, catalog=None):
+    raw = raw or {}
+    refs = _refs_ordered(raw.get("evidence_for"))
+    if not refs:
+        refs = _refs_ordered(h.get("evidence_for"))
+    rationale = (h.get("rationale") or raw.get("rationale") or "").strip()
+    seen = set(refs)
+    for r in _refs_from_text(rationale):
+        if r not in seen:
+            refs.append(r)
+            seen.add(r)
+    ctr = set(_hypothesis_counter_refs(h, raw))
+    refs = [r for r in refs if r not in ctr]
+    target = max(
+        _si(h.get("evidence_for_n")),
+        _si(raw.get("evidence_for_n")),
+        len(refs),
+    )
+    if target > len(refs):
+        refs = _expand_refs_to_target(
+            refs, target, ctr, payload, catalog,
+            _hypothesis_stmt_tokens(h, raw), rationale,
+        )
+    return refs[:48]
+
+
+def _parse_causal_chain(rationale, payload=None):
+    """Split investigation rationale into causal steps for the PM."""
+    text = (rationale or "").strip()
+    if not text:
+        return []
+    steps = []
+    for part in re.split(r"\s*;\s*", text):
+        part = re.sub(r"^Chain\s+\d+\s+", "", part.strip(), flags=re.I).strip()
+        if len(part) > 12:
+            steps.append(part[:280])
+    if len(steps) <= 1:
+        arrow = [p.strip() for p in re.split(r"\s*(?:→|->)+\s*", text) if p.strip()]
+        if len(arrow) > 1:
+            steps = [p[:280] for p in arrow[:8]]
+    if not steps and text:
+        steps = [text[:280]]
+    return steps[:8]
+
+
 def _build_evidence_catalog(payload):
     """Map F#/E# refs → display rows for investigation evidence (grounded cites only)."""
     if not isinstance(payload, dict):
         return {}
     catalog = {}
     time_by_ref = {}
+    ref_by_node = {}
+    for row in payload.get("evidence_chain") or []:
+        if isinstance(row, dict) and row.get("node_id") and row.get("cite"):
+            ref_by_node[str(row["node_id"])] = str(row["cite"]).strip().upper()
     for row in payload.get("timeline") or []:
         if not isinstance(row, dict):
             continue
@@ -3457,10 +3619,14 @@ def _build_evidence_catalog(payload):
         if ref:
             time_by_ref[ref] = row.get("time") or row.get("iso")
         if ref and ref not in catalog:
+            integ, stream, _ = _parse_integration_fields("", "", row.get("source"))
+            label = (row.get("label") or "").strip()
             catalog[ref] = {
                 "ref": ref,
-                "claim": (row.get("label") or "").strip()[:320],
-                "integration": (row.get("source") or "").strip()[:80],
+                "claim": label[:320],
+                "label": label[:120],
+                "integration": integ,
+                "stream": stream,
                 "time": time_by_ref.get(ref),
                 "source": "telemetry" if ref.startswith("E") else "fact",
             }
@@ -3471,13 +3637,40 @@ def _build_evidence_catalog(payload):
         if not ref:
             continue
         prev = catalog.get(ref) or {}
+        integ, stream, _ = _parse_integration_fields(
+            prev.get("integration"), prev.get("stream"), prev.get("integration"))
         catalog[ref] = {
             "ref": ref,
             "claim": (row.get("claim") or prev.get("claim") or "").strip()[:320],
+            "label": (prev.get("label") or (row.get("claim") or "")[:120]).strip()[:120],
             "node_id": row.get("node_id") or prev.get("node_id"),
             "time": row.get("timestamp") or time_by_ref.get(ref) or prev.get("time"),
-            "integration": prev.get("integration"),
+            "integration": integ,
+            "stream": stream or prev.get("stream") or "",
+            "quote": prev.get("quote") or "",
             "source": "telemetry" if ref.startswith("E") else "fact",
+        }
+    for n in (payload.get("subgraph") or {}).get("nodes") or []:
+        if not isinstance(n, dict):
+            continue
+        nid = str(n.get("id") or "")
+        ref = ref_by_node.get(nid)
+        if not ref:
+            continue
+        prev = catalog.get(ref) or {}
+        integ = (n.get("integration") or prev.get("integration") or "").strip()
+        stream = (n.get("stream") or prev.get("stream") or "").strip()
+        label = (n.get("label") or prev.get("label") or "").strip()
+        catalog[ref] = {
+            "ref": ref,
+            "claim": (prev.get("claim") or label)[:320],
+            "label": label[:120],
+            "node_id": nid or prev.get("node_id"),
+            "integration": integ,
+            "stream": stream,
+            "time": prev.get("time"),
+            "quote": prev.get("quote") or "",
+            "source": prev.get("source") or ("telemetry" if ref.startswith("E") else "fact"),
         }
     ev_scan = payload.get("events")
     if isinstance(ev_scan, dict):
@@ -3492,7 +3685,7 @@ def _build_evidence_catalog(payload):
     for h in payload.get("hypotheses") or []:
         if not isinstance(h, dict):
             continue
-        for ref in _refs_list(h.get("evidence_for")) + _refs_list(h.get("evidence_against")):
+        for ref in _refs_ordered(h.get("evidence_for")) + _refs_ordered(h.get("evidence_against")):
             if ref not in catalog:
                 catalog[ref] = {
                     "ref": ref,
@@ -3502,22 +3695,30 @@ def _build_evidence_catalog(payload):
     return catalog
 
 
-def _resolve_evidence_items(refs, catalog):
+def _resolve_evidence_items(refs, catalog, dedupe=False):
     """Turn ref ids into UI rows; unknown refs still appear with the cite id."""
+    ordered = _refs_list(refs) if dedupe else _refs_ordered(refs)
     out = []
-    for ref in _refs_list(refs):
+    for ref in ordered:
         c = (catalog or {}).get(ref) or {}
         claim = (c.get("claim") or "").strip()
         if not claim and ref.startswith("E"):
             claim = "Scoped telemetry measurement from the investigation."
         elif not claim:
             claim = "Grounded fact cited in the investigation."
+        integ, stream, slug = _parse_integration_fields(
+            c.get("integration"), c.get("stream"), c.get("integration"))
+        label = (c.get("label") or "").strip() or claim[:100]
         out.append({
             "ref": ref,
             "claim": claim[:320],
+            "label": label[:120],
             "node_id": c.get("node_id"),
             "time": c.get("time"),
-            "integration": c.get("integration") or "",
+            "integration": integ,
+            "stream": stream,
+            "integration_slug": slug,
+            "quote": (c.get("quote") or "")[:240],
             "source": c.get("source") or ("telemetry" if ref.startswith("E") else "fact"),
         })
     return out
@@ -3535,23 +3736,48 @@ def _backfill_hypothesis_evidence_refs(norm, payload):
     for h in norm:
         raw = raw_by_id.get(h.get("id"))
         if not raw:
+            raw = _match_raw_hypothesis(h, payload)
+        if not raw:
             continue
-        if not h.get("evidence_for"):
-            h["evidence_for"] = _refs_list(raw.get("evidence_for"))
-        if not h.get("evidence_against"):
-            h["evidence_against"] = _refs_list(raw.get("evidence_against"))
+        raw_ef = _refs_ordered(raw.get("evidence_for"))
+        raw_ea = _refs_ordered(raw.get("evidence_against"))
+        if raw_ef:
+            h["evidence_for"] = raw_ef
+            h["investigation_evidence_for_n"] = len(raw_ef)
+            if _si(h.get("evidence_for_n")) < len(raw_ef):
+                h["evidence_for_n"] = len(raw_ef)
+        if raw_ea:
+            h["evidence_against"] = raw_ea
+            h["investigation_evidence_against_n"] = len(raw_ea)
+            if _si(h.get("evidence_against_n")) < len(raw_ea):
+                h["evidence_against_n"] = len(raw_ea)
+        if not h.get("rationale") and raw.get("rationale"):
+            h["rationale"] = (raw.get("rationale") or "")[:600]
     return norm
 
 
-def _enrich_hypothesis_investigation_evidence(cards, norm, catalog):
-    """Attach resolved investigation cites to hypothesis cards (every GET)."""
+def _enrich_hypothesis_investigation_evidence(cards, norm, catalog, payload=None):
+    """Attach resolved investigation cites + causal chain to hypothesis cards (every GET)."""
+    payload = payload or {}
     by_id = {h.get("id"): h for h in (norm or []) if isinstance(h, dict) and h.get("id")}
     for c in cards or []:
         if not isinstance(c, dict):
             continue
         h = by_id.get(c.get("id")) or {}
-        c["investigation_evidence_for"] = _resolve_evidence_items(h.get("evidence_for"), catalog)
-        c["investigation_evidence_against"] = _resolve_evidence_items(h.get("evidence_against"), catalog)
+        raw = _match_raw_hypothesis(
+            {"id": c.get("id"), "statement": c.get("statement_raw") or c.get("statement")},
+            payload,
+        ) or h
+        sup_refs = _hypothesis_support_refs(h, raw, payload, catalog)
+        ctr_refs = _hypothesis_counter_refs(h, raw)
+        c["investigation_evidence_for"] = _resolve_evidence_items(sup_refs, catalog)
+        c["investigation_evidence_against"] = _resolve_evidence_items(ctr_refs, catalog)
+        # List + detail must show the same counts as the resolved cite rows.
+        c["evidence_count"] = len(c["investigation_evidence_for"])
+        c["counter_count"] = len(c["investigation_evidence_against"])
+        rationale = (h.get("rationale") or raw.get("rationale") or c.get("rationale") or "").strip()
+        c["causal_chain"] = _parse_causal_chain(rationale, payload)
+        c["investigation_relates"] = rationale[:600]
 
 
 def _normalize_raw_hyps(raw, cap=8):
@@ -3573,17 +3799,29 @@ def _normalize_raw_hyps(raw, cap=8):
         # hypotheses_src shape (evidence_for_n: int) so re-normalizing a stored src is idempotent.
         ef, ea = h.get("evidence_for"), h.get("evidence_against")
         if isinstance(ef, list):
-            ef_refs = _refs_list(ef)
-            ef_n = len(ef_refs)
+            ef_ordered = _refs_ordered(ef)
+            inv_ef_n = len(ef_ordered)
+            ef_refs = ef_ordered
+            ef_n = max(_si(h.get("evidence_for_n")), inv_ef_n)
         else:
             ef_refs = []
-            ef_n = _si(h.get("evidence_for_n"))
+            inv_ef_n = _si(h.get("investigation_evidence_for_n"))
+            if not inv_ef_n:
+                contribs = len(h.get("contributors") or []) if isinstance(h.get("contributors"), list) else 0
+                total = _si(h.get("evidence_for_n"))
+                inv_ef_n = max(0, total - contribs) if contribs and total else total
+            ef_n = _si(h.get("evidence_for_n")) or inv_ef_n
         if isinstance(ea, list):
-            ea_refs = _refs_list(ea)
-            ea_n = len(ea_refs)
+            ea_ordered = _refs_ordered(ea)
+            inv_ea_n = len(ea_ordered)
+            ea_refs = ea_ordered
+            ea_n = max(_si(h.get("evidence_against_n")), inv_ea_n)
         else:
             ea_refs = []
-            ea_n = _si(h.get("evidence_against_n"))
+            inv_ea_n = _si(h.get("investigation_evidence_against_n"))
+            if not inv_ea_n:
+                inv_ea_n = _si(h.get("evidence_against_n"))
+            ea_n = _si(h.get("evidence_against_n")) or inv_ea_n
         hid = (str(h.get("id") or "").strip() or f"H{i + 1}")[:8]
         if hid in seen:                       # de-collide truncated/duplicate ids
             hid = f"{hid[:5]}_{i + 1}"
@@ -3595,6 +3833,8 @@ def _normalize_raw_hyps(raw, cap=8):
             "rationale": (h.get("rationale") or "").strip()[:600],
             "evidence_for_n": ef_n,
             "evidence_against_n": ea_n,
+            "investigation_evidence_for_n": inv_ef_n,
+            "investigation_evidence_against_n": inv_ea_n,
             "evidence_for": ef_refs,
             "evidence_against": ea_refs,
             # provenance: 'investigation' (the R8 ledger) vs 'signal' (added by a chat/transcript signal in
@@ -3715,7 +3955,11 @@ def _build_initiative_hypotheses(norm, overall_pct, threshold, ctx, primary_id="
     hi = max(int(threshold or 60), 70)
     cards = []
     for i, h in enumerate(norm):
-        hid, ef, ea, assess = h["id"], h["evidence_for_n"], h["evidence_against_n"], h["assessment"]
+        hid = h["id"]
+        assess = h["assessment"]
+        inv_ef = _si(h.get("investigation_evidence_for_n")) or len(_refs_ordered(h.get("evidence_for")))
+        inv_ea = _si(h.get("investigation_evidence_against_n")) or len(_refs_ordered(h.get("evidence_against")))
+        ef, ea = h["evidence_for_n"], h["evidence_against_n"]   # totals incl. live-signal bumps → confidence math
         is_primary = (hid == primary_id) if primary_id else (i == 0)   # the investigation's chosen root cause
         r = 1.0 if is_primary else _hyp_rel_strength(assess, ef, ea)
         pct = max(6, min(ov, int(round(ov * r))))   # ≤ the verdict; primary (r=1) == the verdict
@@ -3726,7 +3970,7 @@ def _build_initiative_hypotheses(norm, overall_pct, threshold, ctx, primary_id="
                   "Leading" if (is_primary or assess == "likely") else "Plausible")
         cards.append({
             "id": hid, "statement": polished.get(hid) or h["statement"], "statement_raw": h["statement"],
-            "assessment": assess, "rationale": h["rationale"], "evidence_count": ef, "counter_count": ea,
+            "assessment": assess, "rationale": h["rationale"], "evidence_count": inv_ef, "counter_count": inv_ea,
             "confidence_pct": pct, "band": band, "status": status, "primary": is_primary, "anchored": False,
             "origin": h.get("origin", "investigation"), "signal_count": h.get("signal_count", 0),
         })
@@ -3984,7 +4228,7 @@ def initiative_hypotheses_ep(iid: str):
     inv_payload = _investigation_payload(it)
     inv_catalog = _build_evidence_catalog(inv_payload)
     raw_norm, _ = _recover_hypotheses(it)
-    _enrich_hypothesis_investigation_evidence(cards, raw_norm, inv_catalog)
+    _enrich_hypothesis_investigation_evidence(cards, raw_norm, inv_catalog, inv_payload)
     env = _hyp_envelope(cards, overall_eff, threshold)   # overall = investigation verdict + solution corroboration
     env["solution_flow"] = flow
     env["intro"]["solution_clusters"] = len(flow)
@@ -4026,7 +4270,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
     inv_payload = _investigation_payload(it)
     inv_catalog = _build_evidence_catalog(inv_payload)
     raw_norm, _ = _recover_hypotheses(it)
-    _enrich_hypothesis_investigation_evidence(cards, raw_norm, inv_catalog)
+    _enrich_hypothesis_investigation_evidence(cards, raw_norm, inv_catalog, inv_payload)
     env = _hyp_envelope(cards, overall_eff, threshold)
     env["solution_flow"] = flow
     env["intro"]["solution_clusters"] = len(flow)

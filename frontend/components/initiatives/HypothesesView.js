@@ -428,31 +428,236 @@ function FactorBar({ label, score, max }) {
   );
 }
 
-// ── UnrelatedSection — expandable list of uncorrelated signals + "Mark as evidence" ───
-function InvEvidenceList({ items, kind }) {
-  if (!items?.length) return null;
-  const lbl = kind === "against" ? "Against" : "Supports";
+// ── Investigation evidence (correlation-style cards) ─────────────────────────
+function InvEvidenceRow({ item, onOpen, active }) {
+  const slug = item.integration_slug || item.integration;
+  const tag =
+    item.source === "telemetry"
+      ? "TELEMETRY"
+      : (item.stream || "FACT").toUpperCase().slice(0, 12);
   return (
-    <div className={`iv-vh-inv-list iv-vh-inv-list--${kind}`}>
-      <div className="iv-vh-inv-list-lbl">{lbl}</div>
-      {items.map((it) => (
-        <div key={it.ref} className="iv-vh-inv-item">
-          <span
-            className={`iv-vh-inv-ref iv-vh-inv-ref--${it.source === "telemetry" ? "telemetry" : "fact"}`}
-          >
-            [{it.ref}]
+    <button
+      type="button"
+      className={`iv-vh-att-row iv-vh-inv-att${active ? " iv-vh-inv-att--open" : ""}`}
+      onClick={() => onOpen(item)}
+    >
+      <span className="iv-vh-att-row-lead">
+        {slug ? (
+          <Logo slug={slug} name={item.integration || item.label} size={22} />
+        ) : (
+          <span className="iv-vh-inv-ref iv-vh-inv-ref--fact">[{item.ref}]</span>
+        )}
+      </span>
+      <span className="iv-vh-att-row-t">{item.label || item.claim}</span>
+      <span className="iv-vh-att-row-tag">{tag}</span>
+      <span className="iv-vh-att-row-by">
+        {item.integration
+          ? `${item.integration}${item.stream ? ` · ${item.stream}` : ""}`
+          : "Investigation"}
+        {item.time ? ` · ${relT(item.time)}` : ""}
+      </span>
+      <span className="iv-vh-att-row-go" aria-hidden="true">
+        <Ic k="chevR" size={13} />
+      </span>
+    </button>
+  );
+}
+
+function InvEvidenceDetail({ item, onClose }) {
+  if (!item) return null;
+  const slug = item.integration_slug || item.integration;
+  return (
+    <div className="iv-vh-inv-detail">
+      <div className="iv-vh-inv-detail-hdr">
+        <span className="iv-vh-inv-ref iv-vh-inv-ref--fact">[{item.ref}]</span>
+        {slug && <Logo slug={slug} name={item.integration} size={18} />}
+        <button type="button" className="iv-vh-inv-detail-x" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <p className="iv-vh-inv-detail-claim">{item.claim}</p>
+      {(item.integration || item.time) && (
+        <div className="iv-vh-inv-meta">
+          {item.integration && (
+            <span>
+              {item.integration}
+              {item.stream ? ` / ${item.stream}` : ""}
+            </span>
+          )}
+          {item.time && <span>{relT(item.time)}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InvestEvidenceCard({
+  items,
+  kind,
+  relates,
+  assessment,
+  defaultOpen = true,
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [openItem, setOpenItem] = useState(null);
+  if (!items?.length) return null;
+
+  const isCounter = kind === "against";
+  const band = isCounter ? "#b8862f" : "#2f9e6b";
+  const integrations = [
+    ...new Set(items.map((i) => i.integration).filter(Boolean)),
+  ];
+  const streams = [...new Set(items.map((i) => i.stream).filter(Boolean))];
+  const verdict = isCounter
+    ? "Counter-evidence from the investigation — weakens this hypothesis"
+    : "Grounded investigation cites — each row is a real signal from your connected data";
+
+  return (
+    <div
+      className={`iv-vh-cor iv-vh-cor--invest${open ? " iv-vh-cor--open" : ""}${isCounter ? " iv-vh-cor--counter" : ""}`}
+    >
+      <div className="iv-vh-cor-head">
+        <button
+          type="button"
+          className="iv-vh-cor-toggle"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+        >
+          <span className="iv-vh-cor-chev" aria-hidden="true">
+            {open ? <Ic k="chevU" size={13} /> : <Ic k="chev" size={13} />}
           </span>
-          <div className="iv-vh-inv-item-body">
-            <p className="iv-vh-inv-claim">{it.claim}</p>
-            {(it.integration || it.time) && (
-              <div className="iv-vh-inv-meta">
-                {it.integration && <span>{it.integration}</span>}
-                {it.time && <span>{relT(it.time)}</span>}
+          <span className="iv-vh-cor-pair">
+            <span className="iv-vh-cor-label">
+              {isCounter ? "Counter cites" : "Supporting cites"}
+            </span>
+            <span className="iv-vh-cor-linkic" aria-hidden="true">
+              <Ic k="link" size={12} />
+            </span>
+            <span className="iv-vh-cor-target">
+              {items.length} grounded fact{items.length !== 1 ? "s" : ""}
+            </span>
+          </span>
+          <span className="iv-vh-cor-r" style={{ color: band }}>
+            {items.length} cite{items.length !== 1 ? "s" : ""}
+          </span>
+        </button>
+      </div>
+      <div className="iv-vh-cor-meta">
+        <span className="iv-vh-inv-badge">INVESTIGATION</span>
+        <span>{items.length} attached</span>
+        {integrations.length > 0 && (
+          <span>· {integrations.slice(0, 4).join(" · ")}</span>
+        )}
+      </div>
+
+      {open && (
+        <div className="iv-vh-cor-body">
+          {relates && (
+            <div className="iv-vh-cor-sec iv-vh-cor-sec--wide">
+              <div className="iv-vh-cor-seclbl">HOW THEY RELATE</div>
+              <p className="iv-vh-cor-secbody">{relates}</p>
+            </div>
+          )}
+          <div className="iv-vh-cor-2col">
+            {assessment && (
+              <div className="iv-vh-cor-sec">
+                <div className="iv-vh-cor-seclbl">MECHANISM</div>
+                <div className="iv-vh-cor-secbody">
+                  <b>
+                    {isCounter ? "weakens" : "strengthens"} · {assessment}
+                  </b>
+                </div>
               </div>
+            )}
+            <div className="iv-vh-cor-sec">
+              <div className="iv-vh-cor-seclbl">SIGNAL DETAIL</div>
+              <div className="iv-vh-cor-secbody">
+                <div className="iv-vh-cor-detrow">
+                  {integrations.slice(0, 3).map((slug) => (
+                    <Logo key={slug} slug={slug} name={slug} size={14} />
+                  ))}
+                  {integrations.length > 0
+                    ? ` ${integrations.length} integration${integrations.length !== 1 ? "s" : ""}`
+                    : "Connected data"}
+                  {streams.length > 0 && ` · ${streams.slice(0, 2).join(", ")}`}
+                </div>
+                <div className="iv-vh-cor-detrow">
+                  <Ic k="clock" size={11} /> From investigation case file
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="iv-vh-cor-sec">
+            <div className="iv-vh-cor-seclbl">COVERAGE</div>
+            <p className="iv-vh-cor-secbody">
+              {items.length} cite{items.length !== 1 ? "s" : ""} the investigation
+              linked to this hypothesis — grounded in real signals, not inferred at
+              validate time.
+            </p>
+          </div>
+          <div
+            className="iv-vh-cor-verdict"
+            style={{
+              color: band,
+              borderColor: `${band}40`,
+              background: `${band}0e`,
+            }}
+          >
+            <Ic k="check" size={13} /> {verdict}
+          </div>
+
+          <div className="iv-vh-mcor-attached">
+            <div className="iv-vh-mcor-atth">
+              <span className="iv-vh-mcor-atth-lbl">
+                ATTACHED EVIDENCE · {items.length}
+              </span>
+              <span className="iv-vh-mcor-atth-sub">
+                investigation signals — click any to open
+              </span>
+            </div>
+            {openItem ? (
+              <InvEvidenceDetail
+                item={openItem}
+                onClose={() => setOpenItem(null)}
+              />
+            ) : (
+              items.map((it) => (
+                <InvEvidenceRow
+                  key={it.ref}
+                  item={it}
+                  active={openItem?.ref === it.ref}
+                  onOpen={setOpenItem}
+                />
+              ))
             )}
           </div>
         </div>
-      ))}
+      )}
+    </div>
+  );
+}
+
+function CausalChainSection({ steps, fallback }) {
+  if (!steps?.length && !fallback) return null;
+  const chain = steps?.length ? steps : [fallback].filter(Boolean);
+  return (
+    <div className="iv-vh-section iv-vh-causal">
+      <div className="iv-vh-sec-lbl">CAUSAL CHAIN</div>
+      <p className="iv-vh-sec-muted iv-vh-sec-muted--tight">
+        Because this happened → we believe this follows → this is what we think
+        is going on.
+      </p>
+      <div className="iv-vh-causal-chain">
+        {chain.map((step, i) => (
+          <span key={i} className="iv-vh-causal-step">
+            <span className="iv-vh-causal-num">{i + 1}</span>
+            <span className="iv-vh-causal-text">{step}</span>
+            {i < chain.length - 1 && (
+              <span className="iv-vh-mech-arrow" aria-hidden="true">→</span>
+            )}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -833,8 +1038,12 @@ function HypList({ hyps, corsById, intro, onOpen }) {
             const rScore = (h.confidence_pct || 0) / 10;
             const pct = h.confidence_pct || 0;
             const cors = corsById[h.human_id] || corsById[h.id] || [];
-            const invSup = h.evidence_count ?? 0;
-            const invCtr = h.counter_count ?? 0;
+            const invForLen = h.investigation_evidence_for?.length;
+            const invAgainstLen = h.investigation_evidence_against?.length;
+            const invSup =
+              invForLen != null ? invForLen : (h.evidence_count ?? 0);
+            const invCtr =
+              invAgainstLen != null ? invAgainstLen : (h.counter_count ?? 0);
             const liveCount = cors.length;
             const supCount =
               invSup > 0 || invCtr > 0
@@ -949,10 +1158,10 @@ function HypDetail({
   const factors = validate?.confidence?.factors || [];
   const threshold = validate?.confidence?.threshold || intro?.threshold;
 
-  const invSup = h.evidence_count ?? 0;
-  const invCtr = h.counter_count ?? 0;
   const invFor = h.investigation_evidence_for || [];
   const invAgainst = h.investigation_evidence_against || [];
+  const invSup = invFor.length;
+  const invCtr = invAgainst.length;
 
   // Live correlations — chat, transcripts, pages tagged after initiative creation
   const isCounter = (c) => {
@@ -1068,35 +1277,42 @@ function HypDetail({
             </div>
           )}
 
-          {/* WHY WE BELIEVE THIS */}
-          {h.rationale && (
-            <div className="iv-vh-section">
-              <div className="iv-vh-sec-lbl">WHY WE BELIEVE THIS</div>
-              <p className="iv-vh-sec-body">{h.rationale}</p>
-            </div>
-          )}
+          {/* CAUSAL CHAIN — investigation reasoning */}
+          <CausalChainSection
+            steps={h.causal_chain}
+            fallback={h.rationale || h.investigation_relates}
+          />
 
-          {/* INVESTIGATION EVIDENCE — frozen at initiative creation */}
-          {(invSup > 0 ||
-            invCtr > 0 ||
-            invFor.length > 0 ||
-            invAgainst.length > 0) && (
-            <div className="iv-vh-section iv-vh-inv-ev">
+          {/* INVESTIGATION EVIDENCE — correlation-style cards */}
+          {(invFor.length > 0 || invAgainst.length > 0) && (
+            <div className="iv-vh-section">
               <div className="iv-vh-sec-lbl">INVESTIGATION EVIDENCE</div>
-              <p className="iv-vh-sec-muted">
+              <p className="iv-vh-sec-muted iv-vh-sec-muted--tight">
                 Grounded cites from the investigation when this initiative was
                 created — not from live chat or meetings.
               </p>
-              <div className="iv-vh-inv-stats">
-                <span className="iv-vh-inv-stat iv-vh-inv-stat--sup">
-                  {invSup || invFor.length} supporting
-                </span>
-                <span className="iv-vh-inv-stat iv-vh-inv-stat--ctr">
-                  {invCtr || invAgainst.length} against
-                </span>
+              <div className="iv-vh-sec-count">
+                {invFor.length} supporting
+                {invAgainst.length > 0
+                  ? ` · ${invAgainst.length} against`
+                  : ""}
               </div>
-              <InvEvidenceList items={invFor} kind="support" />
-              <InvEvidenceList items={invAgainst} kind="against" />
+              <div className="iv-vh-cors">
+                <InvestEvidenceCard
+                  items={invFor}
+                  kind="support"
+                  relates={h.investigation_relates || h.rationale}
+                  assessment={h.assessment || h.status}
+                  defaultOpen
+                />
+                <InvestEvidenceCard
+                  items={invAgainst}
+                  kind="against"
+                  relates={h.investigation_relates}
+                  assessment={h.assessment}
+                  defaultOpen={invAgainst.length > 0 && invFor.length === 0}
+                />
+              </div>
             </div>
           )}
 
@@ -1108,7 +1324,7 @@ function HypDetail({
               this initiative was created.
             </p>
             <div className="iv-vh-sec-count">
-              {supporting.length} correlation
+              {supporting.length} proposed solution
               {supporting.length !== 1 ? "s" : ""}
             </div>
             {supporting.length === 0 ? (
