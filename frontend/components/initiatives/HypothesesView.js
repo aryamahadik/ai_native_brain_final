@@ -1,337 +1,1348 @@
-'use client';
+"use client";
 
-/*
-  Validate → Hypotheses sub-tab. GRABS the hypotheses the investigation itself produced (the R8 ledger:
-  statement + assessment + cited evidence), lightly AI-touches each statement for readability (nothing
-  invented — no fabricated numbers/causes), and shows a GROUNDED per-hypothesis confidence: the leading
-  hypothesis carries the investigation's measured verdict confidence; the rest are derived from the
-  investigation's own assessment + cited evidence balance. The PM can ANCHOR a hypothesis (pin it as a
-  leading explanation — persists). Everything here comes from the investigation; we add no new analysis.
+import { useState, useEffect, useMemo, useRef } from "react";
+import {
+  getHypotheses,
+  getEvidence,
+  getInitiativeFile,
+  anchorHypothesis,
+  removeHypothesis,
+  markEvidence,
+} from "@/lib/initiativesApi";
+import { toast, confirmDialog } from "@/lib/notify";
 
-  Self-contained like CorrelationsView (own Ic/gauge), OUR theme (design-system tokens, iv-hyp-*).
-*/
-
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { getHypotheses, anchorHypothesis, removeHypothesis } from '@/lib/initiativesApi';
-import { toast, confirmDialog } from '@/lib/notify';
-
-// ── data colours (kept hardcoded per the theme rule — band only) ──
-const BAND_COLOR = { high: '#2f9e6b', medium: '#b8862f', low: '#8a8478' };
-const VERDICT = {
-  high: 'Strong support in the investigation · safe to anchor',
-  medium: 'Plausible · corroborate before anchoring',
-  low: 'Thin evidence · directional only',
+// ── colours ──────────────────────────────────────────────────────────────────
+const BAND = { high: "#2f9e6b", medium: "#b8862f", low: "#8a8478" };
+const STATUS_BADGE = {
+  likely: { label: "Likely", color: "#2f9e6b" },
+  possible: { label: "Possible", color: "#b8862f" },
+  unlikely: { label: "Unlikely", color: "#8a8478" },
+};
+const FACTOR_INFO = {
+  "Evidence volume": "Number of signals backing this hypothesis",
+  "Source diversity": "Signals from more integrations = higher score",
+  "Grounding strength": "NLI entailment score on every extracted fact",
+  "Outcome signal": "Failure/success outcomes in the evidence",
+  "Internal corroboration": "How many independent signals agree",
+  "Graph connectivity": "How tightly the evidence connects in the KG",
 };
 
-// ── inline icons (stroke, currentColor) ──
+// ── icons ─────────────────────────────────────────────────────────────────────
 const G = {
+  back: (
+    <path
+      d="M19 12H5M11 6l-6 6 6 6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  ),
+  anchor: (
+    <g>
+      <circle cx="12" cy="5" r="2.3" />
+      <path
+        d="M12 7.3V21M5.5 12.5a6.5 6.5 0 0013 0M5.5 12.5H3M18.5 12.5H21"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </g>
+  ),
+  check: (
+    <path
+      d="M5 12.5l4.2 4.2L19 6.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  ),
+  spark: (
+    <path
+      d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z"
+      strokeLinejoin="round"
+    />
+  ),
   chev: <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
-  anchor: <g><circle cx="12" cy="5" r="2.3" /><path d="M12 7.3V21M5.5 12.5a6.5 6.5 0 0013 0M5.5 12.5H3M18.5 12.5H21" strokeLinecap="round" strokeLinejoin="round" /></g>,
-  check: <path d="M5 12.5l4.2 4.2L19 6.5" strokeLinecap="round" strokeLinejoin="round" />,
-  spark: <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" strokeLinejoin="round" />,
+  chevU: (
+    <path d="M18 15l-6-6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+  ),
+  chevR: (
+    <path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+  ),
+  grid: (
+    <path
+      d="M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v6H4zM14 15h6v6h-6z"
+      strokeLinejoin="round"
+    />
+  ),
+  clock: (
+    <path
+      d="M12 8v4l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  ),
+  link: (
+    <path
+      d="M9 15l6-6M10.5 7l1.2-1.2a3.5 3.5 0 015 5L16.5 12M13.5 17l-1.2 1.2a3.5 3.5 0 01-5-5L8.5 12"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  ),
   plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
   minus: <path d="M5 12h14" strokeLinecap="round" />,
-  trash: <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-9 0l1 13a1 1 0 001 1h6a1 1 0 001-1l1-13" strokeLinecap="round" strokeLinejoin="round" />,
+  trash: (
+    <path
+      d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-9 0l1 13a1 1 0 001 1h6a1 1 0 001-1l1-13"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  ),
   dot: <circle cx="12" cy="12" r="3.2" />,
+  unlink: (
+    <path
+      d="M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1.5 1.5M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1.5-1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  ),
 };
 function Ic({ k, size = 14, fill = false }) {
   return (
-    <svg className="iv-hyp-ic" viewBox="0 0 24 24" width={size} height={size} fill={fill ? 'currentColor' : 'none'}
-      stroke={fill ? 'none' : 'currentColor'} strokeWidth="1.7" aria-hidden="true">{G[k] || G.dot}</svg>
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill={fill ? "currentColor" : "none"}
+      stroke={fill ? "none" : "currentColor"}
+      strokeWidth="1.7"
+      aria-hidden="true"
+    >
+      {G[k] || G.dot}
+    </svg>
   );
 }
 
-// compact half-gauge, coloured by band (mirrors the Validate ConfGauge)
-function HypGauge({ pct, color }) {
-  const p = Math.max(0, Math.min(100, Math.round(pct || 0)));
-  const r = 44, cx = 54, cy = 52, circ = Math.PI * r;
-  const d = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+// ── time helper ───────────────────────────────────────────────────────────────
+function relT(ts) {
+  if (!ts) return "";
+  const d = new Date((ts || "").replace(" ", "T"));
+  if (isNaN(d)) return "";
+  const s = Math.max(1, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (s < 60) return "just now";
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+const BRAND_ICON = {
+  amplitude: "amplitude-icon",
+  stripe: "stripe",
+  github: "github-icon",
+  gitlab: "gitlab",
+  notion: "notion-icon",
+  linear: "linear-icon",
+  sentry: "sentry-icon",
+  jira: "jira",
+  confluence: "confluence",
+  zendesk: "zendesk-icon",
+  posthog: "posthog-icon",
+  mixpanel: "mixpanel",
+  datadog: "datadog",
+  slack: "slack-icon",
+  figma: "figma",
+  intercom: "intercom-icon",
+  gdrive: "google-drive",
+};
+const ATT_TAG = {
+  meeting: "MEETING",
+  transcript: "TRANSCRIPT",
+  message: "MESSAGE",
+  statement: "STATEMENT",
+  file: "FILE",
+  page: "STATEMENT",
+};
+const ATT_GLYPH = {
+  meeting: "🎙️",
+  transcript: "🎙️",
+  message: "💬",
+  statement: "📊",
+  file: "📄",
+  page: "📃",
+};
+
+function Logo({ slug, name, size = 18 }) {
+  const [bad, setBad] = useState(false);
+  const icon = BRAND_ICON[slug];
+  if (!icon || bad) {
+    return (
+      <span
+        className="iv-vh-att-logo iv-vh-att-logo--init"
+        style={{ width: size, height: size }}
+      >
+        {(name || slug || "?")[0]?.toUpperCase()}
+      </span>
+    );
+  }
   return (
-    <div className="iv-hyp-gauge">
-      <svg viewBox="0 0 108 62" className="iv-hyp-gauge-svg" aria-hidden="true">
-        <path d={d} className="iv-hyp-gauge-track" />
-        <path d={d} className="iv-hyp-gauge-fill"
-          style={{ stroke: color, strokeDasharray: circ, strokeDashoffset: circ * (1 - p / 100) }} />
-      </svg>
-      <div className="iv-hyp-gauge-cen">
-        <span className="iv-hyp-gauge-num" style={{ color }}>{p}</span>
-        <span className="iv-hyp-gauge-pct">%</span>
-      </div>
-      <div className="iv-hyp-gauge-cap">Confidence</div>
-    </div>
+    <span className="iv-vh-att-logo" style={{ width: size, height: size }}>
+      <img
+        src={`https://api.iconify.design/logos:${icon}.svg`}
+        alt=""
+        loading="lazy"
+        onError={() => setBad(true)}
+      />
+    </span>
   );
 }
 
-function Card({ h, open, onToggle, onAnchor, onRemove, busy }) {
-  const band = BAND_COLOR[h.band] || BAND_COLOR.low;
-  const sols = h.solution_clusters || [];
-  const hasMore = !!(h.rationale || h.evidence_count || h.counter_count || (h.statement_raw && h.statement_raw !== h.statement) || sols.length);
+function sigToAttached(sig) {
+  const type =
+    sig.source === "transcript"
+      ? "transcript"
+      : sig.source === "file"
+        ? "file"
+        : sig.source === "page"
+          ? "statement"
+          : "message";
+  return {
+    id: sig.id,
+    type,
+    label: sig.label,
+    by: sig.by?.name || "Atmos",
+    when: relT(sig.time),
+    summary: sig.summary || sig.why || "",
+    target_hid: sig.target_hid,
+    fits_hypothesis: sig.fits_hypothesis,
+    source: sig.source,
+    _sig: sig,
+  };
+}
+
+function attLead(att) {
+  if (att.type === "file") {
+    const ext = (att.label.split(".").pop() || "txt").toLowerCase();
+    return (
+      <span className="iv-vh-att-filebadge" aria-hidden="true">
+        {ext.slice(0, 4).toUpperCase()}
+      </span>
+    );
+  }
+  const slug =
+    /datadog/i.test(att.label)
+      ? "datadog"
+      : /stripe/i.test(att.label)
+        ? "stripe"
+        : /sentry/i.test(att.label)
+          ? "sentry"
+          : /mixpanel/i.test(att.label)
+            ? "mixpanel"
+            : null;
+  if (slug && att.by === "Atmos") return <Logo slug={slug} name={att.label} size={22} />;
   return (
-    <section className={`iv-hyp-card${open ? ' open' : ''}${h.anchored ? ' anchored' : ''}`}>
-      <div className="iv-hyp-main">
-        <div className="iv-hyp-l">
-          <div className="iv-hyp-badges">
-            {h.anchored && <span className="iv-hyp-badge"><Ic k="anchor" size={12} /> ANCHORED</span>}
-            {h.origin === 'signal' && <span className="iv-hyp-badge iv-hyp-badge--ai" title="Suggested from a chat/meeting signal in Evidence"><Ic k="spark" size={11} /> AI-SUGGESTED</span>}
-          </div>
-          <div className="iv-hyp-headline">
-            <span className="iv-hyp-id" title="Hypothesis ID">{h.human_id || h.id}</span>
-            <p className="iv-hyp-stmt">{h.statement}</p>
-          </div>
-          <div className="iv-hyp-meta">
-            <span className="iv-hyp-status" style={{ color: band }}><i style={{ background: band }} /> {h.status}</span>
-            {h.evidence_count > 0 && <span className="iv-hyp-mi">{h.evidence_count} evidence</span>}
-            {h.counter_count > 0 && <span className="iv-hyp-mi iv-hyp-mi--counter">{h.counter_count} counter</span>}
-            {h.signal_count > 0 && <span className="iv-hyp-mi iv-hyp-mi--signal">{h.signal_count} signal{h.signal_count !== 1 ? 's' : ''}</span>}
-            {sols.length > 0 && <span className="iv-hyp-mi iv-hyp-mi--sol" title="Solution clusters from Correlations that landed on this hypothesis"><Ic k="spark" size={11} /> {sols.length} solution{sols.length !== 1 ? 's' : ''}</span>}
-            <span className="iv-hyp-mi iv-hyp-mi--assess">{h.assessment.replace('_', ' ')}</span>
-            {h.primary && <span className="iv-hyp-mi iv-hyp-mi--primary">primary</span>}
-          </div>
-          {hasMore && (
-            <button type="button" className="iv-hyp-expand" onClick={onToggle} aria-expanded={open}>
-              {open ? 'Hide reasoning' : 'Why this & evidence'} <Ic k="chev" size={13} />
-            </button>
-          )}
-        </div>
+    <span className="iv-vh-att-glyph" aria-hidden="true">
+      {ATT_GLYPH[att.type] || "💬"}
+    </span>
+  );
+}
 
-        <div className="iv-hyp-r">
-          <HypGauge pct={h.confidence_pct} color={band} />
-          {h.confidence_boost > 0 && (
-            <span className="iv-hyp-boost" title={`Base ${h.confidence_base_pct}% from the investigation + ${h.confidence_boost} from ${sols.length} aligned solution cluster${sols.length !== 1 ? 's' : ''}`}>
-              <Ic k="spark" size={11} /> +{h.confidence_boost} from solutions
-            </span>
-          )}
-          <div className="iv-hyp-actions">
-            <button type="button" className={`iv-hyp-anchor${h.anchored ? ' on' : ''}`} onClick={onAnchor} disabled={busy}>
-              <Ic k="anchor" size={13} /> {busy ? '…' : h.anchored ? 'Un-anchor' : 'Anchor'}
-            </button>
-            {h.origin === 'signal' && (
-              <button type="button" className="iv-hyp-remove" onClick={onRemove} disabled={busy}
-                title="Delete this AI-suggested hypothesis (the investigation's own can't be removed)" aria-label="Delete hypothesis">
-                <Ic k="trash" size={13} />
-              </button>
-            )}
-          </div>
-        </div>
+function AttDetail({ att, pair, iid, onClose }) {
+  const [file, setFile] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!att?.id || !iid) return;
+    let live = true;
+    setLoading(true);
+    getInitiativeFile(iid, att.id)
+      .then((f) => {
+        if (live) setFile(f);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [att?.id, iid]);
+
+  const excerpt =
+    file?.excerpt ||
+    att.summary ||
+    att._sig?.why ||
+    att._sig?.summary ||
+    "";
+
+  return (
+    <div className="iv-vh-att-detail">
+      <div className="iv-vh-att-detail-head">
+        <span className="iv-vh-att-detail-tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+        <button type="button" className="iv-vh-att-detail-close" onClick={onClose}>
+          Close
+        </button>
       </div>
-
-      {open && hasMore && (
-        <div className="iv-hyp-body">
-          {h.rationale && (
-            <div className="iv-hyp-sec">
-              <div className="iv-hyp-sec-lbl">Why the investigation rates it this way</div>
-              <div className="iv-hyp-sec-body">{h.rationale}</div>
-            </div>
-          )}
-          <div className="iv-hyp-sec">
-            <div className="iv-hyp-sec-lbl">Evidence balance</div>
-            <div className="iv-hyp-ev">
-              <span className="iv-hyp-ev-pill iv-hyp-ev-pill--for"><Ic k="plus" size={12} /> {h.evidence_count} supporting</span>
-              <span className="iv-hyp-ev-pill iv-hyp-ev-pill--against"><Ic k="minus" size={12} /> {h.counter_count} against</span>
-              <span className="iv-hyp-ev-note">from the investigation’s cited evidence</span>
-            </div>
+      {att.type === "message" && (
+        <div className="iv-vh-att-bubble">
+          <div className="iv-vh-att-bubble-head">
+            <span className="iv-vh-att-bubble-who">{att.by}</span>
+            <span className="iv-vh-att-bubble-time">{att.when}</span>
           </div>
-          {sols.length > 0 && (
-            <div className="iv-hyp-sec">
-              <div className="iv-hyp-sec-lbl">Solution clusters that landed here</div>
-              <div className="iv-hyp-sol-list">
-                {sols.map((sc) => (
-                  <div key={sc.cluster_id} className="iv-hyp-sol-row">
-                    <span className={`iv-hyp-sol-tag${sc.is_new ? ' is-new' : ''}`}>{sc.is_new ? 'created this' : 'attached · confidence ↑'}</span>
-                    <span className="iv-hyp-sol-stmt">{sc.statement}</span>
-                    {sc.count > 1 && <span className="iv-hyp-sol-count">×{sc.count}</span>}
-                  </div>
-                ))}
-              </div>
-              <div className="iv-hyp-ev-note">Correlated solution clusters from Validate → Correlations. A fit attached to this hypothesis (raising its confidence); a novel one would create its own.</div>
-            </div>
-          )}
-          {h.statement_raw && h.statement_raw !== h.statement && (
-            <div className="iv-hyp-sec">
-              <div className="iv-hyp-sec-lbl">As the investigation stated it</div>
-              <div className="iv-hyp-sec-body iv-hyp-raw">{h.statement_raw}</div>
-            </div>
-          )}
-          <div className="iv-hyp-verdict" style={{ color: band, borderColor: `${band}40`, background: `${band}10` }}>
-            <Ic k="check" size={14} /> {VERDICT[h.band] || VERDICT.low}
+          <p className="iv-vh-att-bubble-txt">{excerpt || att.label}</p>
+        </div>
+      )}
+      {att.type === "transcript" && (
+        <div className="iv-vh-att-script">
+          <div className="iv-vh-att-turn">
+            <span className="iv-vh-att-turn-sp">{att.by}</span>
+            <span className="iv-vh-att-turn-tx">{excerpt || att.label}</span>
           </div>
         </div>
       )}
-    </section>
+      {(att.type === "statement" || att.type === "file" || att.type === "page") && (
+        <div className="iv-vh-att-state">
+          <div className="iv-vh-att-state-row">
+            <span className="iv-vh-att-state-k">Statement</span>
+            <span>{att.label}</span>
+          </div>
+          <div className="iv-vh-att-state-row">
+            <span className="iv-vh-att-state-k">Source</span>
+            <span>{pair?.src || att.source || "Initiative evidence"}</span>
+          </div>
+          <div className="iv-vh-att-state-row">
+            <span className="iv-vh-att-state-k">Observed</span>
+            <span>
+              {att.when}
+              {pair?.records ? ` · across ${pair.records} records` : ""}
+            </span>
+          </div>
+        </div>
+      )}
+      {loading && <p className="iv-vh-att-loading">Loading full content…</p>}
+      {!loading && file?.blocks?.length > 0 && (
+        <div className="iv-vh-att-blocks">
+          {file.blocks.slice(0, 6).map((b, i) =>
+            b?.text ? (
+              <p key={i} className="iv-vh-att-block-txt">
+                {b.text}
+              </p>
+            ) : null,
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
-// ── Solution alignment flow board: shows, at a glance, each incoming SOLUTION cluster (from Correlations)
-//    visually connected to the hypothesis it landed on — aligned (confidence ↑) or created new. Premium,
-//    column-aligned, the answer to "did this solution come in and align to a hypothesis?". ──
-const SRC_ICON = { chat: '💬', transcript: '🎙️', file: '📄' };
-
-function SolutionFlow({ flow, hyps }) {
-  if (!flow || !flow.length) return null;
-  const byId = Object.fromEntries((hyps || []).map((h) => [h.id, h]));
-  const aligned = flow.filter((f) => f.fit_hid && !f.is_new).length;
-  const created = flow.filter((f) => f.is_new).length;
-  const totalSig = flow.reduce((a, f) => a + (f.count || 0), 0);
+function AttRow({ att, onOpen }) {
   return (
-    <div className="iv-hyp-flow">
-      <div className="iv-hyp-flow-head">
-        <span className="iv-hyp-flow-title"><Ic k="spark" size={15} /> Solution alignment</span>
-        <span className="iv-hyp-flow-sub">
-          {flow.length} solution cluster{flow.length !== 1 ? 's' : ''} · {totalSig} signal{totalSig !== 1 ? 's' : ''}
-          {aligned ? ` · ${aligned} aligned to a hypothesis` : ''}{created ? ` · ${created} created new` : ''}
+    <button type="button" className="iv-vh-att-row" onClick={() => onOpen(att)}>
+      <span className="iv-vh-att-row-lead">{attLead(att)}</span>
+      <span className="iv-vh-att-row-t">{att.label}</span>
+      <span className="iv-vh-att-row-tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+      <span className="iv-vh-att-row-by">
+        {att.by === "Atmos" ? `Atmos · ${att.when}` : `${att.by} · ${att.when}`}
+      </span>
+      <span className="iv-vh-att-row-go" aria-hidden="true">
+        <Ic k="chevR" size={13} />
+      </span>
+    </button>
+  );
+}
+
+// ── ConfGauge — semi-circle confidence dial ───────────────────────────────────
+function ConfGauge({ value, color, base, boost, threshold }) {
+  const r = 52,
+    cx = 62,
+    cy = 64,
+    circ = Math.PI * r;
+  const p = Math.max(0, Math.min(1, (value || 0) / 10));
+  const d = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+  return (
+    <div className="iv-vh-gauge">
+      <div className="iv-vh-gauge-eyebrow">CONFIDENCE</div>
+      <div className="iv-vh-gauge-wrap">
+        <svg
+          viewBox="0 0 124 78"
+          className="iv-vh-gauge-svg"
+          aria-hidden="true"
+        >
+          <path
+            d={d}
+            stroke="var(--hairline-strong)"
+            strokeWidth="9"
+            fill="none"
+            strokeLinecap="round"
+          />
+          <path
+            d={d}
+            stroke={color}
+            strokeWidth="9"
+            fill="none"
+            strokeLinecap="round"
+            strokeDasharray={circ}
+            strokeDashoffset={circ * (1 - p)}
+          />
+        </svg>
+        <div className="iv-vh-gauge-cen">
+          <span className="iv-vh-gauge-num" style={{ color }}>
+            {(value || 0).toFixed(1)}
+          </span>
+          <span className="iv-vh-gauge-unit">R / 10</span>
+        </div>
+      </div>
+      {(base != null || threshold != null) && (
+        <div className="iv-vh-gauge-sub">
+          {base != null && boost != null
+            ? `base ${base} + boost ${boost}`
+            : base != null
+              ? `base ${base}`
+              : ""}
+          {threshold != null ? ` · threshold ${threshold}` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── FactorBar — one confidence factor row ─────────────────────────────────────
+function FactorBar({ label, score, max }) {
+  const pct = max ? Math.round((score / max) * 100) : 0;
+  const color = pct >= 70 ? "#2f9e6b" : pct >= 40 ? "#b8862f" : "#8a8478";
+  return (
+    <div className="iv-vh-fac">
+      <div className="iv-vh-fac-top">
+        <span className="iv-vh-fac-lbl" title={FACTOR_INFO[label] || label}>
+          {label}
+        </span>
+        <span className="iv-vh-fac-score" style={{ color }}>
+          {score}/{max}
         </span>
       </div>
-      <div className="iv-hyp-flow-cols">
-        <span className="iv-hyp-flow-coltag">Incoming solutions</span>
-        <span className="iv-hyp-flow-coltag iv-hyp-flow-coltag--r">Hypothesis it lands on</span>
-      </div>
-      <div className="iv-hyp-flow-rows">
-        {flow.map((f) => {
-          const h = byId[f.fit_hid];
-          const band = h ? (BAND_COLOR[h.band] || BAND_COLOR.low) : (f.is_new ? '#5b54c9' : BAND_COLOR.low);
-          return (
-            <div key={f.cluster_id} className="iv-hyp-flow-row">
-              <div className="iv-hyp-flow-sol">
-                <span className="iv-hyp-flow-sol-ic" aria-hidden="true">{SRC_ICON[f.source] || '💬'}</span>
-                <span className="iv-hyp-flow-sol-txt">
-                  <span className="iv-hyp-flow-sol-stmt">{f.statement}</span>
-                  <span className="iv-hyp-flow-sol-meta">{f.count} signal{f.count !== 1 ? 's' : ''}{f.member_count > 1 ? ` · ${f.member_count} merged` : ''}</span>
-                </span>
-                <span className="iv-hyp-flow-sol-x">×{f.count}</span>
-              </div>
-              <div className="iv-hyp-flow-conn">
-                <span className={`iv-hyp-flow-rel${f.is_new ? ' is-new' : ''}`}>{f.is_new ? 'creates new' : 'aligns to'}</span>
-                <span className="iv-hyp-flow-arrow" aria-hidden="true">→</span>
-              </div>
-              <div className="iv-hyp-flow-hyp" style={{ borderColor: `${band}66`, background: `${band}0d` }}>
-                <span className="iv-hyp-flow-hyp-top">
-                  <span className="iv-hyp-flow-hyp-id">{f.fit_hid || 'NEW'}</span>
-                  {h && (
-                    <span className="iv-hyp-flow-hyp-conf" style={{ color: band }} title={`${h.status} · confidence raised by this solution`}>
-                      {h.confidence_pct}% <span className="iv-hyp-flow-up" aria-hidden="true">↑</span>
-                    </span>
-                  )}
-                </span>
-                <span className="iv-hyp-flow-hyp-stmt">{h ? h.statement : (f.fit_statement || (f.is_new ? 'A new hypothesis will be created' : 'a hypothesis'))}</span>
-                {f.also_aligned_hid && (
-                  <span className="iv-hyp-flow-also" title={f.also_aligned_statement}>+ also aligns to {f.also_aligned_hid}</span>
-                )}
-              </div>
-            </div>
-          );
-        })}
+      <div className="iv-vh-fac-track">
+        <span
+          className="iv-vh-fac-fill"
+          style={{ width: `${pct}%`, background: color }}
+        />
       </div>
     </div>
   );
 }
 
-export default function HypothesesView({ iid }) {
-  const [data, setData] = useState(null);   // null = loading
-  const [err, setErr] = useState(null);
-  const [openId, setOpenId] = useState(null);
-  const [busyId, setBusyId] = useState(null);
-  const mounted = useRef(true);
-  // set true in setup (not just useRef init) — React Strict Mode's mount→unmount→remount otherwise leaves it
-  // false after the first cleanup, which would silently drop the anchor-toggle's setData on the re-mount.
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+// ── UnrelatedSection — expandable list of uncorrelated signals + "Mark as evidence" ───
+function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
+  const [open, setOpen] = useState(false);
+  const [expandedId, setExpandedId] = useState(null);
+  const [marking, setMarking] = useState(null);
+  const [localMarked, setLocalMarked] = useState({});
 
-  const load = useCallback(() => {
-    let live = true;
-    setData(null); setErr(null);
-    getHypotheses(iid)
-      .then((d) => { if (live) setData(d || {}); })
-      .catch((e) => { if (live) setErr(e.message || 'Could not load the hypotheses'); });
-    return () => { live = false; };
-  }, [iid]);
+  if (!unrelated || unrelated.length === 0) return null;
 
-  useEffect(() => load(), [load]);
+  const SRC_GLYPH = { transcript: '🎙️', file: '📄', page: '📃' };
+  const SRC_LABEL = { transcript: 'Meeting', file: 'File', page: 'Page' };
 
-  const toggleAnchor = async (h) => {
-    if (busyId) return;
-    setBusyId(h.id);
-    const next = !h.anchored;
-    // optimistic — flips the card immediately so the anchor shows without a reload
-    setData((d) => ({ ...d, hypotheses: (d.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: next } : x) }));
+  const doMark = async (sig) => {
+    if (marking) return;
+    setMarking(sig.id);
     try {
-      const res = await anchorHypothesis(iid, h.id, next);
-      if (!mounted.current) return;
-      if (res && res.ok) {
-        // apply the server's fresh envelope (updated counts etc.) but FORCE the toggled card to `next` so a
-        // stale/rebuilt response can never clobber the just-applied anchor (the bug: needing a reload to see it).
-        setData((d) => {
-          const base = (res.hypotheses ? res : d) || {};
-          return { ...base, hypotheses: (base.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: next } : x) };
-        });
-      } else {
-        // server explicitly rejected → revert the optimistic flip
-        setData((d) => ({ ...d, hypotheses: (d.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: h.anchored } : x) }));
-      }
-    } catch {
-      if (mounted.current) setData((d) => ({ ...d, hypotheses: (d.hypotheses || []).map((x) => x.id === h.id ? { ...x, anchored: h.anchored } : x) }));  // revert
+      const fresh = await markEvidence(iid, sig.id, true);
+      setLocalMarked((m) => ({ ...m, [sig.id]: true }));
+      toast('Marked as evidence — it will appear under a hypothesis as it scores.');
+      if (fresh && onEvidenceMarked) onEvidenceMarked(fresh);
+    } catch (e) {
+      toast(e.message || 'Could not mark as evidence', { tone: 'error' });
     } finally {
-      if (mounted.current) setBusyId(null);
+      setMarking(null);
     }
   };
 
-  const remove = async (h) => {
-    if (busyId || h.origin !== 'signal') return;
-    const ok = await confirmDialog(
-      `Delete the AI-suggested hypothesis “${(h.statement || '').slice(0, 110)}”? This can't be undone.`,
-      { title: 'Delete hypothesis?', confirmLabel: 'Delete', cancelLabel: 'Keep' });
-    if (!ok) return;
-    setBusyId(h.id);
+  return (
+    <div className="iv-vh-unrelated">
+      <button
+        type="button"
+        className={`iv-vh-un-toggle${open ? ' iv-vh-un-toggle--open' : ''}`}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+      >
+        <span className="iv-vh-un-left">
+          <span className="iv-vh-un-dot" aria-hidden="true" />
+          <span className="iv-vh-un-title">Unrelated signals</span>
+          <span className="iv-vh-un-n">{unrelated.length}</span>
+        </span>
+        <span className="iv-vh-un-right">
+          <span className="iv-vh-unrow-badge">UNSORTED</span>
+          <span className="iv-vh-un-chev" aria-hidden="true">
+            {open ? <Ic k="chevU" size={13} /> : <Ic k="chev" size={13} />}
+          </span>
+        </span>
+      </button>
+
+      {open && (
+        <div className="iv-vh-un-list">
+          <p className="iv-vh-un-sub">
+            These signals scored below the hypothesis threshold. Mark one as evidence to route it into hypothesis scoring.
+          </p>
+          {unrelated.map((sig) => {
+            const isExp = expandedId === sig.id;
+            const glyph = SRC_GLYPH[sig.source] || '💬';
+            const label = SRC_LABEL[sig.source] || 'Chat';
+            const score = typeof sig.relation_score === 'number' ? sig.relation_score : null;
+            const band = score == null ? '#8a8478' : score >= 8 ? '#2f9e6b' : score >= 5 ? '#b8862f' : '#8a8478';
+            const isMarked = localMarked[sig.id] || sig.marked;
+            return (
+              <div key={sig.id} className={`iv-vh-unsig${isExp ? ' iv-vh-unsig--open' : ''}`}>
+                <div className="iv-vh-unsig-head">
+                  <button
+                    type="button"
+                    className="iv-vh-unsig-toggle"
+                    onClick={() => setExpandedId(isExp ? null : sig.id)}
+                    aria-expanded={isExp}
+                  >
+                    <span className="iv-vh-unsig-glyph" aria-hidden="true">{glyph}</span>
+                    <span className="iv-vh-unsig-label">{sig.label}</span>
+                    {score != null && (
+                      <span className="iv-vh-unsig-r" style={{ color: band }}>R {score.toFixed(1)}</span>
+                    )}
+                    <span className="iv-vh-unsig-chev" aria-hidden="true">
+                      {isExp ? <Ic k="chevU" size={12} /> : <Ic k="chev" size={12} />}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`iv-vh-mark-btn${isMarked ? ' iv-vh-mark-btn--done' : ''}`}
+                    onClick={() => doMark(sig)}
+                    disabled={!!marking || isMarked}
+                    title={isMarked ? 'Already marked as evidence' : 'Mark as evidence for this initiative'}
+                  >
+                    {isMarked
+                      ? <><Ic k="check" size={13} /> Evidence</>
+                      : marking === sig.id
+                        ? '…'
+                        : <><Ic k="plus" size={13} /> Mark as evidence</>}
+                  </button>
+                </div>
+
+                {isExp && (
+                  <div className="iv-vh-unsig-body">
+                    {sig.summary && <p className="iv-vh-unsig-sum">{sig.summary}</p>}
+                    <div className="iv-vh-cor-2col" style={{ marginTop: 10 }}>
+                      <div className="iv-vh-cor-sec">
+                        <div className="iv-vh-cor-seclbl">SIGNAL DETAIL</div>
+                        <div className="iv-vh-cor-secbody">
+                          <div className="iv-vh-cor-detrow">
+                            <Ic k="dot" size={10} fill />
+                            {label}{sig.by?.name ? ` · ${sig.by.name}` : ''}
+                          </div>
+                          {sig.time && (
+                            <div className="iv-vh-cor-detrow">
+                              <Ic k="dot" size={10} fill /> Last seen {relT(sig.time)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {score != null && (
+                        <div className="iv-vh-cor-sec">
+                          <div className="iv-vh-cor-seclbl">COVERAGE</div>
+                          <p className="iv-vh-cor-secbody">
+                            GLM relationship score {score.toFixed(1)}/10 — grounded in signal text vs problem &amp; hypotheses.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                    {sig.why && (
+                      <div className="iv-vh-cor-sec" style={{ marginTop: 10 }}>
+                        <div className="iv-vh-cor-seclbl">WHY IT MAY RELATE</div>
+                        <p className="iv-vh-cor-secbody">{sig.why}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function sharedHypCount(sigId, hyps, corsById) {
+  let n = 0;
+  for (const hyp of hyps) {
+    const list = corsById[hyp.human_id] || corsById[hyp.id] || [];
+    if (list.some((s) => s.id === sigId)) n += 1;
+  }
+  return n;
+}
+
+function CorCard({
+  sig,
+  open,
+  onToggle,
+  onUnlink,
+  unlinking,
+  iid,
+  sharedCount = 0,
+}) {
+  const [openAtt, setOpenAtt] = useState(null);
+  const score =
+    typeof sig.relation_score === "number" ? sig.relation_score : null;
+  const band =
+    score == null
+      ? "#8a8478"
+      : score >= 8
+        ? "#2f9e6b"
+        : score >= 5
+          ? "#b8862f"
+          : "#8a8478";
+  const verdict =
+    score == null
+      ? null
+      : score >= 8
+        ? "Strong relationship · safe to anchor"
+        : score >= 5
+          ? "Moderate relationship · corroborate before anchoring"
+          : "Weak signal · directional only";
+  const srcIcon =
+    { page: "📃", file: "📄", transcript: "🎙️" }[sig.source] || "💬";
+  const srcLabel =
+    { page: "Page", file: "File", transcript: "Meeting" }[sig.source] || "Chat";
+  const target =
+    sig.target_label ||
+    (sig.target_hid ? `Hypothesis ${sig.target_hid}` : "this initiative");
+  const attached = useMemo(() => {
+    if (Array.isArray(sig.attached) && sig.attached.length) return sig.attached;
+    if (sig.attached_count > 0 || sig.label) return [sigToAttached(sig)];
+    return [];
+  }, [sig]);
+  const recordCount = Math.max(sig.dupe_count || 1, sig.signal_count || 0);
+
+  return (
+    <div
+      className={`iv-vh-cor iv-vh-cor--live${open ? " iv-vh-cor--open" : ""}`}
+    >
+      {/* collapsed header row */}
+      <div className="iv-vh-cor-head">
+        <button
+          type="button"
+          className="iv-vh-cor-toggle"
+          onClick={onToggle}
+          aria-expanded={open}
+        >
+          <span className="iv-vh-cor-chev" aria-hidden="true">
+            {open ? <Ic k="chevU" size={13} /> : <Ic k="chev" size={13} />}
+          </span>
+          <span className="iv-vh-cor-pair">
+            <span className="iv-vh-cor-label">
+              <span className="iv-vh-cor-icon" aria-hidden="true">
+                {srcIcon}
+              </span>{" "}
+              {sig.label}
+            </span>
+            <span className="iv-vh-cor-linkic" aria-hidden="true">
+              <Ic k="link" size={12} />
+            </span>
+            <span className="iv-vh-cor-target">{target}</span>
+            {sharedCount > 1 && (
+              <span
+                className="iv-vh-mcor-shared"
+                title={`Also linked to ${sharedCount - 1} other hypothesis(es)`}
+              >
+                <span className="iv-vh-mcor-shared-dot" /> SHARED ×{sharedCount}
+              </span>
+            )}
+          </span>
+          {score != null && (
+            <span className="iv-vh-cor-r">
+              R <span style={{ color: band }}>{score.toFixed(1)}</span>
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          className="iv-vh-cor-unlink-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onUnlink();
+          }}
+          disabled={unlinking}
+          title="Unlink from this hypothesis"
+        >
+          {unlinking ? "…" : "Unlink"}
+        </button>
+      </div>
+      <div className="iv-vh-cor-meta">
+        <span className="iv-vh-live-badge">LIVE</span>
+        {recordCount > 0 && <span>{recordCount} records</span>}
+        {attached.length > 0 && <span>· {attached.length} attached</span>}
+        {sig.by?.name && (
+          <span>
+            · {srcLabel} · {sig.by.name}
+          </span>
+        )}
+        {!recordCount && !attached.length && !sig.by?.name && (
+          <span>{srcLabel}</span>
+        )}
+      </div>
+
+      {/* expanded body */}
+      {open && (
+        <div className="iv-vh-cor-body">
+          {sig.why && (
+            <div className="iv-vh-cor-sec">
+              <div className="iv-vh-cor-seclbl">HOW THEY RELATE</div>
+              <p className="iv-vh-cor-secbody">{sig.why}</p>
+            </div>
+          )}
+          <div className="iv-vh-cor-2col">
+            {sig.hypothesis_impact && (
+              <div className="iv-vh-cor-sec">
+                <div className="iv-vh-cor-seclbl">MECHANISM</div>
+                <div className="iv-vh-cor-secbody">
+                  <b>{sig.hypothesis_impact}</b>
+                </div>
+              </div>
+            )}
+            <div className="iv-vh-cor-sec">
+              <div className="iv-vh-cor-seclbl">SIGNAL DETAIL</div>
+              <div className="iv-vh-cor-secbody">
+                <div className="iv-vh-cor-detrow">
+                  <Ic k="dot" size={11} fill /> {srcLabel}
+                  {sig.by?.name ? ` · ${sig.by.name}` : ""}
+                </div>
+                {sig.time && (
+                  <div className="iv-vh-cor-detrow">
+                    <Ic k="dot" size={11} fill /> Last updated {relT(sig.time)}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+          {score != null && (
+            <div className="iv-vh-cor-sec">
+              <div className="iv-vh-cor-seclbl">COVERAGE</div>
+              <p className="iv-vh-cor-secbody">
+                GLM relationship score {score.toFixed(1)}/10 — grounded in the
+                signal text vs the problem &amp; hypotheses, not inferred.
+              </p>
+            </div>
+          )}
+          {verdict && (
+            <div
+              className="iv-vh-cor-verdict"
+              style={{
+                color: band,
+                borderColor: `${band}40`,
+                background: `${band}0e`,
+              }}
+            >
+              <Ic k="check" size={13} /> {verdict}
+            </div>
+          )}
+          {attached.length > 0 && (
+            <div className="iv-vh-mcor-attached">
+              <div className="iv-vh-mcor-atth">
+                <span className="iv-vh-mcor-atth-lbl">ATTACHED EVIDENCE · {attached.length}</span>
+                <span className="iv-vh-mcor-atth-sub">
+                  messages, transcripts &amp; statements — click any to open
+                </span>
+              </div>
+              {openAtt ? (
+                <AttDetail
+                  att={openAtt}
+                  pair={{ src: srcLabel, records: sig.signal_count }}
+                  iid={iid}
+                  onClose={() => setOpenAtt(null)}
+                />
+              ) : (
+                attached.map((a) => (
+                  <AttRow key={a.id} att={a} onOpen={setOpenAtt} />
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── HypList — the list of hypotheses (default landing) ────────────────────────
+function HypList({ hyps, corsById, intro, onOpen }) {
+  const anchored = hyps.filter((h) => h.anchored).length;
+  return (
+    <div className="iv-vh-list">
+      <div className="iv-vh-list-hdr">
+        <div className="iv-vh-list-hdrl">
+          <h2 className="iv-vh-list-title">Hypotheses</h2>
+          {hyps.length > 0 && (
+            <span className="iv-vh-list-n">{hyps.length}</span>
+          )}
+          {anchored > 0 && (
+            <span className="iv-vh-anchbadge">{anchored} anchored</span>
+          )}
+        </div>
+      </div>
+      <p className="iv-vh-list-sub">
+        Each hypothesis is a possible cause. Open one to see the correlations
+        that support or contradict it.
+      </p>
+
+      {hyps.length === 0 ? (
+        <div className="iv-hyp-empty">
+          <div className="iv-hyp-empty-ic">
+            <Ic k="spark" size={20} />
+          </div>
+          <div className="iv-hyp-empty-title">No hypotheses yet</div>
+          <p>
+            Run a &quot;why&quot; investigation in chat and generate this
+            initiative from the results to populate hypotheses.
+          </p>
+        </div>
+      ) : (
+        <div className="iv-vh-rows">
+          {hyps.map((h, i) => {
+            const band = BAND[h.band] || BAND.low;
+            const rScore = (h.confidence_pct || 0) / 10;
+            const pct = h.confidence_pct || 0;
+            const cors = corsById[h.human_id] || corsById[h.id] || [];
+            const invSup = h.evidence_count ?? 0;
+            const invCtr = h.counter_count ?? 0;
+            const liveCount = cors.length;
+            const supCount =
+              invSup > 0 || invCtr > 0
+                ? invSup
+                : cors.filter(
+                    (c) =>
+                      !String(c.hypothesis_impact || "")
+                        .toLowerCase()
+                        .startsWith("weak"),
+                  ).length;
+            const ctrCount =
+              invSup > 0 || invCtr > 0
+                ? invCtr
+                : cors.filter((c) =>
+                    String(c.hypothesis_impact || "")
+                      .toLowerCase()
+                      .startsWith("weak"),
+                  ).length;
+            return (
+              <button
+                key={h.id}
+                type="button"
+                className={`iv-vh-row${h.anchored ? " iv-vh-row--anchored" : ""}`}
+                onClick={() => onOpen(h)}
+              >
+                <div
+                  className="iv-vh-row-icon"
+                  style={{ color: h.anchored ? "#b8862f" : "var(--ink-4)" }}
+                >
+                  {h.anchored ? (
+                    <Ic k="anchor" size={15} />
+                  ) : (
+                    <span className="iv-vh-row-hnum">H{i + 1}</span>
+                  )}
+                </div>
+                <div className="iv-vh-row-body">
+                  <div className="iv-vh-row-stmt">{h.statement}</div>
+                  <div className="iv-vh-row-meta">
+                    <span className="iv-vh-row-id">{h.human_id || h.id}</span>
+                    {h.anchored && (
+                      <span className="iv-vh-row-abadge">ANCHORED</span>
+                    )}
+                    {(supCount > 0 || ctrCount > 0 || liveCount > 0) && (
+                      <span className="iv-vh-row-ev">
+                        {supCount} supporting · {ctrCount} against
+                        {liveCount > 0 && (
+                          <span className="iv-vh-row-live">
+                            · {liveCount} live
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="iv-vh-row-right">
+                  <div className="iv-vh-conf-block">
+                    <span className="iv-vh-conf-lbl">CONFIDENCE</span>
+                    <span className="iv-vh-conf-val" style={{ color: band }}>
+                      {(pct / 100).toFixed(2)}
+                    </span>
+                    <div className="iv-vh-conf-bar">
+                      <span
+                        className="iv-vh-conf-fill"
+                        style={{ width: `${pct}%`, background: band }}
+                      />
+                    </div>
+                    <span className="iv-vh-conf-r" style={{ color: band }}>
+                      R {rScore.toFixed(1)}
+                    </span>
+                  </div>
+                </div>
+                <span className="iv-vh-row-arr" aria-hidden="true">
+                  <Ic k="chev" size={16} />
+                </span>
+              </button>
+            );
+          })}
+
+          {/* Unrelated signals — now rendered as UnrelatedSection below HypList */}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── HypDetail — full hypothesis detail with embedded correlations ──────────────
+function HypDetail({
+  h,
+  hyps,
+  cors,
+  corsById,
+  validate,
+  intro,
+  iid,
+  onBack,
+  onHypsUpdate,
+}) {
+  const [openCorId, setOpenCorId] = useState(null);
+  const [unlinking, setUnlinking] = useState(null);
+  const [anchorBusy, setAnchorBusy] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const band = BAND[h.band] || BAND.low;
+  const rScore = (h.confidence_pct || 0) / 10;
+  const statusBadge = STATUS_BADGE[h.status] || STATUS_BADGE.possible;
+  const factors = validate?.confidence?.factors || [];
+  const threshold = validate?.confidence?.threshold || intro?.threshold;
+
+  const invSup = h.evidence_count ?? 0;
+  const invCtr = h.counter_count ?? 0;
+
+  // Live correlations — chat, transcripts, pages tagged after initiative creation
+  const isCounter = (c) => {
+    const hi = String(c.hypothesis_impact || "").toLowerCase();
+    return (
+      hi.startsWith("weak") ||
+      hi.includes("counter") ||
+      hi.includes("against") ||
+      hi.includes("contradicts")
+    );
+  };
+  const signalSupporting = cors.filter((c) => !isCounter(c));
+  const signalCounter = cors.filter((c) => isCounter(c));
+
+  const supporting = signalSupporting;
+  const counter = signalCounter;
+
+  // anchor toggle
+  const toggleAnchor = async () => {
+    if (anchorBusy) return;
+    setAnchorBusy(true);
+    const next = !h.anchored;
     try {
-      const res = await removeHypothesis(iid, h.id);
-      if (mounted.current && res && res.ok) { setData(res); toast('Hypothesis deleted.'); }
-    } catch (e) { if (mounted.current) toast(e.message || 'Could not delete the hypothesis.'); }
-    finally { if (mounted.current) setBusyId(null); }
+      const res = await anchorHypothesis(iid, h.id, next);
+      if (mounted.current && res) onHypsUpdate(res);
+    } catch (e) {
+      if (mounted.current)
+        toast(e.message || "Could not update anchor", { tone: "error" });
+    } finally {
+      if (mounted.current) setAnchorBusy(false);
+    }
   };
 
-  if (err) return <div className="iv-hyp"><div className="iv-hyp-error" role="alert">{err}</div></div>;
-  if (!data) {
+  // unlink a correlation from this hypothesis
+  const unlink = async (sig) => {
+    if (unlinking) return;
+    setUnlinking(sig.id);
+    try {
+      await markEvidence(iid, sig.id, false);
+      toast("Signal unlinked from this hypothesis.");
+    } catch (e) {
+      if (mounted.current)
+        toast(e.message || "Could not unlink", { tone: "error" });
+    } finally {
+      if (mounted.current) setUnlinking(null);
+    }
+  };
+
+  // mechanism chain (from h.mechanism field if set, else try to derive from statement)
+  const mechanismSteps = h.mechanism
+    ? h.mechanism
+        .split(/\s*(?:→|\->|>)+\s*/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : null;
+
+  return (
+    <div className="iv-vh-detail">
+      {/* back nav */}
+      <button type="button" className="iv-vh-back" onClick={onBack}>
+        <Ic k="back" size={15} /> All hypotheses
+      </button>
+
+      <div className="iv-vh-det-grid">
+        {/* ── LEFT main ── */}
+        <div className="iv-vh-det-main">
+          {/* hypothesis header */}
+          <div className="iv-vh-det-hdr">
+            <div className="iv-vh-det-chips">
+              <span className="iv-vh-det-id">{h.human_id || h.id}</span>
+              <span
+                className="iv-vh-det-status"
+                style={{
+                  color: statusBadge.color,
+                  borderColor: `${statusBadge.color}55`,
+                  background: `${statusBadge.color}14`,
+                }}
+              >
+                <span
+                  className="iv-vh-det-sdot"
+                  style={{ background: statusBadge.color }}
+                />
+                {statusBadge.label.toUpperCase()}
+              </span>
+              {h.anchored && (
+                <span className="iv-vh-det-anchored">
+                  <Ic k="anchor" size={11} /> ANCHORED
+                </span>
+              )}
+              {h.origin === "investigation" && (
+                <span className="iv-vh-det-origin">FROM INVESTIGATION</span>
+              )}
+            </div>
+            <h2 className="iv-vh-det-title">{h.statement}</h2>
+          </div>
+
+          {/* PROPOSED MECHANISM — shown when h.mechanism is available */}
+          {mechanismSteps && mechanismSteps.length > 1 && (
+            <div className="iv-vh-section iv-vh-mechanism">
+              <div className="iv-vh-sec-lbl">PROPOSED MECHANISM</div>
+              <div className="iv-vh-mech-chain">
+                {mechanismSteps.map((step, i) => (
+                  <span key={i} className="iv-vh-mech-step">
+                    <span className="iv-vh-mech-chip">{step}</span>
+                    {i < mechanismSteps.length - 1 && (
+                      <span className="iv-vh-mech-arrow" aria-hidden="true">
+                        →
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* WHY WE BELIEVE THIS */}
+          {h.rationale && (
+            <div className="iv-vh-section">
+              <div className="iv-vh-sec-lbl">WHY WE BELIEVE THIS</div>
+              <p className="iv-vh-sec-body">{h.rationale}</p>
+            </div>
+          )}
+
+          {/* INVESTIGATION EVIDENCE — frozen at initiative creation */}
+          {(invSup > 0 || invCtr > 0) && (
+            <div className="iv-vh-section iv-vh-inv-ev">
+              <div className="iv-vh-sec-lbl">INVESTIGATION EVIDENCE</div>
+              <p className="iv-vh-sec-muted">
+                Supporting and counter counts from the investigation when this
+                initiative was created — not from live chat or meetings.
+              </p>
+              <div className="iv-vh-inv-stats">
+                <span className="iv-vh-inv-stat iv-vh-inv-stat--sup">
+                  {invSup} supporting
+                </span>
+                <span className="iv-vh-inv-stat iv-vh-inv-stat--ctr">
+                  {invCtr} against
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* LIVE CORRELATIONS — post-create signals */}
+          <div className="iv-vh-section">
+            <div className="iv-vh-sec-lbl">LIVE CORRELATIONS</div>
+            <p className="iv-vh-sec-muted iv-vh-sec-muted--tight">
+              Chat messages, meeting transcripts, and tagged pages scored after
+              this initiative was created.
+            </p>
+            <div className="iv-vh-sec-count">
+              {supporting.length} correlation
+              {supporting.length !== 1 ? "s" : ""}
+            </div>
+            {supporting.length === 0 ? (
+              <p className="iv-vh-sec-muted">
+                No live signals are linked yet. Tag chat or attach transcripts —
+                as they score they appear here with attached evidence.
+              </p>
+            ) : (
+              <div className="iv-vh-cors">
+                {supporting.map((item) => (
+                  <CorCard
+                    key={item.id}
+                    sig={item}
+                    open={openCorId === item.id}
+                    onToggle={() =>
+                      setOpenCorId(openCorId === item.id ? null : item.id)
+                    }
+                    onUnlink={() => unlink(item)}
+                    unlinking={unlinking === item.id}
+                    iid={iid}
+                    sharedCount={sharedHypCount(item.id, hyps, corsById)}
+                  />
+                ))}
+              </div>
+            )}
+            {cors.length > 0 && (
+              <p className="iv-vh-shared-note">
+                A live signal can back more than one hypothesis — those are
+                tagged <b>SHARED</b>. Unlinking recomputes confidence.
+              </p>
+            )}
+          </div>
+
+          {/* LIVE COUNTER-SIGNALS */}
+          {counter.length > 0 && (
+            <div className="iv-vh-section">
+              <div className="iv-vh-sec-lbl">LIVE COUNTER-SIGNALS</div>
+              <div className="iv-vh-sec-count">
+                {counter.length} signal{counter.length !== 1 ? "s" : ""}
+              </div>
+              <div className="iv-vh-cors">
+                {counter.map((item) => (
+                  <CorCard
+                    key={item.id}
+                    sig={item}
+                    open={openCorId === item.id}
+                    onToggle={() =>
+                      setOpenCorId(openCorId === item.id ? null : item.id)
+                    }
+                    onUnlink={() => unlink(item)}
+                    unlinking={unlinking === item.id}
+                    iid={iid}
+                    sharedCount={sharedHypCount(item.id, hyps, corsById)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* SOLUTION ALIGNMENT */}
+          {(h.solution_clusters || []).length > 0 && (
+            <div className="iv-vh-section">
+              <div className="iv-vh-sec-lbl">SOLUTION CLUSTERS (LIVE)</div>
+              <div className="iv-vh-sec-count">
+                {h.solution_clusters.length} cluster
+                {h.solution_clusters.length !== 1 ? "s" : ""} from live signals
+              </div>
+              <div className="iv-vh-sols">
+                {h.solution_clusters.map((sc) => (
+                  <div key={sc.cluster_id} className="iv-vh-sol">
+                    <span className="iv-vh-sol-stmt">{sc.statement}</span>
+                    <div className="iv-vh-sol-foot">
+                      {sc.count > 0 && (
+                        <span className="iv-vh-sol-meta">
+                          EFFORT M · {sc.count} SIGNAL
+                          {sc.count !== 1 ? "S" : ""}
+                        </span>
+                      )}
+                      <span
+                        className={`iv-vh-sol-verdict${sc.is_new ? " is-new" : ""}`}
+                      >
+                        <span className="iv-vh-sol-dot" />{" "}
+                        {sc.is_new ? "creates new" : "aligns"}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── RIGHT rail ── */}
+        <aside className="iv-vh-det-rail">
+          {/* confidence gauge */}
+          <div className="iv-vh-rail-card">
+            <ConfGauge
+              value={rScore}
+              color={band}
+              base={h.confidence_base_pct}
+              boost={h.confidence_boost}
+              threshold={threshold}
+            />
+          </div>
+
+          {/* confidence factors */}
+          {factors.length > 0 && (
+            <div className="iv-vh-rail-card">
+              <div className="iv-vh-rail-lbl">CONFIDENCE FACTORS</div>
+              <div className="iv-vh-facs">
+                {factors.map((f, i) => (
+                  <FactorBar
+                    key={i}
+                    label={f.label}
+                    score={f.score}
+                    max={f.max}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* evidence stats 2×2 grid */}
+          <div className="iv-vh-rail-card">
+            <div className="iv-vh-rail-lbl">EVIDENCE</div>
+            <div className="iv-vh-evgrid">
+              <div className="iv-vh-evstat">
+                <span className="iv-vh-evstat-l">INVEST · SUPPORT</span>
+                <span className="iv-vh-evstat-v">{invSup}</span>
+              </div>
+              <div className="iv-vh-evstat">
+                <span className="iv-vh-evstat-l">INVEST · AGAINST</span>
+                <span className="iv-vh-evstat-v">{invCtr}</span>
+              </div>
+              <div className="iv-vh-evstat">
+                <span className="iv-vh-evstat-l">LIVE · SUPPORT</span>
+                <span className="iv-vh-evstat-v">{supporting.length}</span>
+              </div>
+              <div className="iv-vh-evstat">
+                <span className="iv-vh-evstat-l">LIVE · AGAINST</span>
+                <span className="iv-vh-evstat-v">{counter.length}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* anchor button */}
+          <button
+            type="button"
+            className={`iv-vh-anchor-btn${h.anchored ? " on" : ""}`}
+            onClick={toggleAnchor}
+            disabled={anchorBusy}
+          >
+            <Ic k={h.anchored ? "check" : "anchor"} size={15} />
+            {anchorBusy ? "…" : h.anchored ? "Anchored" : "Anchor hypothesis"}
+          </button>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+// ── Main export ────────────────────────────────────────────────────────────────
+export default function HypothesesView({ iid, data }) {
+  const [hypsData, setHypsData] = useState(null);
+  const [evidData, setEvidData] = useState(null);
+  const [err, setErr] = useState(null);
+  const [hypDetail, setHypDetail] = useState(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    setHypsData(null);
+    setEvidData(null);
+    setErr(null);
+    Promise.all([getHypotheses(iid), getEvidence(iid)])
+      .then(([h, e]) => {
+        if (live) {
+          setHypsData(h || {});
+          setEvidData(e || {});
+        }
+      })
+      .catch((e) => {
+        if (live) setErr(e.message || "Could not load hypotheses");
+      });
+    return () => {
+      live = false;
+    };
+  }, [iid]);
+
+  // Group correlated signals by target_hid → {hid: [sig, ...]}
+  const corsById = useMemo(() => {
+    const sigs = evidData?.correlated?.signals || [];
+    return sigs.reduce((map, s) => {
+      const key = s.target_hid || "__none__";
+      if (!map[key]) map[key] = [];
+      map[key].push(s);
+      return map;
+    }, {});
+  }, [evidData]);
+
+  if (err) {
     return (
       <div className="iv-hyp">
-        <div className="iv-hyp-intro iv-hyp-intro--skel" />
-        {[...Array(3)].map((_, i) => <div key={i} className="iv-hyp-skel" />)}
+        <div className="iv-hyp-error" role="alert">
+          {err}
+        </div>
       </div>
     );
   }
 
-  const hyps = data.hypotheses || [];
-  const intro = data.intro || {};
+  if (!hypsData || !evidData) {
+    return (
+      <div className="iv-hyp">
+        <div className="iv-hyp-intro iv-hyp-intro--skel" />
+        {[...Array(3)].map((_, i) => (
+          <div key={i} className="iv-hyp-skel" />
+        ))}
+      </div>
+    );
+  }
+
+  const hyps = hypsData.hypotheses || [];
+  const intro = hypsData.intro || {};
+  const validate = data?.validate || {};
+  const unrelated = evidData?.uncorrelated?.signals || [];
+
+  if (hypDetail) {
+    const currentH = hyps.find((h) => h.id === hypDetail.id) || hypDetail;
+    const cors = corsById[currentH.human_id] || corsById[currentH.id] || [];
+    return (
+      <HypDetail
+        h={currentH}
+        hyps={hyps}
+        cors={cors}
+        corsById={corsById}
+        validate={validate}
+        intro={intro}
+        iid={iid}
+        onBack={() => setHypDetail(null)}
+        onHypsUpdate={(fresh) => {
+          if (fresh && fresh.hypotheses) setHypsData(fresh);
+        }}
+      />
+    );
+  }
 
   return (
-    <div className="iv-hyp">
-      <p className="iv-hyp-intro">
-        The investigation’s own hypotheses, lightly refined for readability. Every confidence is
-        <b> anchored to the investigation’s measured confidence</b> ({intro.overall != null ? `${intro.overall}%` : 'the verdict'})
-        and scaled by each hypothesis’s strength — a low number means the investigation found <b>weak or split
-        evidence</b>, not that a hypothesis is wrong. <b>Anchor</b> one to pin it as a leading explanation.
-        {intro.count != null && (
-          <span className="iv-hyp-intro-meta"> · {intro.count} hypothes{intro.count === 1 ? 'is' : 'es'}{intro.anchored ? ` · ${intro.anchored} anchored` : ''}{intro.solution_clusters ? ` · ${intro.solution_clusters} solution cluster${intro.solution_clusters !== 1 ? 's' : ''} routed here` : ''}</span>
-        )}
-        {intro.overall_boost > 0 && (
-          <span className="iv-hyp-intro-boost"> Confidence is now <b>{intro.overall}%</b> — the investigation’s {intro.overall_base}% verdict <b>+{intro.overall_boost}</b> from aligned solution clusters (more aligned solutions raise it, with diminishing returns, capped at {/* ceil */}95%).</span>
-        )}
-      </p>
-
-      <SolutionFlow flow={data.solution_flow} hyps={hyps} />
-
-      {hyps.length === 0 ? (
-        <div className="iv-hyp-empty">
-          <div className="iv-hyp-empty-ic"><Ic k="spark" size={20} /></div>
-          <div className="iv-hyp-empty-title">No hypotheses to show</div>
-          <p>{data.note || 'This investigation didn’t produce hypotheses — run a deeper “why” investigation in chat, then generate the initiative from its findings.'}</p>
-        </div>
-      ) : (
-        <div className="iv-hyp-list">
-          {hyps.map((h) => (
-            <Card key={h.id} h={h} open={openId === h.id} busy={busyId === h.id} onRemove={() => remove(h)}
-              onToggle={() => setOpenId(openId === h.id ? null : h.id)}
-              onAnchor={() => toggleAnchor(h)} />
-          ))}
-        </div>
-      )}
-    </div>
+    <>
+      <HypList
+        hyps={hyps}
+        corsById={corsById}
+        intro={intro}
+        onOpen={setHypDetail}
+      />
+      <UnrelatedSection
+        unrelated={unrelated}
+        iid={iid}
+        onEvidenceMarked={(fresh) => {
+          if (fresh && fresh.correlated) {
+            setEvidData(fresh);
+          }
+        }}
+      />
+    </>
   );
 }

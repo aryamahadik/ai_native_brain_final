@@ -204,7 +204,7 @@ def _require_workspace_member():
     only when unscoped (AUTH_REQUIRED=0 / no workspace / no user) so single-user behavior is identical."""
     try:
         wid = _auth_ctx.active_workspace_id()
-        uid = _auth_ctx.active_user()
+        uid = _my_id()
     except Exception:
         return
     if not wid or not uid:
