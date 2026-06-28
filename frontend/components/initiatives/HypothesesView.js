@@ -429,6 +429,34 @@ function FactorBar({ label, score, max }) {
 }
 
 // ── UnrelatedSection — expandable list of uncorrelated signals + "Mark as evidence" ───
+function InvEvidenceList({ items, kind }) {
+  if (!items?.length) return null;
+  const lbl = kind === "against" ? "Against" : "Supports";
+  return (
+    <div className={`iv-vh-inv-list iv-vh-inv-list--${kind}`}>
+      <div className="iv-vh-inv-list-lbl">{lbl}</div>
+      {items.map((it) => (
+        <div key={it.ref} className="iv-vh-inv-item">
+          <span
+            className={`iv-vh-inv-ref iv-vh-inv-ref--${it.source === "telemetry" ? "telemetry" : "fact"}`}
+          >
+            [{it.ref}]
+          </span>
+          <div className="iv-vh-inv-item-body">
+            <p className="iv-vh-inv-claim">{it.claim}</p>
+            {(it.integration || it.time) && (
+              <div className="iv-vh-inv-meta">
+                {it.integration && <span>{it.integration}</span>}
+                {it.time && <span>{relT(it.time)}</span>}
+              </div>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
   const [open, setOpen] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
@@ -923,6 +951,8 @@ function HypDetail({
 
   const invSup = h.evidence_count ?? 0;
   const invCtr = h.counter_count ?? 0;
+  const invFor = h.investigation_evidence_for || [];
+  const invAgainst = h.investigation_evidence_against || [];
 
   // Live correlations — chat, transcripts, pages tagged after initiative creation
   const isCounter = (c) => {
@@ -1047,21 +1077,26 @@ function HypDetail({
           )}
 
           {/* INVESTIGATION EVIDENCE — frozen at initiative creation */}
-          {(invSup > 0 || invCtr > 0) && (
+          {(invSup > 0 ||
+            invCtr > 0 ||
+            invFor.length > 0 ||
+            invAgainst.length > 0) && (
             <div className="iv-vh-section iv-vh-inv-ev">
               <div className="iv-vh-sec-lbl">INVESTIGATION EVIDENCE</div>
               <p className="iv-vh-sec-muted">
-                Supporting and counter counts from the investigation when this
-                initiative was created — not from live chat or meetings.
+                Grounded cites from the investigation when this initiative was
+                created — not from live chat or meetings.
               </p>
               <div className="iv-vh-inv-stats">
                 <span className="iv-vh-inv-stat iv-vh-inv-stat--sup">
-                  {invSup} supporting
+                  {invSup || invFor.length} supporting
                 </span>
                 <span className="iv-vh-inv-stat iv-vh-inv-stat--ctr">
-                  {invCtr} against
+                  {invCtr || invAgainst.length} against
                 </span>
               </div>
+              <InvEvidenceList items={invFor} kind="support" />
+              <InvEvidenceList items={invAgainst} kind="against" />
             </div>
           )}
 
