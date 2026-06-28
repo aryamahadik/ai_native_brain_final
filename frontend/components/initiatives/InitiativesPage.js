@@ -2332,23 +2332,18 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null }
           </nav>
           <div className="iv-detail-body">
             {tab === "Overview" && (
-              <div className="iv-empty" style={{ padding: "70px 20px" }}>
-                <div className="iv-empty-ic">
-                  <Ic k="dot" size={20} fill />
-                </div>
-                <div className="iv-empty-title">Overview</div>
-                <p>
-                  A roll-up of this initiative will live here. For now, head to
-                  Identify.
-                </p>
-              </div>
+              <OverviewTab data={data} members={members} onGoToTab={setTab} />
             )}
             {tab === "Identify" && (
               <IdentifyTab data={data} onOpenCluster={setOpenCluster} />
             )}
             {tab === "Validate" && <ValidateTab data={data} />}
             {tab === "Decide" && (
-              <DecideView iid={id} onGoToAct={() => setTab("Act")} />
+              <DecideView
+                iid={id}
+                initiative={data}
+                onGoToAct={() => setTab("Act")}
+              />
             )}
             {tab === "Act" && (
               <ActTab
@@ -3114,6 +3109,297 @@ function ClusterCard({ cluster, onOpen }) {
         </div>
       </div>
     </section>
+  );
+}
+
+// ── Overview tab — mirrors frontend_map paneOverview layout (KPI row + main col + right rail) ──
+function OverviewTab({ data, members, onGoToTab }) {
+  const sm = STAGE_META[normStage(data.stage)];
+
+  // tracking_metric (northstar) — the metric derived during investigation
+  const tm_data = data.tracking_metric || {};
+  const hasNorthstar = !!tm_data.metric_name;
+  const nsValue = hasNorthstar ? (tm_data.value_display || tm_data.value || "—") : "—";
+  const nsDelta = hasNorthstar ? (tm_data.delta || "") : "";
+
+  // TC snapshot
+  const tc = data.tc || {};
+  const tcI = Number(tc.i || 0);
+  const tcE = Number(tc.e || 0);
+  const tcC = Number(tc.c || 0);
+
+  // problem statement
+  const ps = data.problem_statement || {};
+  const hasProblem = ps.who || ps.what || ps.when || ps.impact;
+  const problemLead = ps.what || [ps.who, ps.when, ps.impact].filter(Boolean).join(" · ");
+
+  // current solution
+  const solutions = data.solutions || [];
+  const currentSol = solutions.find((s) => s.id === data.current_solution_id) || solutions.find((s) => s.current);
+
+  // hypotheses
+  const hypotheses = data.hypotheses || [];
+  const anchored = hypotheses.filter((h) => h.anchored).length;
+
+  // validate correlations
+  const validate = data.validate || {};
+  const correlations = validate.corr || [];
+
+  // source mix for signals-by-integration bars
+  const sourceMix = data.source_mix || [];
+  const maxInteg = Math.max(1, ...sourceMix.map((m) => m.total || 0));
+
+  // events from TC
+  const totalSignals = data.signals_total || data.signals || 0;
+
+  // delta helper
+  const deltaBadge = (txt, bad) => {
+    if (!txt) return null;
+    const isDown = /^\s*[-−↓]/.test(txt);
+    return (
+      <span className={`iv-ov-delta ${bad || isDown ? "iv-ov-delta--down" : "iv-ov-delta--up"}`}>
+        <Ic k={isDown ? "down" : "up"} size={11} />
+        {txt.trim()}
+      </span>
+    );
+  };
+
+  // gauge helper (simple arc)
+  const Gauge = ({ pct, size = 120 }) => {
+    const p = Math.max(0, Math.min(100, pct || 0));
+    const r = size / 2 - 8;
+    const circ = Math.PI * r;
+    const dash = (p / 100) * circ;
+    const color = p >= 70 ? "#2f9e6b" : p >= 50 ? "#b8862f" : "#c0492b";
+    return (
+      <svg className="iv-ov-gauge" width={size} height={size / 2 + 10} viewBox={`0 0 ${size} ${size / 2 + 10}`}>
+        <path
+          d={`M 8 ${size / 2 + 2} A ${r} ${r} 0 0 1 ${size - 8} ${size / 2 + 2}`}
+          fill="none"
+          stroke="var(--sunken)"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
+        <path
+          d={`M 8 ${size / 2 + 2} A ${r} ${r} 0 0 1 ${size - 8} ${size / 2 + 2}`}
+          fill="none"
+          stroke={color}
+          strokeWidth="9"
+          strokeLinecap="round"
+          strokeDasharray={`${dash} ${circ}`}
+          style={{ transition: "stroke-dashoffset .6s var(--ease-out)" }}
+        />
+        <text x={size / 2} y={size / 2 - 4} textAnchor="middle" className="iv-ov-gauge-num">
+          {p}%
+        </text>
+      </svg>
+    );
+  };
+
+  return (
+    <div className="iv-ov">
+      {/* ── KPI row ── */}
+      <div className="iv-ov-kpis">
+        <div className={`iv-ov-kpi iv-ov-kpi--accent ${hasNorthstar ? "" : "iv-ov-kpi--empty"}`}>
+          <span className="iv-ov-kpi-l">
+            {hasNorthstar ? "North star" : "North star"}
+            {hasNorthstar ? <Ic k="arrowR" size={10} /> : null}
+          </span>
+          <span className="iv-ov-kpi-v">{nsValue}</span>
+          {nsDelta ? deltaBadge(nsDelta, false) : <span className="iv-ov-kpi-sub">No metric yet</span>}
+        </div>
+        {tcI > 0 && (
+          <div className="iv-ov-kpi">
+            <span className="iv-ov-kpi-l">Internal signals</span>
+            <span className="iv-ov-kpi-v">{tcI.toLocaleString()}</span>
+          </div>
+        )}
+        {tcE > 0 && (
+          <div className="iv-ov-kpi">
+            <span className="iv-ov-kpi-l">Events measured</span>
+            <span className="iv-ov-kpi-v">{tcE.toLocaleString()}</span>
+          </div>
+        )}
+        {tcC > 0 && (
+          <div className="iv-ov-kpi">
+            <span className="iv-ov-kpi-l">Confidence</span>
+            <span className="iv-ov-kpi-v">{tcC}%</span>
+          </div>
+        )}
+        <div className="iv-ov-kpi">
+          <span className="iv-ov-kpi-l">Stage</span>
+          <span className="iv-ov-kpi-v iv-ov-kpi-v--stage">
+            <span className="iv-dot" style={{ background: sm.color }} />
+            {sm.label}
+          </span>
+        </div>
+      </div>
+
+      {/* ── Main grid ── */}
+      <div className="iv-ov-grid">
+        {/* ── Left column ── */}
+        <div className="iv-ov-main">
+          {/* THE PROBLEM */}
+          <div className="iv-ov-block">
+            <div className="iv-ov-block-head">
+              <span className="iv-eyebrow">THE PROBLEM</span>
+              <span className="iv-ov-block-sub">What we're solving</span>
+            </div>
+            {hasProblem ? (
+              <div className="iv-ov-problem">
+                {problemLead && <p className="iv-ov-lead">{problemLead}</p>}
+                {ps.what && (ps.who || ps.when || ps.impact) && (
+                  <div className="iv-ov-ps-meta">
+                    {ps.who && <span className="iv-ov-ps-mi"><span className="iv-ov-ps-ml">Who</span> {ps.who}</span>}
+                    {ps.when && <span className="iv-ov-ps-mi"><span className="iv-ov-ps-ml">When</span> {ps.when}</span>}
+                    {ps.impact && <span className="iv-ov-ps-mi"><span className="iv-ov-ps-ml">Impact</span> {ps.impact}</span>}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="iv-ov-faint">No problem statement yet — the AI generates one during investigation.</p>
+            )}
+          </div>
+
+          {/* CURRENT DIRECTION */}
+          <div className="iv-ov-block">
+            <div className="iv-ov-block-head">
+              <span className="iv-eyebrow">CURRENT DIRECTION</span>
+              <span className="iv-ov-block-sub">Working solution</span>
+            </div>
+            {currentSol ? (
+              <div className="iv-ov-solution">
+                <div className="iv-ov-sol-head">
+                  <span className="iv-ov-sol-t">{currentSol.title || currentSol.t || "Untitled solution"}</span>
+                  <span className="iv-chip iv-chip--accent">CURRENT</span>
+                </div>
+                <div className="iv-ov-sol-meta">
+                  {currentSol.effort && <span>{currentSol.effort}</span>}
+                  {currentSol.impact && <span>·</span>}
+                  {currentSol.impact?.metric && <span>targets {currentSol.impact.metric}</span>}
+                  {currentSol.impact?.current && <span>·</span>}
+                  {currentSol.impact?.current && <span>{currentSol.impact.current} → {currentSol.impact.target}</span>}
+                </div>
+              </div>
+            ) : (
+              <p className="iv-ov-faint">No solution selected yet — head to Decide to pick the best path forward.</p>
+            )}
+          </div>
+
+          {/* NEXT BEST ACTIONS */}
+          <div className="iv-ov-block">
+            <div className="iv-ov-block-head">
+              <span className="iv-eyebrow">NEXT BEST ACTIONS</span>
+              <span className="iv-ov-block-sub">What to do now</span>
+            </div>
+            <div className="iv-ov-actions">
+              <div className="iv-ov-action">
+                <span className="iv-ov-action-n">01</span>
+                <span className="iv-ov-action-t">Unblock the critical chain in Act</span>
+              </div>
+              <div className="iv-ov-action">
+                <span className="iv-ov-action-n">02</span>
+                <span className="iv-ov-action-t">Confirm the anchored hypothesis with one more source</span>
+              </div>
+              <div className="iv-ov-action">
+                <span className="iv-ov-action-n">03</span>
+                <span className="iv-ov-action-t">Assign an owner to the open Decide candidate</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Action buttons */}
+          <div className="iv-ov-cta">
+            <button className="btn btn--accent btn--pill" onClick={() => onGoToTab("Act")}>
+              Open the Act cockpit <Ic k="arrowR" size={14} />
+            </button>
+            <button className="btn btn--pill" onClick={() => onGoToTab("Validate")}>
+              Review validation
+            </button>
+          </div>
+        </div>
+
+        {/* ── Right rail ── */}
+        <div className="iv-ov-rail">
+          {/* THE FLOW SO FAR */}
+          <div className="iv-ov-rail-card">
+            <span className="iv-eyebrow">THE FLOW SO FAR</span>
+            <div className="iv-ov-stats">
+              <div className="iv-ov-stat">
+                <span className="iv-ov-stat-l">Signals <Ic k="arrowR" size={10} /></span>
+                <span className="iv-ov-stat-v">{totalSignals.toLocaleString()}</span>
+              </div>
+              <div className="iv-ov-stat">
+                <span className="iv-ov-stat-l">Hypotheses <Ic k="arrowR" size={10} /></span>
+                <span className="iv-ov-stat-v">{hypotheses.length}</span>
+              </div>
+              <div className="iv-ov-stat">
+                <span className="iv-ov-stat-l">Correlations <Ic k="arrowR" size={10} /></span>
+                <span className="iv-ov-stat-v">{correlations.length}</span>
+              </div>
+              <div className="iv-ov-stat">
+                <span className="iv-ov-stat-l">Solutions <Ic k="arrowR" size={10} /></span>
+                <span className="iv-ov-stat-v">{solutions.length}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* CONFIDENCE */}
+          <div className="iv-ov-rail-card iv-ov-rail-card--center">
+            <span className="iv-eyebrow">CONFIDENCE</span>
+            <Gauge pct={data.confidence_pct} />
+            <div className="iv-ov-rail-sub">{anchored} of {hypotheses.length} hypotheses anchored</div>
+          </div>
+
+          {/* TEAM */}
+          <div className="iv-ov-rail-card">
+            <span className="iv-eyebrow">TEAM</span>
+            {data.owner?.name && (
+              <div className="iv-ov-person">
+                <span className="iv-ov-person-lbl">Owner</span>
+                <span className="iv-ov-person-row">
+                  <Avatar name={data.owner.name} person={data.owner} members={members} size={24} />
+                  <span>{data.owner.name}</span>
+                </span>
+              </div>
+            )}
+            {data.assignee?.name && (
+              <div className="iv-ov-person">
+                <span className="iv-ov-person-lbl">Assignee</span>
+                <span className="iv-ov-person-row">
+                  <Avatar name={data.assignee.name} person={data.assignee} members={members} size={24} />
+                  <span>{data.assignee.name}</span>
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* SIGNALS BY INTEGRATION */}
+          {sourceMix.length > 0 && (
+            <div className="iv-ov-rail-card">
+              <span className="iv-eyebrow">SIGNALS BY SOURCE</span>
+              <div className="iv-ov-bars">
+                {sourceMix.map((m) => (
+                  <div className="iv-ov-bar-row" key={m.integration}>
+                    <span className="iv-ov-bar-name">
+                      <span className="iv-dot" style={{ background: colorFor(m.integration || m.integration) }} />
+                      {INT_LABEL(m.integration)}
+                    </span>
+                    <span className="iv-ov-bar-track">
+                      <span
+                        className="iv-ov-bar-fill"
+                        style={{ width: `${(m.total / maxInteg) * 100}%`, background: colorFor(m.integration) }}
+                      />
+                    </span>
+                    <span className="iv-ov-bar-val">{m.total}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 

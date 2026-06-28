@@ -12,7 +12,8 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getEvidence, markEvidence } from '@/lib/initiativesApi';
+import { getEvidence, markEvidence, proceedDecide } from '@/lib/initiativesApi';
+import { toast, confirmDialog } from '@/lib/notify';
 
 // ── brand logos (same Iconify `logos:` map the rest of Initiatives uses) ──
 const BRAND_ICON = {
@@ -430,6 +431,38 @@ export default function CorrelationsView({ iid }) {
   const un = ev.uncorrelated;
   const corSigs = (cor && (cor.signals || cor.sample)) || [];
   const unSigs = (un && (un.signals || un.sample)) || [];
+  const proceedInfo = ev.proceed || {};   // { can_proceed, confidence, threshold, solution_count }
+  const [proceedBusy, setProceedBusy] = useState(false);
+
+  const handleProceed = async () => {
+    if (proceedBusy) return;
+    setProceedBusy(true);
+    try {
+      const res = await proceedDecide(iid, { proceed: true });
+      if (res?.ok) {
+        toast('Proceeding to Decide — solutions are being carried over.', { kind: 'success' });
+        setEv(res);
+      } else if (res?.error === 'low_confidence') {
+        const ok = await confirmDialog(
+          `Confidence is ${res.confidence} (threshold ${res.threshold}). Proceed anyway?`,
+          { title: 'Low confidence — proceed?', confirmLabel: 'Proceed', cancelLabel: 'Wait' }
+        );
+        if (ok) {
+          const r2 = await proceedDecide(iid, { proceed: true, force: true });
+          if (r2?.ok) {
+            toast('Proceeding to Decide (forced).', { kind: 'success' });
+            setEv(r2);
+          }
+        }
+      } else {
+        toast(res?.error || 'Could not proceed to Decide.');
+      }
+    } catch (e) {
+      toast(e.message || 'Could not proceed to Decide.');
+    } finally {
+      setProceedBusy(false);
+    }
+  };
 
   return (
     <div className="iv-cor">
@@ -439,6 +472,27 @@ export default function CorrelationsView({ iid }) {
         same-meaning signals folded in. <b>Click a row to see how it relates.</b>
         {evi.pending > 0 && <span className="iv-cor-intro-meta"> · scoring {evi.pending} new signal{evi.pending !== 1 ? 's' : ''}…</span>}
       </p>
+
+      {/* PROCEED TO DECIDE banner — appears when solution clusters are ready to carry */}
+      {proceedInfo.can_proceed && (
+        <div className={`iv-cor-proceed${proceedInfo.done ? ' done' : ''}`}>
+          <div className="iv-cor-proceed-l">
+            <div className="iv-cor-proceed-title">
+              <Ic k="spark" size={15} /> {proceedInfo.done ? 'Solutions carried to Decide' : 'Proceed to Decide'}
+            </div>
+            <div className="iv-cor-proceed-sub">
+              {proceedInfo.done
+                ? `${proceedInfo.solution_count || 0} solution${(proceedInfo.solution_count || 0) !== 1 ? 's' : ''} now in Decide. Pick one as current to start Act.`
+                : `${proceedInfo.solution_count || 0} solution${(proceedInfo.solution_count || 0) !== 1 ? 's' : ''} ready to carry. Confidence: ${proceedInfo.confidence || 0} (threshold ${proceedInfo.threshold || 0}).`}
+            </div>
+          </div>
+          {!proceedInfo.done && (
+            <button className="iv-cor-proceed-btn" onClick={handleProceed} disabled={proceedBusy}>
+              {proceedBusy ? 'Proceeding…' : 'Proceed to Decide'}
+            </button>
+          )}
+        </div>
+      )}
 
       {(corSigs.length === 0 && unSigs.length === 0) ? (
         <div className="iv-cor-empty">

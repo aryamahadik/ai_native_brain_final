@@ -10,7 +10,7 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getSolutions, selectSolution, removeSolution, removeSolutionSignal, moveSolutionSignal } from '@/lib/initiativesApi';
+import { getSolutions, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 
@@ -44,6 +44,10 @@ const G = {
   link: <path d="M9 15l6-6M10.5 7l1.2-1.2a3.5 3.5 0 015 5L16.5 12M13.5 17l-1.2 1.2a3.5 3.5 0 01-5-5L8.5 12" strokeLinecap="round" strokeLinejoin="round" />,
   trash: <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-9 0l1 13a1 1 0 001 1h6a1 1 0 001-1l1-13" strokeLinecap="round" strokeLinejoin="round" />,
   arrow: <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
+  chevL: <path d="M15 6l-6 6 6 6" strokeLinecap="round" strokeLinejoin="round" />,
+  chevR: <path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
+  star: <path d="M12 3l2.4 7.4H22l-6.2 4.5 2.4 7.3L12 17.8l-6.2 4.4 2.4-7.3L2 10.4h7.6z" strokeLinejoin="round" />,
+  plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
   dot: <circle cx="12" cy="12" r="3.2" />,
 };
 function Ic({ k, size = 14, fill = false }) {
@@ -53,187 +57,336 @@ function Ic({ k, size = 14, fill = false }) {
   );
 }
 
-function relTimeShort(ts) {
-  if (!ts) return '';
-  const d = new Date((ts || '').replace(' ', 'T'));
-  if (isNaN(d)) return '';
-  const s = Math.max(1, Math.floor((Date.now() - d.getTime()) / 1000));
-  if (s < 60) return 'just now';
-  const m = Math.floor(s / 60); if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`;
-  const dd = Math.floor(h / 24); if (dd < 30) return `${dd}d ago`;
-  return d.toLocaleDateString();
+function deriveEffort(sol) {
+  const n = sol.support || (sol.attachments || []).length;
+  if (n <= 5) return 'S';
+  if (n <= 20) return 'M';
+  return 'L';
 }
 
-function Attachment({ a, onDelete, busy, onAddToAct, addBusy, canAdd, onDragStartSig, onDragEndSig }) {
+function deriveVerdict(sol) {
+  const atts = sol.attachments || [];
+  if (!atts.length) return { label: 'review', kind: 'warn' };
+  const rank = { green: 4, yellow: 3, grey: 2, red: 1 };
+  let best = 'grey';
+  let bestR = 0;
+  for (const a of atts) {
+    const r = rank[a.worth] || 2;
+    if (r > bestR) { bestR = r; best = a.worth; }
+  }
+  if (best === 'green') return { label: 'worth it', kind: 'success' };
+  if (best === 'yellow') return { label: 'maybe', kind: 'warn' };
+  if (best === 'red') return { label: 'not worth it', kind: 'danger' };
+  return { label: 'neutral', kind: 'warn' };
+}
+
+function RouteCard({ a, onAccept, onReject, acceptBusy, rejectBusy, canAccept }) {
+  const [open, setOpen] = useState(false);
   const w = WORTH[a.worth] || WORTH.grey;
   const rel = RELATION[a.relation] || RELATION.neither;
   const src = SRC[a.source] || SRC.chat;
-  const members = a.members || [];
-  const [open, setOpen] = useState(false);
-  const canExpand = members.length > 1;   // a cluster of several distinct signals → expand to see them
   return (
-    <div className="iv-dec-att" draggable
-      onDragStart={(e) => { e.dataTransfer.setData('text/plain', a.signal_id || ''); e.dataTransfer.effectAllowed = 'move'; onDragStartSig && onDragStartSig(a.signal_id); }}
-      onDragEnd={() => onDragEndSig && onDragEndSig()}
-      title="Drag onto another solution card to move this signal there"
-      style={{ borderLeftColor: w.color, cursor: 'grab' }}>
-      <span className="iv-dec-att-dot" title={w.label} style={{ background: w.color }} aria-hidden="true" />
-      <span className="iv-dec-att-src" aria-hidden="true">{src.icon}</span>
-      <div className="iv-dec-att-main">
-        <div className="iv-dec-att-top">
-          <span className="iv-dec-att-label">{a.label || 'Signal'}</span>
-          {a.count > 1 && <span className="iv-dec-att-count" title={`${a.count} signals folded into this solution cluster`}>×{a.count}</span>}
-          <span className="iv-dec-att-rel" style={{ color: rel.color, borderColor: `${rel.color}55` }}>{rel.label}</span>
-          <span className="iv-dec-worth" title={w.label} style={{ color: w.color }}>{w.label}</span>
-          {onAddToAct && (
-            <button type="button" className="iv-dec-att-toact" onClick={canAdd ? onAddToAct : undefined} disabled={addBusy || !canAdd}
-              title={canAdd ? 'Add this signal as a task in the Act phase' : 'Make this solution current first to add its signals to Act'}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto',
-                background: canAdd ? 'var(--accent)' : 'var(--sunken)', color: canAdd ? '#fff' : 'var(--ink-4)',
-                border: 0, borderRadius: 6, padding: '3px 9px', fontSize: 11.5, fontWeight: 600,
-                cursor: canAdd ? 'pointer' : 'not-allowed', whiteSpace: 'nowrap', opacity: canAdd ? 1 : 0.7 }}>
-              <Ic k="arrow" size={12} /> {addBusy ? 'Adding…' : 'Add to Act'}
-            </button>
-          )}
+    <div className={`iv-dec-route${open ? ' open' : ''}`}>
+      <div className="iv-dec-route-head" onClick={() => setOpen(!open)} role="button" tabIndex={0}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}>
+        <span className="iv-dec-route-src" aria-hidden="true">{src.icon}</span>
+        <div className="iv-dec-route-grow">
+          <div className="iv-dec-route-t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
+          <div className="iv-dec-route-meta">
+            <span style={{ color: rel.color }}>{rel.label}</span>
+            <span className="iv-dec-route-dot">·</span>
+            <span style={{ color: w.color }}>{w.label}</span>
+          </div>
         </div>
-        {a.how && <div className="iv-dec-att-how">{a.how}</div>}
-        {canExpand && (
-          <button type="button" className="iv-dec-att-expand" onClick={() => setOpen(!open)} aria-expanded={open}>
-            {open ? 'Hide signals' : `${members.length} signals in this cluster`} <Ic k="chev" size={12} />
+        <span className="iv-dec-route-exp"><Ic k="chev" size={14} /></span>
+      </div>
+      {open && a.how && <div className="iv-dec-route-why">{a.how}</div>}
+      <div className="iv-dec-route-act">
+        <button type="button" className="iv-btn iv-btn--accent iv-btn--sm" disabled={acceptBusy || !canAccept}
+          onClick={() => onAccept && onAccept(a)}>
+          <Ic k="check" size={13} /> {acceptBusy ? 'Adding…' : 'Accept · create task'}
+        </button>
+        <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" disabled={rejectBusy}
+          onClick={() => onReject && onReject(a)}>Reject</button>
+        <span className="iv-dec-route-rec">{a.worth === 'green' ? 'recommended' : 'review first'}</span>
+      </div>
+    </div>
+  );
+}
+
+function SolBlockRow({ sol, index, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept }) {
+  const atts = sol.attachments || [];
+  const verdict = deriveVerdict(sol);
+  const effort = deriveEffort(sol);
+  return (
+    <div className="iv-dec-sol-block">
+      <div className="iv-dec-sol-head">
+        <span className="iv-dec-hyprow-rank" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
+          {sol.is_current ? <Ic k="star" size={15} fill /> : index + 1}
+        </span>
+        <div className="iv-dec-sol-grow" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
+          <div className="iv-dec-hyprow-t">{sol.statement}</div>
+          <div className="iv-dec-hyprow-m">
+            <span className="iv-ent-code">{sol.human_id || sol.id}</span>
+            {sol.is_current && <span className="iv-dec-chip iv-dec-chip--accent">CURRENT</span>}
+            <span>Effort {effort}</span>
+            <span className="iv-isep">·</span>
+            <span className="iv-dec-status">
+              <span className={`iv-dec-dot iv-dec-dot--${verdict.kind}`} />
+              {verdict.label}
+            </span>
+            {atts.length > 0 && (
+              <>
+                <span className="iv-isep">·</span>
+                <span style={{ color: '#2f9e6b' }}>{atts.length} attached</span>
+              </>
+            )}
+          </div>
+        </div>
+        {atts.length > 0 && (
+          <button type="button" className={`iv-btn iv-btn--sm iv-dec-review-btn${reviewOpen ? ' open' : ''}`}
+            onClick={(e) => { e.stopPropagation(); onToggleReview(); }}>
+            <span className="iv-dec-dot iv-dec-dot--accent" />
+            {atts.length} to review <Ic k="chev" size={13} />
           </button>
         )}
-        {open && canExpand && (
-          <div className="iv-dec-att-members">
-            {members.map((m, i) => (
-              <div key={m.signal_id || i} className="iv-dec-att-member">
-                <span className="iv-dec-att-member-ic" aria-hidden="true">💬</span>
-                <span className="iv-dec-att-member-label">{m.label || 'Signal'}</span>
-                {m.count > 1 && <span className="iv-dec-att-count">×{m.count}</span>}
-              </div>
+        <span className="iv-dec-hyprow-chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }} aria-label="Open solution detail">
+          <Ic k="chevR" size={16} />
+        </span>
+      </div>
+      {reviewOpen && atts.length > 0 && (
+        <div className="iv-dec-sol-sigs">
+          <div className="iv-dec-sig-grid">
+            {atts.map((a) => (
+              <RouteCard key={a.signal_id} a={a}
+                onAccept={onAccept} onReject={onReject}
+                acceptBusy={acceptBusySig === a.signal_id}
+                rejectBusy={attBusy === a.signal_id}
+                canAccept={canAccept} />
             ))}
           </div>
-        )}
-      </div>
-      {onDelete && (
-        <button type="button" className="iv-dec-att-del" onClick={onDelete} disabled={busy}
-          title="Remove this solution cluster from the solution (won't be re-added)" aria-label="Remove attached cluster">
-          <Ic k="trash" size={13} />
-        </button>
+        </div>
       )}
     </div>
   );
 }
 
-function SolutionCard({ sol, open, onToggle, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig, attBusy, busy,
-  onMoveSignal, dragActive, onDragStartSig, onDragEndSig, onMoveToAct, moveBusy }) {
+function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept }) {
   const atts = sol.attachments || [];
-  // signal-born solutions stay EXPANDABLE even when empty (after their cluster is dragged away) so you can see
-  // the drop-zone and DRAG THE CLUSTER BACK — the source solution is kept, never deleted.
-  const hasDetail = !!(sol.detail || atts.length || sol.origin === 'signal');
-  const removable = sol.origin === 'signal';   // carried signal-clusters can be dismissed; defaults can't
-  const [over, setOver] = useState(false);
-  const dropHandlers = onMoveSignal ? {
-    onDragOver: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (!over) setOver(true); },
-    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); },
-    onDrop: (e) => {
-      e.preventDefault(); setOver(false);
-      const sig = e.dataTransfer.getData('text/plain');
-      if (sig && !atts.some((a) => a.signal_id === sig)) onMoveSignal(sol.id, sig);   // ignore self-drop
-    },
-  } : {};
   return (
-    <section className={`iv-dec-card${open ? ' open' : ''}${sol.is_current ? ' current' : ''}`} {...dropHandlers}
-      style={over ? { outline: '2px dashed var(--accent)', outlineOffset: 2, background: 'color-mix(in oklab, var(--accent), transparent 92%)' }
-        : (dragActive ? { outline: '1px dashed var(--ink-4)', outlineOffset: 2 } : undefined)}>
-      <div className="iv-dec-main">
-        <div className="iv-dec-l">
-          <div className="iv-dec-badges">
-            {sol.is_current && <span className="iv-dec-badge iv-dec-badge--cur"><Ic k="pin" size={11} /> CURRENT</span>}
-            {sol.origin === 'signal' && <span className="iv-dec-badge iv-dec-badge--sig"><Ic k="spark" size={11} /> FROM SIGNAL</span>}
+    <div className="iv-dec-sol-block iv-dec-sol-block--new">
+      <div className="iv-dec-sol-head">
+        <span className="iv-dec-hyprow-rank" onClick={onToggle} role="button" tabIndex={0}>
+          <Ic k="plus" size={14} />
+        </span>
+        <div className="iv-dec-sol-grow" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}>
+          <div className="iv-dec-hyprow-t">New solution · {sol.statement}</div>
+          <div className="iv-dec-hyprow-m">
+            <span className="iv-dec-chip iv-dec-chip--mono">NEW</span>
+            <span>from validated signal cluster</span>
           </div>
-          <div className="iv-dec-headline">
-            <span className="iv-dec-id" title="Solution ID">{sol.human_id || sol.id}</span>
-            <p className="iv-dec-stmt">{sol.statement}</p>
-          </div>
-          <div className="iv-dec-meta">
-            <span className="iv-dec-mi"><Ic k="link" size={12} /> {atts.length} signal{atts.length !== 1 ? 's' : ''}</span>
-            {sol.support > 0 && <span className="iv-dec-mi iv-dec-mi--sup">{sol.support} support</span>}
-            <span className="iv-dec-mi iv-dec-mi--origin">{sol.origin === 'signal' ? 'signal-born' : 'default'}</span>
-          </div>
-          {hasDetail && (
-            <button type="button" className="iv-dec-expand" onClick={onToggle} aria-expanded={open}>
-              {open ? 'Hide detail' : 'Detail & attached signals'} <Ic k="chev" size={13} />
-            </button>
-          )}
         </div>
-        <div className="iv-dec-r">
-          {sol.is_current
-            ? <>
-                <span className="iv-dec-cur-pill"><Ic k="check" size={13} /> Current</span>
-                {onMoveToAct && (
-                  <button type="button" className="iv-dec-select" onClick={() => onMoveToAct(sol)} disabled={moveBusy}
-                    title="Turn this solution into a task in the Act phase (technical → analyzes the codebase first)"
-                    style={{ background: 'var(--accent)', color: '#fff', border: 0 }}>
-                    <Ic k="arrow" size={13} /> {moveBusy ? 'Working…' : 'Move to Act'}
-                  </button>
-                )}
-              </>
-            : <button type="button" className="iv-dec-select" onClick={onSelect} disabled={busy}>
-                <Ic k="pin" size={13} /> {busy ? '…' : 'Make current'}
-              </button>}
-          {removable && (
-            <button type="button" className="iv-dec-remove" onClick={onRemove} disabled={busy}
-              title="Remove this carried solution from Decide (it won't be re-added)" aria-label="Remove solution">
-              <Ic k="trash" size={13} />
-            </button>
-          )}
-        </div>
+        <span className={`iv-dec-sol-toggle${open ? ' open' : ''}`} onClick={onToggle} role="button" tabIndex={0}
+          aria-expanded={open}>
+          <Ic k="chev" size={14} />
+        </span>
+        <span className="iv-dec-hyprow-chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          aria-label="Open solution detail">
+          <Ic k="chevR" size={16} />
+        </span>
       </div>
-
-      {open && hasDetail && (
-        <div className="iv-dec-body">
-          {sol.detail && (
-            <div className="iv-dec-sec">
-              <div className="iv-dec-sec-lbl">The solution</div>
-              <div className="iv-dec-sec-body">{sol.detail}</div>
-            </div>
-          )}
-          <div className="iv-dec-sec">
-            <div className="iv-dec-sec-lbl">Attached signals · {atts.length}</div>
-            {atts.length > 0 ? (
-              <div className="iv-dec-atts">
-                {atts.map((a, i) => (
-                  <Attachment key={a.signal_id || i} a={a}
-                    onDelete={onDeleteAtt ? () => onDeleteAtt(a) : null} busy={attBusy === a.signal_id}
-                    onAddToAct={onAddSignal ? () => onAddSignal(a) : null} addBusy={addBusySig === a.signal_id}
-                    canAdd={!!sol.is_current} onDragStartSig={onDragStartSig} onDragEndSig={onDragEndSig} />
-                ))}
-              </div>
-            ) : (
-              <div className="iv-dec-dropzone" style={{
-                border: `1.5px dashed ${over ? 'var(--accent)' : 'var(--hairline)'}`, borderRadius: 9,
-                padding: '14px 16px', textAlign: 'center', fontSize: 12.5, color: 'var(--ink-3)',
-                background: over ? 'color-mix(in oklab, var(--accent), transparent 92%)' : 'transparent' }}>
-                No signals here — <b>drag a signal cluster onto this card</b> to add one. Nothing was lost; the
-                cluster you moved can be dragged right back.
-              </div>
-            )}
+      {open && atts.length > 0 && (
+        <div className="iv-dec-sol-sigs">
+          <div className="iv-dec-sig-grid">
+            {atts.map((a) => (
+              <RouteCard key={a.signal_id} a={a}
+                onAccept={onAccept} onReject={onReject}
+                acceptBusy={acceptBusySig === a.signal_id}
+                rejectBusy={attBusy === a.signal_id}
+                canAccept={canAccept} />
+            ))}
           </div>
         </div>
       )}
-    </section>
+    </div>
   );
 }
 
-export default function DecideView({ iid, onGoToAct }) {
+function anchoredHypothesis(initiative) {
+  if (!initiative) return null;
+  const hyps = [...(initiative.hypotheses || []), ...(initiative.hypotheses_src || [])];
+  const pid = initiative.primary_hyp_id;
+  if (pid) {
+    const hit = hyps.find((h) => h && h.id === pid);
+    if (hit) return hit;
+  }
+  return hyps.find((h) => h && h.anchored) || hyps[0] || null;
+}
+
+function SolutionDetail({ sol, initiative, onBack, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
+  attBusy, busy, onMoveToAct, moveBusy, addBusyId }) {
+  const atts = sol.attachments || [];
+  const tm = initiative?.tracking_metric;
+  const ps = initiative?.problem_statement || {};
+  const snap = initiative?.snapshot || {};
+  const hyp = anchoredHypothesis(initiative);
+
+  return (
+    <div className="iv-dec-detail">
+      <button type="button" className="iv-dec-dback" onClick={onBack}>
+        <Ic k="chevL" size={14} /> All solutions
+      </button>
+
+      <div className="iv-dec-dgrid">
+        <div className="iv-dec-dmain">
+          <div className="iv-dec-hero">
+            <div className="iv-dec-hero-chips">
+              <span className="iv-dec-hero-chip">{sol.human_id || sol.id}</span>
+              {sol.is_current
+                ? <span className="iv-dec-hero-chip iv-dec-hero-chip--cur">CURRENT</span>
+                : <span className="iv-dec-hero-chip">CANDIDATE</span>}
+              {sol.origin === 'signal' && <span className="iv-dec-hero-chip">FROM SIGNAL</span>}
+            </div>
+            <h2 className="iv-dec-hero-title">{sol.statement}</h2>
+            {sol.detail && <p className="iv-dec-hero-lead">{sol.detail}</p>}
+          </div>
+
+          {tm?.metric_name && (
+            <section className="iv-dec-block">
+              <span className="iv-dec-block-eyebrow">NORTH STAR · WHAT WE&apos;RE TARGETING</span>
+              <div className="iv-dec-block-title">{tm.metric_name}</div>
+              <div className="iv-dec-kpis">
+                <div className="iv-dec-kpi">
+                  <span className="iv-dec-kpi-l">At investigation</span>
+                  <span className="iv-dec-kpi-v">{tm.value_display || tm.value || '—'}</span>
+                </div>
+                {tm.definition && (
+                  <div className="iv-dec-kpi">
+                    <span className="iv-dec-kpi-l">Definition</span>
+                    <span className="iv-dec-kpi-v iv-dec-kpi-v--accent" style={{ fontSize: '13px', fontWeight: 500 }}>
+                      {tm.definition.length > 48 ? `${tm.definition.slice(0, 48)}…` : tm.definition}
+                    </span>
+                  </div>
+                )}
+              </div>
+              {tm.formula && (
+                <p className="iv-dec-block-body" style={{ marginTop: 10, fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+                  {tm.formula}
+                </p>
+              )}
+            </section>
+          )}
+
+          {(ps.what || snap.root_cause) && (
+            <section className="iv-dec-block">
+              <span className="iv-dec-block-eyebrow">THE IMPACT</span>
+              <div className="iv-dec-block-title">What changes if we ship this</div>
+              <div className="iv-dec-block-body">
+                {ps.what && <p style={{ margin: '0 0 8px' }}><b>Problem:</b> {ps.what}</p>}
+                {snap.root_cause && <p style={{ margin: 0 }}><b>Root cause:</b> {snap.root_cause}</p>}
+              </div>
+            </section>
+          )}
+
+          {sol.detail && (
+            <section className="iv-dec-block">
+              <span className="iv-dec-block-eyebrow">HOW IT WORKS</span>
+              <div className="iv-dec-block-body">{sol.detail}</div>
+            </section>
+          )}
+
+          <section className="iv-dec-block">
+            <span className="iv-dec-block-eyebrow">ATTACHED SIGNALS · {atts.length}</span>
+            {atts.length > 0 ? (
+              <div className="iv-dec-sig-grid" style={{ marginTop: 10 }}>
+                {atts.map((a) => (
+                  <RouteCard key={a.signal_id} a={a}
+                    onAccept={onAddSignal ? () => onAddSignal(a) : null}
+                    onReject={onDeleteAtt ? () => onDeleteAtt(a) : null}
+                    acceptBusy={addBusySig === a.signal_id}
+                    rejectBusy={attBusy === a.signal_id}
+                    canAccept={!!sol.is_current} />
+                ))}
+              </div>
+            ) : (
+              <p className="iv-dec-block-body iv-dec-muted">No signals attached yet — validated clusters from Correlations auto-map here.</p>
+            )}
+          </section>
+        </div>
+
+        <aside className="iv-dec-drail">
+          <div className="iv-dec-drail-stack">
+            <div className="iv-dec-drail-card">
+              <span className="iv-dec-block-eyebrow">AT A GLANCE</span>
+              <div className="iv-dec-statgrid">
+                <div className="iv-dec-stat">
+                  <span className="iv-dec-stat-l">Signals</span>
+                  <span className="iv-dec-stat-v">{atts.length}</span>
+                </div>
+                <div className="iv-dec-stat">
+                  <span className="iv-dec-stat-l">Support</span>
+                  <span className="iv-dec-stat-v">{sol.support || 0}</span>
+                </div>
+                <div className="iv-dec-stat">
+                  <span className="iv-dec-stat-l">Origin</span>
+                  <span className="iv-dec-stat-v" style={{ fontSize: '12px' }}>{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
+                </div>
+                <div className="iv-dec-stat">
+                  <span className="iv-dec-stat-l">Status</span>
+                  <span className="iv-dec-stat-v" style={{ fontSize: '12px' }}>{sol.is_current ? 'Current' : 'Candidate'}</span>
+                </div>
+              </div>
+            </div>
+            {hyp?.statement && (
+              <div className="iv-dec-drail-card">
+                <span className="iv-dec-block-eyebrow">ADDRESSES HYPOTHESIS</span>
+                <div className="iv-dec-hyp-link">{hyp.statement}</div>
+                {(hyp.confidence_pct || hyp.confidence) && (
+                  <span className="iv-dec-hyp-conf">
+                    {hyp.anchored ? 'ANCHORED · ' : ''}
+                    {hyp.confidence_pct != null ? `${hyp.confidence_pct}%` : hyp.confidence}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="iv-dec-drail-card">
+            <span className="iv-dec-block-eyebrow">ACTIONS</span>
+            <div className="iv-dec-drail-actions">
+              {sol.is_current ? (
+                <button type="button" className="iv-dec-drail-btn iv-dec-drail-btn--accent" onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
+                  <Ic k="arrow" size={13} /> {moveBusy ? 'Working…' : 'Move to Act'}
+                </button>
+              ) : (
+                <button type="button" className="iv-dec-drail-btn iv-dec-drail-btn--accent" onClick={() => onSelect(sol)} disabled={busy}>
+                  <Ic k="pin" size={13} /> {busy ? '…' : 'Make current'}
+                </button>
+              )}
+              {sol.origin === 'signal' && (
+                <button type="button" className="iv-dec-drail-btn" onClick={() => onRemove(sol)} disabled={busy}>
+                  <Ic k="trash" size={13} /> Remove from Decide
+                </button>
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+export default function DecideView({ iid, initiative, onGoToAct }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
-  const [openId, setOpenId] = useState(null);
+  const [detailId, setDetailId] = useState(null);
+  const [openReview, setOpenReview] = useState({});
+  const [proposedOpen, setProposedOpen] = useState({});
   const [busyId, setBusyId] = useState(null);
   const [addBusyId, setAddBusyId] = useState(null);
-  const [moveBusyId, setMoveBusyId] = useState(null);   // the current solution being moved to Act
-  const [dragSig, setDragSig] = useState(null);   // the attached signal being dragged (drop-to-another-solution)
+  const [moveBusyId, setMoveBusyId] = useState(null);
   const mounted = useRef(true);
   // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
   // which would otherwise drop the select's setData on the re-mount).
@@ -283,19 +436,6 @@ export default function DecideView({ iid, onGoToAct }) {
       if (mounted.current) toast(e.message || 'Could not move to Act.');
     } finally {
       if (mounted.current) setMoveBusyId(null);
-    }
-  };
-
-  // drag-and-drop: move an attached signal/cluster onto another solution card (forcefully reassign it)
-  const moveSignal = async (targetSid, signalId) => {
-    setDragSig(null);
-    try {
-      const res = await moveSolutionSignal(iid, targetSid, signalId);
-      if (!mounted.current) return;
-      if (res && res.ok) { setData(res); toast('Signal moved to the solution.'); }
-      else toast('Could not move the signal.');
-    } catch (e) {
-      if (mounted.current) toast(e.message || 'Could not move the signal.');
     }
   };
 
@@ -371,29 +511,39 @@ export default function DecideView({ iid, onGoToAct }) {
 
   const sols = data.solutions || [];
   const intro = data.intro || {};
+  const detailSol = detailId ? sols.find((s) => s.id === detailId) : null;
+
+  if (detailSol) {
+    return (
+      <div className="iv-dec">
+        <SolutionDetail
+          sol={detailSol}
+          initiative={initiative}
+          onBack={() => setDetailId(null)}
+          onSelect={makeCurrent}
+          onRemove={remove}
+          onDeleteAtt={(a) => deleteAtt(detailSol, a)}
+          onAddSignal={(a) => addSignalToAct(detailSol, a)}
+          addBusySig={addBusyId}
+          attBusy={attBusy}
+          busy={busyId === detailSol.id}
+          onMoveToAct={handleMoveToAct}
+          moveBusy={moveBusyId === detailSol.id}
+          addBusyId={addBusyId}
+        />
+      </div>
+    );
+  }
+
+  const hyp = anchoredHypothesis(initiative);
+  const candidates = sols.filter((s) => s.origin !== 'signal');
+  const proposed = sols.filter((s) => s.origin === 'signal');
 
   return (
     <div className="iv-dec">
-      <p className="iv-dec-intro">
-        The strongest <b>solutions</b> for this initiative — the default set generated from the investigation at
-        create, plus the validated solution clusters that <b>auto-map in</b> from Correlations as signals arrive.
-        <b> Pick the one you'll pursue</b> as your current solution; each attached signal carries a <b>worth verdict</b>.
-        {intro.count != null && (
-          <span className="iv-dec-intro-meta"> · {intro.count} solution{intro.count === 1 ? '' : 's'}{intro.attached ? ` · ${intro.attached} attached signal${intro.attached === 1 ? '' : 's'}` : ''}</span>
-        )}
-      </p>
-
       {sols.length > 0 && !intro.has_current && (
         <div className="iv-dec-pick">
-          <Ic k="bulb" size={15} /> Pick your starting solution — choose the one you'll pursue with <b>Make current</b>.
-        </div>
-      )}
-
-      {sols.length > 0 && (
-        <div className="iv-dec-legend">
-          {['green', 'yellow', 'grey', 'red'].map((k) => (
-            <span key={k} className="iv-dec-leg"><span className="iv-dec-worth-dot" style={{ background: WORTH[k].color }} /> {WORTH[k].label}</span>
-          ))}
+          <Ic k="bulb" size={15} /> Pick your starting solution — choose the one you&apos;ll pursue with <b>Make current</b>.
         </div>
       )}
 
@@ -404,17 +554,67 @@ export default function DecideView({ iid, onGoToAct }) {
           <p>{data.note || 'This initiative didn’t generate default solutions — run a deeper investigation, or mark chat/meeting signals as evidence in Validate → Correlations and proceed to Decide.'}</p>
         </div>
       ) : (
-        <div className="iv-dec-list">
-          {sols.map((s) => (
-            <SolutionCard key={s.id} sol={s} open={openId === s.id} busy={busyId === s.id} attBusy={attBusy}
-              onAddSignal={(a) => addSignalToAct(s, a)} addBusySig={addBusyId}
-              onMoveToAct={handleMoveToAct} moveBusy={moveBusyId === s.id}
-              onMoveSignal={moveSignal} dragActive={!!dragSig}
-              onDragStartSig={setDragSig} onDragEndSig={() => setDragSig(null)}
-              onToggle={() => setOpenId(openId === s.id ? null : s.id)}
-              onSelect={() => makeCurrent(s)} onRemove={() => remove(s)} onDeleteAtt={(a) => deleteAtt(s, a)} />
-          ))}
-        </div>
+        <>
+          <div className="iv-dec-block-head">
+            <h3 className="iv-dec-section-title">Solution candidates</h3>
+            <span className="iv-dec-tab-count">{candidates.length}</span>
+            <span className="iv-spacer" />
+            <button type="button" className="iv-btn iv-btn--sm" onClick={() => toast('Add a candidate solution')}>
+              <Ic k="plus" size={13} /> Add candidate
+            </button>
+          </div>
+          <p className="iv-dec-faint">
+            Ways to solve the anchored hypothesis — &ldquo;{hyp?.statement || initiative?.problem_statement?.what || initiative?.name || 'this initiative'}&rdquo;.
+            Signals from validation are routed here — expand <b>&ldquo;to review&rdquo;</b> to accept (creates a task) or reject. Click a solution for detail.
+          </p>
+
+          {candidates.length > 0 ? (
+            <div className="iv-dec-sol-list">
+              {candidates.map((s, i) => (
+                <SolBlockRow key={s.id} sol={s} index={i}
+                  reviewOpen={!!openReview[s.id]}
+                  onToggleReview={() => setOpenReview((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                  onOpenDetail={(sol) => setDetailId(sol.id)}
+                  onAccept={(a) => addSignalToAct(s, a)}
+                  onReject={(a) => deleteAtt(s, a)}
+                  acceptBusySig={addBusyId}
+                  attBusy={attBusy}
+                  canAccept={!!s.is_current} />
+              ))}
+            </div>
+          ) : (
+            <div className="iv-dec-sol-list">
+              <div className="iv-dec-sol-head" style={{ justifyContent: 'center', color: 'var(--ink-3)', fontSize: 'var(--t-sm)' }}>
+                Default solutions will appear here after the investigation generates them.
+              </div>
+            </div>
+          )}
+
+          {proposed.length > 0 && (
+            <div className="iv-dec-proposed">
+              <div className="iv-dec-block-head">
+                <h3 className="iv-dec-section-title">Proposed new solutions</h3>
+                <span className="iv-dec-tab-count">{proposed.length}</span>
+              </div>
+              <p className="iv-dec-faint">
+                Signal-born solution clusters carried from Validate. Accept signals to add Act tasks, or open the solution for detail.
+              </p>
+              <div className="iv-dec-sol-list">
+                {proposed.map((s) => (
+                  <ProposedNewBlock key={s.id} sol={s}
+                    open={!!proposedOpen[s.id]}
+                    onToggle={() => setProposedOpen((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                    onOpenDetail={(sol) => setDetailId(sol.id)}
+                    onAccept={(a) => addSignalToAct(s, a)}
+                    onReject={(a) => deleteAtt(s, a)}
+                    acceptBusySig={addBusyId}
+                    attBusy={attBusy}
+                    canAccept={!!s.is_current} />
+                ))}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
