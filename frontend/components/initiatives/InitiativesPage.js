@@ -22,6 +22,9 @@ import HypothesesView from "./HypothesesView";
 import DecideView from "./DecideView";
 import FilesView from "./FilesView";
 import MeasureView from "./MeasureView";
+import DiscussionTab from "./DiscussionTab";
+import ActivityTab from "./ActivityTab";
+import InitiativeSidebar from "./InitiativeSidebar";
 import ActTab from "@/components/act/ActTab";
 import Dropdown from "@/components/ui/Dropdown";
 import "./initiatives.css";
@@ -2275,99 +2278,93 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null }
   }, [id, initialTab]);
 
   return (
-    <div className="iv-page iv-detail">
-      <button className="iv-back" onClick={onBack}>
-        <Ic k="back" size={16} /> Initiatives
-      </button>
-      {err ? (
-        <div className="iv-error" role="alert">
-          {err}
-        </div>
-      ) : !data ? (
-        <>
-          <div className="iv-skelrow" />
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="iv-skel" />
-          ))}
-        </>
-      ) : openCluster ? (
-        <>
-          <DetailHeader it={data} members={members} />
-          <ClusterRecordsView
-            iid={id}
-            cluster={openCluster}
-            isOwner={!!data.is_owner}
-            onClose={() => setOpenCluster(null)}
-            onDeleted={(fresh) => {
-              setData(fresh);
-              setOpenCluster((oc) => {
-                if (!oc) return oc;
-                if (oc.kind === "signal")
-                  return (
-                    (fresh.signal_clusters || []).find(
-                      (c) => c.related === oc.related,
-                    ) || null
-                  );
-                const cl = (fresh.clusters || [])[oc.idx];
-                return cl ? { ...cl, idx: oc.idx } : null;
-              });
-            }}
-          />
-        </>
-      ) : (
-        <>
-          <DetailHeader it={data} members={members} />
-          <nav className="iv-tabs2" role="tablist">
-            {DETAIL_TABS.map((t) => (
-              <button
-                key={t}
-                role="tab"
-                aria-selected={tab === t}
-                className={`iv-tab2${tab === t ? " on" : ""}`}
-                onClick={() => setTab(t)}
-              >
-                {t}
-              </button>
-            ))}
-          </nav>
-          <div className="iv-detail-body">
-            {tab === "Overview" && (
-              <OverviewTab data={data} members={members} onGoToTab={setTab} />
-            )}
-            {tab === "Identify" && (
-              <IdentifyTab data={data} onOpenCluster={setOpenCluster} />
-            )}
-            {tab === "Validate" && <ValidateTab data={data} />}
-            {tab === "Decide" && (
-              <DecideView
+    <div className="iv-page iv-detail iv-detail--sidebar">
+      <div className="iv-detail-shell">
+        <InitiativeSidebar
+          activeTab={tab}
+          onTabChange={setTab}
+          onBack={onBack}
+          workspaceName={data?.product_name || ""}
+          initiativeId={id}
+        />
+        <div className="iv-detail-main">
+          {err ? (
+            <div className="iv-error" role="alert">
+              {err}
+            </div>
+          ) : !data ? (
+            <>
+              <div className="iv-skelrow" />
+              {[...Array(4)].map((_, i) => (
+                <div key={i} className="iv-skel" />
+              ))}
+            </>
+          ) : openCluster ? (
+            <>
+              <DetailHeader it={data} members={members} />
+              <ClusterRecordsView
                 iid={id}
-                initiative={data}
-                onGoToAct={() => setTab("Act")}
+                cluster={openCluster}
+                isOwner={!!data.is_owner}
+                onClose={() => setOpenCluster(null)}
+                onDeleted={(fresh) => {
+                  setData(fresh);
+                  setOpenCluster((oc) => {
+                    if (!oc) return oc;
+                    if (oc.kind === "signal")
+                      return (
+                        (fresh.signal_clusters || []).find(
+                          (c) => c.related === oc.related,
+                        ) || null
+                      );
+                    const cl = (fresh.clusters || [])[oc.idx];
+                    return cl ? { ...cl, idx: oc.idx } : null;
+                  });
+                }}
               />
-            )}
-            {tab === "Act" && (
-              <ActTab
-                data={data}
-                members={members}
-                onInitiativeUpdated={setData}
-              />
-            )}
-            {tab === "Measure" && (
-              <MeasureView iid={id} data={data} onInitiativeUpdated={setData} />
-            )}
-            {tab === "Files" && (
-              <FilesView iid={id} onInitiativeUpdated={setData} />
-            )}
-            {tab !== "Overview" &&
-              tab !== "Identify" &&
-              tab !== "Validate" &&
-              tab !== "Decide" &&
-              tab !== "Act" &&
-              tab !== "Measure" &&
-              tab !== "Files" && <ComingSoon label={tab} />}
-          </div>
-        </>
-      )}
+            </>
+          ) : (
+            <>
+              <DetailHeader it={data} members={members} />
+              <div className="iv-detail-body">
+                {tab === "Overview" && (
+                  <OverviewTab data={data} members={members} onGoToTab={setTab} />
+                )}
+                {tab === "Identify" && (
+                  <IdentifyTab data={data} onOpenCluster={setOpenCluster} />
+                )}
+                {tab === "Validate" && <ValidateTab data={data} />}
+                {tab === "Decide" && (
+                  <DecideView
+                    iid={id}
+                    initiative={data}
+                    onGoToAct={() => setTab("Act")}
+                  />
+                )}
+                {tab === "Act" && (
+                  <ActTab
+                    data={data}
+                    members={members}
+                    onInitiativeUpdated={setData}
+                  />
+                )}
+                {tab === "Measure" && (
+                  <MeasureView iid={id} data={data} onInitiativeUpdated={setData} />
+                )}
+                {tab === "Discussion" && (
+                  <DiscussionTab iid={id} initiative={data} />
+                )}
+                {tab === "Files" && (
+                  <FilesView iid={id} onInitiativeUpdated={setData} />
+                )}
+                {tab === "Activity" && (
+                  <ActivityTab iid={id} initiative={data} />
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -6463,6 +6463,40 @@ def initiative_summary_ep(iid: str):
     return {"ok": True, "summary": summary}
 
 
+# ── Initiative discussion messages (workspace-scoped via arcade_q) ──────────────────────────────
+_initiative_messages: dict[str, list[dict]] = {}  # iid -> [{id, user_id, user_name, text, created_at}]
+
+
+@app.get("/api/initiatives/{iid}/messages")
+def initiative_messages_ep(iid: str):
+    """List discussion messages for an initiative (newest last)."""
+    msgs = _initiative_messages.get(iid, [])
+    return {"ok": True, "messages": msgs}
+
+
+@app.post("/api/initiatives/{iid}/messages")
+def initiative_post_message_ep(iid: str, body: dict):
+    """Post a discussion message to an initiative."""
+    text = (body.get("text") or "").strip()
+    if not text:
+        return {"ok": False, "error": "empty message"}
+    user_id = body.get("user_id") or "anon"
+    user_name = body.get("user_name") or "Anonymous"
+    import time as _time
+    import datetime as _dt
+    msg = {
+        "id": f"dm_{len(_initiative_messages.get(iid, []))}_{_time.time():.0f}",
+        "user_id": user_id,
+        "user_name": user_name,
+        "text": text[:2000],
+        "created_at": _dt.datetime.utcnow().isoformat() + "Z",
+    }
+    if iid not in _initiative_messages:
+        _initiative_messages[iid] = []
+    _initiative_messages[iid].append(msg)
+    return {"ok": True, "message": msg}
+
+
 @app.get("/api/pages/{pid}")
 def get_page_ep(pid: str):
     try:
