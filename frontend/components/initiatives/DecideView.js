@@ -80,11 +80,14 @@ function deriveVerdict(sol) {
   return { label: 'neutral', kind: 'warn' };
 }
 
-function RouteCard({ a, onAccept, onReject, acceptBusy, rejectBusy, canAccept }) {
+function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, canAccept }) {
   const [open, setOpen] = useState(false);
   const w = WORTH[a.worth] || WORTH.grey;
   const rel = RELATION[a.relation] || RELATION.neither;
   const src = SRC[a.source] || SRC.chat;
+  const isLive = a.source === 'chat' || a.source === 'transcript';
+  const memberCount = a.member_count || (a.members ? a.members.length : 0);
+  const worthScore = a.worth_score != null ? `R ${Number(a.worth_score).toFixed(1)}` : null;
   return (
     <div className={`iv-dec-route${open ? ' open' : ''}`}>
       <div className="iv-dec-route-head" onClick={() => setOpen(!open)} role="button" tabIndex={0}
@@ -96,11 +99,52 @@ function RouteCard({ a, onAccept, onReject, acceptBusy, rejectBusy, canAccept })
             <span style={{ color: rel.color }}>{rel.label}</span>
             <span className="iv-dec-route-dot">·</span>
             <span style={{ color: w.color }}>{w.label}</span>
+            {worthScore && (
+              <>
+                <span className="iv-dec-route-dot">·</span>
+                <span className="iv-dec-route-score">{worthScore}</span>
+              </>
+            )}
+            {routing && !routing.hideTarget && (
+              <>
+                <span className="iv-dec-route-arrow"><Ic k="arrowR" size={11} /></span>
+                <span style={{ color: routing.color }}>{routing.label}</span>
+              </>
+            )}
+            {isLive && (
+              <>
+                <span className="iv-dec-route-dot">·</span>
+                <span className="iv-dec-route-live">LIVE</span>
+              </>
+            )}
+            {a.count > 0 && (
+              <>
+                <span className="iv-dec-route-dot">·</span>
+                <span className="">{a.count} record{a.count > 1 ? 's' : ''}</span>
+              </>
+            )}
+            {memberCount > 0 && (
+              <>
+                <span className="iv-dec-route-dot">·</span>
+                <span className="iv-dec-route-members-count">{memberCount} attached</span>
+              </>
+            )}
           </div>
         </div>
         <span className="iv-dec-route-exp"><Ic k="chev" size={14} /></span>
       </div>
       {open && a.how && <div className="iv-dec-route-why">{a.how}</div>}
+      {open && a.members && a.members.length > 0 && (
+        <div className="iv-dec-route-members">
+          {a.members.map((m, mi) => (
+            <div className="iv-dec-route-member" key={mi}>
+              <span className="iv-dec-route-member-src">{src.icon}</span>
+              <span className="iv-dec-route-member-label">{m.label}</span>
+              {m.count > 1 && <span className="iv-dec-route-member-count">×{m.count}</span>}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="iv-dec-route-act">
         <button type="button" className="iv-btn iv-btn--accent iv-btn--sm" disabled={acceptBusy || !canAccept}
           onClick={() => onAccept && onAccept(a)}>
@@ -114,10 +158,11 @@ function RouteCard({ a, onAccept, onReject, acceptBusy, rejectBusy, canAccept })
   );
 }
 
-function SolBlockRow({ sol, index, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept }) {
+function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept }) {
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   const effort = deriveEffort(sol);
+  const totalReview = atts.length + (pendingSignals || []).length;
   return (
     <div className="iv-dec-sol-block">
       <div className="iv-dec-sol-head">
@@ -143,13 +188,19 @@ function SolBlockRow({ sol, index, reviewOpen, onToggleReview, onOpenDetail, onA
                 <span style={{ color: '#2f9e6b' }}>{atts.length} attached</span>
               </>
             )}
+            {(pendingSignals || []).length > 0 && (
+              <>
+                <span className="iv-isep">·</span>
+                <span style={{ color: 'var(--accent)' }}>{(pendingSignals || []).length} pending</span>
+              </>
+            )}
           </div>
         </div>
-        {atts.length > 0 && (
+        {totalReview > 0 && (
           <button type="button" className={`iv-btn iv-btn--sm iv-dec-review-btn${reviewOpen ? ' open' : ''}`}
             onClick={(e) => { e.stopPropagation(); onToggleReview(); }}>
             <span className="iv-dec-dot iv-dec-dot--accent" />
-            {atts.length} to review <Ic k="chev" size={13} />
+            {totalReview} to review <Ic k="chev" size={13} />
           </button>
         )}
         <span className="iv-dec-hyprow-chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
@@ -157,11 +208,20 @@ function SolBlockRow({ sol, index, reviewOpen, onToggleReview, onOpenDetail, onA
           <Ic k="chevR" size={16} />
         </span>
       </div>
-      {reviewOpen && atts.length > 0 && (
+      {reviewOpen && totalReview > 0 && (
         <div className="iv-dec-sol-sigs">
           <div className="iv-dec-sig-grid">
+            {(pendingSignals || []).map((a) => (
+              <RouteCard key={a.signal_id} a={a}
+                routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
+                onAccept={onAccept} onReject={onReject}
+                acceptBusy={acceptBusySig === a.signal_id}
+                rejectBusy={attBusy === a.signal_id}
+                canAccept={canAccept} />
+            ))}
             {atts.map((a) => (
               <RouteCard key={a.signal_id} a={a}
+                routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: true }}
                 onAccept={onAccept} onReject={onReject}
                 acceptBusy={acceptBusySig === a.signal_id}
                 rejectBusy={attBusy === a.signal_id}
@@ -176,6 +236,7 @@ function SolBlockRow({ sol, index, reviewOpen, onToggleReview, onOpenDetail, onA
 
 function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept }) {
   const atts = sol.attachments || [];
+  const verdict = deriveVerdict(sol);
   return (
     <div className="iv-dec-sol-block iv-dec-sol-block--new">
       <div className="iv-dec-sol-head">
@@ -187,6 +248,11 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
           <div className="iv-dec-hyprow-m">
             <span className="iv-dec-chip iv-dec-chip--mono">NEW</span>
             <span>from validated signal cluster</span>
+            <span className="iv-isep">·</span>
+            <span className="iv-dec-status">
+              <span className={`iv-dec-dot iv-dec-dot--${verdict.kind}`} />
+              {verdict.label}
+            </span>
           </div>
         </div>
         <span className={`iv-dec-sol-toggle${open ? ' open' : ''}`} onClick={onToggle} role="button" tabIndex={0}
@@ -203,6 +269,7 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
           <div className="iv-dec-sig-grid">
             {atts.map((a) => (
               <RouteCard key={a.signal_id} a={a}
+                routing={{ label: 'new solution', color: 'var(--success)', hideTarget: false }}
                 onAccept={onAccept} onReject={onReject}
                 acceptBusy={acceptBusySig === a.signal_id}
                 rejectBusy={attBusy === a.signal_id}
@@ -226,9 +293,10 @@ function anchoredHypothesis(initiative) {
   return hyps.find((h) => h && h.anchored) || hyps[0] || null;
 }
 
-function SolutionDetail({ sol, initiative, onBack, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
+function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
   attBusy, busy, onMoveToAct, moveBusy, addBusyId }) {
   const atts = sol.attachments || [];
+  const pend = pendingSignals || [];
   const tm = initiative?.tracking_metric;
   const ps = initiative?.problem_statement || {};
   const snap = initiative?.snapshot || {};
@@ -298,12 +366,31 @@ function SolutionDetail({ sol, initiative, onBack, onSelect, onRemove, onDeleteA
             </section>
           )}
 
+          {pend.length > 0 && (
+            <section className="iv-dec-block">
+              <span className="iv-dec-block-eyebrow">PENDING REVIEW · {pend.length}</span>
+              <p className="iv-dec-faint" style={{ marginTop: 4, marginBottom: 10 }}>Signals from Validate mapped to this solution — accept to attach them as evidence, or reject.</p>
+              <div className="iv-dec-sig-grid" style={{ marginTop: 6 }}>
+                {pend.map((a) => (
+                  <RouteCard key={a.signal_id} a={a}
+                    routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
+                    onAccept={onAddSignal ? () => onAddSignal(a) : null}
+                    onReject={onDeleteAtt ? () => onDeleteAtt(a) : null}
+                    acceptBusy={addBusySig === a.signal_id}
+                    rejectBusy={attBusy === a.signal_id}
+                    canAccept={!!sol.is_current} />
+                ))}
+              </div>
+            </section>
+          )}
+
           <section className="iv-dec-block">
             <span className="iv-dec-block-eyebrow">ATTACHED SIGNALS · {atts.length}</span>
             {atts.length > 0 ? (
               <div className="iv-dec-sig-grid" style={{ marginTop: 10 }}>
                 {atts.map((a) => (
                   <RouteCard key={a.signal_id} a={a}
+                    routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: true }}
                     onAccept={onAddSignal ? () => onAddSignal(a) : null}
                     onReject={onDeleteAtt ? () => onDeleteAtt(a) : null}
                     acceptBusy={addBusySig === a.signal_id}
@@ -312,7 +399,7 @@ function SolutionDetail({ sol, initiative, onBack, onSelect, onRemove, onDeleteA
                 ))}
               </div>
             ) : (
-              <p className="iv-dec-block-body iv-dec-muted">No signals attached yet — validated clusters from Correlations auto-map here.</p>
+              <p className="iv-dec-block-body iv-dec-muted">No signals attached yet.</p>
             )}
           </section>
         </div>
@@ -511,6 +598,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
 
   const sols = data.solutions || [];
   const intro = data.intro || {};
+  const pending = data.pending || {};
   const detailSol = detailId ? sols.find((s) => s.id === detailId) : null;
 
   if (detailSol) {
@@ -519,6 +607,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
         <SolutionDetail
           sol={detailSol}
           initiative={initiative}
+          pendingSignals={pending[detailSol.id] || []}
           onBack={() => setDetailId(null)}
           onSelect={makeCurrent}
           onRemove={remove}
@@ -572,6 +661,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
             <div className="iv-dec-sol-list">
               {candidates.map((s, i) => (
                 <SolBlockRow key={s.id} sol={s} index={i}
+                  pendingSignals={pending[s.id] || []}
                   reviewOpen={!!openReview[s.id]}
                   onToggleReview={() => setOpenReview((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
                   onOpenDetail={(sol) => setDetailId(sol.id)}

@@ -7292,6 +7292,67 @@ html[data-theme="dark"] .iv-pill--rose {
     color: var(--ink-4);
     margin-left: auto;
 }
+.iv-dec-route-score {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-2);
+}
+.iv-dec-route-arrow {
+    display: inline-flex;
+    color: var(--ink-4);
+}
+.iv-dec-route-members-count {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-3);
+}
+.iv-dec-route-live {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    background: var(--accent-weak);
+    border: 1px solid var(--accent-weak-line);
+    border-radius: var(--r-xs);
+    padding: 1px 5px;
+}
+.iv-dec-route-members {
+    padding: 8px 12px 4px;
+    border-top: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.iv-dec-route-member {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--t-xs);
+    color: var(--ink-3);
+    padding: 3px 0;
+}
+.iv-dec-route-member-src {
+    flex: none;
+    font-size: 12px;
+}
+.iv-dec-route-member-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.iv-dec-route-member-count {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-4);
+    flex: none;
+}
 .iv-dec-proposed {
     margin-top: 26px;
 }

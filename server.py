@@ -4497,14 +4497,61 @@ def _current_solution_cards(it):
 
 def _sol_envelope(cards, it):
     current = (it.get("current_solution_id") or "").strip()
-    return {"ok": True, "solutions": cards,
+
+    # Collect correlated evidence signals (from Validate→Correlations) that are NOT yet attached
+    # to any solution. These surface as "pending review" in the Decide UI so the PM can accept/reject
+    # them before they go to Act. This is the Validate→Decide bridge.
+    _pending_by_sol = {}  # sol_id → [signal, ...]
+    try:
+        _clusters = initiatives.files.signal_clusters(it.get("id"))
+        _evidence_signals = []
+        for _cl in _clusters:
+            if _cl.get("related"):
+                _evidence_signals.extend(_cl.get("signals") or _cl.get("sample") or [])
+
+        # Already-attached signal IDs (across all solutions)
+        _attached_ids = set()
+        for _c in cards:
+            for _a in (_c.get("attachments") or []):
+                _attached_ids.add(_a.get("signal_id"))
+
+        # The current solution gets all pending signals routed to it (the default target)
+        _current_sol = current or (cards[0].get("id") if cards else None)
+
+        if _current_sol and _evidence_signals:
+            for _sig in _evidence_signals:
+                if _sig.get("id") in _attached_ids:
+                    continue
+                # Only include signals that have a correlation score or are marked
+                _score = _sig.get("relation_score")
+                if _score is None and not _sig.get("marked"):
+                    continue
+                _pending_by_sol.setdefault(_current_sol, []).append({
+                    "signal_id": _sig.get("id"),
+                    "label": _sig.get("label") or _sig.get("summary") or "",
+                    "source": _sig.get("source") or "chat",
+                    "relation": "aligns" if (_sig.get("correlated") or (_score or 0) >= 5) else "neither",
+                    "worth": "green" if (_score or 0) >= 5 else "yellow" if (_score or 0) >= 3 else "grey",
+                    "worth_score": _score,
+                    "count": _sig.get("dupe_count") or 1,
+                    "member_count": 0,
+                    "members": [],
+                    "how": _sig.get("why") or _sig.get("hypothesis_impact") or "",
+                    "at": _sig.get("time") or "",
+                    "is_pending": True,
+                })
+    except Exception as e:
+        print("sol_envelope pending signals failed:", e)
+
+    return {"ok": True, "solutions": cards, "pending": _pending_by_sol,
             "intro": {"count": len(cards), "current_id": current, "has_current": bool(current),
                       "total_support": sum(int(c.get("support") or 0) for c in cards),
                       "from_signals": sum(1 for c in cards if c.get("origin") == "signal"),
-                      "attached": sum(int(c.get("attachment_count") or 0) for c in cards)},
+                      "attached": sum(int(c.get("attachment_count") or 0) for c in cards),
+                      "pending_total": sum(len(v) for v in _pending_by_sol.values())},
             "note": ("Solutions for this initiative. The default set is generated from the investigation's root "
                      "cause — pick the starting one. New signals classified as solutions attach to a solution "
-                     "(aligning), branch to another, or seed a new one, each with a worth verdict.")}
+                     "(aligns), branch to another, or seed a new one, each with a worth verdict.")}
 
 
 @app.get("/api/initiatives/{iid}/solutions")
@@ -4639,6 +4686,12 @@ def initiative_solution_detail_ep(iid: str, sid: str):
         return {"ok": False, "error": str(e)}
     if not it:
         return {"ok": False, "error": "not found"}
+    # Ensure solution clusters are integrated (same as list view) so attachments are fresh
+    try:
+        if _integrate_solution_clusters_into_decide(it, iid):
+            it = initiatives.get_initiative(iid, detail=True) or it
+    except Exception as e:
+        print("decide cluster carry (detail) failed:", e)
     cards, _f = _current_solution_cards(it)
     card = next((c for c in cards if c.get("id") == sid), None)
     if not card:
