@@ -50,12 +50,26 @@ export function preloadLogo(slug, name) {
 export function drawLogoInCircle(ctx, x, y, r, slug, name) {
   const entry = preloadLogo(slug, name);
   if (!entry?.ready || entry.failed) return false;
-  const sz = r * 1.75;
+  const img = entry.img;
   ctx.save();
+  // 1) clean WHITE tile — brand marks are usually dark-on-transparent, so on the dark node fill they
+  //    vanished (inconsistent: only white-bg favicon fallbacks showed). A white disc makes EVERY logo
+  //    visible + uniform in both themes.
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  // 2) CONTAIN the logo inside the disc's inscribed square (preserve aspect ratio → no crop/stretch of
+  //    a non-square mark), then clip to the circle so corners stay clean.
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.clip();
-  ctx.drawImage(entry.img, x - sz / 2, y - sz / 2, sz, sz);
+  const box = r * 1.4;                                 // inscribed-square side ≈ r·√2, slight inset
+  const iw = img.naturalWidth || img.width || 1;
+  const ih = img.naturalHeight || img.height || 1;
+  const s = box / Math.max(iw, ih);
+  const w = iw * s, h = ih * s;
+  ctx.drawImage(img, x - w / 2, y - h / 2, w, h);
   ctx.restore();
   return true;
 }

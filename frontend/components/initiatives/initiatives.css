@@ -9410,8 +9410,8 @@ html[data-theme="dark"] .iv-pill--rose {
 .iv-ds-sidebar {
     width: 220px;
     min-width: 220px;
-    background: var(--surface, #fff);
-    border-right: 1px solid var(--line, #e5e3df);
+    background: var(--canvas);
+    border-right: 1px solid var(--hairline);
     display: flex;
     flex-direction: column;
     padding: 16px 0;
@@ -9423,7 +9423,7 @@ html[data-theme="dark"] .iv-pill--rose {
     gap: 8px;
     padding: 4px 16px 16px;
     cursor: pointer;
-    border-bottom: 1px solid var(--line, #e5e3df);
+    border-bottom: 1px solid var(--hairline);
     margin-bottom: 8px;
 }
 .iv-ds-brand-mark {
@@ -9490,7 +9490,7 @@ html[data-theme="dark"] .iv-pill--rose {
     transition: background 0.12s, color 0.12s;
 }
 .iv-ds-nav-item:hover {
-    background: var(--ink-6, #f3f1ee);
+    background: var(--pearl);
     color: var(--ink, #1a1917);
 }
 .iv-ds-nav-item.on {
@@ -9500,7 +9500,7 @@ html[data-theme="dark"] .iv-pill--rose {
 }
 .iv-ds-foot {
     padding: 12px 16px;
-    border-top: 1px solid var(--line, #e5e3df);
+    border-top: 1px solid var(--hairline);
 }
 .iv-ds-foot-row {
     display: flex;

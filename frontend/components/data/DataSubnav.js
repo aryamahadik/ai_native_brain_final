@@ -8,8 +8,10 @@ function Icon({ id, size = 14 }) {
   return <svg className="ic" width={size} height={size} aria-hidden="true"><use href={`#${id}`} /></svg>;
 }
 
-function FilterVisual({ def, value }) {
-  if (def.key === 'source') return <DataBrandLogo name={value} size={16} />;
+function FilterVisual({ def, value, slugByName }) {
+  // pass the SLUG so the source logo uses the reliable iconify brand mark (like the table does); without
+  // it DataBrandLogo fell back to the Google favicon, which fails → the "G/J/N" letter placeholders.
+  if (def.key === 'source') return <DataBrandLogo name={value} slug={slugByName?.[value]} size={16} />;
   if (def.key === 'steward') return <StewardAvatar name={value} size={20} />;
   if (def.key === 'type') {
     const m = pmTypeMeta(value);
@@ -99,7 +101,7 @@ export default function DataSubnav({
                       onClick={() => onTogglePmFilter(def.key, o.value)}
                     >
                       <span className="data-subitem-visual">
-                        <FilterVisual def={def} value={o.value} />
+                        <FilterVisual def={def} value={o.value} slugByName={slugByName} />
                       </span>
                       <span className="data-subitem-main"><span className="data-subitem-t">{o.label}</span></span>
                       {on && <span className="data-subitem-check"><Icon id="i-check" size={13} /></span>}

@@ -98,7 +98,9 @@ const EMOJI_RX = /^[\s\p{Emoji_Presentation}\p{Extended_Pictographic}\u{1F300}-\
 /** Human-readable canvas label — strips emoji prefixes and shortens UUIDs. */
 export function displayLabel(s, max = 28) {
   let t = cleanLabel(s);
-  t = t.replace(EMOJI_RX, '').trim();
+  // strip emoji ANYWHERE (EMOJI_RX only strips a leading prefix; Notion titles carry emoji icons
+  // mid/end-string — 'product roadmap 🌟', 'team wiki 🎯' — that cluttered the graph labels).
+  t = t.replace(EMOJI_RX, '').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}️‍]/gu, '').replace(/\s{2,}/g, ' ').trim();
   if (!t && s) t = cleanLabel(s).slice(0, max);
   if (UUID_RX.test(t)) return t.slice(0, 8) + '…';
   if (t.length <= max) return t;

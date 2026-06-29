@@ -598,6 +598,15 @@
 .data-brandlogo__f {
   font-family: var(--font-mono); font-size: 10px; font-weight: 600; color: var(--ink-3);
 }
+/* DARK MODE: brand icons (GitHub/Notion/Jira…) are dark-on-transparent → invisible on a dark tile.
+   Keep the logo tiles LIGHT in both themes so every source logo stays visible (table, filter rail,
+   and the validation-graph nodes — which reuse .data-brandlogo + .data-valgraph-glyph). */
+[data-theme="dark"] .data-brandlogo,
+[data-theme="dark"] .data-valgraph-glyph { background: #eef0f3; }
+[data-theme="dark"] .data-brandlogo__f { color: #5b5b63; }
+/* the graph node disc is fill="var(--canvas)" (dark) → a CSS rule overrides the SVG attribute so the
+   disc matches the light logo tile (no dark ring around the icon). Colored type-ring (stroke) is kept. */
+[data-theme="dark"] .data-valgraph-node circle { fill: #eef0f3; }
 
 /* rich table */
 .data-richtbl { margin-top: 2px; }

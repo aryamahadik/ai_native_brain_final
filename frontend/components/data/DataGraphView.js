@@ -6,7 +6,7 @@ import ForceGraph2D from '@/lib/forceGraphDynamic';
 import { getGraph, getGraphNode } from '@/lib/dataApi';
 import { getKgTheme, edgeColor, displayLabel, ENTITY_COLORS, INTEGRATION_COLORS, signalColor } from '@/lib/kgGraphPalette';
 import { preloadLogo } from '@/lib/kgGraphLogos';
-import { drawKgNode, kgNodeRadius, shouldDrawKgLabel } from '@/lib/kgGraphDraw';
+import { drawKgNode, kgNodeRadius, shouldDrawKgLabel, resetLabelFrame } from '@/lib/kgGraphDraw';
 
 // react-force-graph-2d touches window → loaded via forceGraphDynamic (client-only)
 
@@ -158,7 +158,10 @@ export default function DataGraphView({
           limit,
         });
         if (cancelled) return;
-        const nodes = (g.nodes || []).map((n) => ({ ...n }));
+        // sort by degree DESC so the canvas draws HUBS first → their labels claim space first in the
+        // per-frame collision grid (kgGraphDraw), keeping the most important labels when zoomed in.
+        const nodes = (g.nodes || []).map((n) => ({ ...n }))
+          .sort((a, b) => (b.degree || b.source_count || 0) - (a.degree || a.source_count || 0));
         const links = (g.links || []).map((l) => ({ ...l }));
         setData({ nodes, links, truncated: g.truncated });
         onStatsRef.current?.({ nodes: nodes.length, links: links.length, truncated: g.truncated });
@@ -318,6 +321,7 @@ export default function DataGraphView({
                 fittedRef.current = true;
               }
             }}
+            onRenderFramePre={() => resetLabelFrame()}
             nodeCanvasObjectMode={() => 'replace'}
             nodeCanvasObject={(n, ctx, scale) => {
               const labels = shouldDrawKgLabel(n, scale, neighbors, focusId);

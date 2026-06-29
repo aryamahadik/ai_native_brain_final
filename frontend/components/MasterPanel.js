@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useRef } from 'react';
 import './MasterPanel.css';
-import { AtmosphorLogo, AtmosphorMark } from './AtmosphorLogo';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Avatar } from '@/lib/avatars';
 import StatusDot from '@/components/StatusDot';
@@ -148,14 +147,6 @@ export default function MasterPanel({
 
   return (
     <nav className={`master-panel${collapsed ? ' master-panel--collapsed' : ''}`} aria-label="Primary">
-      {/* Brand lockup — display-face wordmark + a small uppercase-mono system marker.
-          Collapses to the "A" mark. */}
-      <div className="master-panel-brand" title="Atmosphor">
-        <div className="master-brand-lockup">
-          {collapsed ? <AtmosphorMark size={28} /> : <AtmosphorLogo height={24} />}
-        </div>
-      </div>
-
       {/* Workspace switcher — a boxy bordered card; the chevron opens the dropdown */}
       <div className="master-workspace" ref={wsRef}>
         <button
