@@ -281,6 +281,15 @@ def recompute(iid):
         return [], {}
     person_ids = [(t.get("assignee") or {}).get("id") for t in tasks if (t.get("assignee") or {}).get("id")]
     busy = availability.build_people_busy(person_ids)
+    # Freeze each already-placed task's committed start as its floor (write-once) BEFORE scheduling, so a later
+    # re-assignment / hours edit can't slide a committed bar back to D0 — the per-person lane resets otherwise
+    # (a freshly-assigned person has no prior lane → person_free falls back to box_start = day-index 0). A
+    # never-scheduled task (no planned_starts_at yet) has no floor and schedules fresh from deps/queue.
+    for t in tasks:
+        if not (t.get("earliest_start") or "").strip():
+            ps = ((t.get("sched") or {}).get("planned_starts_at") or "").strip()
+            if ps:
+                t["earliest_start"] = ps
     scheduler.schedule(meta, tasks, busy)
     store.persist_many(tasks)
     # timebox warning — the PLANNED span exceeds the timebox (~2 weeks) → an amber build-time signal, distinct

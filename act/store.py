@@ -340,6 +340,22 @@ def new_task_doc(iid, fields, target=None):
         # code-analysis context for a TECHNICAL task (Move/Add to Act): grounded issues + located code (file/line).
         # {} for non-tech & scaffold tasks. status ∈ none|analyzing|done|failed. Stored nested via INSERT CONTENT.
         "code_analysis": fields.get("code_analysis") if isinstance(fields.get("code_analysis"), dict) else {},
+        # ── v7 scheduling-engine fields (ACT-SCHEDULING-RULES-v7) ───────────────────────────────────
+        # devH_ai = the IMMUTABLE AI hour estimate (committedBase + buffer math read THIS, never the
+        # human-editable dev_hours → padding dev_hours yields zero fake buffer, §3.3/§10.7).
+        "devH_ai": _num(fields.get("devH_ai"), 0) or _num(fields.get("dev_hours"), 0),
+        # committedBase = the immutable promised end (day-index), frozen WRITE-ONCE at first schedule and
+        # NEVER recomputed (§3.3). "" until first scheduled.
+        "committedBase": fields.get("committedBase") or "",
+        "owners": fields.get("owners") if isinstance(fields.get("owners"), list) else [],   # lossless handoff history [{who,gen,fromDay,toDay}]
+        "gen": _num(fields.get("gen"), 0),                                                   # reassignment generation
+        "rank": fields.get("rank") if isinstance(fields.get("rank"), (int, float)) else None,  # per-person queue rank (null = back)
+        "queue_owner": (fields.get("queue_owner") or "").strip(),                            # = assignee.id (the queue this task sits in)
+        "earliest_start": (fields.get("earliest_start") or "").strip(),                      # owner-approved "don't start before D" (replaces plan-as-floor)
+        "original_done_day": (fields.get("original_done_day") or "").strip(),                # frozen at FIRST valid Done (§9)
+        "done_day": (fields.get("done_day") or "").strip(),
+        # calendar_event_id = the mirrored busy event on the assignee's calendar (act.calendar_sync). "" = none.
+        "calendar_event_id": (fields.get("calendar_event_id") or "").strip(),
         "position": fields.get("position") or _seq(),
         "created_at": now, "updated_at": now,
     }

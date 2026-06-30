@@ -673,7 +673,8 @@
   display: inline-flex; align-items: center; gap: 5px;
   font-size: var(--t-2xs); color: var(--ink-3);
 }
-.data-valgraph-legend-dot { width: 7px; height: 7px; border-radius: 50%; }
+.data-valgraph-legend-ic { display: block; object-fit: contain; flex: none; }
+.data-valgraph-glyph-ic { display: block; object-fit: contain; }
 .data-valgraph-legend-caption {
   font-family: var(--font-mono); font-size: 9px; color: var(--ink-4); margin-left: 4px;
 }

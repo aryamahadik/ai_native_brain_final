@@ -247,7 +247,11 @@ def schedule(meta, tasks, people_busy=None):
         dep_ends = [e for e in dep_ends if e]
         dep_end = max(dep_ends) if dep_ends else box_start
         person_free = lane_free.get(pid, box_start)
-        est = max(dep_end, person_free, box_start)
+        # earliest_start = the task's COMMITTED floor ("don't start before D"). The engine freezes it write-once
+        # from the first computed plan, so a later RE-ASSIGNMENT — which re-lanes the task under a fresh, empty
+        # per-person lane (person_free falls back to box_start) — can no longer slide the bar back to D0.
+        floor = _parse(t.get("earliest_start")) or box_start
+        est = max(dep_end, person_free, box_start, floor)
         real_start = _next_working_start(est)        # align the bar to a working minute
         end, skipped = advance_hours(est, _eff_hours(t), busy)
         sched["planned_starts_at"] = _fmt(real_start)

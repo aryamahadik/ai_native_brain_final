@@ -38,6 +38,17 @@ def _active_db():
         return ARCADE_DB
 
 
+def _http_query(sql, target=None):
+    """Raw SELECT against the active (or given) workspace DB → list of rows. Fail-open → []."""
+    target = target or _active_db()
+    try:
+        return httpx.post(f"{ARCADE_URL}/api/v1/query/{target}",
+                          json={"command": sql, "language": "sql"},
+                          auth=ARCADE_AUTH, timeout=15).json().get("result", [])
+    except Exception:
+        return []
+
+
 def _ev_person_ids(ev):
     ids = set()
     org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}

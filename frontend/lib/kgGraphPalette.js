@@ -47,8 +47,25 @@ export function nodeRingColor(n) {
   return signalColor(n.integration);
 }
 
+/** Parse #rgb / #rrggbb → [r,g,b] (canvas can't use CSS color-mix in paint). */
+function hx(hex) {
+  let s = String(hex || '').trim().replace('#', '');
+  if (s.length === 3) s = s.split('').map((c) => c + c).join('');
+  if (s.length !== 6) return [136, 136, 136];
+  return [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16));
+}
+
+/** Mix base toward tint by fraction t (0..1) → #rrggbb. Both must be hex. */
+export function mixHex(base, tint, t) {
+  const a = hx(base);
+  const b = hx(tint);
+  const m = (i) => Math.round(a[i] * (1 - t) + b[i] * t);
+  return `#${[0, 1, 2].map((i) => m(i).toString(16).padStart(2, '0')).join('')}`;
+}
+
 export const KG_THEME = {
   dark: {
+    isLight: false,
     canvas: '#0e1014',
     nodeFill: '#161920',
     label: '#e7e9ed',
@@ -62,6 +79,7 @@ export const KG_THEME = {
     edgeFade: 'rgba(140,142,150,0.04)',
   },
   light: {
+    isLight: true,
     canvas: '#f6f5f2',
     nodeFill: '#ffffff',
     label: '#1c1b18',

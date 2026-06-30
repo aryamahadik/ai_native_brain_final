@@ -17,7 +17,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from . import store, engine, scheduler, flows, drafting, people, autostate, availability
+from . import store, engine, scheduler, flows, drafting, people, autostate, availability, calendar_sync, gantt_v7
 
 try:
     from auth import context as actx
@@ -722,8 +722,25 @@ def _cockpit(iid):
                        "confidence_pct": it.get("confidence_pct")},
         "meta": meta, "tasks": tasks, "solution": sol, "rollup": rollup,
         "flows": flows.flow_spec(), "region_warning": warn, "proposals": [],
+        # v7 day-index render model (one row/task, 6-state per-day segments) for the Gantt
+        "gantt": gantt_v7.build_render_model(tasks, meta),
         "started": bool(meta),
     }
+
+
+def _sync_task_calendar(tid):
+    """Re-read a task (with its freshly-computed schedule) and mirror its window onto the assignee's
+    calendar; persist the resulting calendar_event_id back onto the task if it changed. Best-effort."""
+    try:
+        t = store.get_task(tid)
+        if not t:
+            return
+        eid = calendar_sync.mirror_task_event(t)
+        if (t.get("calendar_event_id") or "") != (eid or ""):
+            t["calendar_event_id"] = eid or ""
+            store.persist_task(t)
+    except Exception as e:                                       # noqa: BLE001 — calendar must never break an Act write
+        print("[act] calendar sync failed:", e)
 
 
 def register(app):
@@ -976,6 +993,7 @@ def register(app):
         if not t:
             return {"ok": False, "error": "not_found"}
         patch = req.dict()
+        old_assignee = (t.get("assignee") or {}).get("id") or ""
         # WHITELIST — priority/label/version are read-only cascades (never writable on a task)
         if patch.get("title") is not None:
             t["title"] = patch["title"].strip()[:240]
@@ -998,8 +1016,14 @@ def register(app):
             t["rationale"] = patch["rationale"][:600]
         if patch.get("position") is not None:
             t["position"] = patch["position"]
+        assignee_changed = patch.get("assignee") is not None and (patch.get("assignee") or {}).get("id") != old_assignee
+        window_changed = patch.get("dev_hours") is not None
         store.persist_task(t)
         engine.recompute(t["initiative_id"])
+        # CALENDAR SYNC: a new assignee / changed window → mirror the scheduled window onto the assignee's
+        # calendar as a busy block (and clear the old owner's). Best-effort; never fails the update.
+        if assignee_changed or window_changed:
+            _sync_task_calendar(tid)
         return {"ok": True, "task": store.get_task(tid)}
 
     @app.delete("/api/act/tasks/{tid}")
@@ -1009,6 +1033,13 @@ def register(app):
         if not t:
             return {"ok": False, "error": "not_found"}
         iid = t["initiative_id"]
+        # remove the assignee's mirrored calendar block before the task is gone
+        if (t.get("calendar_event_id") or ""):
+            try:
+                from calevents import store as _cal
+                _cal.delete_event(t["calendar_event_id"])
+            except Exception:
+                pass
         ok = store.delete_task(tid)
         engine.recompute(iid)
         _log("act.task_deleted", title="Deleted a task", target_type="initiative", target_id=iid)
@@ -1023,6 +1054,30 @@ def register(app):
         t["blocked_by"] = [b for b in (req.blocked_by or []) if isinstance(b, str) and b != tid]
         store.persist_task(t)
         engine.recompute(t["initiative_id"])
+        return {"ok": True, "task": store.get_task(tid)}
+
+    # ── CALENDAR-SYNC + ASSIGNER OVERLAP (the headline feature) ───────────────────
+    @app.get("/api/act/people/{uid}/availability")
+    def act_person_availability(uid: str, frm: str = "", to: str = ""):
+        """A person's full commitment timeline (calendar busy ∪ assigned Act tasks ∪ OOO/festival) + the
+        computed CONFLICT (over-allocation) windows. The assigner overlay reads this before you assign."""
+        _require_act_perm()
+        return {"ok": True, **calendar_sync.person_availability(uid, frm or None, to or None)}
+
+    @app.get("/api/act/overallocation")
+    def act_overallocation():
+        """{uid: conflict_count} for everyone with ≥1 open task — drives the Gantt over-allocation badges."""
+        _require_act_perm()
+        return {"ok": True, "overallocation": calendar_sync.workspace_overallocation()}
+
+    @app.post("/api/act/tasks/{tid}/mirror-event")
+    def act_mirror_event(tid: str):
+        """Force-resync a task's calendar mirror (idempotent). Normally fires automatically on assign."""
+        _require_act_perm()
+        t = store.get_task(tid)
+        if not t:
+            return {"ok": False, "error": "not_found"}
+        _sync_task_calendar(tid)
         return {"ok": True, "task": store.get_task(tid)}
 
     @app.post("/api/act/tasks/{tid}/transition")

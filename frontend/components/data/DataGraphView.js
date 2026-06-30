@@ -4,9 +4,11 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import '@/components/GraphPage.css';
 import ForceGraph2D from '@/lib/forceGraphDynamic';
 import { getGraph, getGraphNode } from '@/lib/dataApi';
-import { getKgTheme, edgeColor, displayLabel, ENTITY_COLORS, INTEGRATION_COLORS, signalColor } from '@/lib/kgGraphPalette';
+import { getKgTheme, edgeColor, displayLabel, ENTITY_COLORS, signalColor, nodeRingColor } from '@/lib/kgGraphPalette';
 import { preloadLogo } from '@/lib/kgGraphLogos';
 import { drawKgNode, kgNodeRadius, shouldDrawKgLabel, resetLabelFrame } from '@/lib/kgGraphDraw';
+import { glyphSlugFor, glyphUrl, preloadGlyph, glyphTint, TYPE_GLYPH, SIGNAL_GLYPH } from '@/lib/kgGraphIcons';
+import DataBrandLogo from './DataBrandLogo';
 
 // react-force-graph-2d touches window → loaded via forceGraphDynamic (client-only)
 
@@ -27,42 +29,95 @@ function nodeColor(n) {
 function fmt(n) { return n == null ? '…' : n.toLocaleString(); }
 function cleanLabel(s) { return (s || '').replace(/\*\*/g, '').replace(/`/g, ''); }
 
-const LEGEND_TYPES = [
-  { key: 'topic', label: 'Topic', color: ENTITY_COLORS.topic },
-  { key: 'entity', label: 'Entity', color: ENTITY_COLORS.person },
-  { key: 'signal', label: 'Signal', color: '#1863dc' },
-];
+// small inline glyph (same Iconify source the canvas draws — the legend mirrors the graph exactly)
+function GlyphImg({ slug, color, size = 13 }) {
+  if (!slug) return null;
+  return (
+    <img
+      className="gl-glyph"
+      width={size}
+      height={size}
+      alt=""
+      loading="lazy"
+      src={glyphUrl(slug, color, 64)}
+    />
+  );
+}
 
-function KgCompactLegend({ integrations = [], className = '' }) {
-  const [open, setOpen] = useState(false);
+/** A node's canonical mark: integration brand logo, else its tinted type glyph. */
+function NodeMark({ node, size = 16, isLight = false }) {
+  if (node?.integration) return <DataBrandLogo slug={node.integration} name={node.integration} size={size} />;
+  const ring = nodeRingColor(node);
+  return (
+    <span className="nd-mark" style={{ width: size, height: size, background: `${ring}1f` }}>
+      <GlyphImg slug={glyphSlugFor(node)} color={glyphTint(ring, isLight)} size={Math.round(size * 0.74)} />
+    </span>
+  );
+}
+
+// node-type chips shown in the collapsed legend bar
+const NODE_CHIPS = [
+  { key: 'topic', label: 'Topic', color: ENTITY_COLORS.topic, slug: TYPE_GLYPH.topic },
+  { key: 'entity', label: 'Entity', color: ENTITY_COLORS.feature, slug: TYPE_GLYPH.feature },
+  { key: 'signal', label: 'Signal', color: '#1863dc', slug: SIGNAL_GLYPH },
+];
+// every entity TYPE, each with its creative glyph — the expandable "Types" key
+const ENTITY_LEGEND = [
+  'feature', 'bug', 'incident', 'version', 'service', 'product',
+  'metric', 'event', 'person', 'customer', 'company', 'file', 'commit',
+].map((t) => ({ key: t, color: ENTITY_COLORS[t] || '#9aa0a6', slug: TYPE_GLYPH[t] }));
+
+function KgCompactLegend({ integrations = [], themeName = 'dark', className = '' }) {
+  const [open, setOpen] = useState(null);   // 'types' | 'sources' | null
   const slugs = useMemo(() => [...new Set(integrations.filter(Boolean))].sort(), [integrations]);
+  const toggle = (k) => setOpen((v) => (v === k ? null : k));
+  const light = themeName === 'light';
 
   return (
     <div className={`graph-legend graph-legend--compact ${className}`.trim()}>
       <div className="gl-compact-main">
-        {LEGEND_TYPES.map((t) => (
+        {NODE_CHIPS.map((t) => (
           <span key={t.key} className="gl-compact-chip">
-            <span className="gl-dot" style={{ background: t.color }} />
+            <GlyphImg slug={t.slug} color={glyphTint(t.color, light)} size={13} />
             {t.label}
           </span>
         ))}
-        <span className="gl-compact-hint">ring · logo = source</span>
+        <button
+          type="button"
+          className={`gl-compact-toggle${open === 'types' ? ' gl-compact-toggle--on' : ''}`}
+          onClick={() => toggle('types')}
+          aria-expanded={open === 'types'}
+        >
+          {open === 'types' ? 'Hide types' : 'Types'}
+        </button>
         {slugs.length > 0 && (
           <button
             type="button"
-            className="gl-compact-toggle"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
+            className={`gl-compact-toggle${open === 'sources' ? ' gl-compact-toggle--on' : ''}`}
+            onClick={() => toggle('sources')}
+            aria-expanded={open === 'sources'}
           >
-            {open ? 'Hide' : `${slugs.length} sources`}
+            {open === 'sources' ? 'Hide sources' : `${slugs.length} sources`}
           </button>
         )}
       </div>
-      {open && slugs.length > 0 && (
+      {open === 'types' && (
+        <div className="gl-compact-types">
+          {ENTITY_LEGEND.map((e) => (
+            <span key={e.key} className="gl-compact-type">
+              <span className="gl-type-mark" style={{ background: `${e.color}1f`, borderColor: `${e.color}55` }}>
+                <GlyphImg slug={e.slug} color={glyphTint(e.color, light)} size={12} />
+              </span>
+              {e.key}
+            </span>
+          ))}
+        </div>
+      )}
+      {open === 'sources' && slugs.length > 0 && (
         <div className="gl-compact-sources">
           {slugs.map((slug) => (
             <span key={slug} className="gl-compact-src">
-              <span className="gl-dot" style={{ background: INTEGRATION_COLORS[slug] || '#8a8680' }} />
+              <DataBrandLogo slug={slug} name={slug} size={13} />
               {slug}
             </span>
           ))}
@@ -165,8 +220,10 @@ export default function DataGraphView({
         const links = (g.links || []).map((l) => ({ ...l }));
         setData({ nodes, links, truncated: g.truncated });
         onStatsRef.current?.({ nodes: nodes.length, links: links.length, truncated: g.truncated });
+        const light = document.documentElement.getAttribute('data-theme') === 'light';
         for (const n of nodes) {
           if (n.integration) preloadLogo(n.integration, n.integration);
+          else preloadGlyph(glyphSlugFor(n), glyphTint(nodeRingColor(n), light));   // entity / topic glyphs
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -335,11 +392,11 @@ export default function DataGraphView({
             <p>No knowledge-graph nodes match the current filters. Clear a filter or run the AI Brain to build this workspace’s graph.</p>
           </div>
         )}
-        <KgCompactLegend integrations={integrationsPresent} />
+        <KgCompactLegend integrations={integrationsPresent} themeName={themeName} />
       </div>
 
       {embedDetail && selected && (
-        <NodeDetail node={selected} detail={detail} onClose={() => { setSelected(null); setDetail(null); }} onOpen={openNode} />
+        <NodeDetail node={selected} detail={detail} themeName={themeName} onClose={() => { setSelected(null); setDetail(null); }} onOpen={openNode} />
       )}
     </div>
   );
@@ -397,7 +454,7 @@ function summarizeSource(src) {
   return rows;
 }
 
-function NodeDetail({ node, detail, onClose, onOpen }) {
+function NodeDetail({ node, detail, onClose, onOpen, themeName = 'dark' }) {
   const isEntity = node.node_type === 'entity';
   const src = detail?.source;
   const summary = !isEntity ? summarizeSource(src) : null;
@@ -411,7 +468,10 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
         <div className="nd-type" style={{ color: nodeColor(node) }}>
           {isEntity ? node.entity_type : (node.integration || 'signal')} · {node.node_type}
         </div>
-        <div className="nd-title">{cleanLabel(node.label)}</div>
+        <div className="nd-title-row">
+          <NodeMark node={node} size={26} isLight={themeName === 'light'} />
+          <div className="nd-title">{cleanLabel(node.label)}</div>
+        </div>
       </div>
 
       <div className="nd-meta">

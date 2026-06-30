@@ -13,15 +13,13 @@ import BoardView from './BoardView';
 import GanttView from './GanttView';
 import TriageView from './TriageView';
 import TaskDrawer from './TaskDrawer';
-import RollupRail from './RollupRail';
-import MetaBar from './MetaBar';
 import FilterBar from './FilterBar';
 import { FLOW_META, childrenOf, isClosed } from './util';
 
 const VIEWS = [
-  { k: 'plan', label: 'Plan', ic: 'edit' },
-  { k: 'board', label: 'Board', ic: 'board' },
   { k: 'gantt', label: 'Gantt', ic: 'gantt' },
+  { k: 'plan', label: 'Queue', ic: 'rings' },
+  { k: 'board', label: 'Board', ic: 'board' },
   { k: 'triage', label: 'Triage', ic: 'bug' },
 ];
 
@@ -42,6 +40,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
   const [flow, setFlow] = useState('tech');
   const [open, setOpen] = useState(null);
   const [filter, setFilter] = useState({});
+  const [computing, setComputing] = useState(false);
   const mounted = useRef(true);
 
   const load = useCallback(async () => {
@@ -93,27 +92,31 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
     try { const r = await api.transitionTask(tid, to); if (!r.ok) toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'Move not allowed'); load(); }
     catch (e) { toast(e.message); }
   };
+  const compute = async () => {
+    setComputing(true);
+    try { await api.schedule(iid); toast('Schedule recomputed.'); load(); } catch (e) { toast(e.message); } finally { setComputing(false); }
+  };
   const addTask = async () => {
     try { const r = await api.createTasks(iid, [{ title: 'New task', flow: flow || 'tech', dev_hours: 4 }]); load(); const nt = (r.tasks || []).slice(-1)[0]; if (nt) setOpen(nt.id); } catch (e) { toast(e.message); }
   };
 
   const rl = cock.rollup || {};
+  const g = cock.gantt || {};
   return (
     <div className="act-shell">
-      {rl.state === 'red' && (
+      {(rl.state === 'red' || (rl.critical_chain || []).length > 0) && (
         <div className="act-banner act-banner--red">
-          <Ic k="warn" size={16} />
+          <Ic k="flag" size={15} fill />
           <div className="act-banner-txt">
-            <b>{rl.overrun_days || 0} day{rl.overrun_days === 1 ? '' : 's'} past target.</b>
-            {(rl.critical_chain || []).length > 0 && <span> Critical chain: {rl.critical_chain.map((c) => c.ref).join(' → ')}</span>}
+            <b>Initiative ships ~{rl.overrun_days || 0} day{rl.overrun_days === 1 ? '' : 's'} late.</b>
+            {(rl.critical_chain || []).length > 0 && <span className="act-banner-chain"> Critical chain: {rl.critical_chain.map((c) => `${c.ref} ${c.cause || ''}`.trim()).join(' → ')}</span>}
           </div>
-          <button className="act-banner-act" onClick={() => setView('gantt')}>See the Gantt</button>
         </div>
       )}
 
-      <MetaBar iid={iid} meta={cock.meta} rollup={rl} onChanged={load} />
+      <CockpitStrip rl={rl} g={g} computing={computing} onShip={launch} />
 
-      <div className="act-cockpit">
+      <div className="act-cockpit act-cockpit--full">
         <div className="act-main">
           <div className="act-toolbar">
             <div className="act-views">
@@ -123,7 +126,9 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
               ))}
             </div>
             <span className="act-tb-spacer" />
-            <button className="act-add" onClick={addTask}><Ic k="plus" size={14} /> Task</button>
+            <button className="act-compute" onClick={compute} disabled={computing}>
+              <Ic k="spark" size={14} /> {computing ? 'Computing…' : 'Compute'}</button>
+            <button className="act-add act-add--accent" onClick={addTask}><Ic k="plus" size={14} /> Add task</button>
           </div>
           {(view === 'board' || view === 'gantt') && (
             <div className="act-toolbar act-toolbar--sub">
@@ -142,17 +147,61 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
           <div className="act-viewbody">
             {view === 'plan' && <PlanTable iid={iid} tasks={tasks} members={members} onChanged={load} onComputed={() => { setView('gantt'); load(); }} />}
             {view === 'board' && <BoardView tasks={filtered} allTasks={tasks} flow={flow} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
-            {view === 'gantt' && <GanttView tasks={filtered} allTasks={tasks} rollup={rl} regionWarning={cock.region_warning} onOpen={(t) => setOpen(t.id)} />}
+            {view === 'gantt' && <GanttView gantt={cock.gantt} tasks={filtered} allTasks={tasks} rollup={rl} regionWarning={cock.region_warning} onOpen={(t) => setOpen(t.id)} />}
             {view === 'triage' && <TriageView />}
           </div>
         </div>
-
-        <RollupRail rollup={rl} tasks={tasks} meta={cock.meta} onLaunch={launch} onJump={() => setView('gantt')} />
       </div>
 
       {sel && <TaskDrawer task={sel} tasks={tasks} members={members} onClose={() => setOpen(null)}
         onChanged={(closed) => { if (closed) setOpen(null); load(); }} />}
     </div>
+  );
+}
+
+// v7 cockpit stat strip — DONE · AT-RISK · OPEN-BUGS · TARGET-SHIP · % ring + Ship-it
+function CockpitStrip({ rl, g, onShip }) {
+  const total = rl.total || (g.rows || []).length || 0;
+  const done = (rl.counts || {}).done || 0;
+  const atRisk = g.at_risk_count != null ? g.at_risk_count : (rl.at_risk || 0);
+  const bugs = rl.open_bugs || 0;
+  const target = g.target_day != null ? `D${g.target_day}` : '—';
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const canShip = bugs === 0 && done === total && total > 0;
+  return (
+    <div className="act-cstrip">
+      <Cell label="Done" value={`${done}/${total}`} />
+      <Cell label="At risk" value={atRisk} mod={atRisk > 0 ? 'risk' : ''} />
+      <Cell label="Open bugs" value={bugs} mod={bugs > 0 ? 'risk' : ''} />
+      <Cell label="Target ship" value={target} />
+      <div className="act-cstrip-cell act-cstrip-cell--ship">
+        <Ring pct={pct} />
+        <div className="act-cstrip-shipinfo">
+          <div className="act-cstrip-pct"><b>{pct}%</b> <span>complete</span></div>
+          <div className="act-cstrip-gate">{canShip ? 'ready to ship' : `ship gate: ${bugs ? `${bugs} open bug${bugs === 1 ? '' : 's'}` : 'no open children'}`}</div>
+        </div>
+        <button className={`act-ship${canShip ? ' act-ship--ready' : ''}`} onClick={onShip} title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>
+          <Ic k="rocket" size={14} /> Ship it</button>
+      </div>
+    </div>
+  );
+}
+function Cell({ label, value, mod }) {
+  return (
+    <div className="act-cstrip-cell">
+      <span className="act-cstrip-l">{label}</span>
+      <span className={`act-cstrip-v${mod ? ` act-cstrip-v--${mod}` : ''}`}>{value}</span>
+    </div>
+  );
+}
+function Ring({ pct }) {
+  const r = 17, c = 2 * Math.PI * r, off = c * (1 - (pct || 0) / 100);
+  return (
+    <svg className="act-cstrip-ring" width="42" height="42" viewBox="0 0 42 42">
+      <circle cx="21" cy="21" r={r} fill="none" stroke="var(--hairline)" strokeWidth="3.5" />
+      <circle cx="21" cy="21" r={r} fill="none" stroke="var(--accent)" strokeWidth="3.5" strokeLinecap="round"
+        strokeDasharray={c} strokeDashoffset={off} transform="rotate(-90 21 21)" />
+    </svg>
   );
 }
 

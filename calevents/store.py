@@ -163,6 +163,7 @@ def _shape(r):
         "meet_link": r.get("meet_link") or "",
         # ── meeting fields (LiveKit video meeting layered on the event) ──
         "is_meeting": bool(r.get("is_meeting")),
+        "from_task": r.get("from_task") or "",       # Act task→calendar mirror loop-guard (read-only event)
         "organizer": r.get("organizer") if isinstance(r.get("organizer"), dict) else {},
         "initiative_id": r.get("initiative_id") or "",
         "initiative_name": r.get("initiative_name") or "",
@@ -226,6 +227,9 @@ def _payload(data, want_meet):
         "is_meeting": bool(data.get("is_meeting")),
         "initiative_id": (data.get("initiative_id") or "").strip()[:80],
         "initiative_name": (data.get("initiative_name") or "").strip()[:200],
+        # loop-guard: set ONLY by the Act task→calendar mirror (act.calendar_sync). Non-empty ⇒ this event
+        # is OWNED by an Act task → read-only in the calendar UI, never edited back into the task.
+        "from_task": (data.get("from_task") or "").strip()[:80],
     }
 
 

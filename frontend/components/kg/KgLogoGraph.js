@@ -4,8 +4,9 @@ import '@/components/kg/kgLogoGraph.css';
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import ForceGraph2D from '@/lib/forceGraphDynamic';
-import { getKgTheme, edgeColor } from '@/lib/kgGraphPalette';
+import { getKgTheme, edgeColor, nodeRingColor } from '@/lib/kgGraphPalette';
 import { preloadLogo } from '@/lib/kgGraphLogos';
+import { glyphSlugFor, preloadGlyph } from '@/lib/kgGraphIcons';
 import { drawKgNode, kgNodeRadius, shouldDrawKgLabel } from '@/lib/kgGraphDraw';
 
 export default function KgLogoGraph({
@@ -49,6 +50,7 @@ export default function KgLogoGraph({
   useEffect(() => {
     for (const n of nodes) {
       if (n.integration) preloadLogo(n.integration, n.integration);
+      else preloadGlyph(glyphSlugFor(n), nodeRingColor(n));   // entity / topic type glyphs
     }
   }, [nodes]);
 
@@ -224,7 +226,7 @@ export default function KgLogoGraph({
           <span className="kg-logo-graph__legend-item"><span className="kg-logo-graph__dot" style={{ background: '#f5a623' }} />Topic</span>
           <span className="kg-logo-graph__legend-item"><span className="kg-logo-graph__dot" style={{ background: '#e8835a' }} />Entity</span>
           <span className="kg-logo-graph__legend-item"><span className="kg-logo-graph__dot" style={{ background: '#1863dc' }} />Signal</span>
-          <span className="kg-logo-graph__legend-caption">logo = integration · zoom in for labels</span>
+          <span className="kg-logo-graph__legend-caption">logo = integration · icon = node type · zoom in for labels</span>
         </div>
       )}
     </div>

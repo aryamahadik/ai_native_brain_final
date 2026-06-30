@@ -146,9 +146,9 @@
 .act-gantt-inner { position: relative; }
 .act-g-headrow { display: flex; position: sticky; top: 0; z-index: 6; background: var(--canvas); border-bottom: 1px solid var(--hairline); }
 .act-g-gutter { flex: none; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-right: 1px solid var(--hairline);
-  position: sticky; left: 0; z-index: 5; background: var(--canvas); }
+  position: sticky; left: 0; z-index: 5; background: var(--canvas); height: 40px; min-width: 0; overflow: hidden; box-sizing: border-box; }
 .act-g-gutter--head { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
-.act-g-track { position: relative; flex: none; }
+.act-g-track { position: relative; flex: none; height: 100%; min-width: 0; }
 .act-g-daycol { position: absolute; top: 0; bottom: 0; border-right: 1px solid color-mix(in oklab, var(--hairline), var(--canvas) 40%); }
 .act-g-daycol.wknd { background: color-mix(in oklab, var(--sunken), var(--canvas) 30%); }
 .act-g-daylbl { font-size: 10px; color: var(--ink-4); padding: 8px 0 0 4px; display: block; white-space: nowrap; }
@@ -166,8 +166,9 @@
 .act-g-lanecount { font-size: 10px; color: var(--ink-4); }
 .act-g-row { display: flex; align-items: stretch; border-bottom: 1px solid color-mix(in oklab, var(--hairline), var(--canvas) 55%); }
 .act-g-row .act-g-gutter { cursor: pointer; }
-.act-g-ref { font-family: var(--font-mono, monospace); font-size: 10px; color: var(--ink-4); }
-.act-g-name { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+.act-g-ref { flex: none; font-family: var(--font-mono, monospace); font-size: 10px; color: var(--ink-4); white-space: nowrap; }
+.act-g-name { flex: 1 1 auto; min-width: 0; max-width: none; font-size: 12.5px; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .act-bar { position: absolute; top: 7px; height: 24px; border-radius: 5px; overflow: hidden; cursor: pointer;
   display: flex; align-items: center; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
@@ -379,11 +380,7 @@
 
 /* ── gantt premium ── */
 .act-gantt-scroll { box-shadow: inset 0 0 0 1px var(--hairline); border: 0; }
-.act-g-months { display: flex; position: sticky; top: 0; z-index: 7; background: var(--canvas); border-bottom: 1px solid color-mix(in oklab, var(--hairline), var(--canvas) 40%); }
-.act-g-gutter--mon { position: sticky; left: 0; z-index: 5; background: var(--canvas); border-right: 1px solid var(--hairline); }
-.act-g-mon { position: absolute; top: 0; height: 22px; line-height: 22px; padding-left: 8px; font-size: 11px; font-weight: 700;
-  letter-spacing: .03em; text-transform: uppercase; color: var(--ink-3); border-left: 1px solid var(--hairline); }
-.act-g-headrow { top: 22px; }
+/* (months strip removed — the sticky header parks at top:0 from the base rule) */
 .act-g-daycol { display: flex; align-items: flex-end; justify-content: center; padding-bottom: 5px; }
 .act-g-daycol.today { background: color-mix(in oklab, var(--accent), var(--canvas) 90%); }
 .act-g-dnum { font-size: 10px; color: var(--ink-4); }
@@ -559,3 +556,203 @@
 
 /* code-analysis rate-limit wait note */
 .act-ca-wait-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.5; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   CALENDAR-SYNC · ASSIGNER OVERLAP · OVER-ALLOCATION (the headline Act feature)
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* over-allocation badge — a red count on an avatar (someone is double-booked) */
+.act-av-badge {
+  position: absolute; top: -5px; right: -6px; min-width: 15px; height: 15px; padding: 0 3px;
+  display: grid; place-items: center; border-radius: 8px;
+  background: var(--danger, #e8593f); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 1;
+  border: 1.5px solid var(--canvas); box-shadow: 0 1px 2px rgba(0,0,0,.18);
+}
+
+/* availability overlay (per-person mini-Gantt of commitments + overlaps) */
+.act-av { font-size: 12px; color: var(--ink-2); }
+.act-av--compact { font-size: 11px; }
+.act-av-msg { display: flex; align-items: center; gap: 7px; padding: 10px 2px; color: var(--ink-3); font-size: 12px; }
+.act-av-msg--free { color: var(--success, #2f9e6b); }
+.act-av-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.act-av-title { font-weight: 600; color: var(--ink); font-size: 12.5px; }
+.act-av-chip { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 6px; }
+.act-av-chip--over { background: color-mix(in oklab, var(--danger, #e8593f) 16%, transparent); color: var(--danger, #e8593f); }
+.act-av-chip--free { background: color-mix(in oklab, var(--success, #2f9e6b) 15%, transparent); color: var(--success, #2f9e6b); }
+.act-av-count { margin-left: auto; font-size: 10.5px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+
+.act-av-timeline {
+  position: relative; width: 100%; border: 1px solid var(--hairline); border-radius: 8px;
+  background: var(--pearl); overflow: hidden; padding: 2px 0 16px;
+}
+.act-av-grid { position: absolute; top: 0; bottom: 16px; width: 1px; background: color-mix(in oklab, var(--hairline) 60%, transparent); }
+.act-av-grid--wk { background: color-mix(in oklab, var(--ink) 7%, transparent); width: 0; box-shadow: 0 0 0 100vmax transparent; }
+.act-av-conflict {
+  position: absolute; top: 2px; border-radius: 3px; pointer-events: none;
+  background: repeating-linear-gradient(45deg, color-mix(in oklab, var(--danger, #e8593f) 22%, transparent) 0 4px, transparent 4px 8px);
+  border-left: 1.5px solid var(--danger, #e8593f); border-right: 1.5px solid var(--danger, #e8593f);
+}
+.act-av-bar {
+  position: absolute; height: 18px; border-radius: 5px; display: flex; align-items: center;
+  padding: 0 6px; overflow: hidden; color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.12); cursor: default;
+}
+.act-av-bar-t { font-size: 9.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .002em; }
+.act-av-axis { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; }
+.act-av-tick { position: absolute; transform: translateX(-50%); font-size: 9px; color: var(--ink-4); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.act-av-conflicts { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.act-av-conflicts li { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--ink-2); }
+.act-av-conflicts b { color: var(--ink); font-variant-numeric: tabular-nums; flex: none; }
+.act-av-cdot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger, #e8593f); flex: none; align-self: center; }
+.act-av-cx em { color: var(--danger, #e8593f); font-style: normal; font-weight: 600; }
+.act-av-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.act-av-leg { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--ink-4); }
+.act-av-leg-dot { width: 8px; height: 8px; border-radius: 2px; }
+.act-av-leg-dot--conf { background: repeating-linear-gradient(45deg, var(--danger, #e8593f) 0 2px, transparent 2px 4px); border: 1px solid var(--danger, #e8593f); }
+
+/* people picker — expandable rows with the schedule preview */
+.act-pp-row { display: flex; align-items: center; gap: 9px; padding: 7px 9px; cursor: pointer; border-radius: 8px; transition: background .12s; }
+.act-pp-row:hover { background: color-mix(in oklab, var(--accent) 6%, transparent); }
+.act-pp-item--open > .act-pp-row { background: color-mix(in oklab, var(--accent) 8%, transparent); }
+.act-pp-avwrap { position: relative; flex: none; display: inline-flex; }
+.act-pp-chev { color: var(--ink-4); flex: none; transition: transform .15s; }
+.act-pp-chev--open { transform: rotate(180deg); }
+.act-pp-preview { padding: 4px 10px 12px 12px; border-left: 2px solid var(--accent-weak, #e8eefc); margin: 0 4px 4px 18px; }
+.act-pp-assign {
+  margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
+  border: 0; border-radius: 7px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+  transition: filter .12s;
+}
+.act-pp-assign:hover { filter: brightness(1.07); }
+.act-pp-assign--cur { background: var(--success, #2f9e6b); }
+
+/* Gantt lane over-allocation indicator */
+.act-av-badge--sm { min-width: 13px; height: 13px; font-size: 8.5px; top: -4px; right: -5px; }
+.act-g-laneover {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 1px 7px; border-radius: 6px;
+  font-size: 10px; font-weight: 600; letter-spacing: .01em;
+  color: var(--danger, #e8593f); background: color-mix(in oklab, var(--danger, #e8593f) 13%, transparent);
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
+   v7 GANTT BAR — absolute day-index frame, 6-state per-day segments (gantt_v7)
+   ════════════════════════════════════════════════════════════════════════════ */
+.act-g-hint { font-size: 9.5px; color: var(--ink-4); margin-left: 12px; letter-spacing: .01em; }
+.act-g-daycol.fest { background: color-mix(in oklab, #e0a740 18%, transparent); }
+.act-g-daycol.fest .act-g-dnum { color: #b07d20; font-weight: 600; }
+.act-g-band.fest { background: color-mix(in oklab, #e0a740 12%, transparent); }
+
+.act-gbar {
+  position: absolute; display: flex; align-items: stretch; border-radius: 5px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.14); cursor: pointer; overflow: visible;
+}
+.act-gbar:hover { filter: brightness(1.05); }
+.act-g-row.sel .act-gbar { outline: 2px solid var(--accent); outline-offset: 1px; }
+.act-g-row.dim { opacity: .32; }
+
+/* segments — the v7 6-state machine, EXACT dummy hexes (frontend_map/app/css/act.css L119-137).
+   Categorical data colors kept explicit (per the design rule); structure tokens use the app palette. */
+.act-gseg { height: 100%; flex: none; position: relative; display: block; box-sizing: border-box; }
+.act-gbar > .act-gseg:first-child { border-radius: 4px 0 0 4px; }
+.act-gbar > .act-gseg:last-child { border-radius: 0 4px 4px 0; }
+.act-gseg--todo  { background: #5a93dd; }                 /* not-yet-started work (light blue) */
+.act-gseg--doing { background: #3f7fd0; }                 /* WORK in progress — solid blue */
+.act-gseg--done  { background: #2f6fc0; }                 /* completed work (deep blue) */
+.act-gseg--prev  { background: #7bb0ec; }                 /* previous-owner work prefix (pale blue) */
+.act-gseg--risk  { background: var(--danger); }           /* AT-RISK — solid red */
+.act-gseg--ooo   { background: var(--accent); }           /* weekend / festival / OOO — orange */
+.act-gseg--saved { background: var(--success); }          /* SAVED — solid green (realized early) */
+.act-gseg--block {                                         /* BLOCKED (named) — red 45° stripes */
+  background: repeating-linear-gradient(45deg, var(--danger), var(--danger) 4px, #e3a99f 4px, #e3a99f 8px);
+}
+.act-gseg--spare { background: var(--success-weak); }      /* SPARE — pale-green fill + dashed line */
+.act-gseg--spare::before   { content: ""; position: absolute; left: 2px; right: 2px; top: 50%; transform: translateY(-1px); border-top: 2px dashed var(--success); }
+.act-gseg--overdue, .act-gseg--vacant { background: transparent; }
+.act-gseg--overdue::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dashed var(--danger); }   /* OVERDUE lead — red dashed */
+.act-gseg--vacant::before  { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dashed #8b5cf6; }          /* REASSIGN gap — purple dashed */
+
+/* in-bar blocker ticket label + segment avatar (block/prev) — ported from dummy .agseg__tk/.agseg__av */
+.act-gseg__tk { position: absolute; left: 21px; right: 2px; top: 50%; transform: translateY(-50%); font-family: var(--font-mono); font-size: 8.5px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.act-gseg__av { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); z-index: 4; border-radius: 50%; box-shadow: 0 0 0 1.5px #fff; display: inline-flex; }
+
+/* committed-deadline tick — NEUTRAL 2px mark + ◆, drawn on top, NEVER green */
+.act-gtick {
+  position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink); opacity: .9;
+  z-index: 5; pointer-events: none;
+}
+.act-gtick::after {
+  content: '◆'; position: absolute; top: -11px; left: 50%; transform: translateX(-50%);
+  font-size: 8px; color: var(--ink); line-height: 1;
+}
+
+/* avatar pinned to the bar's left cap (hittable at every zoom) + hours tag */
+.act-gbar-av { position: absolute; left: -3px; top: 50%; transform: translateY(-50%); z-index: 4; display: inline-flex; }
+.act-gbar-h {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%); z-index: 4;
+  font-family: var(--font-mono); font-size: 8.5px; font-weight: 600; color: #fff; opacity: .9; pointer-events: none;
+}
+
+/* v7 legend */
+.act-g-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 10px 4px 4px; border-top: 1px solid var(--hairline); margin-top: 4px; }
+.act-g-leg { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--ink-3); }
+.act-g-leg .act-gseg { width: 18px; height: 9px; border-radius: 2px; }
+.act-g-leg-tick { width: 2px; height: 12px; background: var(--ink); display: inline-block; }
+
+/* bar hover popover extras */
+.act-barpop-legrow { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+.act-barpop-state { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); }
+.act-barpop-state .act-gseg { width: 14px; height: 8px; border-radius: 2px; }
+.act-barpop-risk { color: var(--danger, #e8593f); font-weight: 600; }
+.act-barpop-who { display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 11px; color: var(--ink-2); }
+
+/* v7 axis bands + weekend/festival/today shading (exact dummy values) — override the legacy rules */
+.act-g-band { background: rgba(255,99,0,.05); }
+.act-g-band.fest { background: rgba(255,99,0,.12); }
+.act-g-now { width: 2px; background: var(--accent); opacity: .55; z-index: 4; }
+.act-g-daycol.wknd { background: rgba(255,99,0,.07); }
+.act-g-daycol.fest { background: rgba(255,99,0,.16); }
+.act-g-daycol.wknd .act-g-dnum, .act-g-daycol.fest .act-g-dnum { color: #c46a14; }
+.act-g-daycol.today .act-g-dnum { color: var(--accent); font-weight: 600; }
+/* legend chips render solid/visible (the dashed ::before is for bars, not the tiny legend swatch) */
+.act-g-leg .act-gseg::before { display: none; }
+.act-g-leg .act-gseg--vacant { background: #8b5cf6; }
+.act-g-leg .act-gseg--overdue { background: var(--danger); }
+.act-g-leg .act-gseg--spare { background: var(--success-weak); border: 1px dashed var(--success); }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   v7 COCKPIT — critical-chain banner + divided stat strip (Done/At-risk/Bugs/Target/ring+Ship)
+   ════════════════════════════════════════════════════════════════════════════ */
+.act-cockpit--full { display: block; }                      /* full-width — the right rail is gone (stats moved to the strip) */
+
+.act-banner { display: flex; align-items: center; gap: 10px; padding: 9px 16px; border-radius: var(--r-md, 8px);
+  background: var(--canvas-2, var(--pearl)); border: 1px solid var(--hairline); margin-bottom: 12px; font-size: 13px; }
+.act-banner--red { color: var(--ink-2); }
+.act-banner--red > svg { color: var(--danger); flex: none; }
+.act-banner-txt b { color: var(--ink); font-weight: 600; }
+.act-banner-chain { color: var(--ink-3); font-family: var(--font-mono); font-size: 11.5px; }
+
+.act-cstrip { display: grid; grid-template-columns: repeat(4, 1fr) minmax(300px, 1.4fr);
+  border: 1px solid var(--hairline); border-radius: var(--r-md, 8px); overflow: hidden; margin-bottom: 14px; background: var(--canvas); }
+.act-cstrip-cell { padding: 14px 20px 13px; border-left: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 7px; }
+.act-cstrip-cell:first-child { border-left: 0; }
+.act-cstrip-l { font-family: var(--font-mono); font-size: 9.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-4); }
+.act-cstrip-v { font-size: 23px; font-weight: 500; letter-spacing: -.02em; color: var(--ink); font-variant-numeric: tabular-nums; line-height: 1; }
+.act-cstrip-v--risk { color: var(--danger); }
+.act-cstrip-cell--ship { flex-direction: row; align-items: center; gap: 14px; }
+.act-cstrip-ring { flex: none; }
+.act-cstrip-shipinfo { flex: 1; min-width: 0; }
+.act-cstrip-pct b { font-size: 20px; font-weight: 600; color: var(--ink); }
+.act-cstrip-pct span { font-size: 12px; color: var(--ink-3); }
+.act-cstrip-gate { font-size: 11px; color: var(--ink-4); margin-top: 2px; }
+.act-ship { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border: 0; border-radius: var(--r-pill, 999px);
+  background: color-mix(in oklab, var(--accent) 45%, var(--canvas)); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; transition: filter .12s; flex: none; }
+.act-ship--ready { background: var(--accent); }
+.act-ship:hover { filter: brightness(1.06); }
+
+/* toolbar: Compute + Add task */
+.act-compute { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border: 1px solid var(--hairline);
+  background: var(--canvas); border-radius: var(--r-sm, 6px); font-size: 12.5px; color: var(--ink-2); cursor: pointer; transition: background .12s; }
+.act-compute:hover { background: var(--canvas-2, var(--pearl)); }
+.act-compute:disabled { opacity: .6; cursor: default; }
+.act-add--accent { background: var(--accent); color: #fff; border: 0; }
+.act-add--accent:hover { filter: brightness(1.06); }

@@ -555,12 +555,6 @@
   color: var(--ink-3);
   text-transform: capitalize;
 }
-.gl-compact-hint {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  color: var(--ink-4);
-  letter-spacing: 0.02em;
-}
 .gl-compact-toggle {
   font-family: var(--font-mono);
   font-size: 9px;
@@ -590,9 +584,40 @@
   color: var(--ink-3);
   text-transform: capitalize;
 }
-.graph-legend--compact .gl-dot {
-  width: 6px;
-  height: 6px;
+
+/* type / source glyphs inside the compact legend — every key carries its real graph icon */
+.gl-glyph { display: block; object-fit: contain; flex: none; }
+.gl-compact-chip { gap: 6px; }
+.gl-compact-toggle--on {
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.gl-compact-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  max-width: 340px;
+}
+.gl-compact-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9px;
+  color: var(--ink-3);
+  text-transform: capitalize;
+}
+.gl-type-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  flex: none;
 }
 
 /* ── node detail side sheet ──────────────────────────────────────────────── */
@@ -655,6 +680,21 @@
   letter-spacing: -0.026em;
   word-break: break-word;
 }
+.nd-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--s-2);
+}
+.nd-title-row .nd-title { margin-top: 0; }
+.nd-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  flex: none;
+}
+.nd-mark .gl-glyph { display: block; object-fit: contain; }
 .nd-close {
   flex-shrink: 0;
   width: 30px;

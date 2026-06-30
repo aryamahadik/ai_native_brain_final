@@ -3,6 +3,21 @@
 import { useMemo, useState, useCallback } from 'react';
 import DataBrandLogo from './DataBrandLogo';
 import { pmTypeMeta } from './dataPmMeta';
+import { glyphUrl, glyphTint } from '@/lib/kgGraphIcons';
+import { ENTITY_COLORS, TYPE_RING } from '@/lib/kgGraphPalette';
+
+// PM node-type → creative glyph (mirrors the live canvas graph's type icons)
+const PMTYPE_GLYPH = {
+  entity: 'tabler:cube',
+  document: 'tabler:file-text',
+  metric: 'tabler:chart-line',
+  signal: 'tabler:antenna-bars-5',
+};
+// glyph tint must be a HEX (Iconify ?color= can't parse a CSS var) AND darkened — the SVG glyph tile
+// (.data-valgraph-glyph) is LIGHT in both themes, so pale colours need ≥3:1 contrast against it.
+function glyphHex(n) {
+  return glyphTint(ENTITY_COLORS[n.entity_type] || TYPE_RING[n.pmType] || '#9aa0a6', true);
+}
 
 const W = 1000;
 const H = 540;
@@ -169,11 +184,21 @@ export default function ValidationGraph({ nodes, onNodeClick, selectedId }) {
                   className="data-valgraph-glyph"
                   style={{ width: d, height: d }}
                 >
-                  <DataBrandLogo
-                    name={n.pmSource}
-                    slug={n.pmSourceSlug}
-                    size={Math.round(r * 1.5)}
-                  />
+                  {n.pmType === 'signal' ? (
+                    <DataBrandLogo
+                      name={n.pmSource}
+                      slug={n.pmSourceSlug}
+                      size={Math.round(r * 1.5)}
+                    />
+                  ) : (
+                    <img
+                      className="data-valgraph-glyph-ic"
+                      src={glyphUrl(PMTYPE_GLYPH[n.pmType] || 'tabler:circle-dot', glyphHex(n), 64)}
+                      width={Math.round(r * 1.3)}
+                      height={Math.round(r * 1.3)}
+                      alt=""
+                    />
+                  )}
                 </div>
               </foreignObject>
               <text
@@ -193,7 +218,13 @@ export default function ValidationGraph({ nodes, onNodeClick, selectedId }) {
           const meta = pmTypeMeta(t);
           return (
             <span key={t} className="data-valgraph-legend-item">
-              <span className="data-valgraph-legend-dot" style={{ background: meta[2] }} />
+              <img
+                className="data-valgraph-legend-ic"
+                src={glyphUrl(PMTYPE_GLYPH[t] || 'tabler:circle-dot', glyphTint(TYPE_RING[t] || '#9aa0a6', true), 64)}
+                width={12}
+                height={12}
+                alt=""
+              />
               {meta[1]}
             </span>
           );

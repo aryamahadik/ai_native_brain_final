@@ -1,5 +1,6 @@
-import { nodeRingColor, displayLabel } from '@/lib/kgGraphPalette';
+import { nodeRingColor, displayLabel, mixHex } from '@/lib/kgGraphPalette';
 import { drawLogoInCircle, preloadLogo } from '@/lib/kgGraphLogos';
+import { glyphSlugFor, drawGlyphInCircle, preloadGlyph, glyphTint } from '@/lib/kgGraphIcons';
 
 export function kgNodeRadius(n) {
   const deg = Math.min(n.degree || n.source_count || n.pmConns || 1, 64);
@@ -29,15 +30,22 @@ export function drawKgNode(n, ctx, globalScale, theme, neighbors, { labels = fal
   const r = kgNodeRadius(n);
   const ring = nodeRingColor(n);
   const scale = Math.max(globalScale, 0.35);
+  const isBrand = !!n.integration;              // a source-bearing signal → brand logo
+  const isHexRing = ring.charAt(0) === '#';     // entity/topic colours are hex; integration hsl() is not
 
   ctx.save();
   ctx.shadowColor = dim ? 'transparent' : 'rgba(0,0,0,0.08)';
   ctx.shadowBlur = 3 / scale;
   ctx.shadowOffsetY = 0.8 / scale;
 
+  // soft TINTED tile per type (entities/topics) — gives every node a subtle hue of its kind;
+  // brand signals keep the neutral fill (the logo paints its own white tile on top).
+  const baseFill = (!isBrand && isHexRing)
+    ? mixHex(theme.nodeFill || '#ffffff', ring, 0.16)
+    : (theme.nodeFill || '#fff');
   ctx.beginPath();
   ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-  ctx.fillStyle = theme.nodeFill || '#fff';
+  ctx.fillStyle = baseFill;
   ctx.fill();
 
   ctx.shadowColor = 'transparent';
@@ -50,13 +58,20 @@ export function drawKgNode(n, ctx, globalScale, theme, neighbors, { labels = fal
   ctx.lineWidth = 1.25 / scale;
   ctx.stroke();
 
-  if (n.integration) preloadLogo(n.integration, n.integration);
+  // GLYPH: integration → brand logo; everything else → its tinted type icon (feature ✦, bug, tag…).
+  // Glyph colour darkens on a LIGHT tile so the icon clears 3:1 contrast (the tile/ring stay vivid).
+  const glyphSlug = isBrand ? null : glyphSlugFor(n);
+  const glyphColor = isHexRing ? glyphTint(ring, theme.isLight) : ring;
+  if (isBrand) preloadLogo(n.integration, n.integration);
+  else preloadGlyph(glyphSlug, glyphColor);
+
   const logoR = r * 0.82;
-  const drew = n.integration
+  const drew = isBrand
     ? drawLogoInCircle(ctx, n.x, n.y, logoR, n.integration, n.integration)
-    : false;
-  // re-stroke the ring on TOP of the white logo tile so the colored type-ring stays crisp
-  if (drew) {
+    : drawGlyphInCircle(ctx, n.x, n.y, logoR, glyphSlug, glyphColor);
+
+  // re-stroke the ring on TOP so the coloured type-ring stays crisp over the (white) brand tile
+  if (drew && isBrand) {
     ctx.beginPath();
     ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
     ctx.strokeStyle = ring;
@@ -64,14 +79,20 @@ export function drawKgNode(n, ctx, globalScale, theme, neighbors, { labels = fal
     ctx.stroke();
   }
 
+  // graceful fallback while a glyph/logo is still loading — a tinted initial, never a blank node.
+  // only accept a label-derived char when it's an actual letter/number (an emoji-only Notion title
+  // would otherwise slice to a lone surrogate → a tofu box), else fall through to the type initial.
   if (!drew) {
-    const letter = displayLabel(n.label, 1)[0]?.toUpperCase()
-      || (n.entity_type || n.node_type || '?')[0]?.toUpperCase() || '?';
-    ctx.fillStyle = theme.labelMuted || theme.label;
-    ctx.font = `500 ${Math.max(7.5, logoR * 0.95) / scale}px ui-sans-serif, system-ui, sans-serif`;
+    const lbl = displayLabel(n.label, 1);
+    const ch = lbl && /[\p{L}\p{N}]/u.test(lbl) ? lbl[0] : '';
+    const letter = (ch || (n.entity_type || n.node_type || '?')[0] || '?').toUpperCase();
+    ctx.fillStyle = (!isBrand && isHexRing) ? glyphColor : (theme.labelMuted || theme.label);
+    ctx.globalAlpha = dim ? 0.22 : 0.9;
+    ctx.font = `600 ${Math.max(7.5, logoR * 0.95) / scale}px ui-sans-serif, system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(letter, n.x, n.y);
+    ctx.globalAlpha = dim ? 0.22 : 1;
   }
 
   // LABEL — only if it CLEARS every already-drawn label this frame (hubs win, drawn first)

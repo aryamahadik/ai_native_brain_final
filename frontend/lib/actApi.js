@@ -153,9 +153,30 @@ export async function hook(kind, payload) {
   return call('/api/act/hooks', { method: 'POST', body: { kind, payload } });
 }
 
+// ── CALENDAR-SYNC + ASSIGNER OVERLAP ────────────────────────────────────────────
+// A person's full commitment timeline (calendar busy ∪ assigned Act tasks ∪ OOO/festival) + the computed
+// CONFLICT (over-allocation) windows — the assigner sees a candidate's overlaps BEFORE assigning.
+// Returns { ok, uid, intervals:[{from,to,kind,title,task_ref?}], conflicts:[{from,to,a,b}], busy_count, conflict_count, overallocated }.
+export async function getPersonAvailability(uid, frm, to) {
+  const q = new URLSearchParams();
+  if (frm) q.set('frm', frm); if (to) q.set('to', to);
+  const s = q.toString();
+  return call(`/api/act/people/${encodeURIComponent(uid)}/availability${s ? `?${s}` : ''}`);
+}
+
+// { ok, overallocation: { uid: conflict_count } } — drives the Gantt avatar over-allocation badges.
+export async function getOverallocation() {
+  return call('/api/act/overallocation');
+}
+
+// Force-resync a task's calendar mirror (normally fires automatically on assign). Returns { ok, task }.
+export async function mirrorEvent(tid) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/mirror-event`, { method: 'POST' });
+}
+
 export default {
   getCockpit, startAct, setActMeta, launchAct, draftTasks, listTasks, createTasks, updateTask, deleteTask,
   setBlockedBy, transitionTask, verifyTask, fileBug, listComments, addComment, rankPeople, earliestStart,
   schedule, getGantt, getTriage, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,
-  moveToAct, getTask,
+  moveToAct, getTask, getPersonAvailability, getOverallocation, mirrorEvent,
 };
