@@ -1907,6 +1907,20 @@ html[data-theme="dark"] .iv-pill--rose {
     align-items: center;
     gap: 9px;
 }
+/* right-aligned faint caption in a block head, e.g. "tie back to this initiative" */
+.iv-idblock-cap {
+    margin-left: auto;
+    font-size: var(--t-xs);
+    color: var(--ink-4);
+    white-space: nowrap;
+}
+/* small empty note inside a related/non-related box when its filtered list is empty */
+.iv-idbox-empty {
+    font-size: var(--t-xs);
+    color: var(--ink-4);
+    padding: 14px 2px;
+    margin: 0 0 var(--s-5);
+}
 .iv-clsfilter {
     display: inline-flex;
     align-items: center;

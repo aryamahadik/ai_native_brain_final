@@ -2311,12 +2311,17 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null }
                   setData(fresh);
                   setOpenCluster((oc) => {
                     if (!oc) return oc;
-                    if (oc.kind === "signal")
-                      return (
+                    if (oc.kind === "signal") {
+                      const base =
                         (fresh.signal_clusters || []).find(
                           (c) => c.related === oc.related,
-                        ) || null
-                      );
+                        ) || null;
+                      // re-apply the Solutions&tasks/Statements filter the user had open, so a delete
+                      // inside the Post-initiative view doesn't silently snap back to the full bucket.
+                      return oc._kindFilter
+                        ? filterSignalClusterByKind(base, oc._kindFilter)
+                        : base;
+                    }
                     const cl = (fresh.clusters || [])[oc.idx];
                     return cl ? { ...cl, idx: oc.idx } : null;
                   });
@@ -2456,11 +2461,47 @@ function DetailHeader({ it, members }) {
   );
 }
 
+// Post-initiative "Captured signals" is split by kind (solution/task vs statement) on top of the
+// backend's Related/Unrelated bucket. Each signal already carries is_solution + solution_kind (set at
+// ingest by the Decide classifier); the bucket carries accurate solution_count/statement_count computed
+// from its FULL signal list (see initiatives/files.py::_signal_cluster), so the headline count is exact
+// even though the sample/signals array below is capped at 40. Shared by IdentifyTab (render) and
+// InitiativeDetail's onDeleted (re-apply the same filter after a row is removed from the open records view).
+function filterSignalClusterByKind(cluster, kind) {
+  if (!cluster) return cluster;
+  const wantSolution = kind !== "statement";
+  const src = cluster.signals || cluster.sample || [];
+  const filtered = src.filter((s) =>
+    wantSolution ? !!s.is_solution : s.solution_kind === "statement",
+  );
+  const count = wantSolution
+    ? (cluster.solution_count ?? filtered.length)
+    : (cluster.statement_count ?? filtered.length);
+  return {
+    ...cluster,
+    signals: filtered,
+    sample: filtered,
+    count,
+    ids_total: count,
+    transcripts: filtered.filter((s) => s.source === "transcript").length,
+    chats: filtered.filter((s) => s.source === "chat").length,
+    files: filtered.filter((s) => s.source === "file").length,
+    pages: filtered.filter((s) => s.source === "page").length,
+    _kindFilter: kind,
+  };
+}
+
 function IdentifyTab({ data, onOpenCluster }) {
   const ps = data.problem_statement || {};
   const clusters = data.clusters || [];
   const total = data.signals_total || data.signals || 0;
   const hasPs = ps.who || ps.what || ps.when || ps.impact;
+  // phase = the data's ORIGIN — Pre (the investigation's own clusters, formed before this initiative
+  // existed) vs Post (everything captured/tagged after creation: chat tags, transcripts, pages).
+  // kind = within Post, whether a captured signal was AI-classified as an actionable solution/task
+  // (flows to Validate) or a statement (stays here as context) — see filterSignalClusterByKind above.
+  const [phase, setPhase] = useState("pre");
+  const [kind, setKind] = useState("solution");
   const openInData = (c) => {
     window.dispatchEvent(
       new CustomEvent("atmos-open-data-filter", {
@@ -2480,24 +2521,15 @@ function IdentifyTab({ data, onOpenCluster }) {
   const psLead =
     ps.what || [ps.who, ps.when, ps.impact].filter(Boolean).join(" · ");
   const sc = data.signal_clusters || [];
-  const capTot = sc.reduce((a, c) => a + (c.count || 0), 0);
-  const capParts = [];
-  {
-    const tT = sc.reduce((a, c) => a + (c.transcripts || 0), 0);
-    if (tT) capParts.push(`${tT} from meetings`);
-  }
-  {
-    const cT = sc.reduce((a, c) => a + (c.chats || 0), 0);
-    if (cT) capParts.push(`${cT} from chat`);
-  }
-  {
-    const fT = sc.reduce((a, c) => a + (c.files || 0), 0);
-    if (fT) capParts.push(`${fT} from files`);
-  }
-  {
-    const pT = sc.reduce((a, c) => a + (c.pages || 0), 0);
-    if (pT) capParts.push(`${pT} from pages`);
-  }
+  const relatedBucket = sc.find((c) => c.related) || null;
+  const unrelatedBucket = sc.find((c) => !c.related) || null;
+  const soTot =
+    (relatedBucket?.solution_count || 0) + (unrelatedBucket?.solution_count || 0);
+  const stTot =
+    (relatedBucket?.statement_count || 0) + (unrelatedBucket?.statement_count || 0);
+  const relatedF = filterSignalClusterByKind(relatedBucket, kind);
+  const unrelatedF = filterSignalClusterByKind(unrelatedBucket, kind);
+  const capTot = soTot + stTot;
 
   // keep stats counts; display ALL clusters (no filter tab)
   const solutionClusters = clusters.filter((c) => c.kind !== "statement");
@@ -2558,66 +2590,163 @@ function IdentifyTab({ data, onOpenCluster }) {
           </div>
         </section>
 
-        {/* ── Signal clusters header ── */}
-        <div className="iv-idblock-head">
+        {/* ── Signal clusters header + Pre/Post phase toggle ── */}
+        <div className="iv-idblock-head iv-idblock-head--space">
           <div className="iv-idblock-head-l">
             <h3 className="iv-idblock-title">Signal clusters</h3>
-            <span className="iv-idblock-n">{clusters.length}</span>
+            <span className="iv-idblock-n">
+              {phase === "pre" ? clusters.length : capTot}
+            </span>
+          </div>
+          <div className="iv-clsfilter">
+            <button
+              type="button"
+              className={`iv-clsfilter-btn${phase === "pre" ? " on" : ""}`}
+              onClick={() => setPhase("pre")}
+            >
+              Pre-initiative creation
+            </button>
+            <button
+              type="button"
+              className={`iv-clsfilter-btn${phase === "post" ? " on" : ""}`}
+              onClick={() => setPhase("post")}
+            >
+              Post-initiative creation
+            </button>
           </div>
         </div>
-        <p className="iv-idblock-sub">
-          Actionable clusters that map to a fix. These <b>move to Validate</b>{" "}
-          as the post-initiative correlations you score against hypotheses.
-        </p>
 
-        {clusters.length === 0 ? (
-          <div className="iv-empty" style={{ padding: "40px 20px" }}>
-            <div className="iv-empty-ic">
-              <Ic k="flag" size={20} />
-            </div>
-            <div className="iv-empty-title">No signal clusters yet</div>
-            <p>
-              Grouped signals appear here once an investigation with telemetry
-              produces them.
-            </p>
-          </div>
-        ) : (
-          <div className="iv-idcl-list">
-            {clusters.map((c, i) => (
-              <ClusterCard key={i} cluster={c} onOpen={openInData} />
-            ))}
-          </div>
-        )}
-
-        {/* ── Captured signals (chat / meeting tags) ── */}
-        {sc.length > 0 && (
+        {phase === "pre" ? (
           <>
-            <div className="iv-idblock-head iv-idblock-head--space">
-              <div className="iv-idblock-head-l">
-                <h3 className="iv-idblock-title">
+            <p className="iv-idblock-sub">
+              Signals Atmos clustered <b>before this initiative was created</b>{" "}
+              — the evidence that surfaced the problem.
+            </p>
+            {clusters.length === 0 ? (
+              <div className="iv-empty" style={{ padding: "40px 20px" }}>
+                <div className="iv-empty-ic">
+                  <Ic k="flag" size={20} />
+                </div>
+                <div className="iv-empty-title">No signal clusters yet</div>
+                <p>
+                  Grouped signals appear here once an investigation with
+                  telemetry produces them.
+                </p>
+              </div>
+            ) : (
+              <div className="iv-idcl-list">
+                {clusters.map((c, i) => (
+                  <ClusterCard key={i} cluster={c} onOpen={openInData} />
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {sc.length === 0 ? (
+              <div className="iv-empty" style={{ padding: "40px 20px" }}>
+                <div className="iv-empty-ic">
                   <span className="iv-tsx-emoji" aria-hidden="true">
                     🎯
-                  </span>{" "}
-                  Captured signals
-                </h3>
-                <span className="iv-idblock-n">{capTot}</span>
+                  </span>
+                </div>
+                <div className="iv-empty-title">
+                  Nothing captured yet
+                </div>
+                <p>
+                  Signals tagged from chat, meetings, files and pages after
+                  this initiative was created will appear here.
+                </p>
               </div>
-            </div>
-            <p className="iv-idblock-sub">
-              {capParts.length
-                ? capParts.join(" · ")
-                : "Signals tagged from chat, meetings, files and pages"}{" "}
-              · AI-sorted by relevance
-            </p>
-            <div className="iv-idcl-list">
-              {sc.map((c, i) => (
-                <SignalEvidenceCluster
-                  key={i}
-                  cluster={c}
-                  onOpen={onOpenCluster}
-                />
-              ))}
-            </div>
+            ) : (
+              <>
+                <div className="iv-idblock-head" style={{ marginTop: 0 }}>
+                  <div className="iv-clsfilter">
+                    <button
+                      type="button"
+                      className={`iv-clsfilter-btn${kind === "solution" ? " on" : ""}`}
+                      onClick={() => setKind("solution")}
+                    >
+                      Solutions &amp; tasks ({soTot})
+                    </button>
+                    <button
+                      type="button"
+                      className={`iv-clsfilter-btn${kind === "statement" ? " on" : ""}`}
+                      onClick={() => setKind("statement")}
+                    >
+                      Statements ({stTot})
+                    </button>
+                  </div>
+                </div>
+                <p className="iv-idblock-sub">
+                  {kind === "solution" ? (
+                    <>
+                      Actionable clusters captured after creation. These{" "}
+                      <b>move to Validate</b> as signals you score against
+                      hypotheses.
+                    </>
+                  ) : (
+                    <>
+                      Qualitative claims and sentiment captured after creation.
+                      These <b>stay in Identify</b> as context — they don’t
+                      become scored signals.
+                    </>
+                  )}
+                </p>
+
+                <div className="iv-idblock-head">
+                  <div className="iv-idblock-head-l">
+                    <h3 className="iv-idblock-title">
+                      Related signal clusters
+                    </h3>
+                    <span className="iv-idblock-n">
+                      {relatedF?.count || 0}
+                    </span>
+                  </div>
+                  <span className="iv-idblock-cap">
+                    tie back to this initiative
+                  </span>
+                </div>
+                {relatedF && relatedF.count > 0 ? (
+                  <div className="iv-idcl-list">
+                    <SignalEvidenceCluster
+                      cluster={relatedF}
+                      onOpen={onOpenCluster}
+                    />
+                  </div>
+                ) : (
+                  <p className="iv-idbox-empty">
+                    No clusters in this group yet.
+                  </p>
+                )}
+
+                <div className="iv-idblock-head">
+                  <div className="iv-idblock-head-l">
+                    <h3 className="iv-idblock-title">
+                      Non-related signal clusters
+                    </h3>
+                    <span className="iv-idblock-n">
+                      {unrelatedF?.count || 0}
+                    </span>
+                  </div>
+                  <span className="iv-idblock-cap">
+                    newly surfaced, not yet linked
+                  </span>
+                </div>
+                {unrelatedF && unrelatedF.count > 0 ? (
+                  <div className="iv-idcl-list">
+                    <SignalEvidenceCluster
+                      cluster={unrelatedF}
+                      onOpen={onOpenCluster}
+                    />
+                  </div>
+                ) : (
+                  <p className="iv-idbox-empty">
+                    No clusters in this group yet.
+                  </p>
+                )}
+              </>
+            )}
           </>
         )}
       </div>
@@ -3499,8 +3628,13 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
               (c.kind || "signal") === "signal" &&
               c.related === cluster.related,
           );
-          if (sc && Array.isArray(sc.signals)) setSigOverride(sc.signals);
-          const stillPending = pendingScore((sc && sc.signals) || []);
+          // re-apply the Solutions&tasks/Statements filter this view was opened with, so a live poll
+          // can't silently replace the filtered rows with the full unfiltered bucket mid-session.
+          const scF = cluster._kindFilter
+            ? filterSignalClusterByKind(sc, cluster._kindFilter)
+            : sc;
+          if (scF && Array.isArray(scF.signals)) setSigOverride(scF.signals);
+          const stillPending = pendingScore((scF && scF.signals) || []);
           if (live) timer = setTimeout(loop, stillPending ? 2000 : 5000);
         })
         .catch(() => {
@@ -3512,7 +3646,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
       live = false;
       if (timer) clearTimeout(timer);
     };
-  }, [isSignal, iid, cluster.related]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isSignal, iid, cluster.related, cluster._kindFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // signal-mode rows (the cluster carries up to 40 signals; paginate them client-side)
   const sigAll = isSignal

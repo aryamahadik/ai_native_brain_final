@@ -326,6 +326,10 @@ def _signal_cluster(title, sigs, related):
         "files": sum(1 for s in sigs if s.get("source") == "file"),
         "pages": sum(1 for s in sigs if s.get("source") == "page"),
         "marked": sum(1 for s in sigs if s.get("marked")),
+        # solution/task vs statement split (Identify's Post-initiative view), computed from the FULL
+        # (uncapped) sigs list so the count is exact even when sample/signals below is capped at 40.
+        "solution_count": sum(1 for s in sigs if s.get("is_solution")),
+        "statement_count": sum(1 for s in sigs if s.get("solution_kind") == "statement"),
         "avg_score": round(sum(scored) / len(scored), 1) if scored else None,
         "source_mix": [], "sample": sigs[:40], "signals": sigs[:40],
     }
