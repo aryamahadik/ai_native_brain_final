@@ -348,8 +348,9 @@
 /* ── capture-as-signal (tag an initiative) ── */
 .lc-tag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--lc-fill); border: 1px solid var(--lc-line); border-bottom: none; border-radius: var(--r-sm) var(--r-sm) 0 0; padding: 7px 10px; }
 .lc-tag-chip { display: inline-flex; align-items: center; gap: 5px; background: var(--lc-accent-weak); border: 1px solid var(--lc-accent-line); color: var(--ink); border-radius: 7px; padding: 2px 4px 2px 7px; font-size: 12px; font-weight: 550; }
-.lc-tag-chip-ic { font-size: 11px; }
-.lc-tag-chip-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-tag-chip-ic { font-size: 14px; }
+.lc-tag-chip-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-tag-chip-stage { font-size: 9px; font-weight: 600; padding: 1px 5px; border-radius: 3px; text-transform: capitalize; }
 .lc-tag-chip-x { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border: none; background: transparent; color: var(--lc-muted); cursor: pointer; border-radius: 4px; }
 .lc-tag-chip-x:hover { color: var(--ink); background: var(--lc-hover); }
 .lc-tag-hint { font-size: 11px; color: var(--lc-muted); margin-left: 2px; }
@@ -370,8 +371,9 @@
 /* /initiatives search-and-attach popup */
 .lc-tagmodal-scrim { position: fixed; inset: 0; z-index: 200; background: color-mix(in oklab, var(--canvas) 55%, transparent); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .lc-tagmodal { width: 460px; max-width: 100%; max-height: min(560px, 84vh); display: flex; flex-direction: column; background: var(--lc-main); border: 1px solid var(--lc-line); border-radius: var(--r-lg, 14px); box-shadow: 0 24px 64px rgba(0, 0, 0, .34); overflow: hidden; }
-.lc-tagmodal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--lc-line); }
+.lc-tagmodal-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--lc-line); gap: 12px; }
 .lc-tagmodal-title { font-family: var(--font-display, inherit); font-size: 16px; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
+.lc-tagmodal-sub { font-size: 11.5px; color: var(--lc-muted); margin-top: 2px; }
 .lc-tagmodal-x { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: none; background: transparent; color: var(--lc-muted); cursor: pointer; border-radius: var(--r-sm); }
 .lc-tagmodal-x:hover { color: var(--ink); background: var(--lc-hover); }
 .lc-tagmodal-search { border: none; border-bottom: 1px solid var(--lc-line); background: var(--lc-fill); color: var(--ink); font-size: 14px; padding: 12px 16px; outline: none; }
@@ -380,10 +382,12 @@
 .lc-tagmodal-opt { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; border: none; background: transparent; cursor: pointer; padding: 10px 11px; border-radius: var(--r-sm); color: var(--ink-2); }
 .lc-tagmodal-opt:hover { background: var(--lc-hover); color: var(--ink); }
 .lc-tagmodal-opt.on { background: var(--lc-accent-weak); }
-.lc-tagmodal-opt-ic { font-size: 16px; flex: none; }
-.lc-tagmodal-opt-meat { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.lc-tagmodal-opt-ic { font-size: 18px; flex: none; }
+.lc-tagmodal-opt-meat { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .lc-tagmodal-opt-name { font-size: 13.5px; font-weight: 550; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lc-tagmodal-opt-sub { font-size: 11.5px; color: var(--lc-muted); text-transform: capitalize; }
+.lc-tagmodal-opt-meta { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--lc-muted); flex-wrap: wrap; }
+.lc-tagmodal-prod { color: var(--ink-3); font-weight: 500; }
+.lc-tagmodal-stage { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; text-transform: capitalize; }
 .lc-tagmodal-check { flex: none; width: 20px; text-align: center; color: var(--accent); font-weight: 700; }
 .lc-tagmodal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--lc-line); }
 .lc-tagmodal-count { font-size: 12px; color: var(--lc-muted); }

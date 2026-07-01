@@ -6,6 +6,15 @@ import { Avatar } from './util';
 import { toast } from '@/lib/notify';
 import Icon from './icons';
 
+// Stage colors from the initiative flow
+const STAGE_COLORS = {
+  identify: '#5b6ee1',
+  validate: '#0e8a9b',
+  decide: '#7a5bd8',
+  act: '#b8862f',
+  measure: '#2f9e6b',
+};
+
 // Slash commands typed at the START of a message. Selecting one runs an ACTION (not a text insert).
 const SLASH_COMMANDS = [
   { cmd: 'initiatives', label: 'Tag an initiative', desc: 'Attach this message to an initiative as a signal', icon: '🎯' },
@@ -214,13 +223,18 @@ export default function Composer({
 
       {tags.length > 0 && (
         <div className="lc-tag-bar">
-          {tags.map((t) => (
-            <span className="lc-tag-chip" key={t.id}>
-              <span className="lc-tag-chip-ic" aria-hidden="true">🎯</span>
-              <span className="lc-tag-chip-name">{t.name}</span>
-              <button className="lc-tag-chip-x" onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={12} /></button>
-            </span>
-          ))}
+          {tags.map((t) => {
+            const stage = t.stage || 'identify';
+            const stageColor = STAGE_COLORS[stage] || STAGE_COLORS.identify;
+            return (
+              <span className="lc-tag-chip" key={t.id}>
+                <span className="lc-tag-chip-ic" aria-hidden="true" style={{ color: stageColor }}>🎯</span>
+                <span className="lc-tag-chip-name">{t.name}</span>
+                {t.stage && <span className="lc-tag-chip-stage" style={{ background: `${stageColor}22`, color: stageColor }}>{t.stage}</span>}
+                <button className="lc-tag-chip-x" onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={12} /></button>
+              </span>
+            );
+          })}
           <span className="lc-tag-hint">added to {tags.length === 1 ? 'this initiative' : 'these initiatives'} as an AI-organized signal</span>
         </div>
       )}
@@ -280,7 +294,10 @@ export default function Composer({
         <div className="lc-tagmodal-scrim" onMouseDown={closeTagModal}>
           <div className="lc-tagmodal" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Tag an initiative">
             <div className="lc-tagmodal-head">
-              <span className="lc-tagmodal-title"><span aria-hidden="true">🎯</span> Tag an initiative</span>
+              <div>
+                <span className="lc-tagmodal-title"><span aria-hidden="true">🎯</span> Tag an initiative</span>
+                <div className="lc-tagmodal-sub">Your message will be analyzed as a signal and routed into the initiative</div>
+              </div>
               <button className="lc-tagmodal-x" onClick={closeTagModal} title="Close"><Icon name="x" size={16} /></button>
             </div>
             <input className="lc-tagmodal-search" autoFocus placeholder="Search initiatives…" value={tagQ}
@@ -291,12 +308,17 @@ export default function Composer({
                 <div className="lc-tag-empty">{initiatives.length ? 'No initiatives match' : 'No initiatives yet'}</div>
               ) : tagModalOptions.map((i) => {
                 const on = tags.some((t) => t.id === i.id);
+                const stage = i.stage || i.type || 'identify';
+                const stageColor = STAGE_COLORS[stage] || STAGE_COLORS.identify;
                 return (
                   <button key={i.id} className={`lc-tagmodal-opt${on ? ' on' : ''}`} onClick={() => toggleTag(i)}>
-                    <span className="lc-tagmodal-opt-ic" aria-hidden="true">🎯</span>
+                    <span className="lc-tagmodal-opt-ic" aria-hidden="true" style={{ color: stageColor }}>🎯</span>
                     <span className="lc-tagmodal-opt-meat">
                       <span className="lc-tagmodal-opt-name">{i.name}</span>
-                      {(i.stage || i.type) && <span className="lc-tagmodal-opt-sub">{[i.type, i.stage].filter(Boolean).join(' · ')}</span>}
+                      <span className="lc-tagmodal-opt-meta">
+                        {(i.product_name || i.product_id) && <span className="lc-tagmodal-prod">{i.product_name || i.product_id}</span>}
+                        <span className="lc-tagmodal-stage" style={{ background: `${stageColor}22`, color: stageColor }}>{stage}</span>
+                      </span>
                     </span>
                     <span className="lc-tagmodal-check" aria-hidden="true">{on ? '✓' : ''}</span>
                   </button>
