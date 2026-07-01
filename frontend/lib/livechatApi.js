@@ -75,6 +75,11 @@ export const searchMessages = (scope, parent_id, q) => {
   const qs = new URLSearchParams({ scope, parent_id, q });
   return call(`/api/livechat/search?${qs.toString()}`).then((d) => d.results || []);
 };
+export const getPreviews = () => call('/api/livechat/previews').then((d) => d.previews || {});
+export const listConversationFiles = (scope, parent_id) => {
+  const q = new URLSearchParams({ scope, parent_id });
+  return call(`/api/livechat/attachments?${q.toString()}`).then((d) => d.files || []);
+};
 
 // ── reactions ──────────────────────────────────────────────────────────────
 export const addReaction = (mid, emoji) =>
@@ -119,6 +124,7 @@ export default {
   bootstrap, getRoster, listChannels, createChannel, updateChannel, deleteChannel,
   createCategory, updateCategory, deleteCategory, openDM, createGroup, listRooms,
   updateRoom, leaveRoom, listMessages, sendMessage, editMessage, deleteMessage,
-  pinMessage, listPins, searchMessages, addReaction, removeReaction, markRead,
+  pinMessage, listPins, searchMessages, getPreviews, listConversationFiles,
+  addReaction, removeReaction, markRead,
   getUnread, searchGifs, registerDevice, getDevices, uploadFile, fileUrl,
 };

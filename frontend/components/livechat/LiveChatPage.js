@@ -3,14 +3,13 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import './livechat.css';
 import api from '@/lib/livechatApi';
 import { createLiveChatSocket } from '@/lib/livechatSocket';
-import { ServerSidebar, DirectSidebar } from './Sidebars';
+import ChatNav from './Sidebars';
 import ChatArea from './ChatArea';
-import MemberList from './MemberList';
+import DetailsRail from './DetailsRail';
 import { CreateChannelModal, NewConversationModal, ForwardModal } from './modals';
-import { Avatar, roomTitle, roomPeerId } from './util';
+import { roomTitle, roomPeerId } from './util';
 import { toast } from '@/lib/notify';
 import * as e2ee from '@/lib/e2ee';
-import Icon from './icons';
 import { getPresence, onPresence, coarsePresence, applyRealtimeStatus } from '@/lib/presence';
 import { notify } from '@/lib/notifications';
 import { openUserProfile } from '@/lib/userProfile';
@@ -18,27 +17,42 @@ import { listInitiatives } from '@/lib/initiativesApi';
 
 const SEND_LIMIT = 80;
 
+// one-line snippet for the nav rows (mirrors the server's last_previews text rules)
+function previewText(msg) {
+  if (msg.e2ee) return 'Encrypted message';
+  if (msg.gif) return 'GIF';
+  if (msg.sticker) return 'Sticker';
+  const body = (msg.content || '').replace(/\s+/g, ' ').trim();
+  if (!body && (msg.attachments || []).length) return msg.attachments[0].filename || 'Attachment';
+  return body.slice(0, 140);
+}
+
 export default function LiveChatPage({ user, workspaceName, openTarget, onConsumeOpen }) {
   const wsName = workspaceName || user?.name || 'Workspace';
-  const [boot, setBoot] = useState(null);          // {me, is_admin, roster, categories, channels, rooms, presence}
-  const [mode, setMode] = useState('server');      // 'server' | 'dm'
+  const [boot, setBoot] = useState(null);          // {me, is_admin, roster, categories, channels, rooms, presence, previews}
   const [view, setView] = useState(null);          // {kind, id, channel?, room?, title, topic}
   const [messages, setMessages] = useState([]);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [unread, setUnread] = useState({});
+  const [previews, setPreviews] = useState({});
   const [presence, setPresence] = useState({});
   const [typing, setTyping] = useState({});        // viewId -> {uid -> {name, ts}}
   const [myStatus, setMyStatus] = useState(() => (typeof window !== 'undefined' ? getPresence() : 'online'));
-  const [membersOpen, setMembersOpen] = useState(true);
+  const [railOpen, setRailOpen] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    return localStorage.getItem('lc_rail_open') !== '0';
+  });
+  const [railTick, setRailTick] = useState(0);     // bump → the rail refetches pins/files
   const [e2eeMap, setE2eeMap] = useState({});
   const [modal, setModal] = useState(null);        // {kind, ...}
   const [lightbox, setLightbox] = useState(null);
   const [error, setError] = useState('');
-  const [initiatives, setInitiatives] = useState([]);   // for the composer's "Tag an initiative" picker
+  const [initiatives, setInitiatives] = useState([]);   // for the composer's "Capture as signal" picker
 
   const sockRef = useRef(null);
   const viewRef = useRef(null);
+  const unreadRef = useRef({});
   const peerKeysRef = useRef({});                  // roomId -> [pubJwk]
   const e2eePlainRef = useRef({});                 // local cache of my own outgoing plaintext (mid -> text)
 
@@ -52,6 +66,8 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   }, [boot]);
 
   useEffect(() => { viewRef.current = view; }, [view]);
+  useEffect(() => { unreadRef.current = unread; }, [unread]);
+  useEffect(() => { try { localStorage.setItem('lc_rail_open', railOpen ? '1' : '0'); } catch { /* */ } }, [railOpen]);
 
   // initiatives for the composer tag-picker (best-effort; the picker just shows "no initiatives" if empty)
   useEffect(() => {
@@ -77,6 +93,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         if (!b) throw (lastErr || new Error('Could not load chat'));
         setBoot(b);
         setPresence(presenceMapFrom(b.presence));
+        setPreviews(b.previews || {});
         // pick a default view: first channel
         const first = (b.channels || [])[0];
         if (first) openChannel(first, b);
@@ -104,19 +121,22 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     offs.push(s.on('presence', (m) => { const mp = presenceMapFrom(m.users); setPresence(mp); feedStore(mp); }));
     offs.push(s.on('message', (m) => onIncomingMessage(m.message, m.nonce)));
     offs.push(s.on('message_update', (m) => updateMsg(m.message)));
-    offs.push(s.on('message_delete', (m) => { if (sameView(m)) setMessages((ms) => ms.map((x) => x.id === m.id ? { ...x, deleted: true, content: '' } : x)); }));
+    offs.push(s.on('message_delete', (m) => {
+      if (sameView(m)) setMessages((ms) => ms.map((x) => x.id === m.id ? { ...x, deleted: true, content: '' } : x));
+      refreshPreviews();   // the deleted message may have been a conversation's nav snippet
+    }));
     offs.push(s.on('reaction', (m) => { if (sameView(m)) setMessages((ms) => ms.map((x) => x.id === m.message_id ? { ...x, reactions: m.reactions } : x)); }));
     offs.push(s.on('typing', (m) => onTypingEvent(m)));
     offs.push(s.on('read', (m) => { setUnread((u) => ({ ...u, [`${m.scope}:${m.parent_id}`]: { ...(u[`${m.scope}:${m.parent_id}`] || {}), unread: 0, mentions: 0 } })); }));
     offs.push(s.on('channel_new', (m) => setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b)));
-    offs.push(s.on('channel_update', (m) => setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b)));
+    offs.push(s.on('channel_update', (m) => { setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b); syncViewChannel(m.channel); }));
     offs.push(s.on('channel_delete', (m) => setBoot((b) => b ? { ...b, channels: (b.channels || []).filter((c) => c.id !== m.id) } : b)));
     offs.push(s.on('category_new', (m) => setBoot((b) => b ? { ...b, categories: upsert(b.categories, m.category) } : b)));
     offs.push(s.on('category_update', (m) => setBoot((b) => b ? { ...b, categories: upsert(b.categories, m.category) } : b)));
     offs.push(s.on('category_delete', (m) => setBoot((b) => b ? { ...b, categories: (b.categories || []).filter((c) => c.id !== m.id) } : b)));
     offs.push(s.on('room_new', (m) => setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b)));
-    offs.push(s.on('room_update', (m) => setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b)));
-    offs.push(s.on('reconnect', () => { refreshUnread(); s.presence(coarsePresence(getPresence())); const v = viewRef.current; if (v) reloadView(v); }));
+    offs.push(s.on('room_update', (m) => { setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b); syncViewRoom(m.room); }));
+    offs.push(s.on('reconnect', () => { refreshUnread(); refreshPreviews(); s.presence(coarsePresence(getPresence())); const v = viewRef.current; if (v) reloadView(v); }));
     offs.push(s.on('open', () => s.presence(coarsePresence(getPresence()))));
     s.connect();
     return () => { offs.forEach((f) => f()); s.close(); sockRef.current = null; };
@@ -149,8 +169,34 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   const refreshUnread = useCallback(async () => {
     try { setUnread(await api.getUnread()); } catch { /* ignore */ }
   }, []);
+  const refreshPreviews = useCallback(async () => {
+    try { setPreviews(await api.getPreviews()); } catch { /* ignore */ }
+  }, []);
 
   function sameView(m) { const v = viewRef.current; return v && m.scope === (v.kind === 'room' ? 'room' : 'channel') && m.parent_id === v.id; }
+
+  function bumpPreview(msg) {
+    const key = `${msg.scope}:${msg.parent_id}`;
+    setPreviews((p) => {
+      const cur = p[key];
+      if (cur && (cur.seq || 0) > (msg.seq || 0)) return p;
+      return {
+        ...p,
+        [key]: { scope: msg.scope, parent_id: msg.parent_id, author_id: msg.author_id, author_name: msg.author_name,
+                 kind: msg.kind, created_at: msg.created_at, seq: msg.seq || 0, text: previewText(msg) },
+      };
+    });
+  }
+
+  // keep the open view in sync when a channel/room is edited (topic, photo, members)
+  function syncViewChannel(ch) {
+    if (!ch) return;
+    setView((v) => (v && v.kind === 'channel' && v.id === ch.id ? { ...v, channel: ch, title: ch.name, topic: ch.topic } : v));
+  }
+  function syncViewRoom(room) {
+    if (!room) return;
+    setView((v) => (v && v.kind === 'room' && v.id === room.id ? { ...v, room } : v));
+  }
 
   // ── decrypt helper for e2ee ──
   const decryptInto = useCallback(async (msg) => {
@@ -163,11 +209,12 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   }, [me]);
 
   function onIncomingMessage(msg, nonce) {
+    bumpPreview(msg);
     if (!sameView(msg)) {
-      // bump unread for the other parent
+      // bump unread for the other parent (never for the echo of your own send from another device)
       const key = `${msg.scope}:${msg.parent_id}`;
       const mention = (msg.mentions || []).includes(me) || msg.mention_everyone;
-      setUnread((u) => {
+      if (msg.author_id !== me) setUnread((u) => {
         const cur = u[key] || { unread: 0, mentions: 0 };
         return { ...u, [key]: { unread: (cur.unread || 0) + 1, mentions: (cur.mentions || 0) + (mention ? 1 : 0), last_seq: msg.seq } };
       });
@@ -185,11 +232,18 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     }
     setMessages((ms) => mergeMessage(ms, msg, nonce));
     if (msg.e2ee) decryptInto(msg);
+    if ((msg.attachments || []).length) setRailTick((t) => t + 1);   // the rail's Shared files just grew
     // I'm viewing it → mark read
     markReadDebounced(msg.seq);
   }
 
-  function updateMsg(msg) { if (sameView(msg)) setMessages((ms) => ms.map((x) => x.id === msg.id ? { ...x, ...msg } : x)); }
+  function updateMsg(msg) {
+    // refresh the nav snippet when the conversation's LATEST message was edited (seq-guarded in bumpPreview)
+    bumpPreview(msg);
+    if (!sameView(msg)) return;
+    setMessages((ms) => ms.map((x) => x.id === msg.id ? { ...x, ...msg } : x));
+    setRailTick((t) => t + 1);   // pin toggles from other members land here — refetch the rail
+  }
 
   function onTypingEvent(m) {
     if (m.user && m.user.id === me) return;
@@ -199,14 +253,12 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
 
   // ── open views ──
   const openChannel = useCallback(async (channel, b) => {
-    setMode('server');
     const v = { kind: 'channel', id: channel.id, channel, title: channel.name, topic: channel.topic };
     setView(v); viewRef.current = v;
     await loadMessages(v);
   }, []);
 
   const openRoom = useCallback(async (room) => {
-    setMode('dm');
     const title = roomTitle(room, rosterMap, me);
     const v = { kind: 'room', id: room.id, room, title, topic: '' };
     setView(v); viewRef.current = v;
@@ -235,8 +287,19 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
 
   async function loadMessages(v) {
     setMessages([]); setHasMore(false); setE2eeMap({});
+    // freeze the unread boundary BEFORE marking read, so the "New" divider survives the visit
+    const key = `${v.kind === 'room' ? 'room' : 'channel'}:${v.id}`;
+    const unreadCount = (unreadRef.current[key] || {}).unread || 0;
     try {
       const msgs = await api.listMessages({ scope: v.kind === 'room' ? 'room' : 'channel', parent_id: v.id, limit: SEND_LIMIT });
+      // a slower response for a conversation the user already left must never clobber the open one
+      const cur = viewRef.current;
+      if (!cur || cur.id !== v.id || cur.kind !== v.kind) return;
+      if (unreadCount > 0) {
+        const others = msgs.filter((m) => m.author_id !== me);
+        const firstNew = others[Math.max(0, others.length - unreadCount)];
+        if (firstNew) setView((vv) => (vv && vv.id === v.id ? { ...vv, newFromSeq: firstNew.seq } : vv));
+      }
       setMessages(msgs);
       setHasMore(msgs.length >= SEND_LIMIT);
       msgs.forEach((m) => { if (m.e2ee) decryptInto(m); });
@@ -248,6 +311,8 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   async function reloadView(v) {
     try {
       const msgs = await api.listMessages({ scope: v.kind === 'room' ? 'room' : 'channel', parent_id: v.id, limit: SEND_LIMIT });
+      const cur = viewRef.current;
+      if (!cur || cur.id !== v.id || cur.kind !== v.kind) return;
       setMessages(msgs); setHasMore(msgs.length >= SEND_LIMIT);
       msgs.forEach((m) => { if (m.e2ee) decryptInto(m); });
     } catch { /* ignore */ }
@@ -320,6 +385,8 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       // carry my own plaintext to the real id (e2ee can't decrypt my outgoing)
       if (body.e2ee && payload.content) { e2eePlainRef.current[saved.id] = payload.content; setE2eeMap((mp) => ({ ...mp, [saved.id]: payload.content })); }
       setMessages((ms) => mergeMessage(ms, saved, nonce));
+      bumpPreview(saved);
+      if ((saved.attachments || []).length) setRailTick((t) => t + 1);
     } catch (e) {
       toast(e.message || 'Message failed to send', { type: 'error' });
       setMessages((ms) => ms.filter((m) => m.id !== nonce));
@@ -342,7 +409,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     try { const m = await api.editMessage(mid, body); setMessages((ms) => ms.map((x) => x.id === mid ? { ...x, ...m } : x)); } catch (e) { toast(e.message, { type: 'error' }); }
   }, []);
   const onDelete = useCallback(async (mid) => { try { await api.deleteMessage(mid); setMessages((ms) => ms.map((m) => m.id === mid ? { ...m, deleted: true, content: '' } : m)); } catch (e) { toast(e.message, { type: 'error' }); } }, []);
-  const onPin = useCallback(async (mid, pinned) => { try { const m = await api.pinMessage(mid, pinned); setMessages((ms) => ms.map((x) => x.id === mid ? { ...x, ...m } : x)); toast(pinned ? 'Pinned' : 'Unpinned', { type: 'success' }); } catch (e) { toast(e.message, { type: 'error' }); } }, []);
+  const onPin = useCallback(async (mid, pinned) => { try { const m = await api.pinMessage(mid, pinned); setMessages((ms) => ms.map((x) => x.id === mid ? { ...x, ...m } : x)); setRailTick((t) => t + 1); toast(pinned ? 'Pinned' : 'Unpinned', { type: 'success' }); } catch (e) { toast(e.message, { type: 'error' }); } }, []);
 
   const onJumpTo = useCallback((mid) => {
     const el = document.getElementById(`lcmsg-${mid}`);
@@ -357,6 +424,25 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   const onDeleteChannel = useCallback(async (cid) => {
     try { await api.deleteChannel(cid); setBoot((b) => ({ ...b, channels: (b.channels || []).filter((c) => c.id !== cid) })); if (viewRef.current && viewRef.current.id === cid) { const next = (boot.channels || []).find((c) => c.id !== cid); if (next) openChannel(next); } }
     catch (e) { toast(e.message, { type: 'error' }); }
+  }, [boot, openChannel]);
+  const onChannelUpdated = useCallback((ch) => {
+    if (!ch) return;
+    setBoot((b) => (b ? { ...b, channels: upsert(b.channels, ch) } : b));
+    syncViewChannel(ch);
+  }, []);
+  const onRoomUpdated = useCallback((room) => {
+    if (!room) return;
+    setBoot((b) => (b ? { ...b, rooms: upsert(b.rooms, room) } : b));
+    syncViewRoom(room);
+  }, []);
+  const onLeaveRoom = useCallback(async (rid) => {
+    try {
+      await api.leaveRoom(rid);
+      setBoot((b) => (b ? { ...b, rooms: (b.rooms || []).filter((r) => r.id !== rid) } : b));
+      const first = (boot?.channels || [])[0];
+      if (first) openChannel(first); else setView(null);
+      toast('You left the group', { type: 'success' });
+    } catch (e) { toast(e.message || 'Could not leave', { type: 'error' }); }
   }, [boot, openChannel]);
 
   // Click an avatar / author → open that user's profile card (resolves the snapshot from the roster).
@@ -390,51 +476,39 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         if (res.room) setBoot((b) => ({ ...b, rooms: upsert(b.rooms, res.room) }));
       }
       toast('Forwarded', { type: 'success' });
+      refreshPreviews();
     } catch (e) { toast(e.message || 'Forward failed', { type: 'error' }); }
-  }, []);
+  }, [refreshPreviews]);
 
   // ── derived ──
-  const channels = boot?.channels || [];
+  const channels = useMemo(() => (boot?.channels || []).slice().sort((a, b) => (a.position || 0) - (b.position || 0)), [boot]);
   const categories = boot?.categories || [];
-  const rooms = useMemo(() => (boot?.rooms || []).slice().sort((a, b) => (b.last_message_at || '').localeCompare(a.last_message_at || '')), [boot]);
-  const memberList = useMemo(() => {
-    if (!view) return [];
-    if (view.kind === 'room') return (view.room.member_ids || []).map((id) => rosterMap[id]).filter(Boolean);
-    if (view.channel && view.channel.is_private) return (view.channel.member_ids || []).map((id) => rosterMap[id]).filter(Boolean);
-    return boot?.roster || [];
-  }, [view, boot, rosterMap]);
+  const rooms = useMemo(() => (boot?.rooms || []).slice().sort((a, b) => {
+    const ap = previews[`room:${a.id}`]; const bp = previews[`room:${b.id}`];
+    const at = (ap && ap.created_at) || a.last_message_at || '';
+    const bt = (bp && bp.created_at) || b.last_message_at || '';
+    return bt.localeCompare(at);
+  }), [boot, previews]);
   const typingUsers = useMemo(() => {
     if (!view) return [];
     const t = typing[view.id] || {};
-    return Object.values(t).map((x) => x.name);
+    return Object.keys(t).map((uid) => ({ id: uid, name: t[uid].name }));
   }, [typing, view]);
+  const activeKey = view ? `${view.kind === 'room' ? 'room' : 'channel'}:${view.id}` : null;
 
   if (error) return <div className="lc-root"><div className="lc-empty"><div className="lc-empty-emoji">⚠️</div><div>{error}</div></div></div>;
   if (!boot) return <div className="lc-root"><div className="lc-loading"><div className="lc-spinner" /></div></div>;
 
   return (
     <div className="lc-root">
-      {/* server rail */}
-      <div className="lc-rail">
-        <button className={`lc-rail-btn lc-rail-dm ${mode === 'dm' ? 'lc-active' : ''}`} title="Direct Messages" onClick={() => { setMode('dm'); const r = rooms[0]; if (r) openRoom(r); else setView(null); }}><Icon name="message" size={22} /></button>
-        <div className="lc-rail-divider" />
-        <button className={`lc-rail-btn lc-rail-ws ${mode === 'server' ? 'lc-active' : ''}`} title={wsName} onClick={() => { setMode('server'); const c = channels[0]; if (c) openChannel(c); }}>
-          {wsName.slice(0, 2).toUpperCase()}
-        </button>
-      </div>
-
-      {/* sidebar */}
-      {mode === 'server' ? (
-        <ServerSidebar workspaceName={wsName} categories={categories} channels={channels}
-          activeId={view && view.kind === 'channel' ? view.id : null} unread={unread} isAdmin={isAdmin}
-          onSelectChannel={(c) => openChannel(c)} onCreateChannel={(catId) => setModal({ kind: 'channel', catId })}
-          onDeleteChannel={onDeleteChannel} />
-      ) : (
-        <DirectSidebar rooms={rooms} roster={boot.roster} activeId={view && view.kind === 'room' ? view.id : null}
-          unread={unread} rosterMap={rosterMap} presence={presence} me={me}
-          onSelectRoom={(r) => openRoom(r)} onNewConversation={() => setModal({ kind: 'newconv' })}
-          onOpenDM={onOpenDM} />
-      )}
+      <ChatNav workspaceName={wsName} categories={categories} channels={channels} rooms={rooms}
+        previews={previews} unread={unread} presence={presence} rosterMap={rosterMap} me={me}
+        activeKey={activeKey} isAdmin={isAdmin}
+        onSelectChannel={(c) => openChannel(c)}
+        onSelectRoom={(r) => { if (r._peer) onOpenDM(r._peer); else openRoom(r); }}
+        onNewConversation={() => setModal({ kind: 'newconv' })}
+        onCreateChannel={(catId) => setModal({ kind: 'channel', catId })}
+        onDeleteChannel={onDeleteChannel} />
 
       {/* main */}
       <div className="lc-main">
@@ -443,13 +517,17 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
             <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
               isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
               channels={channels} initiatives={initiatives} hasMore={hasMore} loadingMore={loadingMore}
-              lastReadSeq={(unread[`${view.kind === 'room' ? 'room' : 'channel'}:${view.id}`] || {}).last_seq || 0}
+              newFromSeq={view.newFromSeq || 0}
               onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}
               onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
               onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={onOpenProfile}
-              onToggleMembers={() => setMembersOpen((o) => !o)} membersOpen={membersOpen} onJumpTo={onJumpTo} />
-            {membersOpen && view.kind !== 'room' && (
-              <MemberList members={memberList} presence={presence} me={me} onOpenDM={onOpenDM} onOpenProfile={onOpenProfile} />
+              onToggleRail={() => setRailOpen((o) => !o)} railOpen={railOpen} onJumpTo={onJumpTo} />
+            {railOpen && (
+              <DetailsRail view={view} rosterMap={rosterMap} presence={presence} me={me} isAdmin={isAdmin}
+                roster={boot.roster} tick={railTick}
+                onClose={() => setRailOpen(false)} onJumpTo={onJumpTo} onOpenProfile={onOpenProfile}
+                onOpenImage={setLightbox} onChannelUpdated={onChannelUpdated} onRoomUpdated={onRoomUpdated}
+                onLeaveRoom={onLeaveRoom} />
             )}
           </div>
         ) : (

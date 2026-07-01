@@ -25,12 +25,12 @@
     { title: 'Pinned', items: [
       { id: 'chat', label: 'Chat', icon: 'spark' },
       { id: 'dashboard', label: 'Dashboard', icon: 'home' },
+      { id: 'tasks', label: 'My tasks', icon: 'check' },
       { id: 'inbox', label: 'Inbox', icon: 'inbox', badge: 3 }
     ]},
     { title: 'Work', items: [
       { id: 'products', label: 'Products', icon: 'grid' },
       { id: 'initiatives', label: 'Initiatives', icon: 'star' },
-      { id: 'tasks', label: 'My tasks', icon: 'check' },
       { id: 'launches', label: 'Launches', icon: 'rocket' },
       { id: 'livechat', label: 'Live chat', icon: 'users' },
       { id: 'pages', label: 'Pages', icon: 'file' },

@@ -9,6 +9,9 @@ import PlanSelection from '@/components/billing/PlanSelection';
 import { getCatalog } from '@/lib/integrationsApi';
 import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
 import TeamPage from '@/components/team/TeamPage';
+import WorkflowsEditor from '@/components/products/WorkflowsEditor';
+import { listProducts } from '@/lib/productsApi';
+import Dropdown from '@/components/ui/Dropdown';
 import IdentityGrid from '@/components/identity/IdentityGrid';
 import { Avatar } from '@/lib/avatars';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
@@ -35,6 +38,7 @@ const NAV = [
   { group: 'Workspace', items: [
     { id: 'workspace',     label: 'General',           icon: 'i-grid' },
     { id: 'members',       label: 'Members & roles',   icon: 'i-users' },
+    { id: 'workflows',     label: 'Workflows',         icon: 'i-layers' },
     { id: 'invitations',   label: 'Invitations',       icon: 'i-link' },
     { id: 'billing',       label: 'Plan & usage',      icon: 'i-card' },
   ] },
@@ -226,6 +230,9 @@ export default function SettingsPage({
               <TeamPage embedded onUpgrade={() => setCat('billing')} />
             </div>
           )}
+          {cat === 'workflows' && (
+            <WorkflowsSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} />
+          )}
           {cat === 'invitations' && (
             <InvitationsPane activeWorkspaceId={activeWorkspaceId} notify={notify} onNavigate={onNavigate} />
           )}
@@ -253,6 +260,57 @@ function PaneHeader({ eyebrow, title, desc }) {
       {eyebrow && <span className="set-head-eyebrow">{eyebrow}</span>}
       <h2 className="set-head-title">{title}</h2>
       {desc && <p className="set-head-desc">{desc}</p>}
+    </div>
+  );
+}
+
+/* ── Workflows — the per-product workflow editor, homed here in the main Settings.
+      Workflows live ON a product, so the pane leads with a product picker; the editor
+      itself (Workflows | Templates | Official + persistence) is the shared
+      components/products/WorkflowsEditor. ── */
+function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate }) {
+  const [products, setProducts] = useState(null);   // null = loading
+  const [selId, setSelId] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setProducts(null); setSelId(null);
+    listProducts()
+      .then((ps) => { if (!alive) return; setProducts(ps); setSelId(ps[0]?.id || null); })
+      .catch(() => { if (alive) setProducts([]); });
+    return () => { alive = false; };
+  }, [activeWorkspaceId]);
+  const selected = (products || []).find((p) => p.id === selId) || null;
+
+  return (
+    <div className="set-section">
+      <PaneHeader eyebrow="Workspace" title="Workflows"
+        desc="The states each initiative's work moves through — a state can branch to multiple next states. Workflows are set per product; every initiative's Act board follows what you set here." />
+      {products === null ? (
+        <div className="set-card"><span className="set-static">Loading products…</span></div>
+      ) : products.length === 0 ? (
+        <div className="set-card">
+          <span className="set-static">No products yet — workflows are configured per product. Create one in the Products section first.</span>
+          <div style={{ marginTop: 12 }}>
+            <button className="set-btn" onClick={() => onNavigate && onNavigate('products')}>Go to Products</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="set-wfpick">
+            <span className="set-wfpick-label">Product</span>
+            <Dropdown value={selId || ''} onChange={setSelId} ariaLabel="Product"
+              options={products.map((p) => ({ value: p.id, label: `${p.name}${p.area ? ` · ${p.area}` : ''}` }))} />
+            <span className="set-wfpick-count">{(selected?.workflows || []).length} workflow{(selected?.workflows || []).length === 1 ? '' : 's'}</span>
+          </div>
+          {selected && (
+            <WorkflowsEditor
+              key={selected.id}
+              product={selected}
+              onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
+            />
+          )}
+        </>
+      )}
     </div>
   );
 }

@@ -11,5 +11,7 @@ from .store import (  # noqa: F401
     create_product,
     update_product,
     set_integration,
+    set_workflows,
+    default_workflows,
     delete_product,
 )

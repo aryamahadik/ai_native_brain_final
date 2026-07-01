@@ -8,6 +8,7 @@ import Dropdown from '@/components/ui/Dropdown';
 import { Ic } from './icons';
 import api from '@/lib/actApi';
 import { FLOW_META, STATUS_LABEL, PRIORITY_META, ActAvatar, isClosed, childrenOf, fmtDateTime } from './util';
+import PeoplePicker from './PeoplePicker';
 
 const LEGAL = {
   tech: { todo: ['in_progress', 'canceled'], in_progress: ['in_review', 'todo', 'canceled'],
@@ -17,13 +18,14 @@ const LEGAL = {
     in_review: ['approved', 'in_progress', 'canceled'], approved: ['done', 'in_review'], done: ['approved'] },
 };
 
-export default function TaskDrawer({ task, tasks, members, onClose, onChanged }) {
+export default function TaskDrawer({ iid, task, tasks, members, onClose, onChanged }) {
   const t = task;
   const fm = FLOW_META[t.flow] || FLOW_META.tech;
   const pm = PRIORITY_META[t.priority] || PRIORITY_META.medium;
   const kids = childrenOf(t.id, tasks);
   const legal = (LEGAL[t.flow] || LEGAL.tech)[t.status] || [];
   const canceled = (t.cross_flags || []).includes('canceled');
+  const [assignOpen, setAssignOpen] = useState(false);
 
   const move = async (to) => {
     if (to === 'canceled') {
@@ -37,37 +39,37 @@ export default function TaskDrawer({ task, tasks, members, onClose, onChanged })
     } catch (e) { toast(e.message); }
   };
 
-  const setAssignee = async (id) => {
-    const m = members.find((x) => x.id === id);
-    try { await api.updateTask(t.id, { assignee: m ? { id: m.id, name: m.name, email: m.email, avatar: m.avatar } : {} }); onChanged(); }
+  // Assign from the INLINE fit-ranked PeoplePicker (role-fit + real schedule/overlap) — not a plain dropdown.
+  const pickAssignee = async (c) => {
+    try { await api.updateTask(t.id, { assignee: c ? { id: c.id, name: c.name, email: c.email, avatar: c.avatar } : {} }); setAssignOpen(false); onChanged(); }
     catch (e) { toast(e.message); }
   };
 
   return (
-    <>
-      <div className="act-scrim" onClick={onClose} />
-      <aside className="act-drawer" role="dialog" aria-label="Task detail">
-        <div className="act-dr-head">
-          <div className="act-dr-head-l">
-            <span className="act-card-ref">{t.task_ref}</span>
-            {t.kind === 'subbug' && <span className="act-chip act-chip--bug"><Ic k="bug" size={11} /> sub-bug</span>}
-            <span className="act-chip" style={{ color: fm.color, borderColor: fm.color }}>{fm.label}</span>
+    <div className="act-detail">
+      <div className="act-detail-bar">
+        <button className="act-detail-back" onClick={onClose}><Ic k="back" size={15} /> Board</button>
+        <span className="act-card-ref">{t.human_id || t.task_ref}</span>
+        {t.kind === 'subbug' && <span className="act-chip act-chip--bug"><Ic k="bug" size={11} /> sub-bug</span>}
+        <span className="act-chip" style={{ color: fm.color, borderColor: fm.color }}>{fm.label}</span>
+        <span className={`act-status act-status--${t.status}${canceled ? ' act-status--cancel' : ''}`}>
+          {canceled ? 'Canceled' : STATUS_LABEL[t.status]}</span>
+      </div>
+
+      <TitleEditor t={t} onChanged={onChanged} />
+
+      {assignOpen && (
+        <div className="act-detail-assignbar">
+          <div className="act-detail-assignbar-h">
+            <span className="act-detail-assignbar-t"><Ic k="user" size={13} /> Assign · best fit — click a teammate to preview their week &amp; overlaps, then assign</span>
+            <button className="act-detail-assignbar-x" onClick={() => setAssignOpen(false)} aria-label="Close"><Ic k="x" size={15} /></button>
           </div>
-          <button className="act-iconbtn" onClick={onClose} aria-label="Close"><Ic k="x" size={18} /></button>
+          <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id} onPick={pickAssignee} />
         </div>
+      )}
 
-        <div className="act-dr-body">
-          <TitleEditor t={t} onChanged={onChanged} />
-
-          <div className="act-dr-statusrow">
-            <span className={`act-status act-status--${t.status}${canceled ? ' act-status--cancel' : ''}`}>
-              {canceled ? 'Canceled' : STATUS_LABEL[t.status]}</span>
-            <span className="act-dr-prio" style={{ color: pm.color }} title="Inherited from the initiative (read-only)">
-              <Ic k="flag" size={12} fill /> {pm.label}</span>
-            {t.label && <span className="act-chip act-chip--ghost">{t.label}</span>}
-            {t.version && <span className="act-chip act-chip--ghost">{t.version}</span>}
-          </div>
-
+      <div className="act-detail-grid">
+        <div className="act-detail-main">
           {!canceled && legal.length > 0 && (
             <div className="act-dr-moves">
               {legal.map((to) => (
@@ -76,46 +78,77 @@ export default function TaskDrawer({ task, tasks, members, onClose, onChanged })
               ))}
             </div>
           )}
-
           {!canceled && <FlagToggles t={t} onChanged={onChanged} />}
 
-          <Section label="People">
-            <Field label="Assignee">
-              <Dropdown value={t.assignee?.id || ''} onChange={setAssignee} placeholder="Unassigned"
-                options={[{ value: '', label: 'Unassigned' }].concat(members.map((m) => ({ value: m.id, label: m.name })))} />
-            </Field>
-            <Field label="Reporter"><span className="act-dr-person">{t.reporter?.name || '—'}</span></Field>
-          </Section>
-
-          <Section label="Estimate">
-            <DevHours t={t} onChanged={onChanged} />
-          </Section>
-
-          <Section label="Dependencies">
-            <BlockedBy t={t} tasks={tasks} onChanged={onChanged} />
-          </Section>
+          <div className="act-detail-card"><Description t={t} onChanged={onChanged} /></div>
 
           {t.flow === 'tech' && t.code_analysis && t.code_analysis.status && t.code_analysis.status !== 'none' &&
-            <CodeAnalysisPanel ca={t.code_analysis} />}
-          {t.flow === 'tech' && <GitPanel t={t} onChanged={onChanged} />}
-          {t.flow === 'tech' && t.status === 'verifying' && <VerifyPanel t={t} onChanged={onChanged} />}
+            <div className="act-detail-card"><CodeAnalysisPanel ca={t.code_analysis} /></div>}
+          {t.flow === 'tech' && <div className="act-detail-card"><GitPanel t={t} onChanged={onChanged} /></div>}
+          {t.flow === 'tech' && t.status === 'verifying' && <div className="act-detail-card"><VerifyPanel t={t} onChanged={onChanged} /></div>}
 
-          <Section label={`Sub-bugs${kids.length ? ` · ${kids.length}` : ''}`}>
-            <SubBugTree task={t} tasks={tasks} onChanged={onChanged} />
-          </Section>
-
-          <Comments t={t} />
-
-          <div className="act-dr-foot">
-            <button className="act-del" onClick={async () => {
-              if (await confirmDialog('Delete this task and its sub-bugs?', { confirmLabel: 'Delete', danger: true })) {
-                try { await api.deleteTask(t.id); onChanged(true); } catch (e) { toast(e.message); }
-              }
-            }}><Ic k="trash" size={14} /> Delete</button>
+          <div className="act-detail-card">
+            <Section label={`Sub-bugs${kids.length ? ` · ${kids.length}` : ''}`}>
+              <SubBugTree task={t} tasks={tasks} onChanged={onChanged} />
+            </Section>
           </div>
+
+          <div className="act-detail-card"><Comments t={t} /></div>
         </div>
-      </aside>
-    </>
+
+        <aside className="act-detail-side">
+          <div className="act-detail-props">
+            <div className="act-detail-props-h">Details</div>
+            <div className="act-detail-prop">
+              <span className="act-detail-pk">Assignee</span>
+              <button className={`act-detail-assignbtn${assignOpen ? ' on' : ''}`} onClick={() => setAssignOpen((x) => !x)}>
+                {t.assignee?.id
+                  ? <><ActAvatar person={t.assignee} size={18} /> <span className="act-detail-aname">{(t.assignee.name || '').split(' ')[0]}</span></>
+                  : <span className="act-muted">Unassigned</span>}
+                <Ic k="chevron" size={12} className={`act-detail-chev${assignOpen ? ' open' : ''}`} />
+              </button>
+            </div>
+            <div className="act-detail-prop"><span className="act-detail-pk">Reporter</span><span className="act-detail-pv">{t.reporter?.name || '—'}</span></div>
+            <div className="act-detail-prop"><span className="act-detail-pk">Priority</span>
+              <span className="act-detail-pv" style={{ color: pm.color }} title="Inherited from the initiative (read-only)"><Ic k="flag" size={12} fill /> {pm.label}</span></div>
+            {t.label && <div className="act-detail-prop"><span className="act-detail-pk">Label</span><span className="act-detail-pv">{t.label}</span></div>}
+            {t.version && <div className="act-detail-prop"><span className="act-detail-pk">Version</span><span className="act-detail-pv">{t.version}</span></div>}
+          </div>
+
+          <div className="act-detail-props">
+            <div className="act-detail-props-h">Estimate</div>
+            <DevHours t={t} onChanged={onChanged} />
+          </div>
+
+          <div className="act-detail-props">
+            <div className="act-detail-props-h">Dependencies</div>
+            <BlockedBy t={t} tasks={tasks} onChanged={onChanged} />
+          </div>
+
+          <button className="act-del act-del--side" onClick={async () => {
+            if (await confirmDialog('Delete this task and its sub-bugs?', { confirmLabel: 'Delete', danger: true })) {
+              try { await api.deleteTask(t.id); onChanged(true); } catch (e) { toast(e.message); }
+            }
+          }}><Ic k="trash" size={14} /> Delete task</button>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Description({ t, onChanged }) {
+  const [v, setV] = useState(t.description || '');
+  useEffect(() => setV(t.description || ''), [t.description, t.id]);
+  const save = async () => {
+    if ((v || '') !== (t.description || '')) {
+      try { await api.updateTask(t.id, { description: v }); onChanged(); } catch (e) { toast(e.message); }
+    }
+  };
+  return (
+    <Section label="Description">
+      <textarea className="act-detail-desc" value={v} placeholder="Add a description — context, goal, acceptance…"
+        onChange={(e) => setV(e.target.value)} onBlur={save} />
+    </Section>
   );
 }
 

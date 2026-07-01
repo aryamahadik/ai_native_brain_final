@@ -131,6 +131,110 @@ def _clean_status(s):
     return s if s in _STATUSES else "planning"
 
 
+_HEALTHS = ("healthy", "at_risk")
+
+
+def _clean_health(h):
+    h = (h or "").strip().lower().replace(" ", "_").replace("-", "_")
+    return h if h in _HEALTHS else "healthy"
+
+
+# ── per-product WORKFLOWS (the Settings → Workflows editor) ─────────────────────
+# A workflow = {id, name, type, icon, desc, stages:[{id, name, cat, next:[stage ids]}]}.
+# cat ∈ todo|active|done drives the state dot; `next` holds the forward links (can branch).
+_WF_TYPES = ("tech", "design", "nontech", "bug", "custom")
+_WF_CATS = ("todo", "active", "done")
+_WF_MAX = 16          # workflows per product
+_WF_STAGE_MAX = 14    # states per workflow
+
+
+def _wf_stage(sid, name, cat, nxt=None):
+    return {"id": sid, "name": name, "cat": cat, "next": list(nxt or [])}
+
+
+def _wf_lin(stages):
+    for i in range(len(stages) - 1):
+        stages[i]["next"] = [stages[i + 1]["id"]]
+    if stages:
+        stages[-1]["next"] = []
+    return stages
+
+
+def default_workflows():
+    """The starter set every product opens with (mirrors the Act flow vocabulary)."""
+    return [
+        {"id": "eng", "name": "Engineering", "type": "tech", "icon": "layers",
+         "desc": "Code work — branch to merge, gated by review and QA.",
+         "stages": _wf_lin([_wf_stage("backlog", "Backlog", "todo"), _wf_stage("progress", "In Progress", "active"),
+                            _wf_stage("review", "In Review", "active"), _wf_stage("qa", "QA", "active"),
+                            _wf_stage("done", "Done", "done")])},
+        {"id": "design", "name": "Design", "type": "design", "icon": "spark",
+         "desc": "Design work — explore, review, approve, hand off.",
+         "stages": _wf_lin([_wf_stage("backlog", "Backlog", "todo"), _wf_stage("designing", "Designing", "active"),
+                            _wf_stage("review", "Review", "active"), _wf_stage("approved", "Approved", "active"),
+                            _wf_stage("done", "Done", "done")])},
+        {"id": "content", "name": "Content", "type": "nontech", "icon": "file",
+         "desc": "Docs, comms and other non-engineering deliverables.",
+         "stages": _wf_lin([_wf_stage("todo", "To Do", "todo"), _wf_stage("draft", "Drafting", "active"),
+                            _wf_stage("review", "Review", "active"), _wf_stage("published", "Published", "done")])},
+        {"id": "bug", "name": "Bug triage", "type": "bug", "icon": "warn",
+         "desc": "Defects — triage, investigate, fix, verify.",
+         "stages": _wf_lin([_wf_stage("triage", "Triage", "todo"), _wf_stage("investigating", "Investigating", "active"),
+                            _wf_stage("fixing", "Fixing", "active"), _wf_stage("verifying", "Verifying", "active"),
+                            _wf_stage("closed", "Closed", "done")])},
+        {"id": "cust", "name": "Custom workflow", "type": "custom", "icon": "share",
+         "desc": "Branching flow — Intake fans out to Review or Fast-track, both land at Done.",
+         "stages": [_wf_stage("intake", "Intake", "todo", ["review", "fast"]),
+                    _wf_stage("review", "Review", "active", ["done"]),
+                    _wf_stage("fast", "Fast-track", "active", ["done"]),
+                    _wf_stage("done", "Done", "done")]},
+    ]
+
+
+def _norm_workflows(raw):
+    """Validate/clean a client-sent workflow list. Returns the cleaned list, or None when the
+    input isn't a usable workflow list (caller falls back to existing/defaults). Caps sizes,
+    coerces cat to the vocabulary, and drops `next` links that point at unknown stages."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out = []
+    for wf in raw[:_WF_MAX]:
+        if not isinstance(wf, dict):
+            continue
+        stages_in = wf.get("stages")
+        if not isinstance(stages_in, list) or len(stages_in) < 2:
+            continue
+        stages = []
+        for s in stages_in[:_WF_STAGE_MAX]:
+            if not isinstance(s, dict):
+                continue
+            sid = str(s.get("id") or "").strip()[:40]
+            if not sid:
+                continue
+            cat = str(s.get("cat") or "").strip().lower()
+            stages.append({
+                "id": sid,
+                "name": (str(s.get("name") or "").strip() or "State")[:60],
+                "cat": cat if cat in _WF_CATS else "active",
+                "next": [str(n) for n in (s.get("next") or []) if isinstance(n, (str, int))][:6],
+            })
+        if len(stages) < 2:
+            continue
+        ids = {s["id"] for s in stages}
+        for s in stages:
+            s["next"] = [n for n in s["next"] if n in ids and n != s["id"]]
+        wtype = str(wf.get("type") or "").strip().lower()
+        out.append({
+            "id": (str(wf.get("id") or "").strip() or f"wf_{uuid.uuid4().hex[:8]}")[:40],
+            "name": (str(wf.get("name") or "").strip() or "Workflow")[:80],
+            "type": wtype if wtype in _WF_TYPES else "custom",
+            "icon": str(wf.get("icon") or "share").strip()[:24],
+            "desc": str(wf.get("desc") or "").strip()[:300],
+            "stages": stages,
+        })
+    return out or None
+
+
 def _shape(r):
     # {slug: 'enabled'|'disabled'} for ADDED integrations only; absent slug = not added
     integrations = _norm_integrations(r.get("integrations"))
@@ -140,9 +244,12 @@ def _shape(r):
         "area": r.get("area") or "",
         "color": r.get("color") or "#1863dc",
         "status": r.get("status") or "planning",
+        "health": _clean_health(r.get("health")),
         "owner": r.get("owner") or "",
         "description": r.get("description") or "",
         "integrations": integrations,
+        # a product with no stored workflows gets the starter set (also migrates older rows)
+        "workflows": _norm_workflows(r.get("workflows")) or default_workflows(),
         "created_at": r.get("created_at"),
         "updated_at": r.get("updated_at"),
     }
@@ -179,9 +286,11 @@ def create_product(data, target=None):
         "area": (data.get("area") or "").strip()[:120],
         "color": (data.get("color") or "#1863dc").strip()[:16] or "#1863dc",
         "status": _clean_status(data.get("status")),
+        "health": _clean_health(data.get("health")),
         "owner": (data.get("owner") or "").strip()[:160],
         "description": (data.get("description") or "").strip()[:2000],
         "integrations": _norm_integrations(data.get("integrations")),
+        "workflows": _norm_workflows(data.get("workflows")) or default_workflows(),
         "created_at": now,
         "updated_at": now,
     }
@@ -202,6 +311,7 @@ def update_product(pid, data, target=None):
         "parea": (data.get("area") or "").strip()[:120],
         "pcolor": (data.get("color") or existing["color"]).strip()[:16] or "#1863dc",
         "pstatus": _clean_status(data.get("status")),
+        "phealth": _clean_health(data.get("health") or existing.get("health")),
         "powner": (data.get("owner") or "").strip()[:160],
         "pdesc": (data.get("description") or "").strip()[:2000],
         "pup": _now(),
@@ -210,7 +320,7 @@ def update_product(pid, data, target=None):
     try:
         _arcade(
             f"UPDATE {_TYPE} SET name=:pname, area=:parea, color=:pcolor, status=:pstatus, "
-            f"owner=:powner, description=:pdesc, updated_at=:pup WHERE id=:id",
+            f"health=:phealth, owner=:powner, description=:pdesc, updated_at=:pup WHERE id=:id",
             params, target, kind="command",
         )
     except Exception as e:
@@ -245,6 +355,27 @@ def set_integration(pid, slug, status, target=None):
         )
     except Exception as e:
         print("[products] set_integration failed:", e)
+        return existing
+    return get_product(pid, target)
+
+
+def set_workflows(pid, workflows, target=None):
+    """Replace a product's workflow set (the Settings → Workflows editor persists through here).
+    Invalid input keeps the existing set. Returns the fresh product, or None if missing."""
+    target = ensure_schema(target)
+    existing = get_product(pid, target)
+    if not existing:
+        return None
+    clean = _norm_workflows(workflows)
+    if clean is None:
+        return existing
+    try:
+        _arcade(
+            f"UPDATE {_TYPE} SET workflows=:pwf, updated_at=:pup WHERE id=:id",
+            {"pwf": clean, "pup": _now(), "id": pid}, target, kind="command",
+        )
+    except Exception as e:
+        print("[products] set_workflows failed:", e)
         return existing
     return get_product(pid, target)
 

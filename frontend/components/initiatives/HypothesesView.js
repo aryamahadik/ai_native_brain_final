@@ -491,146 +491,142 @@ function InvEvidenceDetail({ item, onClose }) {
   );
 }
 
-function InvestEvidenceCard({
-  items,
-  kind,
-  relates,
-  assessment,
-  defaultOpen = true,
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  const [openItem, setOpenItem] = useState(null);
-  if (!items?.length) return null;
+// ── EVIDENCE — one collapsible block. Two subsections (Pre-/Post-initiative), each a flat row
+// list filtered by a Supporting-evidence/Counter-evidence toggle (target design: a single visible
+// list per tab, not stacked expand/collapse cards). Investigation rows reuse InvEvidenceRow/
+// InvEvidenceDetail; post-initiative rows reuse AttRow/AttDetail via sigToAttached — same click-a-
+// row-to-open-detail interaction as the rest of this page, just laid out flat. ──────────────────
+const POST_SRC_LABEL = { chat: "Chat", transcript: "Meeting", page: "Page", file: "File" };
 
-  const isCounter = kind === "against";
-  const band = isCounter ? "#b8862f" : "#2f9e6b";
-  const integrations = [
-    ...new Set(items.map((i) => i.integration).filter(Boolean)),
-  ];
-  const streams = [...new Set(items.map((i) => i.stream).filter(Boolean))];
-  const verdict = isCounter
-    ? "Counter-evidence from the investigation — weakens this hypothesis"
-    : "Grounded investigation cites — each row is a real signal from your connected data";
+function InvEvidenceRowList({ items }) {
+  const [openItem, setOpenItem] = useState(null);
+  if (!items.length) return <p className="iv-vh-evsec-empty">None linked yet.</p>;
+  return openItem ? (
+    <InvEvidenceDetail item={openItem} onClose={() => setOpenItem(null)} />
+  ) : (
+    <div className="iv-vh-evrows">
+      {items.map((it) => (
+        <InvEvidenceRow key={it.ref} item={it} active={false} onOpen={setOpenItem} />
+      ))}
+    </div>
+  );
+}
+
+function PostEvidenceRowList({ items, iid }) {
+  const [openItem, setOpenItem] = useState(null);
+  // hooks run unconditionally (Rules of Hooks) — items can go non-empty → empty across a re-render
+  // of this SAME mounted list, so useMemo must sit before any early return.
+  const attached = useMemo(() => items.map(sigToAttached), [items]);
+  if (!attached.length) return <p className="iv-vh-evsec-empty">None linked yet.</p>;
+  return openItem ? (
+    <AttDetail
+      att={openItem}
+      pair={{ src: POST_SRC_LABEL[openItem.source] }}
+      iid={iid}
+      onClose={() => setOpenItem(null)}
+    />
+  ) : (
+    <div className="iv-vh-evrows">
+      {attached.map((a) => (
+        <AttRow key={a.id} att={a} onOpen={setOpenItem} />
+      ))}
+    </div>
+  );
+}
+
+// One phase subsection ("Pre-initiative evidence" / "Post-initiative evidence"): a label + subtitle,
+// a Supporting/Counter toggle with a count pill per tab, and the active tab's flat row list below.
+function EvidenceRowSection({ label, sub, forItems, againstItems, RowList, rowListProps = {}, emptyWord }) {
+  const hasAny = forItems.length > 0 || againstItems.length > 0;
+  const [tab, setTab] = useState(forItems.length ? "for" : "against");
+  if (!hasAny) {
+    return (
+      <div className="iv-vh-evsec">
+        <div className="iv-vh-evsec-head">
+          <span className="iv-vh-sec-lbl">{label}</span>
+          <span className="iv-vh-sec-muted">{sub}</span>
+        </div>
+        <p className="iv-vh-evsec-empty">
+          No {emptyWord} signals map to this hypothesis yet.
+        </p>
+      </div>
+    );
+  }
+  const active = tab === "against" ? againstItems : forItems;
+  return (
+    <div className="iv-vh-evsec">
+      <div className="iv-vh-evsec-head">
+        <span className="iv-vh-sec-lbl">{label}</span>
+        <span className="iv-vh-sec-muted">{sub}</span>
+        <span className="iv-clsfilter iv-vh-evtoggle">
+          <button
+            type="button"
+            className={`iv-clsfilter-btn${tab === "for" ? " on" : ""}`}
+            onClick={() => setTab("for")}
+          >
+            Supporting evidence <span className="iv-vh-evtoggle-n">{forItems.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`iv-clsfilter-btn${tab === "against" ? " on" : ""}`}
+            onClick={() => setTab("against")}
+          >
+            Counter-evidence <span className="iv-vh-evtoggle-n">{againstItems.length}</span>
+          </button>
+        </span>
+      </div>
+      <RowList key={tab} items={active} {...rowListProps} />
+    </div>
+  );
+}
+
+function EvidenceBlock({ h, iid }) {
+  const [open, setOpen] = useState(true);
+  const invFor = h.investigation_evidence_for || [];
+  const invAgainst = h.investigation_evidence_against || [];
+  const postFor = h.post_evidence_for || [];
+  const postAgainst = h.post_evidence_against || [];
+  const total = invFor.length + invAgainst.length + postFor.length + postAgainst.length;
+  if (!total) return null;
 
   return (
-    <div
-      className={`iv-vh-cor iv-vh-cor--invest${open ? " iv-vh-cor--open" : ""}${isCounter ? " iv-vh-cor--counter" : ""}`}
-    >
-      <div className="iv-vh-cor-head">
-        <button
-          type="button"
-          className="iv-vh-cor-toggle"
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-        >
-          <span className="iv-vh-cor-chev" aria-hidden="true">
-            {open ? <Ic k="chevU" size={13} /> : <Ic k="chev" size={13} />}
-          </span>
-          <span className="iv-vh-cor-pair">
-            <span className="iv-vh-cor-label">
-              {isCounter ? "Counter cites" : "Supporting cites"}
-            </span>
-            <span className="iv-vh-cor-linkic" aria-hidden="true">
-              <Ic k="link" size={12} />
-            </span>
-            <span className="iv-vh-cor-target">
-              {items.length} grounded fact{items.length !== 1 ? "s" : ""}
-            </span>
-          </span>
-          <span className="iv-vh-cor-r" style={{ color: band }}>
-            {items.length} cite{items.length !== 1 ? "s" : ""}
-          </span>
-        </button>
-      </div>
-      <div className="iv-vh-cor-meta">
-        <span className="iv-vh-inv-badge">INVESTIGATION</span>
-        <span>{items.length} attached</span>
-        {integrations.length > 0 && (
-          <span>· {integrations.slice(0, 4).join(" · ")}</span>
-        )}
-      </div>
-
+    <div className="iv-vh-section iv-vh-evblock">
+      <button
+        type="button"
+        className="iv-vh-evblock-head"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+      >
+        <span className="iv-vh-sec-lbl">EVIDENCE</span>
+        <span className="grow" />
+        <span className="iv-idblock-n">{total} LINKED</span>
+        <span className="iv-vh-evblock-chev" aria-hidden="true">
+          {open ? <Ic k="chevU" size={14} /> : <Ic k="chev" size={14} />}
+        </span>
+      </button>
       {open && (
-        <div className="iv-vh-cor-body">
-          {relates && (
-            <div className="iv-vh-cor-sec iv-vh-cor-sec--wide">
-              <div className="iv-vh-cor-seclbl">HOW THEY RELATE</div>
-              <p className="iv-vh-cor-secbody">{relates}</p>
-            </div>
-          )}
-          <div className="iv-vh-cor-2col">
-            {assessment && (
-              <div className="iv-vh-cor-sec">
-                <div className="iv-vh-cor-seclbl">MECHANISM</div>
-                <div className="iv-vh-cor-secbody">
-                  <b>
-                    {isCounter ? "weakens" : "strengthens"} · {assessment}
-                  </b>
-                </div>
-              </div>
-            )}
-            <div className="iv-vh-cor-sec">
-              <div className="iv-vh-cor-seclbl">SIGNAL DETAIL</div>
-              <div className="iv-vh-cor-secbody">
-                <div className="iv-vh-cor-detrow">
-                  {integrations.slice(0, 3).map((slug) => (
-                    <Logo key={slug} slug={slug} name={slug} size={14} />
-                  ))}
-                  {integrations.length > 0
-                    ? ` ${integrations.length} integration${integrations.length !== 1 ? "s" : ""}`
-                    : "Connected data"}
-                  {streams.length > 0 && ` · ${streams.slice(0, 2).join(", ")}`}
-                </div>
-                <div className="iv-vh-cor-detrow">
-                  <Ic k="clock" size={11} /> From investigation case file
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="iv-vh-cor-sec">
-            <div className="iv-vh-cor-seclbl">COVERAGE</div>
-            <p className="iv-vh-cor-secbody">
-              {items.length} cite{items.length !== 1 ? "s" : ""} the investigation
-              linked to this hypothesis — grounded in real signals, not inferred at
-              validate time.
-            </p>
-          </div>
-          <div
-            className="iv-vh-cor-verdict"
-            style={{
-              color: band,
-              borderColor: `${band}40`,
-              background: `${band}0e`,
-            }}
-          >
-            <Ic k="check" size={13} /> {verdict}
-          </div>
-
-          <div className="iv-vh-mcor-attached">
-            <div className="iv-vh-mcor-atth">
-              <span className="iv-vh-mcor-atth-lbl">
-                ATTACHED EVIDENCE · {items.length}
-              </span>
-              <span className="iv-vh-mcor-atth-sub">
-                investigation signals — click any to open
-              </span>
-            </div>
-            {openItem ? (
-              <InvEvidenceDetail
-                item={openItem}
-                onClose={() => setOpenItem(null)}
-              />
-            ) : (
-              items.map((it) => (
-                <InvEvidenceRow
-                  key={it.ref}
-                  item={it}
-                  active={openItem?.ref === it.ref}
-                  onOpen={setOpenItem}
-                />
-              ))
-            )}
-          </div>
+        <div className="iv-vh-evblock-body">
+          <EvidenceRowSection
+            label="PRE-INITIATIVE EVIDENCE"
+            sub="captured before the initiative existed"
+            forItems={invFor}
+            againstItems={invAgainst}
+            RowList={InvEvidenceRowList}
+            emptyWord="pre-initiative"
+          />
+          <EvidenceRowSection
+            label="POST-INITIATIVE EVIDENCE"
+            sub="captured after the initiative was created"
+            forItems={postFor}
+            againstItems={postAgainst}
+            RowList={PostEvidenceRowList}
+            rowListProps={{ iid }}
+            emptyWord="post-initiative"
+          />
+          <p className="iv-vh-shared-note">
+            A signal can back more than one hypothesis — those are tagged{" "}
+            <b>SHARED</b>. Unlinking recomputes confidence.
+          </p>
         </div>
       )}
     </div>
@@ -1283,38 +1279,9 @@ function HypDetail({
             fallback={h.rationale || h.investigation_relates}
           />
 
-          {/* INVESTIGATION EVIDENCE — correlation-style cards */}
-          {(invFor.length > 0 || invAgainst.length > 0) && (
-            <div className="iv-vh-section">
-              <div className="iv-vh-sec-lbl">INVESTIGATION EVIDENCE</div>
-              <p className="iv-vh-sec-muted iv-vh-sec-muted--tight">
-                Grounded cites from the investigation when this initiative was
-                created — not from live chat or meetings.
-              </p>
-              <div className="iv-vh-sec-count">
-                {invFor.length} supporting
-                {invAgainst.length > 0
-                  ? ` · ${invAgainst.length} against`
-                  : ""}
-              </div>
-              <div className="iv-vh-cors">
-                <InvestEvidenceCard
-                  items={invFor}
-                  kind="support"
-                  relates={h.investigation_relates || h.rationale}
-                  assessment={h.assessment || h.status}
-                  defaultOpen
-                />
-                <InvestEvidenceCard
-                  items={invAgainst}
-                  kind="against"
-                  relates={h.investigation_relates}
-                  assessment={h.assessment}
-                  defaultOpen={invAgainst.length > 0 && invFor.length === 0}
-                />
-              </div>
-            </div>
-          )}
+          {/* EVIDENCE — one collapsible block, Pre-/Post-initiative each with a Supporting/Counter toggle
+              over a flat row list (replaces the old stacked-card design to match the target UI). */}
+          <EvidenceBlock h={h} iid={iid} />
 
           {/* LIVE CORRELATIONS — post-create signals */}
           <div className="iv-vh-section">

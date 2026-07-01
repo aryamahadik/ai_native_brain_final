@@ -1,14 +1,18 @@
 'use client';
 
 import { Avatar as RealAvatar } from '@/lib/avatars';
-import { impactLabel } from '@/lib/measureGraph';
 
 function Icon({ id, size = 14 }) {
   return <svg className="lx-ic" width={size} height={size} aria-hidden="true"><use href={`#${id}`} /></svg>;
 }
 
+// Server-computed breakdowns (grounded in initiatives/launches.py): counts{all,improving,regressing,
+// awaiting,candidates}, byOwner[{key,name,avatar,count}], byImpact[{key,label,count}], byProduct[{name,count}].
 export default function LaunchesSubnav({
-  all,
+  counts,
+  byOwner = [],
+  byImpact = [],
+  byProduct = [],
   filters,
   onOutcome,
   onOwner,
@@ -16,18 +20,16 @@ export default function LaunchesSubnav({
   onProduct,
   onClear,
 }) {
-  const nGood = all.filter((x) => x.g.good).length;
-  const nBad = all.length - nGood;
-  const owners = [...new Set(all.map((x) => x.init.owner?.id || x.init.owner?.name).filter(Boolean))];
-  const products = [...new Set(all.map((x) => x.init.product_name).filter(Boolean))];
-  const impacts = ['high', 'medium', 'low'].filter((im) => all.some((x) => x.init.impact === im));
-
-  const ownerName = (key) => {
-    const hit = all.find((x) => (x.init.owner?.id || x.init.owner?.name) === key);
-    return hit?.init.owner?.name || key;
-  };
-
+  const c = counts || {};
   const activeFilters = filters.product !== 'all' || filters.owner !== 'all' || filters.impact !== 'all';
+
+  const OutcomeItem = ({ k, icon, label, n }) => (
+    <button type="button" className={`lx-subitem${filters.outcome === k ? ' lx-subitem--active' : ''}`} onClick={() => onOutcome(k)}>
+      <span className="lx-subitem-icon"><Icon id={icon} /></span>
+      <span className="lx-subitem-main"><span className="lx-subitem-t">{label}</span></span>
+      <span className={`lx-subitem-badge${filters.outcome === k ? ' lx-subitem-badge--accent' : ''}`}>{n || 0}</span>
+    </button>
+  );
 
   return (
     <aside className="lx-subnav">
@@ -37,78 +39,62 @@ export default function LaunchesSubnav({
       </div>
 
       <div className="lx-subnav-group">Outcome</div>
-      <button type="button" className={`lx-subitem${filters.outcome === 'all' ? ' lx-subitem--active' : ''}`} onClick={() => onOutcome('all')}>
-        <span className="lx-subitem-icon"><Icon id="i-trend-up" /></span>
-        <span className="lx-subitem-main"><span className="lx-subitem-t">All metrics</span></span>
-        <span className={`lx-subitem-badge${filters.outcome === 'all' ? ' lx-subitem-badge--accent' : ''}`}>{all.length}</span>
-      </button>
-      <button type="button" className={`lx-subitem${filters.outcome === 'good' ? ' lx-subitem--active' : ''}`} onClick={() => onOutcome('good')}>
-        <span className="lx-subitem-icon"><Icon id="i-up" /></span>
-        <span className="lx-subitem-main"><span className="lx-subitem-t">Improving</span></span>
-        <span className={`lx-subitem-badge${filters.outcome === 'good' ? ' lx-subitem-badge--accent' : ''}`}>{nGood}</span>
-      </button>
-      <button type="button" className={`lx-subitem${filters.outcome === 'bad' ? ' lx-subitem--active' : ''}`} onClick={() => onOutcome('bad')}>
-        <span className="lx-subitem-icon"><Icon id="i-down" /></span>
-        <span className="lx-subitem-main"><span className="lx-subitem-t">Regressing</span></span>
-        <span className={`lx-subitem-badge${filters.outcome === 'bad' ? ' lx-subitem-badge--accent' : ''}`}>{nBad}</span>
-      </button>
+      <OutcomeItem k="all" icon="i-trend-up" label="All metrics" n={c.all} />
+      <OutcomeItem k="good" icon="i-up" label="Improving" n={c.improving} />
+      <OutcomeItem k="bad" icon="i-down" label="Regressing" n={c.regressing} />
+      {c.awaiting > 0 && <OutcomeItem k="awaiting" icon="i-clock" label="Awaiting reading" n={c.awaiting} />}
+      {c.candidates > 0 && <OutcomeItem k="candidates" icon="i-target" label="Ready to track" n={c.candidates} />}
 
-      {owners.length > 0 && (
+      {byOwner.length > 0 && (
         <>
           <div className="lx-subnav-group">By owner</div>
-          {owners.map((o) => (
+          {byOwner.map((o) => (
             <button
-              key={o}
+              key={o.key}
               type="button"
-              className={`lx-subitem${filters.owner === o ? ' lx-subitem--active' : ''}`}
-              onClick={() => onOwner(o)}
+              className={`lx-subitem${filters.owner === o.key ? ' lx-subitem--active' : ''}`}
+              onClick={() => onOwner(o.key)}
             >
               <span className="lx-subitem-visual">
-                <RealAvatar id={all.find((x) => (x.init.owner?.id || x.init.owner?.name) === o)?.init.owner?.avatar} seed={ownerName(o)} size={20} rounded style={{ borderRadius: '50%' }} />
+                <RealAvatar id={o.avatar} seed={o.name} size={20} rounded style={{ borderRadius: '50%' }} />
               </span>
-              <span className="lx-subitem-main"><span className="lx-subitem-t">{ownerName(o)}</span></span>
-              <span className={`lx-subitem-badge${filters.owner === o ? ' lx-subitem-badge--accent' : ''}`}>
-                {all.filter((x) => (x.init.owner?.id || x.init.owner?.name) === o).length}
-              </span>
+              <span className="lx-subitem-main"><span className="lx-subitem-t">{o.name}</span></span>
+              <span className={`lx-subitem-badge${filters.owner === o.key ? ' lx-subitem-badge--accent' : ''}`}>{o.count}</span>
             </button>
           ))}
         </>
       )}
 
-      {impacts.length > 0 && (
+      {byImpact.length > 0 && (
         <>
           <div className="lx-subnav-group">By impact</div>
-          {impacts.map((im) => (
+          {byImpact.map((im) => (
             <button
-              key={im}
+              key={im.key}
               type="button"
-              className={`lx-subitem${filters.impact === im ? ' lx-subitem--active' : ''}`}
-              onClick={() => onImpact(im)}
+              className={`lx-subitem${filters.impact === im.key ? ' lx-subitem--active' : ''}`}
+              onClick={() => onImpact(im.key)}
             >
               <span className="lx-subitem-icon"><Icon id="i-target" /></span>
-              <span className="lx-subitem-main"><span className="lx-subitem-t">{impactLabel(im)}</span></span>
-              <span className={`lx-subitem-badge${filters.impact === im ? ' lx-subitem-badge--accent' : ''}`}>
-                {all.filter((x) => x.init.impact === im).length}
-              </span>
+              <span className="lx-subitem-main"><span className="lx-subitem-t">{im.label}</span></span>
+              <span className={`lx-subitem-badge${filters.impact === im.key ? ' lx-subitem-badge--accent' : ''}`}>{im.count}</span>
             </button>
           ))}
         </>
       )}
 
-      {products.length > 0 && (
+      {byProduct.length > 0 && (
         <>
           <div className="lx-subnav-group">By product</div>
-          {products.map((p) => (
+          {byProduct.map((p) => (
             <button
-              key={p}
+              key={p.name}
               type="button"
-              className={`lx-subitem${filters.product === p ? ' lx-subitem--active' : ''}`}
-              onClick={() => onProduct(p)}
+              className={`lx-subitem${filters.product === p.name ? ' lx-subitem--active' : ''}`}
+              onClick={() => onProduct(p.name)}
             >
-              <span className="lx-subitem-main"><span className="lx-subitem-t">{p}</span></span>
-              <span className={`lx-subitem-badge${filters.product === p ? ' lx-subitem-badge--accent' : ''}`}>
-                {all.filter((x) => x.init.product_name === p).length}
-              </span>
+              <span className="lx-subitem-main"><span className="lx-subitem-t">{p.name}</span></span>
+              <span className={`lx-subitem-badge${filters.product === p.name ? ' lx-subitem-badge--accent' : ''}`}>{p.count}</span>
             </button>
           ))}
         </>

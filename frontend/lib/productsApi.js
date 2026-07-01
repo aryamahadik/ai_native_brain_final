@@ -53,10 +53,19 @@ export async function setProductIntegration(id, slug, status) {
   return data.product;
 }
 
+// Replace the product's whole workflow set (the Settings → Workflows editor).
+export async function setProductWorkflows(id, workflows) {
+  const data = await call(`/api/products/${encodeURIComponent(id)}/workflows`, {
+    method: 'POST', body: { workflows },
+  });
+  if (!data?.ok || !data.product) throw new Error(data?.error || 'Could not save workflows');
+  return data.product;
+}
+
 export async function deleteProduct(id) {
   const data = await call(`/api/products/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!data?.ok) throw new Error(data?.error || 'Could not delete the product');
   return true;
 }
 
-export default { listProducts, createProduct, updateProduct, setProductIntegration, deleteProduct };
+export default { listProducts, createProduct, updateProduct, setProductIntegration, setProductWorkflows, deleteProduct };

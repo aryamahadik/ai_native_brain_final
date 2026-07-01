@@ -62,6 +62,8 @@ def build_render_model(tasks, meta, target_day=None):
     """→ {window_days, today_day, target_day, at_risk_count, weekend_days, festival_days,
     rows:[{id,ref,human_id,name,flow,status,assignee,dev_hours,left_day,segs:[[kind,span]],
     base_day,end_day,at_risk,blocked_by,position}]}. Pure. Row shape UNCHANGED — no new fields."""
+    meta = meta or {}          # Act not started yet → get_meta returns None; an empty meta yields an empty
+    tasks = tasks or []        # (today-anchored) frame instead of crashing the cockpit with None.get(...).
     box_start = _next_working_start(_parse((meta.get("timebox") or {}).get("start")) or _now_dt())
     base_date = box_start.replace(hour=0, minute=0, second=0, microsecond=0)
 

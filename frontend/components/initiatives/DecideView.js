@@ -10,7 +10,7 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getSolutions, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
+import { getSolutions, getHypotheses, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 
@@ -49,6 +49,7 @@ const G = {
   star: <path d="M12 3l2.4 7.4H22l-6.2 4.5 2.4 7.3L12 17.8l-6.2 4.4 2.4-7.3L2 10.4h7.6z" strokeLinejoin="round" />,
   plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
   dot: <circle cx="12" cy="12" r="3.2" />,
+  layers: <path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" strokeLinecap="round" strokeLinejoin="round" />,
 };
 function Ic({ k, size = 14, fill = false }) {
   return (
@@ -158,7 +159,79 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
   );
 }
 
-function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept }) {
+// ── Alignment panel — every hypothesis this solution is scored against (server-computed embedding-cosine
+// fit, sol.hyp_fit), the best fit highlighted, sorted anchored-first so the PM can see at a glance whether
+// a solution actually addresses the ANCHORED hypothesis (not just whichever one it fits best). ──────────
+function HypAlignPanel({ sol, hyps, filter, onSetFilter }) {
+  const fitById = {};
+  for (const f of (sol.hyp_fit || [])) fitById[f.id] = f.score;
+  let topConfId = null, topConf = -1;
+  for (const h of hyps) {
+    const pct = h.confidence_pct != null ? h.confidence_pct : -1;
+    if (pct > topConf) { topConf = pct; topConfId = h.id; }
+  }
+  let list = hyps.filter((h) => fitById[h.id] != null);
+  if (filter === 'anchored') list = list.filter((h) => h.anchored);
+  list = [...list].sort((a, b) => {
+    if (!!b.anchored !== !!a.anchored) return (b.anchored ? 1 : 0) - (a.anchored ? 1 : 0);
+    return (fitById[b.id] || 0) - (fitById[a.id] || 0);
+  });
+  const anchoredCount = hyps.filter((h) => h.anchored).length;
+
+  return (
+    <div className="iv-dec-align">
+      <div className="iv-dec-align-head">
+        <div className="iv-dec-align-head-l">
+          <span className="iv-dec-block-eyebrow">Hypothesis alignment</span>
+          <span className="iv-dec-align-sub">Every hypothesis this solution is scored against — the best fit is highlighted.</span>
+        </div>
+        <span className="iv-clsfilter">
+          <button type="button" className={`iv-clsfilter-btn${filter === 'all' ? ' on' : ''}`}
+            onClick={() => onSetFilter('all')}>All</button>
+          <button type="button" className={`iv-clsfilter-btn${filter === 'anchored' ? ' on' : ''}`}
+            onClick={() => onSetFilter('anchored')} disabled={!anchoredCount}>Anchored only</button>
+        </span>
+      </div>
+      {list.length === 0 ? (
+        <p className="iv-dec-faint" style={{ margin: 0 }}>
+          {filter === 'anchored'
+            ? 'No anchored hypothesis to show — switch the filter to "All".'
+            : 'No hypotheses scored against this solution yet.'}
+        </p>
+      ) : (
+        <div className="iv-dec-align-list">
+          {list.map((h) => {
+            const aligned = sol.best_fit_hyp_id != null && h.id === sol.best_fit_hyp_id;
+            const score = fitById[h.id];
+            return (
+              <div key={h.id} className={`iv-dec-align-card${aligned ? ' iv-dec-align-card--best' : ''}`}>
+                <div className="iv-dec-align-card-top">
+                  <span className="iv-dec-align-tags">
+                    <span className={`iv-dec-chip${h.anchored ? ' iv-dec-chip--accent' : ''}`}>
+                      {h.anchored ? `ANCHORED · ${h.human_id || h.id}` : (h.human_id || h.id)}
+                    </span>
+                    {h.id === topConfId && <span className="iv-dec-chip iv-dec-chip--ok">TOP CONFIDENCE</span>}
+                    {aligned && <span className="iv-dec-chip iv-dec-chip--active">BEST FIT</span>}
+                  </span>
+                  <span className="iv-dec-align-score">{score != null ? score.toFixed(2) : '—'}</span>
+                </div>
+                <div className="iv-dec-align-card-t">{h.statement}</div>
+                {h.rationale && (
+                  <p className="iv-dec-align-card-r">
+                    {aligned && <b className="iv-dec-align-strong">This solution best fits this hypothesis. </b>}
+                    {h.rationale}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter }) {
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   const effort = deriveEffort(sol);
@@ -203,6 +276,12 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
             {totalReview} to review <Ic k="chev" size={13} />
           </button>
         )}
+        {hyps.length > 0 && (
+          <button type="button" className={`iv-btn iv-btn--sm iv-dec-align-btn${alignOpen ? ' open' : ''}`}
+            onClick={(e) => { e.stopPropagation(); onToggleAlign(); }}>
+            <Ic k="layers" size={13} /> Alignment <Ic k="chev" size={13} />
+          </button>
+        )}
         <span className="iv-dec-hyprow-chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }} aria-label="Open solution detail">
           <Ic k="chevR" size={16} />
@@ -228,6 +307,11 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
                 canAccept={canAccept} />
             ))}
           </div>
+        </div>
+      )}
+      {alignOpen && hyps.length > 0 && (
+        <div className="iv-dec-sol-sigs">
+          <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} />
         </div>
       )}
     </div>
@@ -474,6 +558,10 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
   const [busyId, setBusyId] = useState(null);
   const [addBusyId, setAddBusyId] = useState(null);
   const [moveBusyId, setMoveBusyId] = useState(null);
+  // Alignment panel — "which hypothesis does this solution best fit" (beside "N to review").
+  const [hyps, setHyps] = useState([]);
+  const [openAlign, setOpenAlign] = useState({});
+  const [alignFilter, setAlignFilter] = useState('all'); // 'all' | 'anchored' — one shared filter for every row
   const mounted = useRef(true);
   // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
   // which would otherwise drop the select's setData on the re-mount).
@@ -489,6 +577,15 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
   }, [iid]);
 
   useEffect(() => load(), [load]);
+
+  // Hypotheses for the Alignment panel — a best-effort side fetch (Decide still works if this fails).
+  useEffect(() => {
+    let live = true;
+    getHypotheses(iid)
+      .then((d) => { if (live && mounted.current) setHyps((d && d.hypotheses) || []); })
+      .catch(() => { /* Alignment button just won't show without hypotheses */ });
+    return () => { live = false; };
+  }, [iid]);
 
   // push ONE attached signal/cluster into the Act phase as its own task (the per-attachment "Add to Act" button)
   const addSignalToAct = async (sol, a) => {
@@ -669,7 +766,12 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
                   onReject={(a) => deleteAtt(s, a)}
                   acceptBusySig={addBusyId}
                   attBusy={attBusy}
-                  canAccept={!!s.is_current} />
+                  canAccept={!!s.is_current}
+                  hyps={hyps}
+                  alignOpen={!!openAlign[s.id]}
+                  onToggleAlign={() => setOpenAlign((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                  alignFilter={alignFilter}
+                  onSetAlignFilter={setAlignFilter} />
               ))}
             </div>
           ) : (

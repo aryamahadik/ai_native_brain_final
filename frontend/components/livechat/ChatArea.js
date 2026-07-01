@@ -1,30 +1,48 @@
 'use client';
-import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import MessageItem from './MessageItem';
 import Composer from './Composer';
-import { groupMessages, dayKey, fmtDayDivider, Avatar, roomPeerId } from './util';
-import { listPins, searchMessages } from '@/lib/livechatApi';
+import { groupMessages, dayKey, fmtDayDivider, fmtShort, Avatar, ChannelTile, roomPeerId } from './util';
+import { searchMessages } from '@/lib/livechatApi';
 import Icon from './icons';
 
 export default function ChatArea({
   view, messages, me, rosterMap, presence, isAdmin, typingUsers = [], e2eeMap = {},
-  roster, channels, initiatives = [], hasMore, loadingMore, lastReadSeq = 0,
+  roster, channels, initiatives = [], hasMore, loadingMore, newFromSeq = 0,
   onSend, onTyping, onReact, onUnreact, onEdit, onDelete, onPin, onForward,
-  onLoadMore, onOpenImage, onOpenProfile, onToggleMembers, membersOpen, onJumpTo,
+  onLoadMore, onOpenImage, onOpenProfile, onToggleRail, railOpen, onJumpTo,
 }) {
   const scrollRef = useRef(null);
+  const searchRef = useRef(null);
   const [replyTo, setReplyTo] = useState(null);
-  const [pins, setPins] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
-  const [searchRes, setSearchRes] = useState(null);
+  const [serverHits, setServerHits] = useState([]);   // full-history matches beyond the loaded page
   const prevFirst = useRef(null);
   const prevLen = useRef(0);
   const prevScrollH = useRef(0);
   const atBottom = useRef(true);
 
   const scope = view.kind === 'room' ? 'room' : 'channel';
+  const isDM = view.kind === 'room';
+  const title = view.title || '';
 
-  useEffect(() => { setReplyTo(null); setPins(null); setSearchRes(null); setSearchQ(''); }, [view.id]);
+  useEffect(() => { setReplyTo(null); setSearchOpen(false); setSearchQ(''); setServerHits([]); }, [view.id]);
+  useEffect(() => { if (searchOpen && searchRef.current) searchRef.current.focus(); }, [searchOpen]);
+
+  // full-history search: the local pass covers the loaded page (and is the only way E2EE messages
+  // are findable); the server pass (debounced) brings in older matches beyond the loaded window
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (!searchOpen || !q) { setServerHits([]); return undefined; }
+    let alive = true;
+    const t = setTimeout(() => {
+      searchMessages(view.kind === 'room' ? 'room' : 'channel', view.id, q)
+        .then((res) => { if (alive) setServerHits(res || []); })
+        .catch(() => { if (alive) setServerHits([]); });
+    }, 260);
+    return () => { alive = false; clearTimeout(t); };
+  }, [searchOpen, searchQ, view.id, view.kind]);
 
   // scroll management: keep bottom on append if already at bottom; preserve position on prepend
   useLayoutEffect(() => {
@@ -35,7 +53,6 @@ export default function ChatArea({
     const prepended = grew && prevFirst.current && first !== prevFirst.current
       && messages.some((m) => m.id === prevFirst.current) && messages[0].id !== prevFirst.current;
     if (prepended) {
-      // restore position so the viewport doesn't jump when older messages load on top
       el.scrollTop = el.scrollHeight - prevScrollH.current;
     } else if (atBottom.current) {
       el.scrollTop = el.scrollHeight;
@@ -55,20 +72,18 @@ export default function ChatArea({
     }
   };
 
-  const openPins = async () => {
-    if (pins) { setPins(null); return; }
-    try { setPins(await listPins(scope, view.id)); } catch { setPins([]); }
+  // visible plain text of a message (for the in-thread search filter)
+  const visibleText = (m) => {
+    if (m.deleted) return '';
+    if (m.e2ee) return e2eeMap[m.id] || '';
+    return m.content || '';
   };
-  const doSearch = async (q) => {
-    setSearchQ(q);
-    if (!q.trim()) { setSearchRes(null); return; }
-    try { setSearchRes(await searchMessages(scope, view.id, q)); } catch { setSearchRes([]); }
-  };
+  const q = searchQ.trim().toLowerCase();
+  const searching = searchOpen && q.length > 0;
 
   const grouped = groupMessages(messages);
   const msgById = {};
   for (const mm of messages) msgById[mm.id] = mm;
-  // Resolve a message's reply target → a small preview {author, avatar, text} for the reply line.
   const replyPreview = (m) => {
     if (!m.reply_to) return null;
     const rt = msgById[m.reply_to];
@@ -83,85 +98,131 @@ export default function ChatArea({
     }
     return { author: rt.author_name || ru.name || 'Someone', authorId: rt.author_id, avatar: ru.avatar || rt.author_avatar, text: text.slice(0, 160) };
   };
+
+  let matchCount = 0;
   let dividerShown = false;
   const rows = [];
   let lastDay = null;
+  if (searching) {
+    // merge loaded-page matches (covers E2EE) with full-history server hits, deduped by id
+    const seen = new Set();
+    const merged = [];
+    grouped.forEach((m) => {
+      if (m.kind === 'system' || !visibleText(m).toLowerCase().includes(q)) return;
+      seen.add(m.id); merged.push(m);
+    });
+    (serverHits || []).forEach((m) => { if (!seen.has(m.id)) { seen.add(m.id); merged.push(m); } });
+    merged.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    merged.forEach((m) => {
+      matchCount += 1;
+      rows.push({ type: 'msg', key: m.id, msg: { ...m, _grouped: false } });
+    });
+  }
   grouped.forEach((m) => {
+    if (searching) return;
     const dk = dayKey(m.created_at);
     if (dk !== lastDay) { rows.push({ type: 'day', key: 'd' + m.id, label: fmtDayDivider(m.created_at) }); lastDay = dk; m._grouped = false; }
-    if (!dividerShown && lastReadSeq > 0 && (m.seq || 0) > lastReadSeq && m.author_id !== me) {
+    if (!dividerShown && newFromSeq > 0 && (m.seq || 0) >= newFromSeq && m.author_id !== me) {
       rows.push({ type: 'new', key: 'n' + m.id }); dividerShown = true; m._grouped = false;
     }
     rows.push({ type: 'msg', key: m.id, msg: m });
   });
 
-  const title = view.title || '';
-  const isDM = view.kind === 'room';
+  // header presence + facepile
+  const memberIds = isDM
+    ? (view.room.member_ids || [])
+    : (view.channel && view.channel.is_private ? (view.channel.member_ids || []) : (roster || []).map((r) => r.id));
+  const members = memberIds.map((id) => rosterMap[id]).filter(Boolean);
+  const onlineCount = members.filter((u) => (presence[u.id] || 'offline') !== 'offline').length;
+  const peer = isDM ? roomPeerId(view.room, me) : null;
+  const peerStatus = peer ? (presence[peer] || 'offline') : null;
+  const isGroup = isDM && view.room && view.room.kind === 'group';
+
+  const headStatus = !isDM
+    ? <span className="lca-status"><span className="lcr-pres lcr-pres--online" />{onlineCount} online</span>
+    : isGroup
+      ? <span className="lca-status">{members.length} people</span>
+      : <span className="lca-status"><span className={`lcr-pres lcr-pres--${peerStatus}`} />{peerStatus === 'dnd' ? 'do not disturb' : peerStatus}</span>;
+
+  const createdLabel = fmtShort((isDM ? view.room.created_at : view.channel && view.channel.created_at) || '');
 
   return (
     <div className="lc-chat">
-      <div className="lc-header">
-        {!isDM && <Icon name={view.channel && view.channel.is_private ? 'lock' : view.channel && view.channel.kind === 'announcement' ? 'megaphone' : 'hash'} size={22} className="lc-h-hash" />}
-        {isDM && (() => { const peer = roomPeerId(view.room, me); const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} avatar={pu.avatar} seed={pu.email || title} size={26} group={view.room && view.room.kind === 'group'} />; })()}
-        <span className="lc-h-title">{title}</span>
-        {view.topic && <span className="lc-h-topic">{view.topic}</span>}
+      <div className="lca-head">
+        {isDM
+          ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} avatar={pu.avatar} seed={pu.email || title} size={26} group={isGroup} />; })()
+          : <ChannelTile channel={view.channel} size={26} />}
+        <button className="lca-title" title={railOpen ? 'Hide details' : 'Show details'} onClick={onToggleRail}>
+          <span className="lca-title-text">{title}</span>
+          <Icon name="chevron" size={13} className={railOpen ? 'lca-title-chev lca-title-chev--open' : 'lca-title-chev'} />
+        </button>
+        {headStatus}
         {view.room && view.room.e2ee && <span className="lc-e2ee-badge" title="End-to-end encrypted"><Icon name="lock" size={13} /> E2EE</span>}
-        <div className="lc-h-actions">
-          <div className="lc-h-searchwrap">
-            <Icon name="search" size={15} className="lc-h-searchic" />
-            <input className="lc-h-search" placeholder="Search" value={searchQ} onChange={(e) => doSearch(e.target.value)} />
-          </div>
-          <button className={`lc-icon-btn ${pins ? 'lc-active' : ''}`} title="Pinned messages" onClick={openPins}><Icon name="pin" size={19} /></button>
-          {!isDM && <button className={`lc-icon-btn ${membersOpen ? 'lc-active' : ''}`} title="Members" onClick={onToggleMembers}><Icon name="members" size={19} /></button>}
-        </div>
-
-        {pins && (
-          <div className="lc-popover">
-            <div className="lc-popover-head">Pinned Messages <button className="lc-icon-btn" onClick={() => setPins(null)}><Icon name="x" size={16} /></button></div>
-            <div className="lc-popover-body">
-              {!pins.length && <div className="lc-picker-note">No pinned messages yet.</div>}
-              {pins.map((p) => (
-                <div className="lc-pin-card" key={p.id}>
-                  <div className="lc-pin-meta"><b style={{ color: 'var(--ink-2)' }}>{p.author_name}</b><button className="lc-link" onClick={() => { onJumpTo && onJumpTo(p.id); setPins(null); }}>Jump</button></div>
-                  <div style={{ fontSize: 14, color: 'var(--ink-2)' }}>{p.content || (p.gif ? '🖼️ GIF' : p.sticker ? '🏷️ Sticker' : '📎 attachment')}</div>
-                </div>
-              ))}
-            </div>
-          </div>
+        <span style={{ flex: 1 }} />
+        {!isDM && members.length > 1 && (
+          <span className="lca-faces" title={`${onlineCount} online`}>
+            {members.slice(0, 5).map((u) => (
+              <span key={u.id} className="lca-face">
+                <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={22} />
+              </span>
+            ))}
+          </span>
         )}
-        {searchRes && (
-          <div className="lc-popover">
-            <div className="lc-popover-head">{searchRes.length} result{searchRes.length === 1 ? '' : 's'} <button className="lc-icon-btn" onClick={() => { setSearchRes(null); setSearchQ(''); }}><Icon name="x" size={16} /></button></div>
-            <div className="lc-popover-body">
-              {!searchRes.length && <div className="lc-picker-note">No messages found.</div>}
-              {searchRes.map((p) => (
-                <div className="lc-pin-card" key={p.id}>
-                  <div className="lc-pin-meta"><b style={{ color: 'var(--ink-2)' }}>{p.author_name}</b><button className="lc-link" onClick={() => { onJumpTo && onJumpTo(p.id); setSearchRes(null); }}>Jump</button></div>
-                  <div style={{ fontSize: 14, color: 'var(--ink-2)' }}>{p.content}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        <button className={`lcn-icon-btn ${searchOpen ? 'lcn-on' : ''}`} title="Search this conversation"
+          onClick={() => { setSearchOpen((s) => !s); setSearchQ(''); }}>
+          <Icon name="search" size={16} />
+        </button>
+        <button className={`lcn-icon-btn ${railOpen ? 'lcn-on' : ''}`} title="Conversation details" onClick={onToggleRail}>
+          <Icon name="members" size={17} />
+        </button>
       </div>
+
+      {searchOpen && (
+        <div className="lca-search">
+          <span className="lca-search-ic"><Icon name="search" size={14} /></span>
+          <input ref={searchRef} className="lca-search-in" placeholder="Search this conversation…"
+            value={searchQ} onChange={(e) => setSearchQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') { setSearchOpen(false); setSearchQ(''); } }} />
+          <span className="lca-search-count">{searching ? `${matchCount} result${matchCount === 1 ? '' : 's'}` : ''}</span>
+          <button className="lcn-icon-btn" title="Close search" onClick={() => { setSearchOpen(false); setSearchQ(''); }}>
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      )}
 
       <div className="lc-messages" ref={scrollRef} onScroll={onScroll}>
         {loadingMore && <div style={{ textAlign: 'center', padding: 8 }}><div className="lc-spinner" style={{ margin: '0 auto' }} /></div>}
-        {!hasMore && (
-          <div className="lc-welcome">
-            <div className="lc-welcome-hash">{isDM ? '💬' : '#'}</div>
-            <h2>{isDM ? title : `Welcome to #${title}`}</h2>
-            <p>{isDM ? 'This is the beginning of your conversation.' : (view.topic || `This is the start of the #${title} channel.`)}</p>
+        {!hasMore && !searching && (
+          <div className="lca-intro">
+            {isDM
+              ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} avatar={pu.avatar} seed={pu.email || title} size={44} group={isGroup} />; })()
+              : <ChannelTile channel={view.channel} size={44} />}
+            <h3 className="lca-intro-t">{isDM ? title : `# ${title}`}</h3>
+            <p className="lca-intro-p">{isDM
+              ? (isGroup ? 'The start of your group conversation.' : `This is the beginning of your conversation with ${title}.`)
+              : (view.topic || 'The start of your conversation. Captured signals and chatter live here.')}</p>
+            {!isDM && members.length > 0 && (
+              <div className="lca-intro-meta">
+                <span className="lca-faces">
+                  {members.slice(0, 4).map((u) => (
+                    <span key={u.id} className="lca-face"><Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={18} /></span>
+                  ))}
+                </span>
+                <span className="lca-intro-sub">{members.length} member{members.length === 1 ? '' : 's'}{createdLabel ? ` · created ${createdLabel}` : ''}</span>
+              </div>
+            )}
           </div>
         )}
+        {searching && !rows.length && <div className="lcr-empty" style={{ padding: 28 }}>No messages match “{searchQ.trim()}”.</div>}
         {rows.map((r) => {
           if (r.type === 'day') return <div className="lc-divider" key={r.key}>{r.label}</div>;
-          if (r.type === 'new') return <div className="lc-divider lc-divider--new" key={r.key}>NEW MESSAGES</div>;
+          if (r.type === 'new') return <div className="lc-divider lc-divider--new" key={r.key}>New</div>;
           const m = r.msg;
           return (
             <div key={r.key} id={`lcmsg-${m.id}`}>
               <MessageItem msg={m} grouped={m._grouped} me={me} rosterMap={rosterMap} isAdmin={isAdmin}
                 decrypted={m.e2ee ? e2eeMap[m.id] : undefined} replyPreview={replyPreview(m)}
+                highlight={searching ? searchQ.trim() : ''}
                 onReact={onReact} onUnreact={onUnreact} onReply={setReplyTo} onEdit={onEdit}
                 onDelete={onDelete} onPin={onPin} onForward={onForward} onJumpTo={onJumpTo}
                 onOpenImage={onOpenImage} onOpenProfile={onOpenProfile} />
@@ -173,8 +234,13 @@ export default function ChatArea({
       <div className="lc-typing">
         {typingUsers.length > 0 && (
           <>
+            {typingUsers[0] && typingUsers[0].id && (
+              <Avatar name={typingUsers[0].name} id={typingUsers[0].id}
+                avatar={(rosterMap[typingUsers[0].id] || {}).avatar}
+                seed={(rosterMap[typingUsers[0].id] || {}).email || typingUsers[0].name} size={18} />
+            )}
+            <span>{typingText(typingUsers.map((t) => (t.name || '').split(' ')[0]))}</span>
             <span className="lc-typing-dots"><span /><span /><span /></span>
-            <span>{typingText(typingUsers)}</span>
           </>
         )}
       </div>
@@ -199,8 +265,8 @@ export default function ChatArea({
 }
 
 function typingText(names) {
-  if (names.length === 1) return `${names[0]} is typing…`;
-  if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
-  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]} are typing…`;
-  return 'Several people are typing…';
+  if (names.length === 1) return `${names[0]} is typing`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are typing`;
+  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]} are typing`;
+  return 'Several people are typing';
 }

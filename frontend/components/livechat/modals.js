@@ -16,13 +16,14 @@ function Scrim({ children, onClose }) {
 export function CreateChannelModal({ roster = [], categories = [], me, onCreate, onClose }) {
   const [name, setName] = useState('');
   const [topic, setTopic] = useState('');
+  const [photo, setPhoto] = useState('');
   const [priv, setPriv] = useState(false);
   const [categoryId, setCategoryId] = useState(categories[0] ? categories[0].id : '');
   const [members, setMembers] = useState(new Set());
   const toggle = (id) => setMembers((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const submit = () => {
     if (!name.trim()) return;
-    onCreate({ name: name.trim(), topic: topic.trim(), is_private: priv, category_id: categoryId,
+    onCreate({ name: name.trim(), topic: topic.trim(), photo: photo.trim(), is_private: priv, category_id: categoryId,
       member_ids: priv ? Array.from(members) : [] });
   };
   return (
@@ -38,6 +39,9 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
           </div>
           <div className="lc-field"><label>Topic (optional)</label>
             <input className="lc-input" placeholder="What's this channel about?" value={topic} onChange={(e) => setTopic(e.target.value)} />
+          </div>
+          <div className="lc-field"><label>Photo URL (optional)</label>
+            <input className="lc-input" placeholder="https://… shown on the channel row and details" value={photo} onChange={(e) => setPhoto(e.target.value)} />
           </div>
           {categories.length > 0 && (
             <div className="lc-field"><label>Category</label>

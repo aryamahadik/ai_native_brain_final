@@ -36,3 +36,5 @@ from .store import (  # noqa: F401
     add_measure_snapshot,
 )
 from . import files  # noqa: F401 — per-initiative attached files stored as Notion-like pages
+from . import launches  # noqa: F401 — DELIVERY → Launches aggregation (post-ship outcome metrics)
+from .launches import build_launches  # noqa: F401

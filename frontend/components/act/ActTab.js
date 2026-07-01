@@ -32,7 +32,7 @@ function matchTop(t, tasks, f) {
   return true;
 }
 
-export default function ActTab({ data, members = [], onInitiativeUpdated }) {
+export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null }) {
   const iid = data.id;
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
@@ -42,6 +42,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
   const [filter, setFilter] = useState({});
   const [computing, setComputing] = useState(false);
   const mounted = useRef(true);
+  const openedTaskRef = useRef(null);   // deep-link: open a specific task's drawer once (My tasks → Act)
 
   const load = useCallback(async () => {
     try { const c = await api.getCockpit(iid); if (mounted.current) setCock(c); }
@@ -60,6 +61,14 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
     const id = setTimeout(() => { if (mounted.current) load(); }, 5000);
     return () => clearTimeout(id);
   }, [cock?.tasks, load]);
+  // deep-link from "My tasks": once the cockpit has loaded this task, open its drawer (only once).
+  useEffect(() => {
+    if (!selectedTaskId || !cock || openedTaskRef.current === selectedTaskId) return;
+    if ((cock.tasks || []).some((t) => t.id === selectedTaskId)) {
+      setOpen(selectedTaskId);
+      openedTaskRef.current = selectedTaskId;
+    }
+  }, [selectedTaskId, cock]);   // eslint-disable-line
 
   const tasks = cock?.tasks || [];
   const filtered = useMemo(() => {
@@ -116,6 +125,10 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
 
       <CockpitStrip rl={rl} g={g} computing={computing} onShip={launch} />
 
+      {sel ? (
+        <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} onClose={() => setOpen(null)}
+          onChanged={(closed) => { if (closed) setOpen(null); load(); }} />
+      ) : (
       <div className="act-cockpit act-cockpit--full">
         <div className="act-main">
           <div className="act-toolbar">
@@ -153,8 +166,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated }) {
         </div>
       </div>
 
-      {sel && <TaskDrawer task={sel} tasks={tasks} members={members} onClose={() => setOpen(null)}
-        onChanged={(closed) => { if (closed) setOpen(null); load(); }} />}
+      )}
     </div>
   );
 }

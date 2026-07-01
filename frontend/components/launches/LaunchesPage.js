@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { listInitiatives } from '@/lib/initiativesApi';
-import { buildMeasureGraph, impactLabel, ownerKey } from '@/lib/measureGraph';
+import { getLaunches } from '@/lib/launchesApi';
+import { lockMeasure, takeMeasureReading } from '@/lib/initiativesApi';
+import { toast } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import LaunchesSubnav from './LaunchesSubnav';
 import MeasureGraphCard from './MeasureGraphCard';
@@ -12,58 +13,76 @@ function Icon({ id, size = 14 }) {
   return <svg className="lx-ic" width={size} height={size} aria-hidden="true"><use href={`#${id}`} /></svg>;
 }
 
+const IMPACT_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
+
 export default function LaunchesPage({ onOpenInitiative }) {
-  const [items, setItems] = useState(null);
+  const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [busyId, setBusyId] = useState(null);
   const [filters, setFilters] = useState({ outcome: 'all', product: 'all', owner: 'all', impact: 'all' });
 
-  const load = useCallback(() => {
-    setError(null);
-    listInitiatives()
-      .then((r) => setItems(r.items || []))
-      .catch((e) => {
-        setItems([]);
-        setError(e.message || 'Could not load initiatives');
-      });
+  const load = useCallback((silent = false) => {
+    if (!silent) { setData(null); setError(null); }
+    return getLaunches()
+      .then((r) => { setData(r); setError(null); })
+      .catch((e) => { setData((d) => d || { metrics: [], candidates: [], counts: {}, by_owner: [], by_impact: [], by_product: [], initiative_count: 0 }); setError(e.message || 'Could not load launches'); });
   }, []);
 
-  useEffect(() => {
-    setItems(null);
-    load();
+  useEffect(() => { load(); }, [load]);
+
+  const metrics = data?.metrics || [];
+  const candidates = data?.candidates || [];
+  const counts = data?.counts || { all: 0, improving: 0, regressing: 0, awaiting: 0, candidates: 0 };
+
+  const matchFacet = useCallback((m) => {
+    if (filters.product !== 'all' && m.product_name !== filters.product) return false;
+    if (filters.owner !== 'all' && (m.owner?.id || '') !== filters.owner) return false;
+    if (filters.impact !== 'all' && m.impact !== filters.impact) return false;
+    return true;
+  }, [filters]);
+
+  // The main grid depends on the outcome lane; candidates get their own lane / trailing strip.
+  const shownTracked = useMemo(() => metrics.filter((m) => {
+    if (!matchFacet(m)) return false;
+    if (filters.outcome === 'good') return m.good === true;
+    if (filters.outcome === 'bad') return m.good === false;
+    if (filters.outcome === 'awaiting') return m.good === null || m.good === undefined;
+    return true; // 'all'
+  }), [metrics, filters.outcome, matchFacet]);
+
+  const shownCandidates = useMemo(() => candidates.filter(matchFacet), [candidates, matchFacet]);
+
+  const toInit = (m) => ({
+    id: m.initiative_id, name: m.initiative_name, human_id: m.human_id,
+    product_name: m.product_name, impact: m.impact, owner: m.owner,
+  });
+
+  const doLock = useCallback((m) => {
+    setBusyId(m.initiative_id);
+    lockMeasure(m.initiative_id)
+      .then(() => { toast(`Now tracking “${m.label}”`, { type: 'success' }); return load(true); })
+      .catch((e) => toast(e.message || 'Could not lock the metric', { type: 'error' }))
+      .finally(() => setBusyId(null));
   }, [load]);
 
-  const all = useMemo(() => {
-    if (!items) return [];
-    return items
-      .filter((it) => !it.archived)
-      .map((init) => {
-        const g = buildMeasureGraph(init);
-        return g ? { g, init } : null;
-      })
-      .filter(Boolean);
-  }, [items]);
-
-  const shown = useMemo(() => all.filter((x) => {
-    if (filters.outcome === 'good' && !x.g.good) return false;
-    if (filters.outcome === 'bad' && x.g.good) return false;
-    if (filters.product !== 'all' && x.init.product_name !== filters.product) return false;
-    if (filters.owner !== 'all' && ownerKey(x.init) !== filters.owner) return false;
-    if (filters.impact !== 'all' && x.init.impact !== filters.impact) return false;
-    return true;
-  }), [all, filters]);
-
-  const initCount = useMemo(() => new Set(all.map((x) => x.init.id)).size, [all]);
-  const nBad = all.filter((x) => !x.g.good).length;
+  const doRead = useCallback((m) => {
+    setBusyId(m.initiative_id);
+    toast(`Measuring “${m.label}” over the current window…`);
+    takeMeasureReading(m.initiative_id, { current: true })
+      .then((r) => { toast(`Reading recorded · ${r?.reading?.value_display ?? ''}`.trim(), { type: 'success' }); return load(true); })
+      .catch((e) => toast(e.message || 'Could not take a reading', { type: 'error' }))
+      .finally(() => setBusyId(null));
+  }, [load]);
 
   const ctxChips = [];
   if (filters.product !== 'all') ctxChips.push({ kind: 'product', label: filters.product });
   if (filters.owner !== 'all') {
-    const hit = all.find((x) => ownerKey(x.init) === filters.owner);
-    ctxChips.push({ kind: 'owner', label: hit?.init.owner?.name || filters.owner, avatar: hit?.init.owner });
+    const hit = [...metrics, ...candidates].find((m) => (m.owner?.id || '') === filters.owner);
+    ctxChips.push({ kind: 'owner', label: hit?.owner?.name || filters.owner, avatar: hit?.owner });
   }
-  if (filters.impact !== 'all') ctxChips.push({ kind: 'impact', label: impactLabel(filters.impact) });
+  if (filters.impact !== 'all') ctxChips.push({ kind: 'impact', label: IMPACT_LABEL[filters.impact] || filters.impact });
 
-  if (items === null) {
+  if (data === null) {
     return (
       <div className="lx-page">
         <div className="lx-skel" />
@@ -72,11 +91,18 @@ export default function LaunchesPage({ onOpenInitiative }) {
     );
   }
 
+  const anyContent = metrics.length > 0 || candidates.length > 0;
+  const showCandidateStrip = candidates.length > 0 && (filters.outcome === 'all' || filters.outcome === 'candidates');
+  const candidateOnlyLane = filters.outcome === 'candidates';
+
   return (
     <div className="lx-page">
       <div className="lx-shell">
         <LaunchesSubnav
-          all={all}
+          counts={counts}
+          byOwner={data.by_owner || []}
+          byImpact={data.by_impact || []}
+          byProduct={data.by_product || []}
           filters={filters}
           onOutcome={(v) => setFilters((f) => ({ ...f, outcome: v }))}
           onOwner={(o) => setFilters((f) => ({ ...f, owner: f.owner === o ? 'all' : o }))}
@@ -91,23 +117,29 @@ export default function LaunchesPage({ onOpenInitiative }) {
               <div className="lx-eyebrow">Post-ship outcomes</div>
               <h1 className="lx-title">Launches</h1>
               <div className="lx-sub">
-                <span className="lx-sub-num">{all.length}</span>
-                <span>tracked metrics</span>
+                <span className="lx-sub-num">{counts.all || 0}</span>
+                <span>tracked metric{counts.all === 1 ? '' : 's'}</span>
                 <span className="lx-sub-sep">·</span>
-                <span>from {initCount} initiatives</span>
-                {nBad > 0 && (
+                <span>from {data.initiative_count || 0} initiative{data.initiative_count === 1 ? '' : 's'}</span>
+                {counts.regressing > 0 && (
                   <>
                     <span className="lx-sub-sep">·</span>
-                    <span className="lx-sub-warn">{nBad} regressing</span>
+                    <span className="lx-sub-warn">{counts.regressing} regressing</span>
+                  </>
+                )}
+                {counts.candidates > 0 && (
+                  <>
+                    <span className="lx-sub-sep">·</span>
+                    <span className="lx-sub-cand">{counts.candidates} ready to track</span>
                   </>
                 )}
               </div>
             </div>
             <div className="lx-seg">
               {[
-                ['all', 'All', all.length],
-                ['good', 'Improving', all.length - nBad],
-                ['bad', 'Regressing', nBad],
+                ['all', 'All', counts.all || 0],
+                ['good', 'Improving', counts.improving || 0],
+                ['bad', 'Regressing', counts.regressing || 0],
               ].map(([k, label, n]) => (
                 <button
                   key={k}
@@ -144,23 +176,58 @@ export default function LaunchesPage({ onOpenInitiative }) {
 
           {error && <div className="lx-error" role="alert">{error}</div>}
 
-          {shown.length > 0 ? (
-            <div className="lx-grid">
-              {shown.map(({ g, init }) => (
-                <MeasureGraphCard
-                  key={init.id}
-                  graph={g}
-                  initiative={init}
-                  showFrom
-                  onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
-                />
-              ))}
+          {!anyContent ? (
+            <div className="lx-empty">
+              <div className="lx-empty-title">No outcome metrics yet</div>
+              <p>Every investigation derives a North-Star metric for the initiative it creates. Open an initiative&apos;s Measure tab and lock its metric — post-ship readings then appear here as improving / regressing outcome graphs.</p>
             </div>
           ) : (
-            <div className="lx-empty">
-              <div className="lx-empty-title">No metrics match this filter</div>
-              <p>Lock a North-Star metric on an initiative&apos;s Measure tab after shipping — post-ship readings appear here as outcome graphs.</p>
-            </div>
+            <>
+              {!candidateOnlyLane && (
+                shownTracked.length > 0 ? (
+                  <div className="lx-grid">
+                    {shownTracked.map((m) => (
+                      <MeasureGraphCard
+                        key={m.initiative_id}
+                        graph={m}
+                        initiative={toInit(m)}
+                        showFrom
+                        busy={busyId === m.initiative_id}
+                        onRead={doRead}
+                        onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="lx-empty lx-empty--sub">
+                    <div className="lx-empty-title">No tracked metrics match this filter</div>
+                    <p>Adjust the filters, or lock a candidate below to start tracking it.</p>
+                  </div>
+                )
+              )}
+
+              {showCandidateStrip && shownCandidates.length > 0 && (
+                <section className="lx-cand">
+                  <div className="lx-cand-head">
+                    <span className="lx-cand-kicker">Ready to track</span>
+                    <span className="lx-cand-hint">Derived metrics awaiting a lock — locking sets the baseline and starts the outcome graph.</span>
+                  </div>
+                  <div className="lx-grid">
+                    {shownCandidates.map((m) => (
+                      <MeasureGraphCard
+                        key={m.initiative_id}
+                        graph={m}
+                        initiative={toInit(m)}
+                        showFrom
+                        busy={busyId === m.initiative_id}
+                        onLock={doLock}
+                        onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
           )}
         </div>
       </div>

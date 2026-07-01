@@ -30,7 +30,7 @@ import secrets
 import tempfile
 import subprocess
 import httpx
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, UploadFile, File, Form, Request, HTTPException
@@ -558,6 +558,7 @@ except Exception as _ae:
 _cors_default = (
     "http://localhost:3007,http://127.0.0.1:3007,"
     "http://localhost:3000,http://localhost:3001,"
+    "http://localhost:3011,http://127.0.0.1:3011,"
     "http://localhost:5173,http://127.0.0.1:5173,"
     "http://localhost:4173,http://127.0.0.1:4173"
 )
@@ -823,6 +824,7 @@ class ProductIn(BaseModel):
     area: str = ""
     color: str = ""
     status: str = ""
+    health: str = ""      # healthy | at_risk (the product-level health chip)
     owner: str = ""
     description: str = ""
 
@@ -830,6 +832,10 @@ class ProductIn(BaseModel):
 class ProductIntegrationIn(BaseModel):
     slug: str
     status: str = "enabled"   # enabled (added, feeds) | disabled (added, paused) | removed (un-added)
+
+
+class ProductWorkflowsIn(BaseModel):
+    workflows: list = []      # [{id,name,type,icon,desc,stages:[{id,name,cat,next}]}]
 
 
 @app.get("/api/products")
@@ -874,6 +880,20 @@ def toggle_product_integration_ep(pid: str, req: ProductIntegrationIn):
         p = products.set_integration(pid, req.slug, req.status)
     except Exception as e:
         print("toggle_product_integration failed:", e)
+        return {"ok": False, "error": str(e)}
+    if not p:
+        return {"ok": False, "error": "not found"}
+    return {"ok": True, "product": p}
+
+
+@app.post("/api/products/{pid}/workflows")
+def set_product_workflows_ep(pid: str, req: ProductWorkflowsIn):
+    """Replace the product's workflow set (the Settings → Workflows editor). Validated/capped in
+    the store; invalid input keeps the existing set."""
+    try:
+        p = products.set_workflows(pid, req.workflows)
+    except Exception as e:
+        print("set_product_workflows failed:", e)
         return {"ok": False, "error": str(e)}
     if not p:
         return {"ok": False, "error": "not found"}
@@ -1904,7 +1924,7 @@ def _organize_chat_message(text, initiative_name=""):
     usr = f"Chat message:\n{raw[:6000]}"
     try:
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
-                               max_tokens=900, reasoning_effort="low", seed=7)
+                               max_tokens=3000, reasoning_effort="low", seed=7, model="nvidia/nemotron-3-super-120b-a12b:free")
         return (out or "").strip() or raw
     except Exception as e:                                    # noqa: BLE001
         print("organize chat message failed:", e)
@@ -2370,6 +2390,22 @@ def list_initiatives_ep(product_id: str | None = None):
         return {"items": [], "counts": {"total": 0, "stale": 0, "archived": 0}}
 
 
+@app.get("/api/launches")
+def launches_ep():
+    """DELIVERY → Launches: every initiative's Measure North-Star metric aggregated into post-ship
+    outcome graphs. Workspace-scoped (reads the same per-workspace initiative list). Pure read; the
+    outcome-graph math lives in initiatives.launches (grounded server-side)."""
+    try:
+        items = initiatives.list_initiatives() or []
+        return initiatives.build_launches(items)
+    except Exception as e:
+        print("launches failed:", e)
+        return {"ok": False, "metrics": [], "candidates": [],
+                "counts": {"all": 0, "improving": 0, "regressing": 0, "awaiting": 0, "candidates": 0},
+                "by_owner": [], "by_impact": [], "by_product": [], "initiative_count": 0,
+                "error": str(e)}
+
+
 def _is_initiative_owner(it):
     """True iff the signed-in user owns this initiative (the only one allowed to delete its data)."""
     me = _my_id()
@@ -2674,9 +2710,9 @@ def _generate_initiative_title(result):
            "Safari', 'Reduce time-to-first-contact for support', 'Promo-code validation failing at checkout'. "
            "Reply with ONLY the title — no preamble, no reasoning.")
     try:
-        # gpt-oss reasoning eats tokens before content — give enough headroom so content isn't empty
+        # reasoning eats tokens before content — give enough headroom so content isn't empty
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
-                               max_tokens=220, reasoning_effort="low", seed=7)
+                               max_tokens=1200, reasoning_effort="low", seed=7, model="nvidia/nemotron-3-super-120b-a12b:free")
         title = _short_title(out, 80)
         low = title.lower()
         if title and 4 <= len(title) and not low.startswith(("here", "title", "sure", "the title", "initiative", "okay", "i ")):
@@ -2742,7 +2778,7 @@ def _generate_problem_statement(result):
            "in the findings, no preamble, no markdown.")
     try:
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
-                               max_tokens=600, reasoning_effort="low", seed=7)
+                               max_tokens=2000, reasoning_effort="low", seed=7, model="nvidia/nemotron-3-super-120b-a12b:free")
         d = _parse_json_obj(out)
         if d:
             return {k: (str(d.get(k)).strip()[:300] or fb[k]) for k in ("who", "what", "when", "impact")}
@@ -3265,6 +3301,16 @@ def delete_initiative_ep(iid: str):
     except Exception as e:
         print("delete_initiative failed:", e)
         return {"ok": False, "error": str(e)}
+    # CASCADE: remove the initiative's Act footprint (tasks + comments + meta) — otherwise its
+    # tasks are orphaned and keep surfacing in cross-initiative views (My tasks / triage) under
+    # a dead initiative id. Best-effort: the initiative delete above already succeeded.
+    try:
+        from act import store as _act_store
+        purged = _act_store.purge_initiative(iid)
+        if purged:
+            print(f"delete_initiative: purged {purged} act task(s) for {iid}")
+    except Exception as e:
+        print("delete_initiative act-cascade failed:", e)
     activity.record("initiative.deleted", title="Deleted an initiative", detail=label,
                     target_type="initiative", target_id=iid, target_label=label)
     return {"ok": True}
@@ -3780,6 +3826,100 @@ def _enrich_hypothesis_investigation_evidence(cards, norm, catalog, payload=None
         c["investigation_relates"] = rationale[:600]
 
 
+def _classify_statement_stance(statement_text, hyp_statement):
+    """Cheap, cached LLM call: does this CAPTURED STATEMENT (chat/meeting/page, tagged after the initiative
+    was created) support or counter ONE SPECIFIC hypothesis it was already aligned to — the alignment itself
+    is the existing deterministic-cosine target_hid from _correlate_signal_to_initiative, this only judges
+    DIRECTION. Content-hash cached on the (statement, hypothesis) pair so the same pair always gets the same
+    verdict. Fallback-safe: an unreachable/unparseable model defaults to 'support' (never silently drops
+    evidence — mirrors _decide_classify's fallback-model discipline, just without a second model tier since
+    a mis-classified direction is low-stakes display-only, unlike the solution/statement split)."""
+    t = (statement_text or "").strip()
+    h = (hyp_statement or "").strip()
+    if not t or not h:
+        return "support"
+    import hashlib
+    _ck = hashlib.sha1((f"v1||{' '.join(t.lower().split())[:2000]}||{' '.join(h.lower().split())[:600]}").encode("utf-8")).hexdigest()
+    _cdir = os.path.expanduser("~/.cache/atmos_kg")
+    _cpath = os.path.join(_cdir, f"stmtstance_{_ck}.json")
+    if DECIDE_CLASSIFY_CACHE:
+        try:
+            if os.path.exists(_cpath):
+                with open(_cpath, "r", encoding="utf-8") as _fh:
+                    _hit = json.load(_fh)
+                if isinstance(_hit, dict) and _hit.get("stance") in ("support", "counter"):
+                    return _hit["stance"]
+        except Exception:                                            # noqa: BLE001
+            pass
+    sys = ("You judge ONE captured statement (a chat note, meeting excerpt, or tagged page) against ONE "
+           "specific hypothesis it has already been matched to. Does the statement SUPPORT the hypothesis "
+           "(consistent with / corroborates it being the cause) or COUNTER it (contradicts it, or points to "
+           "a different cause)? Return ONLY JSON: {\"stance\":\"support|counter\"}.")
+    user = f"HYPOTHESIS:\n{h[:400]}\n\nSTATEMENT:\n{t[:800]}"
+    msgs = [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+    stance = "support"
+    for _model in [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL]:
+        if not _model:
+            continue
+        try:
+            out = _nvidia_complete(msgs, max_tokens=2000, model=_model, reasoning_effort="low", seed=7)
+            obj = _parse_json_obj(out) or {}
+            s = str(obj.get("stance") or "").lower()
+            if s in ("support", "counter"):
+                stance = s
+                break
+        except Exception as e:                                        # noqa: BLE001
+            print("statement stance classify failed:", e)
+            continue
+    if DECIDE_CLASSIFY_CACHE:
+        try:
+            os.makedirs(_cdir, exist_ok=True)
+            with open(_cpath, "w", encoding="utf-8") as _fh:
+                json.dump({"stance": stance}, _fh)
+        except Exception:                                            # noqa: BLE001
+            pass
+    return stance
+
+
+def _enrich_hypothesis_statement_evidence(cards, iid):
+    """POST-initiative evidence: RELATED captured signals classified as STATEMENTS (not solutions — those
+    stay on the separate Live-Correlations/Decide path, untouched), each already aligned to a hypothesis at
+    ingest (correlation.target_hid, deterministic cosine — see _correlate_signal_to_initiative) and — HERE,
+    read-time, cached — AI-judged as SUPPORTING or COUNTER to that specific hypothesis (_classify_statement_
+    stance). Purely additive display data (c['post_evidence_for'/'against']): does NOT touch the hypothesis
+    confidence ledger (bump_hypothesis_evidence) or evidence_for/against counts, which stay driven by the
+    investigation + the existing solution-signal correlation path — same 'never invents, only enriches'
+    discipline as _enrich_hypothesis_investigation_evidence."""
+    try:
+        clusters = initiatives.files.signal_clusters(iid, viewer_id=_my_id())
+    except Exception as e:                                            # noqa: BLE001
+        print("statement evidence: signal_clusters failed:", e)
+        clusters = []
+    related = next((c for c in clusters if c.get("related")), None)
+    sigs = (related or {}).get("signals") or (related or {}).get("sample") or []
+    by_hid = {}
+    for s in sigs:
+        if s.get("solution_kind") != "statement":
+            continue
+        hid = s.get("target_hid")
+        if not hid:
+            continue
+        by_hid.setdefault(hid, []).append(s)
+    for c in cards or []:
+        if not isinstance(c, dict):
+            continue
+        items = by_hid.get(c.get("id")) or []
+        support, counter = [], []
+        for s in items:
+            text = s.get("summary") or s.get("why") or s.get("label") or ""
+            stance = _classify_statement_stance(text, c.get("statement") or "")
+            (counter if stance == "counter" else support).append(s)
+        c["post_evidence_for"] = support
+        c["post_evidence_against"] = counter
+        c["post_evidence_for_n"] = len(support)
+        c["post_evidence_against_n"] = len(counter)
+
+
 def _normalize_raw_hyps(raw, cap=8):
     """Shape the investigation's raw `hypotheses` list → a clean, capped list (LLM-free). Keeps the
     statement, assessment, rationale, and evidence-for/against COUNTS (the grounded confidence inputs).
@@ -3894,7 +4034,7 @@ def _ai_touch_hypotheses(norm, ctx):
     user = f"Investigation: {ctx.get('query', '')}\nRoot cause: {ctx.get('root_cause', '')}\n\nHypotheses:\n{items}"
     try:
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
-                               max_tokens=1100, reasoning_effort="low", seed=7)
+                               max_tokens=3000, reasoning_effort="low", seed=7, model="nvidia/nemotron-3-super-120b-a12b:free")
         obj = _parse_json_obj(out) or {}
         polished = {}
         for h in (obj.get("hypotheses") or []):
@@ -4229,6 +4369,7 @@ def initiative_hypotheses_ep(iid: str):
     inv_catalog = _build_evidence_catalog(inv_payload)
     raw_norm, _ = _recover_hypotheses(it)
     _enrich_hypothesis_investigation_evidence(cards, raw_norm, inv_catalog, inv_payload)
+    _enrich_hypothesis_statement_evidence(cards, iid)
     env = _hyp_envelope(cards, overall_eff, threshold)   # overall = investigation verdict + solution corroboration
     env["solution_flow"] = flow
     env["intro"]["solution_clusters"] = len(flow)
@@ -4271,6 +4412,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
     inv_catalog = _build_evidence_catalog(inv_payload)
     raw_norm, _ = _recover_hypotheses(it)
     _enrich_hypothesis_investigation_evidence(cards, raw_norm, inv_catalog, inv_payload)
+    _enrich_hypothesis_statement_evidence(cards, iid)
     env = _hyp_envelope(cards, overall_eff, threshold)
     env["solution_flow"] = flow
     env["intro"]["solution_clusters"] = len(flow)
@@ -4315,13 +4457,13 @@ def initiative_remove_hypothesis_ep(iid: str, hid: str):
 # →another/new, neither→current — each with a 4-level worth verdict (ML cosine + AI 'how it helps' prose).
 _DEC_BUILD_VERSION = 2   # bump → rebuild solution cards (v2 carries the cluster `members` on each attachment)
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
-DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "openai/gpt-oss-120b")        # one-time at create → strong model OK
-DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "z-ai/glm-5.1")   # GLM (per user; ~27-30s/call but stronger reasoning) — returns valid JSON with the existing call format
-DECIDE_CLASSIFY_FALLBACK_MODEL = os.environ.get("DECIDE_CLASSIFY_FALLBACK_MODEL", "openai/gpt-oss-120b")  # robust classify when GLM is DEGRADED/down — a fast model so a signal never silently falls back to 'statement'
+DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")        # one-time at create → strong model OK
+DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")   # returns valid JSON with the existing call format
+DECIDE_CLASSIFY_FALLBACK_MODEL = os.environ.get("DECIDE_CLASSIFY_FALLBACK_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")  # robust classify when the primary is DEGRADED/down — a fast model so a signal never silently falls back to 'statement'
 DECIDE_CLASSIFY_TEXT_CAP = int(os.environ.get("DECIDE_CLASSIFY_TEXT_CAP", "4000"))  # analyze the WHOLE page/note (not just the first lines) when deciding solution vs statement
 DECIDE_SOLUTION_MATCH_COSINE = float(os.environ.get("DECIDE_SOLUTION_MATCH_COSINE", "0.66"))  # BACKSTOP (LLM DOWN): ≥ this vs an existing solution = treat as that solution (measured: same-meaning paraphrase ≈ 0.67-0.86, unrelated ≈ 0.43)
 DECIDE_SOLUTION_STRONG_COSINE = float(os.environ.get("DECIDE_SOLUTION_STRONG_COSINE", "0.80"))  # STRONG restatement: ≥ this vs an existing solution = it IS that solution even if the LLM confidently said 'statement' (a near-verbatim restatement)
-DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "z-ai/glm-5.1")
+DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
 DECIDE_DUPE_COSINE = float(os.environ.get("DECIDE_DUPE_COSINE", "0.90"))     # ≥ this vs an existing solution-signal = a duplicate (bump count)
 DECIDE_ALIGN_COSINE = float(os.environ.get("DECIDE_ALIGN_COSINE", "0.52"))   # ≥ this vs a solution = aligns
 DECIDE_SAME_SOLUTION_COSINE = float(os.environ.get("DECIDE_SAME_SOLUTION_COSINE", "0.55"))   # cosine ≥ this AND not a contradiction (NLI) = the SAME solution (different words) → fold into it, don't create a new one
@@ -4444,13 +4586,34 @@ def _generate_default_solutions(result, problem_statement, name):
            "or facts. Return ONLY JSON: {\"solutions\":[{\"statement\":\"...\",\"detail\":\"...\"}]}. Give 3 to 5 "
            "solutions, STRONGEST first.")
     user = f"Issue: {query}\nProblem: {problem}\nRoot cause: {root}\nHypotheses:\n{hyp_lines or '(none)'}"
+    def _template_solutions():
+        # Deterministic, GROUNDED fallback — used only when the LLM errors or returns nothing, so Decide is
+        # never empty when the investigation gave us a root cause / hypotheses / problem to act on. Invents no
+        # facts: every card is composed from the investigation's own root cause / hypothesis / problem text.
+        cands = []
+        if root:
+            cands.append({"statement": f"Fix the identified root cause: {root[:140]}",
+                          "detail": (f"Address the investigation's root cause head-on: {root[:800]}. "
+                                     "Assign an owner, ship the fix, and verify the affected flow recovers.")})
+        for h in hyps[:4]:
+            hs = (h.get("statement") if isinstance(h, dict) else "") or ""
+            if hs.strip():
+                cands.append({"statement": f"Investigate and resolve: {hs[:140]}",
+                              "detail": (f"Validate the hypothesis “{hs[:400]}” with the owning team, then "
+                                         "implement the corresponding fix and monitor the metric for recovery.")})
+        if not cands and (problem or query):
+            cands.append({"statement": f"Scope and address: {(problem or query)[:140]}",
+                          "detail": (f"Break down “{(problem or query)[:400]}” into concrete engineering tasks, "
+                                     "assign an owner, and define a success metric.")})
+        return _normalize_solutions(cands)
     try:
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
-                               max_tokens=1600, model=DECIDE_GEN_MODEL, reasoning_effort="low", seed=11)
-        return _normalize_solutions((_parse_json_obj(out) or {}).get("solutions"))
+                               max_tokens=4000, model=DECIDE_GEN_MODEL, reasoning_effort="low", seed=11)
+        sols = _normalize_solutions((_parse_json_obj(out) or {}).get("solutions"))
+        return sols or _template_solutions()
     except Exception as e:                                            # noqa: BLE001
         print("generate default solutions failed:", e)
-        return []
+        return _template_solutions()
 
 
 def _build_initiative_solutions(it):
@@ -4493,6 +4656,35 @@ def _current_solution_cards(it):
     if isinstance(cached, list) and cached and _si(it.get("solutions_v")) == _DEC_BUILD_VERSION:
         return cached, True
     return _build_initiative_solutions(it), False
+
+
+def _attach_solution_hyp_fit(cards, it):
+    """Decide → 'Alignment': read-only enrichment, how well each solution's statement fits EVERY hypothesis
+    from the investigation — cosine similarity in the same shared embedding space _decide_process_signal
+    already uses for signal-to-solution fit (_dec_embed/_dec_cos), just solution-vs-hypothesis instead of
+    signal-vs-solution. Adds c['hyp_fit'] = [{'id','score'}, ...] (one per hypothesis) and
+    c['best_fit_hyp_id'] (the highest-scoring hypothesis, only when it clears INITIATIVE_FIT_COSINE — a
+    genuinely unrelated solution is left unaligned rather than force-matched to its least-bad hypothesis).
+    Computed fresh on every read (like _enrich_hypothesis_investigation_evidence), NOT persisted into the
+    cached solution cards — display-only, never touches solutions_src/the write path. Never raises."""
+    if not cards:
+        return
+    try:
+        hyps, _primary = _recover_hypotheses(it)
+        if not hyps:
+            return
+        texts = [c.get("statement") or "" for c in cards] + [h.get("statement") or "" for h in hyps]
+        vecs = _dec_embed(texts)
+        if not vecs:
+            return
+        sol_vecs, hyp_vecs = vecs[:len(cards)], vecs[len(cards):]
+        for c, sv in zip(cards, sol_vecs):
+            fit = [{"id": h["id"], "score": round(_dec_cos(sv, hv), 3)} for h, hv in zip(hyps, hyp_vecs)]
+            c["hyp_fit"] = fit
+            best = max(fit, key=lambda f: f["score"]) if fit else None
+            c["best_fit_hyp_id"] = best["id"] if best and best["score"] >= INITIATIVE_FIT_COSINE else None
+    except Exception as e:                                            # noqa: BLE001
+        print("solution hypothesis fit failed:", e)
 
 
 def _sol_envelope(cards, it):
@@ -4593,6 +4785,7 @@ def initiative_solutions_ep(iid: str):
             initiatives.set_solutions(iid, cards, version=_DEC_BUILD_VERSION)   # cache (no stale-clock bump)
         except Exception as e:                                        # noqa: BLE001
             print("cache solutions failed:", e)
+    _attach_solution_hyp_fit(cards, it)
     return _sol_envelope(cards, it)
 
 
@@ -4821,7 +5014,7 @@ def _decide_classify(text, ctx="", ctx_key=None):
         if not _model:
             continue
         try:
-            out = _nvidia_complete(msgs, max_tokens=220, model=_model, reasoning_effort="low", seed=5)
+            out = _nvidia_complete(msgs, max_tokens=1500, model=_model, reasoning_effort="low", seed=5)
             obj = _parse_json_obj(out) or {}
             if obj.get("kind"):
                 break
@@ -4854,7 +5047,7 @@ def _decide_worth_prose(sig_stmt, sol_stmt, relation):
     user = f"Signal: {(sig_stmt or '')[:400]}\nSolution: {(sol_stmt or '')[:400]}\nRelationship: {relation}"
     try:
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
-                               max_tokens=90, model=DECIDE_PROSE_MODEL, reasoning_effort="low", seed=3)
+                               max_tokens=800, model=DECIDE_PROSE_MODEL, reasoning_effort="low", seed=3)
         return (out or "").strip().strip('"')[:240]
     except Exception:                                                 # noqa: BLE001
         return ""
@@ -5909,10 +6102,10 @@ INITIATIVE_AUTO_UPDATE = os.environ.get("INITIATIVE_AUTO_UPDATE", "0") == "1"
 # gpt-oss-120b at reasoning_effort=low → ~0.9s and reliable structured output. (step-3.7-flash is a pure-
 # reasoning model whose `content` comes back empty — unusable for JSON; mistral-small isn't on the NVIDIA
 # endpoint — both verified. The DECISION is deterministic cosine anyway; the model only writes the 'why'.)
-INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "z-ai/glm-5.1")
-# when GLM fails (e.g. a 429), fall back to a SECOND reasoning model (Step-3.7-flash, always-thinking) before
-# the cosine/heuristic — so a transient GLM outage still yields a real AI verdict.
-INITIATIVE_CORRELATE_FALLBACK_MODEL = os.environ.get("INITIATIVE_CORRELATE_FALLBACK_MODEL", "stepfun-ai/step-3.7-flash")
+INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+# when the primary fails (e.g. a 429), fall back to a SECOND reasoning model before the cosine/heuristic —
+# so a transient outage still yields a real AI verdict.
+INITIATIVE_CORRELATE_FALLBACK_MODEL = os.environ.get("INITIATIVE_CORRELATE_FALLBACK_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
 INITIATIVE_CORRELATE_ENABLED = os.environ.get("INITIATIVE_CORRELATE", "1") == "1"
 INITIATIVE_CORRELATE_COSINE = os.environ.get("INITIATIVE_CORRELATE_COSINE", "1") == "1"
 INITIATIVE_CORRELATE_FLOOR = float(os.environ.get("INITIATIVE_CORRELATE_FLOOR", "0.45"))   # cosine "related" line
@@ -5997,7 +6190,7 @@ def _correlation_prose(it, text, source, problem, hyps, related, score, fits, co
         try:
             with _CORRELATE_SEM:                                  # bounded — a burst can't flood the AI
                 out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
-                                       max_tokens=700, model=INITIATIVE_CORRELATE_MODEL, reasoning_effort="low", seed=7)
+                                       max_tokens=2000, model=INITIATIVE_CORRELATE_MODEL, reasoning_effort="low", seed=7)
             obj = _parse_json_obj(out)
             if isinstance(obj, dict):
                 if (obj.get("why") or "").strip():
@@ -8134,25 +8327,61 @@ def _chat_fresh_lookup_stream(query, thread_id):
 
 
 def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reasoning_effort="low", seed=None, extra=None):
-    """One non-streaming NVIDIA completion. temp=0; reasoning_effort tunable ('low' for a fast rewrite,
-    'high' for the router's max-thinking decision) — pass None to OMIT it (models like GLM-5.1 don't take
-    reasoning_effort and instead reason via `extra={'chat_template_kwargs':{'enable_thinking':True}}`).
-    `extra` merges raw body params. Optional fixed `seed` (best-effort determinism). Returns content ('' miss)."""
+    """One non-streaming completion — NVIDIA by default, OR OpenRouter when `model` is an OpenRouter-only slug.
+    An OpenRouter slug is marked either by the explicit 'openrouter/' prefix OR a ':free' tier suffix (the
+    Nemotron initiative model 'nvidia/nemotron-3-super-120b-a12b:free' is OpenRouter-only — the NVIDIA endpoint
+    404s it). NVIDIA-native catalog ids (openai/gpt-oss-120b, …) carry NEITHER marker, so every existing
+    NVIDIA caller is unaffected. temp=0; reasoning_effort tunable ('low' for a fast rewrite, 'high' for the
+    router's max-thinking decision) — pass None to OMIT it (models like GLM-5.1 don't take reasoning_effort and
+    instead reason via `extra={'chat_template_kwargs':{'enable_thinking':True}}`). `extra` merges raw body params.
+    Optional fixed `seed` (best-effort determinism). Returns content ('' miss). OpenRouter :free tiers 429
+    intermittently, so the OpenRouter branch retries with backoff on 429/5xx/timeout (NVIDIA is unchanged)."""
+    _m = str(model or "")
+    is_openrouter = _m.startswith("openrouter/") or _m.endswith(":free")
     body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1.0,
             "max_tokens": max_tokens, "stream": False}
     if reasoning_effort is not None:
-        body["reasoning_effort"] = reasoning_effort
+        if is_openrouter:
+            body["reasoning"] = {"effort": reasoning_effort}   # OpenRouter's unified reasoning param
+        else:
+            body["reasoning_effort"] = reasoning_effort         # NVIDIA's flat field
     if isinstance(extra, dict):
         body.update(extra)
     if seed is not None:
         body["seed"] = int(seed)
-    headers = {"Authorization": f"Bearer {NVIDIA_API_KEY}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=75.0, write=10.0, pool=10.0)) as c:
-        r = c.post(NVIDIA_CHAT_URL, headers=headers, json=body)
-        if r.status_code != 200:
-            raise _provider_error("NVIDIA", r.status_code, r.text)
-        d = r.json()
-        return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    if is_openrouter:
+        url = OPENROUTER_CHAT_URL
+        headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json",
+                   "HTTP-Referer": "https://atmosphor.local", "X-Title": "Atmosphor"}
+        provider = "OpenRouter"
+    else:
+        url = NVIDIA_CHAT_URL
+        headers = {"Authorization": f"Bearer {NVIDIA_API_KEY}", "Content-Type": "application/json"}
+        provider = "NVIDIA"
+    # OpenRouter :free tiers throttle (429) / hiccup (5xx) under bursts — retry a couple of times with backoff
+    # so an initiative's burst of calls (title + problem + solutions + …) doesn't lose one to a transient error.
+    # NVIDIA keeps its original single-shot behavior (attempts=1) so no NVIDIA hot path changes.
+    attempts = 3 if is_openrouter else 1
+    last_err = None
+    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=10.0)) as c:
+        for _i in range(attempts):
+            try:
+                r = c.post(url, headers=headers, json=body)
+            except httpx.TimeoutException as e:
+                last_err = e
+                if _i + 1 < attempts:
+                    time.sleep(1.5 * (_i + 1))
+                    continue
+                raise
+            if r.status_code == 200:
+                d = r.json()
+                return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            if is_openrouter and r.status_code in (429, 500, 502, 503, 504) and _i + 1 < attempts:
+                last_err = _provider_error(provider, r.status_code, r.text)
+                time.sleep(1.5 * (_i + 1))
+                continue
+            raise _provider_error(provider, r.status_code, r.text)
+        raise last_err or _provider_error(provider, 0, "no response")
 
 
 # A follow-up that LEANS ON the conversation: a referent ("those", "of those", "which one are which"),
@@ -10161,6 +10390,218 @@ def integrations_overview():
         "kg_nodes": _count("SELECT count(*) as c FROM kg_nodes"),
         "kg_edges": _count("SELECT count(*) as c FROM kg_edges"),
         "integrations": per,
+    }
+
+
+# ── Dashboard (Overview) ────────────────────────────────────────────────────────────
+# The home "Dashboard" section: a live, workspace-scoped overview stitched from REAL data —
+#   • KG volume (signal_clean / integration_raw / kg_nodes)   — the active workspace's KG
+#   • Integrations (GLOBAL, shared): connected count + per-source sync health
+#   • Initiatives (active workspace): avg confidence · decision-ready · escalations · stage mix
+#   • Activity log (active workspace): recent feed + a real week-over-week throughput series
+# Nothing is faked: every number traces to one of the endpoints above.
+def _parse_naive_utc(s):
+    """Parse an ArcadeDB naive-UTC timestamp ('2026-06-18T01:39:39' or with a space) → aware UTC datetime."""
+    if not s:
+        return None
+    try:
+        s2 = str(s).replace(" ", "T").split(".")[0].replace("Z", "")
+        return datetime.strptime(s2[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _dash_buckets(rng):
+    """Time buckets for the throughput chart, driven by the range toggle → [(start, end_excl, label)]."""
+    now = datetime.now(timezone.utc)
+    today = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
+    buckets = []
+    if rng == "7d":
+        for i in range(6, -1, -1):
+            start = today - timedelta(days=i)
+            buckets.append((start, start + timedelta(days=1), start.strftime("%a")))
+    elif rng == "30d":
+        span = 5
+        for i in range(5, -1, -1):
+            end = today + timedelta(days=1) - timedelta(days=i * span)
+            start = end - timedelta(days=span)
+            buckets.append((start, end, f"{start.month}/{start.day}"))   # portable (no platform %- flag)
+    else:  # qtd — weekly buckets from the quarter start to today
+        q_month = ((now.month - 1) // 3) * 3 + 1
+        wk = datetime(now.year, q_month, 1, tzinfo=timezone.utc)
+        idx = 1
+        while wk <= today and idx <= 14:
+            buckets.append((wk, wk + timedelta(days=7), f"W{idx}"))
+            wk += timedelta(days=7)
+            idx += 1
+        if not buckets:
+            buckets.append((today, today + timedelta(days=1), "W1"))
+    return buckets
+
+
+def _dash_throughput(rng):
+    """Real throughput series: activity-event volume per bucket (processed) vs a cumulative-mean baseline."""
+    buckets = _dash_buckets(rng)
+    counts = [0] * len(buckets)
+    try:
+        start0 = buckets[0][0].strftime("%Y-%m-%dT%H:%M:%S")
+        rows = arcade_query("SELECT ts FROM activity_events WHERE ts >= :s LIMIT 100000", {"s": start0}) or []
+        for r in rows:
+            t = _parse_naive_utc(r.get("ts"))
+            if not t:
+                continue
+            for bi, (bs, be, _lbl) in enumerate(buckets):
+                if bs <= t < be:
+                    counts[bi] += 1
+                    break
+    except Exception:
+        pass   # activity_events may not exist yet in a fresh workspace → all-zero series (honest)
+    out, run = [], 0
+    for i, (_bs, _be, label) in enumerate(buckets):
+        run += counts[i]
+        out.append({"w": label, "processed": counts[i], "baseline": round(run / (i + 1))})
+    return out
+
+
+@app.get("/api/dashboard/overview")
+def dashboard_overview(range: str = "7d"):
+    rng = (range or "7d").lower()
+    if rng not in ("7d", "30d", "qtd"):
+        rng = "7d"
+
+    # ── KG / signal volume (active workspace KG) ──
+    def _kc(sql):
+        try:
+            r = arcade_kg(sql)
+            return int(r[0].get("c", 0)) if r else 0
+        except Exception:
+            return 0
+    signals = _kc("SELECT count(*) as c FROM signal_clean")
+    raw = _kc("SELECT count(*) as c FROM integration_raw")
+    kg_nodes = _kc("SELECT count(*) as c FROM kg_nodes")
+    kg_edges = _kc("SELECT count(*) as c FROM kg_edges")
+    entities = _kc("SELECT count(*) as c FROM kg_nodes WHERE node_type = 'entity'")
+    topics = _kc("SELECT count(*) as c FROM kg_nodes WHERE node_type IN ['topic','umbrella']")
+    signal_value, signal_source = (signals, "kg") if signals else (raw, "raw")
+
+    # ── Integrations (GLOBAL, shared across workspaces) — connected + per-source health ──
+    sources, n_connected = [], 0
+    try:
+        cat = _arcade_query_global("SELECT slug, name FROM integrations ORDER BY name") or []
+        namemap = {c.get("slug"): (c.get("name") or c.get("slug")) for c in cat}
+        conns = _arcade_query_global(
+            "SELECT integration_slug, status, auth_config, last_sync_at, last_sync_status FROM connections") or []
+        recs = {}
+        try:
+            for r in (arcade_kg("SELECT integration, count(*) as c FROM integration_raw GROUP BY integration") or []):
+                if r.get("integration"):
+                    recs[r["integration"]] = int(r.get("c", 0) or 0)
+        except Exception:
+            pass
+        for r in conns:
+            slug = r.get("integration_slug")
+            if not slug:
+                continue
+            ac = r.get("auth_config")
+            connected = (bool(ac) and str(ac) not in ("null", "{}", "")) or r.get("status") == "connected"
+            if not connected:
+                continue
+            n_connected += 1
+            st = (r.get("last_sync_status") or "").lower()
+            if st in ("error", "failed"):
+                health = "error"
+            elif st in ("running", "syncing"):
+                health = "syncing"
+            elif st in ("completed", "success", "ok"):
+                health = "healthy"
+            else:
+                health = "idle"
+            sources.append({"slug": slug, "name": namemap.get(slug, slug), "status": health,
+                            "last_sync_at": r.get("last_sync_at"), "records": recs.get(slug, 0)})
+        _rank = {"error": 0, "syncing": 1, "healthy": 2, "idle": 3}
+        sources.sort(key=lambda s: (_rank.get(s["status"], 4), -s["records"], s["name"]))
+    except Exception as e:
+        print("dashboard sources failed:", e)
+
+    # ── Initiatives (active workspace) — confidence · decision-ready · escalations · stage mix ──
+    confidence, conf_sum, conf_n = 0.0, 0, 0
+    decision_ready, total_active, escalations = 0, 0, 0
+    dr_list, stage_counts = [], {s: 0 for s in ("identify", "validate", "decide", "act", "measure")}
+    try:
+        items = [it for it in (initiatives.list_with_counts().get("items") or []) if not it.get("archived")]
+        total_active = len(items)
+        stale_days = int(os.environ.get("INITIATIVE_STALE_DAYS", "14"))
+        now = datetime.now(timezone.utc)
+        for it in items:
+            stage = it.get("stage") or "identify"
+            if stage in stage_counts:
+                stage_counts[stage] += 1
+            cp = int(it.get("confidence_pct") or 0)
+            if cp > 0:
+                conf_sum += cp
+                conf_n += 1
+            ready = stage in ("decide", "act", "measure") or cp >= 70 or it.get("confidence") == "high"
+            if ready:
+                decision_ready += 1
+                dr_list.append({"id": it.get("id"), "human_id": it.get("human_id"),
+                                "name": it.get("name"), "confidence_pct": cp, "stage": stage})
+            impact = (it.get("impact") or "").lower()
+            is_stale = False
+            d = None
+            try:
+                ts = it.get("updated_at")
+                d = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc) if ts else None
+                is_stale = bool(d and (now - d).days >= stale_days)
+            except Exception:
+                pass
+            if (impact in ("high", "critical") and not ready) or is_stale:
+                escalations += 1
+        dr_list.sort(key=lambda x: -(x["confidence_pct"] or 0))
+        dr_list = dr_list[:4]
+        confidence = round(conf_sum / conf_n / 100.0, 2) if conf_n else 0.0
+    except Exception as e:
+        print("dashboard initiatives failed:", e)
+
+    time_allocation = []
+    if total_active:
+        for s in ("identify", "validate", "decide", "act", "measure"):
+            c = stage_counts[s]
+            if c:
+                time_allocation.append({"label": s.capitalize(), "count": c, "pct": round(c / total_active * 100)})
+        time_allocation.sort(key=lambda x: -x["pct"])
+
+    # ── Recent activity (active workspace) ──
+    activity_feed = []
+    _DOT = {"investigation": "accent", "scrape": "accent", "data": "accent", "integration": "success",
+            "workspace": "success", "team": "warn", "chat": "", "account": ""}
+    try:
+        for e in (activity.recent(limit=7).get("events") or []):
+            cat = e.get("category") or "other"
+            activity_feed.append({"id": e.get("id"), "title": e.get("title") or "",
+                                  "detail": e.get("detail") or "", "category": cat,
+                                  "dot": _DOT.get(cat, ""), "ts": e.get("ts"),
+                                  "actor": (e.get("actor") or {}).get("name") or ""})
+    except Exception as e:
+        print("dashboard activity failed:", e)
+
+    return {
+        "user": {"name": (_me().get("name") or ""), "id": _my_id()},
+        "range": rng,
+        "pipelines_live": n_connected,
+        "kg": {"signals": signals, "raw": raw, "nodes": kg_nodes, "edges": kg_edges,
+               "entities": entities, "topics": topics},
+        "kpis": {
+            "signals": {"value": signal_value, "source": signal_source},
+            "active_runs": {"value": n_connected},
+            "confidence": {"value": confidence, "n": conf_n},
+            "escalations": {"value": escalations},
+            "decision_ready": {"value": decision_ready, "total": total_active},
+        },
+        "throughput": _dash_throughput(rng),
+        "activity": activity_feed,
+        "decision_ready_list": dr_list,
+        "sources": sources[:6],
+        "time_allocation": time_allocation,
     }
 
 

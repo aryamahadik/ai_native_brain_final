@@ -23,6 +23,7 @@ export const NAV_GROUPS = [
   { title: 'Pinned', items: [
     { id: 'chat',         label: 'Chat',              icon: 'i-spark' },
     { id: 'dashboard',    label: 'Dashboard',         icon: 'i-home' },
+    { id: 'tasks',        label: 'My tasks',          icon: 'i-check' },
     { id: 'inbox',        label: 'Inbox',             icon: 'i-inbox', badge: true },
   ] },
   { title: 'Work', items: [

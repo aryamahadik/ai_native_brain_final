@@ -23,6 +23,7 @@ collides with a keyword); reserved-ish column names avoided (`is_private` not `p
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -262,6 +263,7 @@ def create_channel(data, target=None, system=False):
         "kind": data.get("kind") if data.get("kind") in ("text", "announcement") else "text",
         "name": name,
         "topic": (data.get("topic") or "").strip()[:1024],
+        "photo": (data.get("photo") or "").strip()[:512],
         "category_id": data.get("category_id") or "",
         "is_private": bool(data.get("is_private")),
         "member_ids": list(dict.fromkeys(data.get("member_ids") or [])),
@@ -289,6 +291,8 @@ def update_channel(cid, data, target=None):
         sets.append("name=:p_name"); params["p_name"] = _slug_channel(data["name"])
     if "topic" in data:
         sets.append("topic=:p_topic"); params["p_topic"] = (data.get("topic") or "").strip()[:1024]
+    if "photo" in data:
+        sets.append("photo=:p_photo"); params["p_photo"] = (data.get("photo") or "").strip()[:512]
     if "category_id" in data:
         sets.append("category_id=:p_cat"); params["p_cat"] = data.get("category_id") or ""
     if "slowmode" in data:
@@ -332,7 +336,8 @@ def _slug_channel(s):
 def _shape_channel(r):
     return {
         "id": r.get("id"), "kind": r.get("kind") or "text", "name": r.get("name") or "",
-        "topic": r.get("topic") or "", "category_id": r.get("category_id") or "",
+        "topic": r.get("topic") or "", "photo": r.get("photo") or "",
+        "category_id": r.get("category_id") or "",
         "is_private": bool(r.get("is_private")), "member_ids": r.get("member_ids") or [],
         "position": r.get("position") or 0, "slowmode": r.get("slowmode") or 0,
         "archived": bool(r.get("archived")), "created_by": r.get("created_by") or "",
@@ -619,9 +624,107 @@ def search_messages(scope, parent_id, query, limit=50, target=None):
     return [_shape_message(r, reactions) for r in out]
 
 
+def last_previews(user_id=None, is_admin=False, target=None):
+    """Latest non-deleted message preview for every conversation the user can see, keyed
+    'channel:<id>' / 'room:<id>'. ONE newest-first scan walked in Python (content is encrypted
+    at rest, so the preview text must be shaped app-side — never off the raw row)."""
+    target = ensure_schema(target)
+    visible = set()
+    for c in list_channels(user_id, is_admin, target):
+        visible.add(("channel", c.get("id")))
+    for r in list_rooms(user_id, target):
+        visible.add(("room", r.get("id")))
+    if not visible:
+        return {}
+    rows = _arcade("SELECT FROM lc_messages ORDER BY seq DESC LIMIT 1500", None, target)
+    out = {}
+    for r in rows:
+        pair = (r.get("scope"), r.get("parent_id"))
+        key = f"{pair[0]}:{pair[1]}"
+        if pair not in visible or key in out or r.get("deleted"):
+            continue
+        m = _shape_message(r, {})  # the same decrypt path as list/search — no raw content leaks
+        out[key] = {
+            "scope": m.get("scope"), "parent_id": m.get("parent_id"),
+            "author_id": m.get("author_id"), "author_name": m.get("author_name"),
+            "kind": m.get("kind"), "created_at": m.get("created_at"),
+            "seq": m.get("seq") or 0, "text": _preview_text(m),
+        }
+        if len(out) >= len(visible):
+            break
+    # quiet conversations can fall outside the newest-1500 window — fetch their latest directly
+    # (bounded: one LIMIT-1 query per still-missing conversation that has ever had a message)
+    missing = [p for p in visible if f"{p[0]}:{p[1]}" not in out]
+    for scope_, pid in missing:
+        try:
+            rows = _arcade("SELECT FROM lc_messages WHERE scope=:p_s AND parent_id=:p_p "
+                           "AND deleted=false ORDER BY seq DESC LIMIT 1",
+                           {"p_s": scope_, "p_p": pid}, target)
+        except Exception:
+            rows = []
+        if not rows:
+            continue
+        m = _shape_message(rows[0], {})
+        out[f"{scope_}:{pid}"] = {
+            "scope": m.get("scope"), "parent_id": m.get("parent_id"),
+            "author_id": m.get("author_id"), "author_name": m.get("author_name"),
+            "kind": m.get("kind"), "created_at": m.get("created_at"),
+            "seq": m.get("seq") or 0, "text": _preview_text(m),
+        }
+    return out
+
+
+def _preview_text(m):
+    if m.get("e2ee"):
+        return "Encrypted message"
+    if m.get("gif") or m.get("kind") == "gif":
+        return "GIF"
+    if m.get("sticker") or m.get("kind") == "sticker":
+        return "Sticker"
+    if m.get("attachments") and not (m.get("content") or "").strip():
+        return (m.get("attachments")[0] or {}).get("filename") or "Attachment"
+    return " ".join((m.get("content") or "").split())[:140]
+
+
+def list_conversation_files(scope, parent_id, limit=120, target=None):
+    """All attachments ever posted in one conversation, newest first. Attachment metadata lives
+    denormalized on the message rows (see create_message), so this is a flatten — no decryption
+    needed (content is never touched)."""
+    target = ensure_schema(target)
+    limit = max(1, min(int(limit or 120), 500))
+    # attachment-bearing rows only, filtered server-side so the window never misses old files
+    rows = _arcade("SELECT FROM lc_messages WHERE scope=:p_s AND parent_id=:p_p AND deleted=false "
+                   "AND attachments IS NOT NULL AND attachments.size() > 0 "
+                   "ORDER BY seq DESC LIMIT 1000", {"p_s": scope, "p_p": parent_id}, target)
+    out = []
+    for r in rows:
+        for a in (r.get("attachments") or []):
+            if not isinstance(a, dict):
+                continue
+            aid = a.get("id") or ""
+            out.append({
+                "id": aid,
+                "filename": a.get("filename") or "file",
+                "content_type": a.get("content_type") or "application/octet-stream",
+                "size": int(a.get("size") or 0),
+                "url": f"/api/livechat/files/{aid}",
+                "author_id": r.get("author_id") or "",
+                "author_name": r.get("author_name") or "",
+                "created_at": r.get("created_at") or "",
+                "message_id": r.get("id"),
+                "pinned": bool(r.get("pinned")),
+            })
+            if len(out) >= limit:
+                return out
+    return out
+
+
 def _raw_message(mid, target):
     rows = _arcade("SELECT FROM lc_messages WHERE id=:id LIMIT 1", {"id": mid}, target)
     return rows[0] if rows else None
+
+
+_ATT_URL_RX = re.compile(r"^/api/livechat/files/[A-Za-z0-9_.-]+$")
 
 
 def _norm_attachments(items):
@@ -629,13 +732,19 @@ def _norm_attachments(items):
     for a in (items or [])[:10]:
         if not isinstance(a, dict):
             continue
+        aid = str(a.get("id") or f"att_{uuid.uuid4().hex[:10]}")[:64]
+        # the url is ALWAYS the internal file route — a client-supplied absolute/javascript: url
+        # would otherwise be rendered as an <a href> by every viewer (stored XSS / phishing sink)
+        url = a.get("url") or ""
+        if not _ATT_URL_RX.match(url):
+            url = f"/api/livechat/files/{aid}"
         out.append({
-            "id": a.get("id") or f"att_{uuid.uuid4().hex[:10]}",
+            "id": aid,
             "filename": (a.get("filename") or "file")[:200],
             "content_type": (a.get("content_type") or "application/octet-stream")[:100],
             "size": int(a.get("size") or 0),
             "width": int(a.get("width") or 0), "height": int(a.get("height") or 0),
-            "url": (a.get("url") or "")[:1024],
+            "url": url[:1024],
             "is_spoiler": bool(a.get("is_spoiler")),
         })
     return out

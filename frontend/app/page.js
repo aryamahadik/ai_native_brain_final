@@ -5,12 +5,14 @@ import '@/lib/apiFetch';   // patch fetch to send the session cookie to the API 
 import './App.css';
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
+import DashboardPage from '@/components/dashboard/DashboardPage';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import ChatWorkspace from '@/components/chat/ChatWorkspace';
 import TeamPage from '@/components/team/TeamPage';
 import ActivityLog from '@/components/activity/ActivityLog';
 import ProductsPage from '@/components/products/ProductsPage';
 import InitiativesPage from '@/components/initiatives/InitiativesPage';
+import MyTasksPage from '@/components/tasks/MyTasksPage';
 import PagesPage from '@/components/pages/PagesPage';
 import CalendarPage from '@/components/calendar/CalendarPage';
 import LiveChatPage from '@/components/livechat/LiveChatPage';
@@ -375,7 +377,15 @@ export default function App() {
   // ── Built pages (only when a workspace is entered) ──
   let content = null;
   if (entered) {
-    if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
+    if (activeSection === 'dashboard') content = (
+      <DashboardPage
+        key={activeWorkspaceId}
+        user={session?.user}
+        onNavigate={setActiveSection}
+        onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
+      />
+    );
+    else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
     // Chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so a live
     // investigation / streaming turn keeps running and stays visible on return). Here `content` is
     // only the no-seat placeholder; when canChat, content stays null and the persistent chat shows.
@@ -389,13 +399,27 @@ export default function App() {
       );
     else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
-    else if (activeSection === 'products') content = <ProductsPage workspaceId={activeWorkspaceId} />;
+    else if (activeSection === 'products') content = (
+      <ProductsPage
+        workspaceId={activeWorkspaceId}
+        onNavigate={setActiveSection}
+        onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
+      />
+    );
     else if (activeSection === 'initiatives') content = (
       <InitiativesPage
         workspaceId={activeWorkspaceId}
         onNavigate={setActiveSection}
         deepLink={initiativeDeepLink}
         onDeepLinkConsumed={() => setInitiativeDeepLink(null)}
+      />
+    );
+    // My tasks — the signed-in user's cross-initiative queue. Clicking a task deep-links into its
+    // initiative's Act tab and opens that task's drawer (via the initiativeDeepLink {tab,taskId} path).
+    else if (activeSection === 'tasks') content = (
+      <MyTasksPage
+        key={activeWorkspaceId}
+        onOpenTask={(iid, taskId) => { setInitiativeDeepLink({ id: iid, tab: 'Act', taskId }); setActiveSection('initiatives'); }}
       />
     );
     else if (activeSection === 'launches') content = (

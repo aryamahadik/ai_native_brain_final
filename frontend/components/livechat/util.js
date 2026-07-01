@@ -1,6 +1,7 @@
 'use client';
 import React from 'react';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import Icon from './icons';
 
 // deterministic avatar color from a string id/name
 const AVATAR_COLORS = ['#5865f2', '#3ba55d', '#faa61a', '#ed4245', '#9b59b6', '#1abc9c',
@@ -37,6 +38,23 @@ export function Avatar({ name, id, avatar, src, seed, size = 40, status, group }
   );
 }
 
+// channel profile tile — photo cover-cropped into a rounded square, # / lock / megaphone fallback
+export function ChannelTile({ channel, size = 30 }) {
+  const [broken, setBroken] = React.useState(false);
+  const photo = channel && channel.photo;
+  React.useEffect(() => { setBroken(false); }, [photo]);
+  if (photo && !broken) {
+    return (
+      <span className="lcn-tile lcn-tile--photo" style={{ width: size, height: size }}>
+        <img src={photo} alt="" loading="lazy" onError={() => setBroken(true)} />
+      </span>
+    );
+  }
+  const glyph = channel && channel.is_private ? <Icon name="lock" size={Math.round(size * 0.5)} />
+    : channel && channel.kind === 'announcement' ? <Icon name="megaphone" size={Math.round(size * 0.5)} /> : '#';
+  return <span className="lcn-tile" style={{ width: size, height: size, fontSize: Math.round(size * 0.47) }}>{glyph}</span>;
+}
+
 export function PresenceDot({ status }) {
   return <span className={`lc-dot lc-dot--${status || 'offline'}`} style={{ position: 'static', border: 'none', display: 'inline-block', width: 10, height: 10 }} />;
 }
@@ -65,6 +83,20 @@ export function fmtDayDivider(iso) {
 }
 export function fmtFull(iso) {
   try { return new Date(iso).toLocaleString(); } catch { return ''; }
+}
+// compact stamp for list rows: today → clock, this week → "3d", older → "Jun 2"
+export function fmtShort(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) return `${String(d.getHours()).padStart(2, '0')}:${pad(d.getMinutes())}`;
+    const days = Math.floor((now - d) / 86400000);
+    if (days < 1) return '1d';
+    if (days < 7) return `${days}d`;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  } catch { return ''; }
 }
 export function dayKey(iso) {
   try { return new Date(iso).toDateString(); } catch { return ''; }

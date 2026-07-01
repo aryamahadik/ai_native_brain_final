@@ -40,3 +40,6 @@ livechat_uploads/
 
 # security: generated at-rest secret key (never commit)
 .atmos_secret_key
+
+# app 2 Act backend runtime store
+app 2/.data/

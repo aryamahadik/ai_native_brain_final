@@ -4,20 +4,87 @@
     {
       "name": "atmos-chat",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "frontend", "run", "dev", "--", "-p", "3007"],
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "-p",
+        "3007"
+      ],
       "port": 3007
+    },
+    {
+      "name": "atmos-fe",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "-p",
+        "3011"
+      ],
+      "port": 3011
+    },
+    {
+      "name": "atmos-fe2",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "-p",
+        "3001"
+      ],
+      "port": 3001
     },
     {
       "name": "design-preview",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "4599", "--directory", "."],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4599",
+        "--directory",
+        "."
+      ],
       "port": 4599
     },
     {
       "name": "admin",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "admin-portal", "run", "dev", "--", "--port", "5173", "--strictPort"],
+      "runtimeArgs": [
+        "--prefix",
+        "admin-portal",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5173",
+        "--strictPort"
+      ],
       "port": 5173
+    },
+    {
+      "name": "app2-backend",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "app2_backend.py"
+      ],
+      "port": 8802
+    },
+    {
+      "name": "app2-sp",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "/private/tmp/claude-501/-Users-aryamahadik-Documents-final-ai-brain/4f5489cf-8a92-4d45-8ce1-5bfa7bf20b03/scratchpad/app2_backend.py"
+      ],
+      "port": 8802
     }
   ]
 }

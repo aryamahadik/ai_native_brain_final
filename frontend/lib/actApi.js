@@ -148,6 +148,13 @@ export async function getTriage() {
   return call('/api/act/triage');
 }
 
+// The signed-in user's tasks ACROSS every initiative (the top-level "My tasks" queue).
+// Returns { ok, me:{id,name,email,avatar}, tasks:[...task + _initiative:{id,name,stage,human_id}],
+// initiatives:[{id,name,stage,human_id}] }. Workspace-scoped via the session cookie.
+export async function getMyTasks() {
+  return call('/api/act/mine');
+}
+
 // The OPEN incoming-data seam: drive a git/Sentry event manually (no auto-producer yet).
 export async function hook(kind, payload) {
   return call('/api/act/hooks', { method: 'POST', body: { kind, payload } });
@@ -177,6 +184,6 @@ export async function mirrorEvent(tid) {
 export default {
   getCockpit, startAct, setActMeta, launchAct, draftTasks, listTasks, createTasks, updateTask, deleteTask,
   setBlockedBy, transitionTask, verifyTask, fileBug, listComments, addComment, rankPeople, earliestStart,
-  schedule, getGantt, getTriage, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,
+  schedule, getGantt, getTriage, getMyTasks, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,
   moveToAct, getTask, getPersonAvailability, getOverallocation, mirrorEvent,
 };

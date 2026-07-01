@@ -149,6 +149,7 @@ class CategoryIn(BaseModel):
 class ChannelIn(BaseModel):
     name: str = ""
     topic: str = ""
+    photo: str | None = None
     kind: str = "text"
     category_id: str = ""
     is_private: bool = False
@@ -236,6 +237,7 @@ def register(app):
             "categories": store.list_categories(),
             "channels": store.list_channels(me.get("id"), _is_admin()),
             "rooms": store.list_rooms(me.get("id")),
+            "previews": store.last_previews(me.get("id"), _is_admin()),
             "presence": realtime.manager.online_users(_wid()),
             "e2ee_capable": True,
             "at_rest_encrypted": crypto.available(),
@@ -244,6 +246,10 @@ def register(app):
     @app.get("/api/livechat/roster")
     def lc_roster():
         return {"roster": store.roster()}
+
+    @app.get("/api/livechat/previews")
+    def lc_previews():
+        return {"previews": store.last_previews(_me().get("id"), _is_admin())}
 
     # ── categories (admin) ──────────────────────────────────────────────────────
     @app.post("/api/livechat/categories")
@@ -256,7 +262,7 @@ def register(app):
     @app.post("/api/livechat/categories/{cid}")
     def lc_update_category(cid: str, req: CategoryIn):
         _require_admin()
-        cat = store.update_category(cid, req.dict())
+        cat = store.update_category(cid, req.dict(exclude_unset=True))
         _publish(None, {"type": "category_update", "category": cat})
         return {"ok": True, "category": cat}
 
@@ -288,7 +294,10 @@ def register(app):
     @app.post("/api/livechat/channels/{cid}")
     def lc_update_channel(cid: str, req: ChannelIn):
         _require_admin()
-        body = {k: v for k, v in req.dict().items() if v is not None}
+        # exclude_unset: a partial update (e.g. the rail's topic/photo edit) must only touch the
+        # fields the caller actually sent — pydantic defaults would silently wipe category_id /
+        # is_private / member_ids on every edit otherwise.
+        body = {k: v for k, v in req.dict(exclude_unset=True).items() if v is not None}
         ch = store.update_channel(cid, body)
         if ch:
             _publish(None, {"type": "channel_update", "channel": ch})
@@ -493,6 +502,12 @@ def register(app):
     def lc_search(scope: str = Query("channel"), parent_id: str = Query(""), q: str = Query("")):
         _guard_scope(scope, parent_id)
         return {"results": store.search_messages(scope, parent_id, q)}
+
+    # NOT /files — /api/livechat/files/{aid} already serves the bytes of one attachment
+    @app.get("/api/livechat/attachments")
+    def lc_attachments(scope: str = Query("channel"), parent_id: str = Query("")):
+        _guard_scope(scope, parent_id)
+        return {"files": store.list_conversation_files(scope, parent_id)}
 
     def _recips_for_msg(msg):
         if not msg:

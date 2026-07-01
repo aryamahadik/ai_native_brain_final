@@ -594,6 +594,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   const [modal, setModal] = useState(false); // New initiative
   const [openId, setOpenId] = useState(null); // an open initiative DETAIL (master→detail)
   const [openTab, setOpenTab] = useState(null); // optional tab when opened via deep link (e.g. Launches → Measure)
+  const [openTaskId, setOpenTaskId] = useState(null); // optional Act task to open (My tasks → Act ticket)
 
   // filters
   const [fType, setFType] = useState("all");
@@ -667,9 +668,10 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     if (deepLink?.id) {
       setOpenId(deepLink.id);
       setOpenTab(deepLink.tab || null);
+      setOpenTaskId(deepLink.taskId || null);
       onDeepLinkConsumed?.();
     }
-  }, [deepLink?.id, deepLink?.tab, onDeepLinkConsumed]);
+  }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, onDeepLinkConsumed]);
 
   // workspace members → who an initiative can be assigned to (best-effort; empty = self-only)
   useEffect(() => {
@@ -923,9 +925,11 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       <InitiativeDetail
         id={openId}
         initialTab={openTab}
+        initialTaskId={openTaskId}
         onBack={() => {
           setOpenId(null);
           setOpenTab(null);
+          setOpenTaskId(null);
           load();
         }}
         onNavigate={onNavigate}
@@ -2253,7 +2257,7 @@ const DETAIL_TABS = [
   "Activity",
 ];
 
-function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null }) {
+function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null }) {
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState(initialTab || "Identify"); // Overview is empty for now → open on Identify
@@ -2350,6 +2354,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null }
                   <ActTab
                     data={data}
                     members={members}
+                    selectedTaskId={initialTaskId}
                     onInitiativeUpdated={setData}
                   />
                 )}

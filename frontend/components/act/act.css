@@ -756,3 +756,55 @@
 .act-compute:disabled { opacity: .6; cursor: default; }
 .act-add--accent { background: var(--accent); color: #fff; border: 0; }
 .act-add--accent:hover { filter: brightness(1.06); }
+
+/* ============================================================================
+   FULL-PAGE TASK DETAIL (replaces the old right-side .act-drawer) + inline
+   fit-ranked assign (PeoplePicker rendered in the detail rail, not a popup).
+   ========================================================================== */
+.act-detail { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding: 14px 22px 44px; animation: act-detail-in .18s ease; }
+@keyframes act-detail-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.act-detail-bar { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; flex-wrap: wrap; }
+.act-detail-back { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--hairline); background: var(--canvas); color: var(--ink-2); font: inherit; font-size: 12.5px; padding: 5px 11px 5px 8px; border-radius: 8px; cursor: pointer; }
+.act-detail-back:hover { color: var(--ink); border-color: var(--ink-4); }
+.act-detail .act-dr-title { font-family: var(--font-display); font-size: 25px; font-weight: 600; color: var(--ink); margin: 4px 0 16px; cursor: text; line-height: 1.2; }
+.act-detail .act-dr-titlein { font-family: var(--font-display); font-size: 25px; font-weight: 600; color: var(--ink); margin: 4px 0 16px; width: 100%; border: 0; background: transparent; outline: none; }
+
+.act-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 384px; gap: 18px; align-items: start; }
+@media (max-width: 1120px) { .act-detail-grid { grid-template-columns: 1fr; } }
+.act-detail-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.act-detail-side { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 6px; }
+.act-detail-card { border: 1px solid var(--hairline); border-radius: 12px; background: var(--canvas); padding: 14px 16px; }
+.act-detail-card .act-dr-sec { margin: 0; }
+.act-detail-desc { width: 100%; min-height: 84px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--pearl); padding: 10px 12px; font: inherit; font-size: 13px; color: var(--ink); resize: vertical; line-height: 1.6; }
+.act-detail-desc:focus { outline: none; border-color: var(--accent); }
+
+.act-detail-props { border: 1px solid var(--hairline); border-radius: 12px; background: var(--canvas); padding: 4px 15px 12px; }
+.act-detail-props-h { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; padding: 11px 0 9px; border-bottom: 1px solid var(--hairline); margin-bottom: 3px; }
+.act-detail-prop { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--hairline); }
+.act-detail-prop:last-child { border-bottom: 0; }
+.act-detail-pk { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.act-detail-pv { font-size: 12.5px; color: var(--ink); display: inline-flex; align-items: center; gap: 5px; text-align: right; }
+.act-detail-prop--assign { display: block; }
+.act-detail-prop-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; }
+.act-detail-assignbtn { display: inline-flex; align-items: center; gap: 6px; max-width: 74%; border: 1px solid var(--hairline); background: var(--pearl); color: var(--ink); font: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
+.act-detail-assignbtn:hover { border-color: var(--ink-4); }
+.act-detail-assignbtn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-weak); }
+.act-detail-aname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-detail-chev { transition: transform .16s ease; flex: none; }
+.act-detail-chev.open { transform: rotate(90deg); }
+/* FULL-WIDTH assign bar (under the title) — the fit ranking + each person's real
+   schedule/overlaps get the full detail width so you can read them clearly. */
+.act-detail-assignbar { border: 1px solid color-mix(in oklab, var(--accent) 34%, var(--hairline)); border-radius: 12px; background: var(--canvas); padding: 12px 16px 14px; margin: 0 0 16px; box-shadow: 0 3px 14px color-mix(in oklab, var(--accent) 9%, transparent); animation: act-detail-in .16s ease; }
+.act-detail-assignbar-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.act-detail-assignbar-t { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.act-detail-assignbar-t svg { color: var(--accent); }
+.act-detail-assignbar-x { border: 0; background: transparent; color: var(--ink-3); cursor: pointer; display: inline-flex; padding: 3px; border-radius: 6px; }
+.act-detail-assignbar-x:hover { color: var(--ink); background: var(--sunken); }
+/* the PeoplePicker fills the bar; the schedule preview gets real, readable width */
+.act-detail-assignbar .act-pp { width: 100%; }
+.act-detail-assignbar .act-pp-list { max-height: none; overflow: visible; }
+.act-detail-assignbar .act-pp-preview { max-width: 900px; }
+.act-detail-assignbar .act-av-timeline { min-height: 84px; }
+.act-detail-assignbar .act-av-bar { height: 20px; }
+.act-detail-assignbar .act-av-conflicts li { font-size: 12px; }
+.act-del--side { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }

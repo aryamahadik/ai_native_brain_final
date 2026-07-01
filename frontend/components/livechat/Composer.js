@@ -196,7 +196,7 @@ export default function Composer({
       {replyTo && (
         <div className="lc-reply-bar">
           <span><Icon name="reply" size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />Replying to <b>{replyTo.author_name}</b></span>
-          <button className="lc-icon-btn" onClick={onCancelReply}><Icon name="x" size={15} /></button>
+          <button className="lcn-icon-btn" onClick={onCancelReply}><Icon name="x" size={15} /></button>
         </div>
       )}
       {atts.length > 0 && (
@@ -245,15 +245,33 @@ export default function Composer({
         </div>
       )}
 
-      <div className="lc-comp-box">
-        <button className="lc-comp-btn lc-comp-attach" title="Attach a file" onClick={() => fileRef.current && fileRef.current.click()} disabled={disabled}><Icon name="plus-circle" size={22} /></button>
-        <input ref={fileRef} type="file" multiple hidden onChange={onFiles} />
+      <div className="lc-comp-box" onMouseDown={(e) => {
+        // clicking dead space in the box focuses the textarea (dummy behavior) — but never steal
+        // focus from real controls or the expression picker's own search inputs
+        if (taRef.current && e.target !== taRef.current && !e.target.closest('button, input, textarea, .lc-picker')) { e.preventDefault(); taRef.current.focus(); }
+      }}>
         <textarea ref={taRef} className="lc-comp-input" rows={1} value={text} placeholder={cooldown > 0 ? `Slowmode — wait ${cooldown}s` : (placeholder || 'Message')}
           onChange={onChange} onKeyDown={onKeyDown} disabled={disabled} />
-        <div className="lc-comp-actions">
-          {e2ee && <span className="lc-e2ee-badge" title="End-to-end encrypted" style={{ marginRight: 2 }}><Icon name="lock" size={15} /></span>}
-          <button className={`lc-comp-btn ${picker ? 'lc-active' : ''}`} title="Emoji · GIF · Sticker" onClick={() => setPicker((p) => !p)} disabled={disabled}><Icon name="smiley" size={21} /></button>
-          <button className="lc-comp-btn lc-comp-send" title="Send" onClick={doSend} disabled={disabled || cooldown > 0}><Icon name="send" size={19} /></button>
+        <div className="lc-comp-bar">
+          <button className="lc-comp-btn lc-comp-attach" title="Attach a file" onClick={() => fileRef.current && fileRef.current.click()} disabled={disabled}><Icon name="plus" size={16} /></button>
+          <input ref={fileRef} type="file" multiple hidden onChange={onFiles} />
+          <button className="lc-comp-btn" title="Mention someone" disabled={disabled} onClick={() => {
+            const el = taRef.current;
+            if (!el) return;
+            const caret = el.selectionStart != null ? el.selectionStart : text.length;
+            const next = text.slice(0, caret) + '@' + text.slice(caret);
+            setText(next);
+            requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret + 1, caret + 1); updateAutocomplete(next, caret + 1); });
+          }}><Icon name="at" size={16} /></button>
+          <button className={`lc-comp-capture ${tags.length ? 'lc-comp-capture--on' : ''}`} title="Attach this message to an initiative as a signal"
+            disabled={disabled} onClick={() => { setTagQ(''); setTagModal(true); }}>
+            <Icon name="spark" size={13} />Capture as signal
+          </button>
+          <span style={{ flex: 1 }} />
+          {e2ee && <span className="lc-e2ee-badge" title="End-to-end encrypted" style={{ marginRight: 2 }}><Icon name="lock" size={14} /></span>}
+          <span className="lc-comp-hint">⏎ send</span>
+          <button className={`lc-comp-btn ${picker ? 'lc-active' : ''}`} title="Emoji · GIF · Sticker" onClick={() => setPicker((p) => !p)} disabled={disabled}><Icon name="smiley" size={18} /></button>
+          <button className="lc-comp-send" title="Send" onClick={doSend} disabled={disabled || cooldown > 0 || (!text.trim() && !atts.length)}><Icon name="send" size={16} /></button>
         </div>
         {picker && <ExpressionPicker mode="full" onPick={onPickExpression} onClose={() => setPicker(false)} />}
       </div>

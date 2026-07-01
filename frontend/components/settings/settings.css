@@ -450,3 +450,9 @@
   .set-plan { flex-direction: column; gap: var(--s-3); }
   .set-plan-price { text-align: left; }
 }
+
+/* ── Workflows pane — the product picker above the shared WorkflowsEditor ── */
+.set-wfpick { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.set-wfpick-label { font-size: 12px; font-weight: 600; color: var(--ink-3); letter-spacing: .02em; }
+.set-wfpick .dd, .set-wfpick > div { min-width: 240px; }
+.set-wfpick-count { font-family: var(--font-mono, monospace); font-size: 11px; color: var(--ink-4); }

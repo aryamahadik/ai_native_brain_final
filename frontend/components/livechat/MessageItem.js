@@ -3,13 +3,27 @@ import React, { useState, useRef, useEffect } from 'react';
 import renderMarkdown from './markdown';
 import { emojiByName, QUICK_REACTIONS } from './emojiData';
 import { stickerById } from './stickers';
-import { Avatar, fmtTime, fmtFull } from './util';
+import { Avatar, fmtTime, fmtFull, colorFor } from './util';
 import Icon from './icons';
 import ExpressionPicker from './ExpressionPicker';
 import { fileUrl } from '@/lib/livechatApi';
 
+// split plain text into nodes with <mark> around case-insensitive matches of q
+function highlightNodes(text, q) {
+  const out = [];
+  const low = text.toLowerCase(); const ql = q.toLowerCase();
+  let pos = 0; let idx;
+  while ((idx = low.indexOf(ql, pos)) > -1) {
+    if (idx > pos) out.push(text.slice(pos, idx));
+    out.push(<mark className="lca-hit" key={idx}>{text.slice(idx, idx + q.length)}</mark>);
+    pos = idx + q.length;
+  }
+  out.push(text.slice(pos));
+  return out;
+}
+
 export default function MessageItem({
-  msg, grouped, me, rosterMap, isAdmin, decrypted, replyPreview,
+  msg, grouped, me, rosterMap, isAdmin, decrypted, replyPreview, highlight = '',
   onReact, onUnreact, onReply, onEdit, onDelete, onPin, onForward, onJumpTo, onOpenImage, onOpenProfile,
 }) {
   const [editing, setEditing] = useState(false);
@@ -60,7 +74,7 @@ export default function MessageItem({
       </div>
 
       {showReact && (
-        <ExpressionPicker mode="emoji" anchorStyle={{ top: 4, right: 16, bottom: 'auto', height: 360, width: 360 }}
+        <ExpressionPicker mode="emoji" anchorStyle={{ bottom: 'calc(100% + 4px)', top: 'auto', right: 16, height: 360, width: 360 }}
           onPick={({ char }) => { reactToggle(char); setShowReact(false); }} onClose={() => setShowReact(false)} />
       )}
 
@@ -78,7 +92,8 @@ export default function MessageItem({
       <div className="lc-msg-main">
         {!grouped && (
           <div className="lc-msg-head">
-            <span className="lc-msg-author" onClick={() => onOpenProfile && onOpenProfile(msg.author_id)}>{msg.author_name || 'Someone'}</span>
+            <span className="lc-msg-author" style={{ '--lc-author': colorFor(msg.author_name || msg.author_id) }}
+              onClick={() => onOpenProfile && onOpenProfile(msg.author_id)}>{msg.author_name || 'Someone'}</span>
             <span className="lc-msg-time" title={fmtFull(msg.created_at)}>{fmtTime(msg.created_at)}</span>
             {msg.e2ee && <span className="lc-e2ee-badge" title="End-to-end encrypted"><Icon name="lock" size={12} /></span>}
           </div>
@@ -101,7 +116,7 @@ export default function MessageItem({
           <>
             {(msg.kind === 'text' || msg.content) && body != null && (
               <div className="lc-msg-body">
-                {renderMarkdown(body, { userMap, emojiByName })}
+                {highlight ? highlightNodes(body, highlight) : renderMarkdown(body, { userMap, emojiByName })}
                 {msg.edited && <span className="lc-msg-edited" title={fmtFull(msg.updated_at)}>(edited)</span>}
               </div>
             )}
@@ -193,10 +208,21 @@ function ReplyRef({ preview, onJump }) {
 }
 
 function Attachment({ att, onOpenImage }) {
-  const url = fileUrl(att.url || '');
+  // href/src safety: only the internal file route or a plain http(s) URL — anything else
+  // (javascript:, data:, vbscript:) is a stored-XSS sink and renders unlinked
+  let url = fileUrl(att.url || '');
+  if (url && !/^https?:\/\//i.test(url) && !url.startsWith('/')) url = '';
   const isImg = (att.content_type || '').startsWith('image/');
   const isVid = (att.content_type || '').startsWith('video/');
   const [revealed, setRevealed] = useState(!att.is_spoiler);
+  if (!url) {
+    return (
+      <span className="lc-att-file" style={{ cursor: 'default' }}>
+        <span className="lc-att-file-icon"><Icon name="file" size={22} /></span>
+        <span className="lc-att-file-name" style={{ color: 'var(--lc-muted)' }}>{att.filename || 'file'}</span>
+      </span>
+    );
+  }
   if (isImg) {
     return (
       <img className="lc-att-img" src={url} alt={att.filename}

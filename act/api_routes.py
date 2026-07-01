@@ -722,8 +722,10 @@ def _cockpit(iid):
                        "confidence_pct": it.get("confidence_pct")},
         "meta": meta, "tasks": tasks, "solution": sol, "rollup": rollup,
         "flows": flows.flow_spec(), "region_warning": warn, "proposals": [],
-        # v7 day-index render model (one row/task, 6-state per-day segments) for the Gantt
-        "gantt": gantt_v7.build_render_model(tasks, meta),
+        # v7 day-index render model (one row/task, 6-state per-day segments) for the Gantt.
+        # `meta` is None until Act is started — pass {} so a fresh initiative renders an empty frame
+        # instead of crashing build_render_model on None.get(...).
+        "gantt": gantt_v7.build_render_model(tasks, meta or {}),
         "started": bool(meta),
     }
 
@@ -744,10 +746,86 @@ def _sync_task_calendar(tid):
 
 
 def register(app):
+    # ── my tasks (cross-initiative per-person queue) ─────────────────────────────
+    # MUST be registered BEFORE `/api/act/{iid}` below — Starlette matches in
+    # registration order and `{iid}` greedily captures any single segment, so a
+    # later `/api/act/mine` would be shadowed (it would hit the cockpit as iid="mine"
+    # → {ok:false,error:"not_found"}). Static single-segment routes go first.
+    @app.get("/api/act/mine")
+    def act_my_tasks():
+        """Every Act task assigned to the CURRENT user across ALL initiatives in the workspace —
+        powers the top-level "My tasks" queue. Read-only aggregate, workspace-scoped via the active-db
+        contextvar (like Triage). Each task is enriched with its initiative {id,name,stage,human_id};
+        the response also carries the distinct initiatives (first-seen order) and the caller identity."""
+        me = _me()
+        uid = (me.get("id") or me.get("user_id") or "").strip()
+        my_email = (me.get("email") or "").strip().lower()
+        ini_cache = {}
+
+        def _ini(iid):
+            """The initiative behind a task, or None when it no longer exists (an ORPHANED task —
+            its initiative was deleted before the act cascade existed, or by a raw DB edit).
+            Orphans are EXCLUDED from the queue: they can't be opened (the deep-link would land on
+            a dead id) and would surface the raw id as a fake initiative name."""
+            if iid in ini_cache:
+                return ini_cache[iid]
+            it = None
+            try:
+                it = store.read_initiative(iid)
+            except Exception:
+                it = None
+            info = None
+            if it:
+                info = {"id": iid, "name": it.get("name") or "", "stage": it.get("stage") or "",
+                        "human_id": it.get("human_id") or it.get("code") or ""}
+            ini_cache[iid] = info
+            return info
+
+        def _is_mine(t):
+            a = t.get("assignee") or {}
+            aid = (a.get("id") or t.get("queue_owner") or "").strip()
+            aemail = (a.get("email") or "").strip().lower()
+            if uid or my_email:
+                # identity match by id OR email (email guards against duplicate accounts / id drift)
+                return (uid and aid == uid) or (my_email and aemail and aemail == my_email)
+            # single-user / dev (no identified caller) → any assigned task
+            return bool(aid)
+
+        mine = []
+        for t in store.list_workspace_tasks():
+            if "canceled" in (t.get("cross_flags") or []):
+                continue
+            if not _is_mine(t):
+                continue
+            info = _ini(t.get("initiative_id") or "")
+            if not info:
+                continue   # orphaned task — its initiative is gone; never show it
+            row = dict(t)
+            row["_initiative"] = info
+            mine.append(row)
+
+        inis, seen = [], set()
+        for t in mine:
+            iid = t.get("initiative_id") or ""
+            if iid and iid not in seen:
+                seen.add(iid)
+                inis.append(_ini(iid))
+        return {"ok": True,
+                "me": {"id": uid, "name": me.get("name") or "", "email": me.get("email") or "",
+                       "avatar": me.get("avatar") or ""},
+                "tasks": mine, "initiatives": inis}
+
     # ── cockpit + lifecycle ──────────────────────────────────────────────────────
     @app.get("/api/act/{iid}")
     def act_cockpit(iid: str):
-        c = _cockpit(iid)
+        # NEVER let a cockpit build error become a raw 500: a 500 ships without CORS headers, so the
+        # browser fetch rejects and the UI shows the misleading "Could not reach the server — is it running?".
+        # Return a structured {ok:false, error, detail} the frontend can render instead.
+        try:
+            c = _cockpit(iid)
+        except Exception as e:                                   # noqa: BLE001
+            print("[act] cockpit build failed:", repr(e))
+            return {"ok": False, "error": "cockpit_error", "detail": f"Could not build the Act cockpit: {e}"}
         if not c:
             return {"ok": False, "error": "not_found"}
         return c

@@ -423,6 +423,35 @@ def get_task(tid, target=None):
         return None
 
 
+def purge_initiative(iid, target=None):
+    """CASCADE for an initiative delete: remove the initiative's whole Act footprint — its tasks,
+    their comments, and the act_meta row. Without this a deleted initiative leaves ORPHANED tasks
+    that still surface in cross-initiative views (My tasks / triage / workload) under a dead id.
+    Returns the number of tasks removed. Best-effort — a failure never blocks the initiative delete."""
+    target = ensure_schema(target)
+    removed = 0
+    try:
+        tasks = list_tasks(iid, target)
+        with _write_lock:
+            for t in tasks:
+                tid = t.get("id")
+                if not tid:
+                    continue
+                try:
+                    _arcade(f"DELETE FROM {T_COMMENTS} WHERE task_id=:id", {"id": tid}, target, kind="command")
+                except Exception:
+                    pass
+                _arcade(f"DELETE FROM {T_TASKS} WHERE id=:id", {"id": tid}, target, kind="command")
+                removed += 1
+            try:
+                _arcade(f"DELETE FROM {T_META} WHERE initiative_id=:id", {"id": iid}, target, kind="command")
+            except Exception:
+                pass
+    except Exception as e:
+        print("[act] purge_initiative failed:", e)
+    return removed
+
+
 def persist_task(task, target=None):
     """Full-document upsert (DELETE by id + INSERT CONTENT) under the write lock. Stores all nested
     objects/lists natively; no SET reserved-word/param landmines."""
