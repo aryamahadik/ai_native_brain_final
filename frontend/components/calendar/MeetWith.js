@@ -35,7 +35,9 @@ export default function MeetWith({ members, me, people, onAdd, onRemove, onToggl
 
   return (
     <div className="cal-mw" ref={ref}>
-      <div className="cal-mw-hd">{readOnly ? 'In this meeting' : 'Meet with'}</div>
+      <div className="cal-mw-hd">
+        <span className="cal-mw-title">{readOnly ? 'In this meeting' : 'Meet with'}</span>
+      </div>
 
       {readOnly ? null : (
       <div className="cal-mw-search">
