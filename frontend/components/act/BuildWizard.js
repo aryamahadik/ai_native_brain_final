@@ -1,14 +1,22 @@
 // Act task-plan review (Move to Act): the AI decomposes the chosen solution — using the investigation metadata —
 // into the RIGHT set of typed tasks (variable count, tech/design/nontech). The PM reviews/edits/removes/adds, then
 // creates them; technical tasks then analyse the codebase. Clean, premium, one card per task.
+//
+// Re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only presentation swapped). Adopts the app3
+// design language: `.eyebrow`/`.eyebrow--accent`, Thinking/Skeleton loading, merged `.au-list` box + hairline
+// rows, atmos Select/Input/IconButton/Button/Icon, mono instruments, one-accent CTA. Scoped under `.atmos-ui`;
+// structural containers kept in act.css.
 import React, { useEffect, useState } from 'react';
 import { toast } from '@/lib/notify';
-import Dropdown from '@/components/ui/Dropdown';
-import { Ic } from './icons';
+import { Button, IconButton, Select, Icon, Skeleton, EmptyState } from '@/components/atmos-ui';
 import api from '@/lib/actApi';
 import { FLOW_META } from './util';
 
-const FLOW_OPTS = [{ value: 'tech', label: 'Tech' }, { value: 'nontech', label: 'Non-tech' }, { value: 'design', label: 'Design' }];
+const FLOW_OPTS = [
+  { value: 'tech', label: 'Tech', dot: FLOW_META.tech.color },
+  { value: 'nontech', label: 'Non-tech', dot: FLOW_META.nontech.color },
+  { value: 'design', label: 'Design', dot: FLOW_META.design.color },
+];
 
 export default function BuildWizard({ iid, solution, onCreated }) {
   const [rows, setRows] = useState(null);
@@ -38,17 +46,24 @@ export default function BuildWizard({ iid, solution, onCreated }) {
     catch (e) { toast(e.message); } finally { setBusy(false); }
   };
 
-  if (err) return <div className="act-empty">Couldn’t plan the tasks — <button className="act-link" onClick={() => location.reload()}>retry</button> or add tasks by hand.</div>;
+  if (err) return (
+    <div className="atmos-ui">
+      <EmptyState icon="flag" title="Couldn’t plan the tasks">
+        <Button variant="ghost" size="sm" icon="refresh" onClick={() => location.reload()}>Retry</Button>
+        {' '}or add tasks by hand.
+      </EmptyState>
+    </div>
+  );
 
   if (!rows) {
     return (
-      <div className="act-build">
+      <div className="atmos-ui act-build">
         <div className="act-build-head">
-          <span className="act-eyebrow"><Ic k="spark" size={13} /> AI task plan</span>
-          <h3 className="act-build-title"><span className="act-ca-spin" /> Analysing your solution &amp; the investigation…</h3>
-          <p className="act-build-sub">Breaking the chosen solution into the right set of tasks.</p>
+          <span className="eyebrow eyebrow--accent"><Icon name="spark" size={13} /> AI TASK PLAN</span>
+          <h3 className="strong row gap2" style={{ fontSize: 'var(--t-h3)', fontWeight: 500 }}><Icon name="refresh" size={16} className="spin" /> Analysing your solution &amp; the investigation…</h3>
+          <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>Breaking the chosen solution into the right set of tasks.</p>
         </div>
-        <div className="act-build-list">{[0, 1, 2, 3].map((i) => <div key={i} className="act-skel" style={{ height: 64 }} />)}</div>
+        <div className="au-list act-build-list">{[0, 1, 2, 3].map((i) => <Skeleton key={i} height={64} style={{ margin: 12 }} />)}</div>
       </div>
     );
   }
@@ -57,42 +72,42 @@ export default function BuildWizard({ iid, solution, onCreated }) {
   const techN = rows.filter((r) => r.flow === 'tech' && (r.title || '').trim()).length;
 
   return (
-    <div className="act-build">
+    <div className="atmos-ui act-build">
       <div className="act-build-head">
-        <span className="act-eyebrow"><Ic k="spark" size={13} /> AI task plan</span>
-        <h3 className="act-build-title">{n} task{n === 1 ? '' : 's'} for your solution</h3>
-        <p className="act-build-sub">{(solution || {}).statement || 'the chosen solution'}</p>
-        {note && <p className="act-build-note">{note}</p>}
+        <span className="eyebrow eyebrow--accent"><Icon name="spark" size={13} /> AI TASK PLAN</span>
+        <h3 className="strong" style={{ fontSize: 'var(--t-h3)', fontWeight: 500 }}>{n} task{n === 1 ? '' : 's'} for your solution</h3>
+        <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>{(solution || {}).statement || 'the chosen solution'}</p>
+        {note && <p className="muted" style={{ fontSize: 'var(--t-sm)', marginTop: 6 }}>{note}</p>}
       </div>
 
-      <div className="act-build-list">
+      <div className="au-list act-build-list">
         {rows.map((r) => {
           const fm = FLOW_META[r.flow] || FLOW_META.tech;
           return (
-            <div key={r._k} className="act-build-card" style={{ '--fc': fm.color }}>
-              <div className="act-build-edge" style={{ background: fm.color }} />
-              <div className="act-build-row1">
-                <Dropdown value={r.flow} onChange={(v) => upd(r._k, { flow: v })} options={FLOW_OPTS} minWidth={104} />
-                {r.flow === 'tech' && <span className="act-build-tag"><Ic k="rings" size={11} /> analyses code</span>}
-                <span className="act-build-hrs"><Ic k="clock" size={11} /> {r.dev_hours || 0}h</span>
-                <span className="act-build-spacer" />
-                <button className="act-iconbtn" onClick={() => del(r._k)} aria-label="Remove task"><Ic k="trash" size={15} /></button>
+            <div key={r._k} className="act-build-card" style={{ position: 'relative', padding: '14px 16px' }}>
+              <span className="act-build-edge" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, background: fm.color }} />
+              <div className="act-build-row1 row gap2" style={{ alignItems: 'center' }}>
+                <Select value={r.flow} options={FLOW_OPTS} onChange={(v) => upd(r._k, { flow: v })} width={116} sm />
+                {r.flow === 'tech' && <span className="mono faint row gap1" style={{ fontSize: 'var(--t-micro)' }}><Icon name="layers" size={11} /> analyses code</span>}
+                <span className="mono faint row gap1" style={{ fontSize: 'var(--t-micro)' }}><Icon name="clock" size={11} /> {r.dev_hours || 0}h</span>
+                <span style={{ flex: 1 }} />
+                <IconButton variant="ghost" size="sm" icon="trash" aria-label="Remove task" onClick={() => del(r._k)} />
               </div>
-              <input className="act-build-titlein" value={r.title} placeholder="Task title…"
+              <input className="input" style={{ marginTop: 8, width: '100%' }} value={r.title} placeholder="Task title…"
                 onChange={(e) => upd(r._k, { title: e.target.value })} />
               {(r.description || r.rationale) && (
-                <p className="act-build-why">{r.description || r.rationale}</p>
+                <p className="muted" style={{ fontSize: 'var(--t-xs)', marginTop: 8, lineHeight: 1.6 }}>{r.description || r.rationale}</p>
               )}
             </div>
           );
         })}
       </div>
 
-      <div className="act-build-foot">
-        <button className="act-ghost" onClick={add}><Ic k="plus" size={14} /> Add task</button>
-        <div className="act-build-foot-r">
-          {techN > 0 && <span className="act-build-foot-note">{techN} technical task{techN === 1 ? '' : 's'} will analyse the codebase</span>}
-          <button className="act-primary" disabled={busy} onClick={create}>{busy ? 'Creating…' : `Create ${n} task${n === 1 ? '' : 's'} →`}</button>
+      <div className="act-build-foot row" style={{ justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
+        <Button variant="ghost" size="sm" icon="plus" onClick={add}>Add task</Button>
+        <div className="act-build-foot-r row gap3" style={{ alignItems: 'center' }}>
+          {techN > 0 && <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{techN} technical task{techN === 1 ? '' : 's'} will analyse the codebase</span>}
+          <Button variant="accent" pill iconRight="arrowR" disabled={busy} onClick={create}>{busy ? 'Creating…' : `Create ${n} task${n === 1 ? '' : 's'}`}</Button>
         </div>
       </div>
     </div>

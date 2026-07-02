@@ -5,6 +5,7 @@ import { searchEmoji } from './emojiData';
 import { Avatar } from './util';
 import { toast } from '@/lib/notify';
 import Icon from './icons';
+import { IconButton } from '@/components/atmos-ui';
 
 // Stage colors from the initiative flow
 const STAGE_COLORS = {
@@ -205,7 +206,7 @@ export default function Composer({
       {replyTo && (
         <div className="lc-reply-bar">
           <span><Icon name="reply" size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />Replying to <b>{replyTo.author_name}</b></span>
-          <button className="lcn-icon-btn" onClick={onCancelReply}><Icon name="x" size={15} /></button>
+          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Cancel reply" icon={<Icon name="x" size={15} />} onClick={onCancelReply} />
         </div>
       )}
       {atts.length > 0 && (

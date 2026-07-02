@@ -684,9 +684,10 @@ html[data-theme="dark"] .iv-page {
     background: color-mix(in srgb, var(--ink) 6%, transparent);
     color: var(--ink);
 }
+/* orange discipline — active view = fill + ink, NOT orange */
 .iv-sb-item--on {
-    background: var(--accent-weak);
-    color: var(--accent);
+    background: var(--a2-fill, var(--fill-2));
+    color: var(--a2-text-strong, var(--ink));
     font-weight: 600;
 }
 .iv-sb-item-label {
@@ -705,8 +706,8 @@ html[data-theme="dark"] .iv-page {
     font-variant-numeric: tabular-nums;
 }
 .iv-sb-item--on .iv-sb-item-n {
-    color: var(--accent);
-    background: var(--accent-weak);
+    color: var(--a2-text-strong, var(--ink));
+    background: var(--a2-fill-2, var(--sunken));
 }
 /* warning-toned badge for "Needs validation" sidebar item */
 .iv-sb-item-n--warn {
@@ -1461,6 +1462,17 @@ html[data-theme="dark"] .iv-page {
 }
 .iv-toggle.on .iv-toggle-knob::after {
     transform: translateX(14px);
+}
+
+/* atmos Switch + its label in the toolbar (replaces the old .iv-toggle button) */
+.iv-switch-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2, 8px);
+    color: var(--ink-3);
+    font-size: var(--t-sm);
+    cursor: pointer;
+    white-space: nowrap;
 }
 
 .iv-error {
@@ -3503,6 +3515,10 @@ html[data-theme="dark"] .iv-pill--rose {
 .iv-drawer-open {
     width: auto;
     margin-bottom: 20px;
+}
+/* record-detail content inside the atmos Drawer body (which owns padding/scroll) */
+.iv-drawer-content .iv-drawer-id {
+    margin-bottom: var(--s3, 12px);
 }
 .iv-drawer-sec {
     margin-bottom: 20px;
@@ -10434,8 +10450,9 @@ html[data-theme="dark"] .iv-pill--rose {
     color: var(--a2-text-strong);
     font-weight: 500;
 }
+/* orange discipline — active nav = fill-2 + ink, NOT orange (only the current-phase dot is accent) */
 .iv-ds-nav-item.on .iv-ds-item-ic {
-    color: var(--accent);
+    color: var(--a2-text-strong);
 }
 .iv-ds-check {
     flex: none;

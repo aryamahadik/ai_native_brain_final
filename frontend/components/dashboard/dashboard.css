@@ -194,3 +194,43 @@
   .db-head { align-items: flex-start; }
   .db-kpi { flex: 1 1 50%; }
 }
+
+/* ============================================================================
+   ATMOS RE-SKIN (Path A) — the Dashboard is re-skinned onto atmos-ui and scoped
+   under `.atmos-ui`. `view__pad` now owns page padding, `.kpis`/`.dash-grid`/
+   `.barchart`/`.actfeed`/`.card`/`.ini-conf`/`.bar` come from atmos.generated.css.
+   Only the small structural helpers below (kept from the JSX) are restyled with
+   atmos tokens. The legacy `.db-*` element rules above are dead but harmless.
+   ============================================================================ */
+.atmos-ui.db-page { padding: 0; height: 100%; overflow-y: auto; }
+
+.atmos-ui .dash-grid { margin-top: 16px; }
+.atmos-ui .dash-grid.db-grid--3 { grid-template-columns: 1fr 1fr 1fr; }
+
+/* Throughput chart states */
+.atmos-ui .barchart { position: relative; }
+.atmos-ui .db-chart--skel { align-items: flex-end; }
+.atmos-ui .db-bar-skel { flex: 1; max-width: 34px; border-radius: 4px 4px 0 0; }
+.atmos-ui .db-chart-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: var(--t-sm); pointer-events: none; }
+
+/* "View all activity" link */
+.atmos-ui .db-more { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 12px; padding: 0; border: 0; background: transparent; cursor: pointer; font: inherit; font-size: var(--t-xs); font-weight: 500; color: var(--accent); }
+.atmos-ui .db-more:hover { text-decoration: underline; }
+
+/* Merged hairline rows (decision-ready · sources) */
+.atmos-ui .db-prow, .atmos-ui .db-srow { padding: 9px 6px; margin: 0 -6px; border-bottom: 1px solid var(--hairline); border-radius: var(--r); }
+.atmos-ui .db-prow { appearance: none; border-left: 0; border-right: 0; border-top: 0; background: transparent; font: inherit; cursor: pointer; width: calc(100% + 12px); text-align: left; transition: background var(--d1) var(--ease); }
+.atmos-ui .db-prow:hover, .atmos-ui .db-srow:hover { background: var(--hover); }
+.atmos-ui .db-prow:last-child, .atmos-ui .db-srow:last-child { border-bottom: 0; }
+
+/* Stage-mix rows */
+.atmos-ui .db-trow { margin-bottom: 10px; }
+.atmos-ui .db-trow:last-child { margin-bottom: 0; }
+
+/* Empty / error states */
+.atmos-ui .db-empty { padding: 14px 2px; font-size: var(--t-sm); }
+.atmos-ui .db-empty--btn { appearance: none; border: 0; background: transparent; cursor: pointer; font: inherit; color: var(--accent); font-weight: 500; text-align: left; }
+.atmos-ui .db-empty--btn:hover { text-decoration: underline; }
+.atmos-ui .db-error { display: flex; align-items: center; gap: 14px; padding: 18px 20px; border: 1px solid var(--danger-weak); background: var(--danger-weak); border-radius: var(--r-lg); }
+.atmos-ui .db-error > svg { color: var(--danger); flex: none; }
+.atmos-ui .db-error-msg { font-size: var(--t-xs); margin-top: 3px; }

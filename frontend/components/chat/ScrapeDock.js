@@ -14,6 +14,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getScrapeStatus, getScrapeResult, stopScrape } from '@/lib/webscrapeApi';
+// atmos-ui — re-skin (Path A: logic UNCHANGED, presentation onto the design system).
+import { Icon } from '@/components/atmos-ui';
 
 const STATUS_META = {
   running: { label: 'Running', cls: 'run' },
@@ -49,7 +51,7 @@ function ItemCard({ it }) {
     <a className="cw-sd-item" href={it._url || undefined} target="_blank" rel="noopener noreferrer">
       <div className="cw-sd-item-top">
         <span className="cw-sd-item-title">{title || (text ? trim(text, 60) : 'Item')}</span>
-        {dom && <span className="cw-sd-item-dom">{dom}</span>}
+        {dom && <span className="cw-sd-item-dom mono">{dom}</span>}
       </div>
       {title && text && <div className="cw-sd-item-text">{trim(text, 150)}</div>}
     </a>
@@ -59,8 +61,8 @@ function ItemCard({ it }) {
 function Stat({ label, value }) {
   return (
     <div className="cw-sd-stat">
-      <span className="cw-sd-stat-v">{value}</span>
-      <span className="cw-sd-stat-l">{label}</span>
+      <span className="cw-sd-stat-v mono">{value}</span>
+      <span className="cw-sd-stat-l eyebrow">{label}</span>
     </div>
   );
 }
@@ -122,17 +124,13 @@ export default function ScrapeDock() {
     <>
       {showChip && !open && (
         <button className={`cw-sd-chip cw-sd-chip--${meta.cls}`} onClick={() => setOpen(true)} title="Open the web scrape">
-          <span className="cw-sd-chip-ic">{running ? <Spin /> : (
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2.2 2 2.2 10 0 12M8 2c-2.2 2-2.2 10 0 12" />
-            </svg>
-          )}</span>
+          <span className="cw-sd-chip-ic">{running ? <Spin /> : <Icon name="globe" size={15} />}</span>
           <span className="cw-sd-chip-main">
             <span className="cw-sd-chip-title">Web scrape{running ? ' · running' : ` · ${meta.label.toLowerCase()}`}</span>
-            <span className="cw-sd-chip-sub">{query ? trim(query, 30) : 'web data'} · {itemCount} items</span>
+            <span className="cw-sd-chip-sub mono">{query ? trim(query, 30) : 'web data'} · {itemCount} items</span>
           </span>
           <span className="cw-sd-chip-exp" aria-hidden="true">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h4v4M13 3 8.5 7.5M7 13H3V9M3 13l4.5-4.5" /></svg>
+            <Icon name="arrowR" size={14} />
           </span>
           {finished && (
             <span className="cw-sd-chip-x" role="button" aria-label="Dismiss"
@@ -151,7 +149,7 @@ export default function ScrapeDock() {
             <div className="cw-sd-head-r">
               {running && <button className="cw-sd-stopbtn" onClick={() => { stopScrape().catch(() => {}); }}>Stop</button>}
               <button className="cw-sd-icon" onClick={() => setOpen(false)} aria-label="Collapse panel" title="Collapse">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 3v10M13 8H7M10 5l3 3-3 3" /></svg>
+                <Icon name="collapse" size={15} />
               </button>
             </div>
           </header>
@@ -166,7 +164,7 @@ export default function ScrapeDock() {
           </div>
 
           <div className="cw-sd-sec">
-            <span className="cw-sd-sec-lbl">Live activity</span>
+            <span className="cw-sd-sec-lbl eyebrow">Live activity</span>
             {running && <span className="cw-sd-live"><Spin sm /> streaming</span>}
           </div>
           <div className="cw-sd-logs" ref={logRef}>
@@ -178,8 +176,8 @@ export default function ScrapeDock() {
           {items.length > 0 && (
             <>
               <div className="cw-sd-sec">
-                <span className="cw-sd-sec-lbl">Scraped data</span>
-                <span className="cw-sd-count">{itemCount}</span>
+                <span className="cw-sd-sec-lbl eyebrow">Scraped data</span>
+                <span className="cw-sd-count mono">{itemCount}</span>
               </div>
               <div className="cw-sd-items">
                 {items.slice(-40).reverse().map((it, i) => <ItemCard key={i} it={it} />)}

@@ -1,47 +1,54 @@
 'use client';
-
+// Activity log — re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only
+// presentation swapped). Adopts app3's Activity design language: `.phead` header, `.eyebrow`,
+// `.metric__*` stat block, atmos Search / Button / IconButton / Chip / EmptyState / Spinner,
+// mono instruments, hairline timeline rows, real user Avatars (via UserAvatar) + integration
+// BrandLogos. Structural layout containers (.act-*) kept in activity.css; visual element classes
+// swapped to atmos. Scoped under `.atmos-ui`. One accent (orange) = the live "just now" nothing;
+// active filter = `--fill-2` fill + ink (NOT orange).
 import { useState, useEffect, useCallback, useRef } from 'react';
 import './activity.css';
 import { getActivity } from '@/lib/activityApi';
-import { Avatar } from '@/lib/avatars';
 import UserAvatar from '@/components/UserAvatar';
+import { Button, IconButton, Chip, Icon, Search, Spinner, EmptyState } from '@/components/atmos-ui';
 
 // ── category & action presentation ───────────────────────────────────────────
-// Minimal + premium: monochrome line icons (from the global #i-* sprite) — NO rainbow tints. The
-// only real color comes from (a) genuine integration BRAND logos and (b) the actor's initials avatar.
+// Minimal + premium: monochrome atmos line icons — NO rainbow tints. The only real color comes
+// from (a) genuine integration BRAND logos and (b) the actor's real user avatar. Action/category
+// icon ids are mapped to the atmos Icon vocabulary (ATMOS_ICONS).
 const CATS = {
-  chat:          { label: 'Chat',           icon: 'i-message' },
-  investigation: { label: 'Investigations', icon: 'i-target' },
-  scrape:        { label: 'Web scrapes',    icon: 'i-globe' },
-  data:          { label: 'Data',           icon: 'i-bolt' },
-  integration:   { label: 'Integrations',   icon: 'i-link' },
-  workspace:     { label: 'Workspace',      icon: 'i-grid' },
-  team:          { label: 'Team',           icon: 'i-users' },
-  account:       { label: 'Account',        icon: 'i-user' },
-  other:         { label: 'Other',          icon: 'i-info' },
+  chat:          { label: 'Chat',           icon: 'inbox' },
+  investigation: { label: 'Investigations', icon: 'target' },
+  scrape:        { label: 'Web scrapes',    icon: 'globe' },
+  data:          { label: 'Data',           icon: 'bolt' },
+  integration:   { label: 'Integrations',   icon: 'link' },
+  workspace:     { label: 'Workspace',      icon: 'grid' },
+  team:          { label: 'Team',           icon: 'users' },
+  account:       { label: 'Account',        icon: 'team' },
+  other:         { label: 'Other',          icon: 'help' },
 };
 const CAT_ORDER = ['chat', 'investigation', 'scrape', 'data', 'integration', 'team', 'workspace', 'account', 'other'];
 const ACTION_ICON = {
-  'chat.thread.created': 'i-message',
-  'chat.thread.renamed': 'i-edit',
-  'chat.thread.deleted': 'i-trash',
-  'chat.message': 'i-message',
-  'investigation.started': 'i-target',
-  'scrape.started': 'i-globe',
-  'brain.run': 'i-bolt',
-  'integration.connected': 'i-link',
-  'integration.disconnected': 'i-x',
-  'integration.synced': 'i-refresh',
-  'integration.purged': 'i-trash',
-  'workspace.created': 'i-grid',
-  'workspace.joined': 'i-users',
-  'team.role_changed': 'i-sliders',
-  'team.member_removed': 'i-trash',
-  'team.permissions_changed': 'i-lock',
-  'account.login': 'i-arrow-right',
-  'account.logout': 'i-logout',
-  'account.password_changed': 'i-lock',
-  'account.email_changed': 'i-mail',
+  'chat.thread.created': 'inbox',
+  'chat.thread.renamed': 'edit',
+  'chat.thread.deleted': 'trash',
+  'chat.message': 'inbox',
+  'investigation.started': 'target',
+  'scrape.started': 'globe',
+  'brain.run': 'bolt',
+  'integration.connected': 'link',
+  'integration.disconnected': 'x',
+  'integration.synced': 'refresh',
+  'integration.purged': 'trash',
+  'workspace.created': 'grid',
+  'workspace.joined': 'users',
+  'team.role_changed': 'settings',
+  'team.member_removed': 'trash',
+  'team.permissions_changed': 'settings',
+  'account.login': 'arrowR',
+  'account.logout': 'arrowR',
+  'account.password_changed': 'settings',
+  'account.email_changed': 'mail',
 };
 const catOf = (c) => CATS[c] || CATS.other;
 const iconOf = (e) => ACTION_ICON[e.action] || catOf(e.category).icon;
@@ -56,16 +63,6 @@ const BRAND_ICON = {
   gdrive: 'google-drive', teams: 'microsoft-teams',
 };
 const brandOf = (e) => (e.category === 'integration' ? BRAND_ICON[e.target?.id] : null);
-
-// ── avatars (match TeamPage palette — action-blue led, Cohere editorial) ─────
-const AVATAR_COLORS = ['#1863dc', '#0e8a9b', '#2f9e6b', '#7a59c0', '#b8862f', '#3b7dd8', '#0d7a6a', '#9b5bb0'];
-const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
-const avatarColor = (key) => AVATAR_COLORS[hashOf(key || '') % AVATAR_COLORS.length];
-const initials = (name, email) => {
-  const base = (name || email || '?').trim();
-  const parts = base.split(/[\s@._-]+/).filter(Boolean);
-  return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || base[0]?.toUpperCase() || '?';
-};
 
 // ── time helpers ─────────────────────────────────────────────────────────────
 const toDate = (iso) => {
@@ -184,7 +181,7 @@ export default function ActivityLog() {
     cur.items.push(e);
   }
 
-  const pills = [{ key: 'all', label: 'All', count: total, icon: 'i-bolt' }]
+  const pills = [{ key: 'all', label: 'All', count: total, icon: 'bolt' }]
     .concat(CAT_ORDER.filter((c) => counts[c]).map((c) => ({ key: c, label: catOf(c).label, count: counts[c], icon: catOf(c).icon })));
 
   // rail summary (from the loaded page — labelled honestly)
@@ -192,70 +189,74 @@ export default function ActivityLog() {
   const lastTs = events[0]?.ts;
 
   return (
-    <div className="act-page">
-      {/* Header */}
-      <div className="act-head">
-        <div>
-          <span className="act-eyebrow">Workspace</span>
-          <h1 className="act-title">Activity log</h1>
-          <p className="act-sub">
-            A complete, time-stamped trail of everything happening in this workspace.
-            {total ? <> · <b>{total.toLocaleString()}</b> {total === 1 ? 'event' : 'events'}</> : null}
-          </p>
+    <div className="atmos-ui act-page">
+      {/* Header — .phead: neutral eyebrow, medium heading, mono sub-count */}
+      <div className="act-head phead">
+        <div className="phead__title">
+          <div className="eyebrow">Workspace</div>
+          <h1>Activity log</h1>
+          <div className="phead__sub">
+            <span>A complete, time-stamped trail of everything happening in this workspace.</span>
+            {total ? <><span>·</span><span className="num">{total.toLocaleString()}</span><span>{total === 1 ? 'event' : 'events'}</span></> : null}
+          </div>
         </div>
-        <button className={`act-refresh${refreshing ? ' act-refresh--spin' : ''}`} onClick={() => load()} title="Refresh">
-          <svg className="ic" aria-hidden="true"><use href="#i-refresh" /></svg>
-          <span>Refresh</span>
-        </button>
+        <div className="row gap1 none">
+          <IconButton
+            variant="ghost" size="sm"
+            icon={refreshing ? <Spinner size={14} /> : 'refresh'}
+            title="Refresh"
+            disabled={refreshing}
+            onClick={() => load()}
+          />
+          <Button size="sm" icon="refresh" onClick={() => load()}>Refresh</Button>
+        </div>
       </div>
 
-      {/* Search — full width */}
+      {/* Search — full width, atmos Search primitive */}
       <div className="act-search">
-        <svg className="ic act-search-ic" aria-hidden="true"><use href="#i-search" /></svg>
-        <input
-          className="act-search-input"
+        <Search
           placeholder="Search activity — people, actions, details…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
         {q && (
-          <button className="act-search-clear" onClick={() => setQ('')} title="Clear" aria-label="Clear search">
-            <svg className="ic" aria-hidden="true"><use href="#i-x" /></svg>
-          </button>
+          <IconButton
+            className="act-search-clear" variant="ghost" size="sm" icon="x"
+            title="Clear" aria-label="Clear search" onClick={() => setQ('')}
+          />
         )}
       </div>
 
-      {/* Full-width overview: the feed (main) + a summary / filter rail (like the Integrations overview) */}
+      {/* Full-width overview: the feed (main) + a summary / filter rail */}
       <div className="act-grid">
         <div className="act-main">
           {loading ? (
             <div className="act-feed">
-              {[0, 1, 2, 3, 4, 5].map((i) => <div className="act-skel" key={i} style={{ animationDelay: `${i * 70}ms` }} />)}
+              {[0, 1, 2, 3, 4, 5].map((i) => <div className="act-skel skel" key={i} style={{ animationDelay: `${i * 70}ms` }} />)}
             </div>
           ) : error ? (
             <div className="act-error">
-              <svg className="ic" aria-hidden="true"><use href="#i-warn" /></svg>
+              <Icon name="flag" size={20} />
               <div><b>Couldn’t load the activity log.</b><div className="act-error-msg">{error}</div></div>
-              <button className="act-btn" onClick={() => load()}>Try again</button>
+              <Button size="sm" className="none" onClick={() => load()}>Try again</Button>
             </div>
           ) : events.length === 0 ? (
-            <div className="act-empty">
-              <div className="act-empty-ico"><svg className="ic" aria-hidden="true"><use href="#i-bolt" /></svg></div>
-              <div className="act-empty-title">{q || cat !== 'all' ? 'No matching activity' : 'No activity yet'}</div>
-              <div className="act-empty-sub">
-                {q || cat !== 'all'
-                  ? 'Try a different filter or search term.'
-                  : 'As you and your team work — chats, investigations, syncs, scrapes — every action shows up here in detail.'}
-              </div>
-            </div>
+            <EmptyState
+              icon="bolt"
+              title={q || cat !== 'all' ? 'No matching activity' : 'No activity yet'}
+            >
+              {q || cat !== 'all'
+                ? 'Try a different filter or search term.'
+                : 'As you and your team work — chats, investigations, syncs, scrapes — every action shows up here in detail.'}
+            </EmptyState>
           ) : (
             <div className="act-feed">
               {groups.map((g) => (
                 <section className="act-day" key={g.key}>
                   <div className="act-day-head">
-                    <span className="act-day-label">{g.label}</span>
+                    <span className="act-day-label eyebrow">{g.label}</span>
                     <span className="act-day-rule" />
-                    <span className="act-day-count">{g.items.length}</span>
+                    <span className="act-day-count mono faint">{g.items.length}</span>
                   </div>
                   <ol className="act-list">
                     {g.items.map((e) => <Row key={e.id} e={e} />)}
@@ -265,13 +266,13 @@ export default function ActivityLog() {
 
               {hasMore && (
                 <div className="act-more">
-                  <button className="act-btn" onClick={loadMore} disabled={loadingMore}>
+                  <Button size="sm" onClick={loadMore} disabled={loadingMore}>
                     {loadingMore ? 'Loading…' : 'Load more'}
-                  </button>
+                  </Button>
                 </div>
               )}
               {!hasMore && events.length > PAGE && (
-                <div className="act-end">You’ve reached the beginning.</div>
+                <div className="act-end eyebrow">You’ve reached the beginning.</div>
               )}
             </div>
           )}
@@ -280,30 +281,30 @@ export default function ActivityLog() {
         {/* Right rail: summary + filter-by-type */}
         <aside className="act-aside">
           <div className="act-card act-card--dark">
-            <div className="act-card-title">Overview</div>
+            <div className="act-card-title eyebrow">Overview</div>
             <div className="act-stats">
-              <div className="act-stat">
-                <div className="act-stat-v">{(total || 0).toLocaleString()}</div>
-                <div className="act-stat-k">{total === 1 ? 'Event' : 'Events'}</div>
+              <div className="act-stat metric">
+                <div className="metric__value">{(total || 0).toLocaleString()}</div>
+                <div className="metric__label">{total === 1 ? 'Event' : 'Events'}</div>
               </div>
-              <div className="act-stat">
-                <div className="act-stat-v">{people || 0}</div>
-                <div className="act-stat-k">{people === 1 ? 'Person' : 'People'}</div>
+              <div className="act-stat metric">
+                <div className="metric__value">{people || 0}</div>
+                <div className="metric__label">{people === 1 ? 'Person' : 'People'}</div>
               </div>
             </div>
-            {lastTs && <div className="act-laststat">Last activity {relTime(lastTs)}</div>}
+            {lastTs && <div className="act-laststat faint">Last activity <span className="mono">{relTime(lastTs)}</span></div>}
           </div>
 
           <div className="act-card">
-            <div className="act-card-title">Filter by type</div>
+            <div className="act-card-title eyebrow">Filter by type</div>
             <div className="act-filters">
               {pills.map((p) => {
                 const active = cat === p.key;
                 return (
                   <button key={p.key} className={`act-filter${active ? ' act-filter--active' : ''}`} onClick={() => setCat(p.key)}>
-                    <span className="act-filter-ico"><svg className="ic" aria-hidden="true"><use href={`#${p.icon}`} /></svg></span>
+                    <span className="act-filter-ico"><Icon name={p.icon} size={16} /></span>
                     <span className="act-filter-label">{p.label}</span>
-                    <span className="act-filter-count">{p.count}</span>
+                    <span className="act-filter-count mono">{p.count}</span>
                   </button>
                 );
               })}
@@ -315,6 +316,8 @@ export default function ActivityLog() {
   );
 }
 
+// Real brand-logo tile (integration events) — Iconify colored SVG, falls back to nothing so the
+// mono icon can render instead.
 function BrandLogo({ icon }) {
   const [bad, setBad] = useState(false);
   if (bad) return null;
@@ -326,7 +329,6 @@ function BrandLogo({ icon }) {
 
 function Row({ e }) {
   const actor = e.actor || {};
-  const ac = avatarColor(actor.email || actor.name);
   const lane = e.meta?.lane;
   const meta = e.meta || {};
   const brand = brandOf(e);
@@ -344,7 +346,7 @@ function Row({ e }) {
           <span className="act-node act-node--brand"><BrandLogo icon={brand} /></span>
         ) : (
           <span className="act-node act-node--icon">
-            <svg className="ic" aria-hidden="true"><use href={`#${iconOf(e)}`} /></svg>
+            <Icon name={iconOf(e)} size={16} />
           </span>
         )}
       </div>
@@ -354,14 +356,14 @@ function Row({ e }) {
             size={24} title={actor.name} className="act-avatar" style={{ borderRadius: '50%' }} />
           <span className="act-text">
             <b className="act-actor">{actor.name || 'Someone'}</b>{' '}
-            <span className="act-action">{lowerFirst(e.title)}</span>
+            <span className="act-action muted">{lowerFirst(e.title)}</span>
           </span>
-          <span className="act-time" title={absTime(e.ts)}>{relTime(e.ts)}</span>
+          <span className="act-time mono faint" title={absTime(e.ts)}>{relTime(e.ts)}</span>
         </div>
         {(e.detail || chips.length > 0) && (
           <div className="act-detail">
             {e.detail && <span className="act-detail-text">{e.detail}</span>}
-            {chips.map((ch, i) => <span className="act-chip" key={i}>{ch}</span>)}
+            {chips.map((ch, i) => <Chip mono key={i} className="act-chip">{ch}</Chip>)}
           </div>
         )}
       </div>

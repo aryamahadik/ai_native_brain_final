@@ -1,27 +1,44 @@
 'use client';
-
+// Data subnav — re-skinned onto atmos-ui (SubnavShell/SubnavGroup/SubItem). Same
+// data/logic (section tabs · derived filter defs · live facet counts · targets),
+// atmos presentation. Active = --fill-2 fill + ink (NOT orange, NO left marker). The
+// filter rows carry their own leading visual (brand logo · avatar · categorical dot)
+// in the .subitem__icon slot, so they can't use the plain SubItem icon prop.
 import DataBrandLogo from './DataBrandLogo';
 import StewardAvatar from './StewardAvatar';
+import { SubnavShell, SubnavGroup, SubItem, Icon } from '@/components/atmos-ui';
 import { buildFilterDefs, facetCountFor, pmTypeMeta, pmStatusMeta, sourceSlugByName } from './dataPmMeta';
 
-function Icon({ id, size = 14 }) {
-  return <svg className="ic" width={size} height={size} aria-hidden="true"><use href={`#${id}`} /></svg>;
-}
-
 function FilterVisual({ def, value, slugByName }) {
-  // pass the SLUG so the source logo uses the reliable iconify brand mark (like the table does); without
-  // it DataBrandLogo fell back to the Google favicon, which fails → the "G/J/N" letter placeholders.
+  // pass the SLUG so the source logo uses the reliable iconify brand mark (like the table does)
   if (def.key === 'source') return <DataBrandLogo name={value} slug={slugByName?.[value]} size={16} />;
   if (def.key === 'steward') return <StewardAvatar name={value} size={20} />;
   if (def.key === 'type') {
     const m = pmTypeMeta(value);
-    return <span className="data-subnav-dot" style={{ background: m[2] }} />;
+    return <span className="dot" style={{ background: m[2] }} />;
   }
   if (def.key === 'status') {
     const m = pmStatusMeta(value);
-    return <span className="data-subnav-dot" style={{ background: m[2] }} />;
+    return <span className="dot" style={{ background: m[2] }} />;
   }
   return null;
+}
+
+/* one multi-select filter row — leading identity visual · label · check when on · live count */
+function FilterRow({ def, value, label, count, on, slugByName, onToggle }) {
+  return (
+    <div
+      className={`subitem${on ? ' subitem--active' : ''}`}
+      onClick={() => onToggle(def.key, value)}
+    >
+      <span className="subitem__icon" style={{ alignItems: 'center', justifyContent: 'center' }}>
+        <FilterVisual def={def} value={value} slugByName={slugByName} />
+      </span>
+      <span className="subitem__main"><span className="subitem__t">{label}</span></span>
+      {on && <span className="subitem__check"><Icon name="check" size={13} /></span>}
+      <span className={`subitem__badge${on ? ' subitem__badge--accent' : ''}`}>{count}</span>
+    </div>
+  );
 }
 
 export default function DataSubnav({
@@ -46,38 +63,31 @@ export default function DataSubnav({
   const filterDefs = buildFilterDefs(sourceNames, facets, integNameFn);
 
   return (
-    <aside className="data-subnav">
-      <div className="data-subnav-head">
-        <span className="data-subnav-kicker">Knowledge</span>
-        <span className="data-subnav-title">Data</span>
-      </div>
-
-      <div className="data-subnav-group-label">Section</div>
-      <button
-        type="button"
-        className={`data-subitem${sectionTab === 'nodes' ? ' data-subitem--active' : ''}`}
+    <SubnavShell sub="KNOWLEDGE" title="Data">
+      <SubnavGroup>Section</SubnavGroup>
+      <SubItem
+        icon="db"
+        label="Nodes"
+        badge={nodesCount}
+        badgeAccent={sectionTab === 'nodes'}
+        active={sectionTab === 'nodes'}
         onClick={() => onSectionTab('nodes')}
-      >
-        <span className="data-subitem-icon"><Icon id="i-db" /></span>
-        <span className="data-subitem-main"><span className="data-subitem-t">Nodes</span></span>
-        <span className={`data-subitem-badge${sectionTab === 'nodes' ? ' data-subitem-badge--accent' : ''}`}>{nodesCount}</span>
-      </button>
-      <button
-        type="button"
-        className={`data-subitem${sectionTab === 'scrapes' ? ' data-subitem--active' : ''}`}
+      />
+      <SubItem
+        icon="layers"
+        label="Scrapes"
+        badge={scrapesCount}
+        badgeAccent={sectionTab === 'scrapes'}
+        active={sectionTab === 'scrapes'}
         onClick={() => onSectionTab('scrapes')}
-      >
-        <span className="data-subitem-icon"><Icon id="i-layers" /></span>
-        <span className="data-subitem-main"><span className="data-subitem-t">Scrapes</span></span>
-        <span className={`data-subitem-badge${sectionTab === 'scrapes' ? ' data-subitem-badge--accent' : ''}`}>{scrapesCount}</span>
-      </button>
+      />
 
       {sectionTab === 'nodes' && (
         <>
-          <div className="data-subnav-group-label data-subnav-group-label--filters">
-            Filters{activePmCount > 0 ? ` · ${activePmCount} on` : ''}
+          <div className="subnav__group" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>Filters{activePmCount > 0 ? ` · ${activePmCount} on` : ''}</span>
             {activePmCount > 0 && (
-              <button type="button" className="data-subnav-clear" onClick={onClearPmFilters}>Clear all</button>
+              <button type="button" className="link" style={{ fontSize: 'var(--t-xs)', fontWeight: 600 }} onClick={onClearPmFilters}>Clear all</button>
             )}
           </div>
           {filterDefs.map((def) => {
@@ -88,27 +98,19 @@ export default function DataSubnav({
             if (!opts.length) return null;
             return (
               <div key={def.key} className="data-subnav-filter-group">
-                <div className="data-subnav-group-label data-subnav-group-label--sub">
-                  {def.title}{sel.length ? ` · ${sel.length}` : ''}
-                </div>
-                {opts.map((o) => {
-                  const on = sel.includes(o.value);
-                  return (
-                    <button
-                      key={o.value}
-                      type="button"
-                      className={`data-subitem data-subitem--filter${on ? ' data-subitem--active' : ''}`}
-                      onClick={() => onTogglePmFilter(def.key, o.value)}
-                    >
-                      <span className="data-subitem-visual">
-                        <FilterVisual def={def} value={o.value} slugByName={slugByName} />
-                      </span>
-                      <span className="data-subitem-main"><span className="data-subitem-t">{o.label}</span></span>
-                      {on && <span className="data-subitem-check"><Icon id="i-check" size={13} /></span>}
-                      <span className={`data-subitem-badge${on ? ' data-subitem-badge--accent' : ''}`}>{o.count}</span>
-                    </button>
-                  );
-                })}
+                <SubnavGroup>{def.title}{sel.length ? ` · ${sel.length}` : ''}</SubnavGroup>
+                {opts.map((o) => (
+                  <FilterRow
+                    key={o.value}
+                    def={def}
+                    value={o.value}
+                    label={o.label}
+                    count={o.count}
+                    on={sel.includes(o.value)}
+                    slugByName={slugByName}
+                    onToggle={onTogglePmFilter}
+                  />
+                ))}
               </div>
             );
           })}
@@ -117,30 +119,33 @@ export default function DataSubnav({
 
       {sectionTab === 'scrapes' && scrapeTargets?.length > 0 && (
         <>
-          <div className="data-subnav-group-label">Targets</div>
-          <button
-            type="button"
-            className={`data-subitem${!scrapeTarget ? ' data-subitem--active' : ''}`}
+          <SubnavGroup>Targets</SubnavGroup>
+          <SubItem
+            icon="grid"
+            label="All targets"
+            badge={scrapesCount}
+            badgeAccent={!scrapeTarget}
+            active={!scrapeTarget}
             onClick={() => onScrapeTarget('')}
-          >
-            <span className="data-subitem-icon"><Icon id="i-grid" /></span>
-            <span className="data-subitem-main"><span className="data-subitem-t">All targets</span></span>
-            <span className={`data-subitem-badge${!scrapeTarget ? ' data-subitem-badge--accent' : ''}`}>{scrapesCount}</span>
-          </button>
-          {scrapeTargets.map((t) => (
-            <button
-              key={t.host}
-              type="button"
-              className={`data-subitem${scrapeTarget === t.host ? ' data-subitem--active' : ''}`}
-              onClick={() => onScrapeTarget(t.host)}
-            >
-              <span className="data-subitem-visual"><DataBrandLogo name={t.host} size={16} /></span>
-              <span className="data-subitem-main"><span className="data-subitem-t">{t.host}</span></span>
-              <span className={`data-subitem-badge${scrapeTarget === t.host ? ' data-subitem-badge--accent' : ''}`}>{t.count}</span>
-            </button>
-          ))}
+          />
+          {scrapeTargets.map((t) => {
+            const on = scrapeTarget === t.host;
+            return (
+              <div
+                key={t.host}
+                className={`subitem${on ? ' subitem--active' : ''}`}
+                onClick={() => onScrapeTarget(t.host)}
+              >
+                <span className="subitem__icon" style={{ alignItems: 'center', justifyContent: 'center' }}>
+                  <DataBrandLogo name={t.host} size={16} />
+                </span>
+                <span className="subitem__main"><span className="subitem__t">{t.host}</span></span>
+                <span className={`subitem__badge${on ? ' subitem__badge--accent' : ''}`}>{t.count}</span>
+              </div>
+            );
+          })}
         </>
       )}
-    </aside>
+    </SubnavShell>
   );
 }

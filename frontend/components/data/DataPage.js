@@ -4,17 +4,19 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import './data.css';
 import { getDataFacets, getDataRows, getGraph, getGraphNode, getScrapedData } from '@/lib/dataApi';
-import Dropdown from '@/components/ui/Dropdown';
 import DataSubnav from './DataSubnav';
 import DataBrandLogo from './DataBrandLogo';
 import StewardAvatar from './StewardAvatar';
+import {
+  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState,
+} from '@/components/atmos-ui';
 
 const DataGraphView = dynamic(() => import('./DataGraphView'), {
   ssr: false,
   loading: () => (
     <div className="data-graph data-graph--loading">
       <div className="data-graph-empty">
-        <span className="spin spin--sm" aria-hidden="true" />
+        <Spinner size={16} />
         <p>Loading graph…</p>
       </div>
     </div>
@@ -26,11 +28,14 @@ import {
 } from './dataPmMeta';
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   Data — the single hub for ALL of this workspace's data. KG node tabs
-   (All / Signals / Entities / Topics) + a "Scraped" tab over the web-scraped
-   corpus. A top-left Table ⇄ Graph toggle re-renders the SAME filtered scope as
-   the interactive validation graph. Rich filter rail · live search · pagination ·
-   a row-detail drawer. Workspace-scoped server-side via arcade_kg.
+   Data — re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only
+   presentation swapped). Adopts app3's Data design language: `.phead` header, a
+   `.ctxbar` scope banner, a `.filterbar` with `.seg--box` view toggle + `.search`
+   + atmos Select, `.tbl` node table (`.ini-name`/`.ini-conf`/status dots/BrandLogo/
+   Avatar/`.bar`), `.empty` states, and atmos Drawer detail panels. The KG node tabs
+   (All / Signals / Entities / Topics via the rail) + a "Scraped" tab + the
+   Table ⇄ Graph toggle all preserved. Scoped under `.atmos-ui`; structural layout
+   containers kept in data.css.
    ──────────────────────────────────────────────────────────────────────────── */
 
 const PAGE_SIZE = 50;
@@ -53,6 +58,16 @@ const ENTITY_COLORS = {
   event: '#1863dc', file: '#9aa0a8', commit: '#8fa850', topic: '#f5a623', umbrella: '#f6c46a',
 };
 const NODE_TYPE_LABEL = { signal: 'Signal', entity: 'Entity', topic: 'Topic', umbrella: 'Umbrella' };
+// drawer eyebrow — the record's kind line (integration·stream / entity type / node type)
+function detailKind(detail, loading) {
+  const node = detail?.node || detail || {};
+  if (loading && !detail) return 'RECORD';
+  const k = node.node_type === 'signal'
+    ? `${integName(node.integration)}${node.stream ? ` · ${titleCase(node.stream)}` : ''}`
+    : node.node_type === 'entity' ? titleCase(node.entity_type || 'entity')
+    : NODE_TYPE_LABEL[node.node_type] || 'Record';
+  return (k || 'Record').toUpperCase();
+}
 function hashHue(s) { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
 const integColor = (slug) => (slug ? (INTEGRATION_COLORS[slug] || `hsl(${hashHue(slug)} 47% 62%)`) : '#8a8680');
 const integName = (slug) => INTEGRATION_NAMES[slug] || (slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : '');
@@ -108,8 +123,6 @@ function pmSourcesToSlugs(names, pool) {
   }
   return slugs;
 }
-
-function Icon({ id, className = 'ic' }) { return <svg className={className} aria-hidden="true"><use href={`#${id}`} /></svg>; }
 
 export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   const [facets, setFacets] = useState(null);
@@ -266,7 +279,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   });
 
   return (
-    <div className="data-page data-page--v2">
+    <div className="atmos-ui data-page data-page--v2">
       <div className="data-shell">
         <DataSubnav
           sectionTab={sectionTab}
@@ -287,125 +300,123 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
 
         <div className="data-main">
           {scopeLabel && sectionTab === 'nodes' && (
-            <div className="data-ctxbar">
-              <span className="data-ctxbar-left">
-                <Icon id="i-filter" className="ic" />
-                <span className="data-ctxbar-muted">Filtered from</span>
-                <b>{scopeLabel}</b>
-                <span className="data-ctxchip">{nodeIds.length} SIGNAL{nodeIds.length === 1 ? '' : 'S'}</span>
-              </span>
-              <span className="data-ctxbar-actions">
-                <button type="button" className="data-btn data-btn--accent data-btn--sm" onClick={() => setView('graph')}>
-                  <Icon id="i-share" /> See in graph
-                </button>
-                <button type="button" className="data-btn data-btn--ghost data-btn--sm" onClick={clearScope}>Clear</button>
-              </span>
-            </div>
-          )}
-
-          <header className="data-phead">
-            <div className="data-phead-title">
-              <span className="data-phead-eyebrow">KNOWLEDGE GRAPH</span>
-              <h1 className="data-phead-h">Data</h1>
-              {sectionTab === 'nodes' ? (
-                <div className="data-phead-sub">
-                  <span className="data-phead-num">{fmtNum(nodesTotal)}</span>
-                  <span>validated nodes</span>
-                  <span>·</span>
-                  <span>{fmtNum(sourceCount)} sources</span>
-                </div>
-              ) : (
-                <div className="data-phead-sub">
-                  <span>External web crawls</span>
-                  {scraped?.query && <span>· “{scraped.query}”</span>}
-                </div>
-              )}
-            </div>
-            <div className="data-phead-actions">
-              <button type="button" className="data-btn" title="Export (coming soon)">
-                <Icon id="i-upload" /> Export
-              </button>
-              {sectionTab === 'nodes' && (
-                <button type="button" className="data-btn data-btn--accent data-btn--pill" title="New node (coming soon)">
-                  <Icon id="i-plus" /> New node
-                </button>
-              )}
-              {sectionTab === 'scrapes' && (
-                <button type="button" className="data-btn data-btn--accent data-btn--pill" onClick={loadScraped} disabled={scrapedLoading}>
-                  <Icon id="i-refresh" /> Refresh
-                </button>
-              )}
-            </div>
-          </header>
-
-          <div className="data-filterbar">
-            {sectionTab === 'nodes' && (
-              <div className="data-seg" role="tablist" aria-label="View mode">
-                <button type="button" role="tab" aria-selected={view === 'table'}
-                  className={`data-seg-item${view === 'table' ? ' data-seg-item--on' : ''}`}
-                  onClick={() => setView('table')}>
-                  <Icon id="i-grid" /> Table
-                </button>
-                <button type="button" role="tab" aria-selected={view === 'graph'}
-                  className={`data-seg-item${view === 'graph' ? ' data-seg-item--on' : ''}`}
-                  onClick={() => setView('graph')}>
-                  <Icon id="i-share" /> Validation graph
-                </button>
+            <div className="ctxbar">
+                <span className="row gap2">
+                  <Icon name="filter" size={14} />
+                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Filtered from</span>
+                  <b className="strong">{scopeLabel}</b>
+                  <Chip mono>{nodeIds.length} SIGNAL{nodeIds.length === 1 ? '' : 'S'}</Chip>
+                </span>
+                <span className="row gap2">
+                  <Button variant="accent" size="sm" icon="share" onClick={() => setView('graph')}>See in graph</Button>
+                  <Button variant="ghost" size="sm" onClick={clearScope}>Clear</Button>
+                </span>
               </div>
             )}
 
-            <div className="data-search data-search--grow">
-              <Icon id="i-search" />
-              <input
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder={sectionTab === 'scrapes' ? 'Search scrapes…' : 'Search nodes, tags, steward…'}
-                aria-label="Search data"
-              />
-              {searchInput
-                ? <button type="button" className="data-search-x" onClick={() => setSearchInput('')} aria-label="Clear"><Icon id="i-x" /></button>
-                : null}
+            <div className="phead">
+              <div className="phead__title">
+                <div className="eyebrow">{sectionTab === 'nodes' ? 'KNOWLEDGE GRAPH' : 'WEB SCRAPES'}</div>
+                <h1>Data</h1>
+                {sectionTab === 'nodes' ? (
+                  <div className="phead__sub">
+                    <span className="num">{fmtNum(nodesTotal)}</span>
+                    <span>validated nodes</span>
+                    <span>·</span>
+                    <span>{fmtNum(sourceCount)} sources</span>
+                  </div>
+                ) : (
+                  <div className="phead__sub">
+                    <span>External web crawls</span>
+                    {scraped?.query && <span>· “{scraped.query}”</span>}
+                  </div>
+                )}
+              </div>
+              <div className="row gap2">
+                <Button icon="upload" title="Export (coming soon)">Export</Button>
+                {sectionTab === 'nodes' && (
+                  <Button variant="accent" pill icon="plus" title="New node (coming soon)">New node</Button>
+                )}
+                {sectionTab === 'scrapes' && (
+                  <Button variant="accent" pill icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
+                )}
+              </div>
             </div>
 
-            {pmActiveCount > 0 && sectionTab === 'nodes' && (
-              <button type="button" className="data-btn data-btn--ghost data-btn--sm" onClick={clearPmFilters}>
-                <Icon id="i-x" /> Clear {pmActiveCount}
-              </button>
-            )}
+            <div className="filterbar">
+              {sectionTab === 'nodes' && (
+                <span className="seg seg--box" role="tablist" aria-label="View mode">
+                  <button type="button" role="tab" aria-selected={view === 'table'}
+                    className={`seg__item${view === 'table' ? ' seg__item--active' : ''}`}
+                    onClick={() => setView('table')}>
+                    <Icon name="grid" size={13} /> Table
+                  </button>
+                  <button type="button" role="tab" aria-selected={view === 'graph'}
+                    className={`seg__item${view === 'graph' ? ' seg__item--active' : ''}`}
+                    onClick={() => setView('graph')}>
+                    <Icon name="share" size={13} /> Validation graph
+                  </button>
+                </span>
+              )}
 
-            {sectionTab === 'nodes' && view === 'table' && (
-              <label className="data-sort">
-                <Dropdown className="data-dd" value={sort} onChange={(v) => { setSort(v); setPage(1); }} ariaLabel="Sort"
-                  options={SORTS.map((s) => ({ value: s.id, label: s.label }))} />
-              </label>
-            )}
+              <div className="search grow" style={{ maxWidth: 300, position: 'relative' }}>
+                <Icon name="search" size={14} />
+                <input
+                  className="input"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder={sectionTab === 'scrapes' ? 'Search scrapes…' : 'Search nodes, tags, steward…'}
+                  aria-label="Search data"
+                />
+                {searchInput
+                  ? <IconButton variant="ghost" size="sm" icon="x" onClick={() => setSearchInput('')} aria-label="Clear" style={{ marginLeft: -4 }} />
+                  : null}
+              </div>
 
-            <span className="data-filterbar-meta">
-              {sectionTab === 'nodes' && view === 'graph'
-                ? <>
-                  {fmtNum(graphStats.nodes)} of {fmtNum(nodesTotal)}
-                  {graphStats.truncated ? ' · capped' : ''} · graph
-                </>
-                : <>
-                  {fmtNum(total)} of {sectionTab === 'nodes' ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
-                </>}
-            </span>
-          </div>
+              {pmActiveCount > 0 && sectionTab === 'nodes' && (
+                <Button variant="ghost" size="sm" icon="x" onClick={clearPmFilters} style={{ whiteSpace: 'nowrap' }}>Clear {pmActiveCount}</Button>
+              )}
 
-          {activeChips.length > 0 && (
-            <div className="data-chips-row">
-              {activeChips.map((c) => (
-                <button
-                  key={`${c.key}-${c.value}`}
-                  type="button"
-                  className="data-filter-chip"
-                  onClick={() => togglePmFilter(c.key, c.value)}
-                >
-                  {c.label} <b>✕</b>
-                </button>
-              ))}
+              {sectionTab === 'nodes' && view === 'table' && (
+                <div className="row gap2" style={{ alignItems: 'center' }}>
+                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Sort</span>
+                  <Select
+                    sm
+                    value={sort}
+                    onChange={(v) => { setSort(v); setPage(1); }}
+                    options={SORTS.map((s) => ({ value: s.id, label: s.label }))}
+                    width={168}
+                    aria-label="Sort"
+                  />
+                </div>
+              )}
+
+              <span className="faint mono" style={{ fontSize: 'var(--t-xs)', marginLeft: 'auto' }}>
+                {sectionTab === 'nodes' && view === 'graph'
+                  ? <>
+                    {fmtNum(graphStats.nodes)} of {fmtNum(nodesTotal)}
+                    {graphStats.truncated ? ' · capped' : ''} · graph
+                  </>
+                  : <>
+                    {fmtNum(total)} of {sectionTab === 'nodes' ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
+                  </>}
+              </span>
             </div>
-          )}
+
+            {activeChips.length > 0 && (
+              <div className="row gap2" style={{ flexWrap: 'wrap', margin: '0 0 8px' }}>
+                {activeChips.map((c) => (
+                  <Chip
+                    key={`${c.key}-${c.value}`}
+                    mono
+                    onClose={() => togglePmFilter(c.key, c.value)}
+                    style={{ cursor: 'default' }}
+                  >
+                    {c.label}
+                  </Chip>
+                ))}
+              </div>
+            )}
 
           <div className="data-main-body">
             {sectionTab === 'nodes' && view === 'graph' ? (
@@ -447,17 +458,13 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
                 </div>
 
                 <footer className="data-foot">
-                  <span className="data-foot-count">
+                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>
                     {total === 0 ? 'No records' : <>Showing <b>{fmtNum(startN)}–{fmtNum(endN)}</b> of <b>{fmtNum(total)}</b></>}
                   </span>
-                  <div className="data-pager">
-                    <button type="button" className="data-pgbtn" disabled={page <= 1 || tableLoading} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-                      <Icon id="i-chev-left" /> Prev
-                    </button>
-                    <span className="data-pgnum">Page {fmtNum(page)} <i>/ {fmtNum(totalPages)}</i></span>
-                    <button type="button" className="data-pgbtn" disabled={page >= totalPages || tableLoading} onClick={() => setPage((p) => p + 1)}>
-                      Next <Icon id="i-chev-right" />
-                    </button>
+                  <div className="row gap2" style={{ alignItems: 'center' }}>
+                    <Button size="sm" icon="chevLeft" disabled={page <= 1 || tableLoading} onClick={() => setPage((p) => Math.max(1, p - 1))}>Prev</Button>
+                    <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>Page {fmtNum(page)} <i className="faint">/ {fmtNum(totalPages)}</i></span>
+                    <Button size="sm" iconRight="chevRight" disabled={page >= totalPages || tableLoading} onClick={() => setPage((p) => p + 1)}>Next</Button>
                   </div>
                 </footer>
               </>
@@ -467,10 +474,24 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
       </div>
 
       {selected && (
-        <DetailDrawer detail={detail} loading={detailLoading} onClose={closeDetail} onOpen={openRow} />
+        <Drawer
+          open
+          onClose={closeDetail}
+          eyebrow={detailKind(detail, detailLoading)}
+          title={cleanLabel(detail?.node?.label || detail?.label) || (detailLoading ? 'Loading…' : 'Record')}
+        >
+          <DetailDrawerBody detail={detail} loading={detailLoading} onOpen={openRow} />
+        </Drawer>
       )}
       {scrapedSel && (
-        <ScrapedDrawer item={scrapedSel} onClose={() => setScrapedSel(null)} />
+        <Drawer
+          open
+          onClose={() => setScrapedSel(null)}
+          eyebrow={`SCRAPED SOURCE${scrapedSel.type ? ` · ${titleCase(scrapedSel.type).toUpperCase()}` : ''}`}
+          title={scrapedSel.title || hostOf(scrapedSel._url) || 'Scraped item'}
+        >
+          <ScrapedDrawerBody item={scrapedSel} />
+        </Drawer>
       )}
     </div>
   );
@@ -479,20 +500,19 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
 function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) {
   if (empty) {
     return (
-      <div className="data-empty">
-        <Icon id="i-db" className="data-empty-ico" />
-        <div className="data-empty-title">{hasFilters ? 'No nodes match these filters' : 'No knowledge-graph data yet'}</div>
-        <p className="data-empty-sub">
-          {hasFilters
-            ? 'Try clearing a filter or changing your search.'
-            : 'Connect integrations and run the AI Brain to build this workspace’s knowledge graph.'}
-        </p>
-      </div>
+      <EmptyState
+        icon="db"
+        title={hasFilters ? 'No nodes match these filters' : 'No knowledge-graph data yet'}
+      >
+        {hasFilters
+          ? 'Try clearing a filter or changing your search.'
+          : 'Connect integrations and run the AI Brain to build this workspace’s knowledge graph.'}
+      </EmptyState>
     );
   }
   return (
     <div className={`data-richtbl${loading ? ' data-richtbl--loading' : ''}`}>
-      <table className="data-tbl">
+      <table className="tbl" style={{ marginTop: 2 }}>
         <thead>
           <tr>
             <th>Node</th><th>Type</th><th>Status</th><th>Source</th><th>Domain</th>
@@ -510,48 +530,49 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
               return (
                 <tr
                   key={n.id}
-                  className={`data-tbl-row${selected === n.id ? ' data-tbl-row--active' : ''}`}
+                  className="data-tbl-row"
+                  style={{ cursor: 'pointer', background: selected === n.id ? 'var(--fill-2)' : undefined }}
                   onClick={() => onOpen(n.id)}
                 >
                   <td>
-                    <div className="data-tbl-node">
-                      <span className="data-tbl-node-title">{cleanLabel(n.label) || '(untitled)'}</span>
-                      <span className="data-tbl-node-id">{n.id}{n.pmPii ? ' · PII' : ''}</span>
+                    <div className="ini-name">
+                      <span className="ini-name__t" style={{ fontSize: 'var(--t-sm)' }}>{cleanLabel(n.label) || '(untitled)'}</span>
+                      <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{n.id}{n.pmPii ? ' · PII' : ''}</span>
                     </div>
                   </td>
                   <td>
-                    <span className="data-status-pill">
-                      <span className="data-dot" style={{ background: ty[2] }} />{ty[1]}
+                    <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
+                      <span className="dot" style={{ background: ty[2] }} />{ty[1]}
                     </span>
                   </td>
                   <td>
-                    <span className="data-status-pill">
-                      <span className="data-dot" style={{ background: st[2] }} />{st[1]}
+                    <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
+                      <span className="dot" style={{ background: st[2] }} />{st[1]}
                     </span>
                   </td>
                   <td>
-                    <span className="data-tbl-source">
+                    <span className="row gap2" style={{ fontSize: 'var(--t-xs)' }}>
                       <DataBrandLogo name={n.pmSource} slug={n.pmSourceSlug} size={16} />
-                      <span>{n.pmSource}</span>
+                      <span className="muted">{n.pmSource}</span>
                     </span>
                   </td>
-                  <td className="data-muted">{n.pmDomain}</td>
+                  <td className="muted" style={{ fontSize: 'var(--t-xs)' }}>{n.pmDomain}</td>
                   <td>
-                    <span className="data-tbl-steward">
+                    <span className="row gap2" style={{ fontSize: 'var(--t-xs)' }}>
                       <StewardAvatar name={n.pmSteward} size={22} />
-                      <span className="data-muted">{n.pmSteward}</span>
+                      <span className="muted">{n.pmSteward}</span>
                     </span>
                   </td>
-                  <td className="data-num">{fmtNum(n.pmConns)}</td>
+                  <td className="td-num muted">{fmtNum(n.pmConns)}</td>
                   <td>
-                    <div className="data-conf-cell">
-                      <span className={`data-conf-num${n.pmConf >= 0.7 ? ' data-conf-num--high' : n.pmConf < 0.5 ? ' data-conf-num--low' : ''}`}>
+                    <div className="ini-conf">
+                      <span className={`ini-conf__n ${n.pmConf >= 0.7 ? 'ini-conf__n--ready' : n.pmConf < 0.5 ? 'ini-conf__n--low' : ''}`} style={{ fontSize: 13 }}>
                         {n.pmConf.toFixed(2)}
                       </span>
-                      <span className="data-conf-bar"><span style={{ width: `${n.pmConf * 100}%` }} /></span>
+                      <span className="bar" style={{ width: 40 }}><span className="bar__fill" style={{ width: `${n.pmConf * 100}%` }} /></span>
                     </div>
                   </td>
-                  <td className="data-muted data-mono">{formatFresh(n.pmHours)} ago</td>
+                  <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{formatFresh(n.pmHours)} ago</td>
                 </tr>
               );
             })}
@@ -563,95 +584,109 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
 
 const ROUTE_NAME = { S: 'Structured (S)', T: 'Text (T)', H: 'Hybrid (H)' };
 
-/* ── scraped corpus table ── */
+/* ── scraped corpus table (list of same-shaped cards → merged list of hairline rows) ── */
 function ScrapedTable({ rows, loading, selected, onOpen, empty, hasFilters, hasAny }) {
   if (empty) {
     return (
-      <div className="data-empty">
-        <Icon id="i-layers" className="data-empty-ico" />
-        <div className="data-empty-title">{hasFilters && hasAny ? 'No scraped sources match these filters' : 'No scraped data yet'}</div>
-        <p className="data-empty-sub">
-          {hasFilters && hasAny
-            ? 'Try clearing a filter or changing your search.'
-            : 'Ask the AI chat to scrape the web (e.g. “scrape reviews of …”). The collected sources land here.'}
-        </p>
-      </div>
+      <EmptyState
+        icon="layers"
+        title={hasFilters && hasAny ? 'No scraped sources match these filters' : 'No scraped data yet'}
+      >
+        {hasFilters && hasAny
+          ? 'Try clearing a filter or changing your search.'
+          : 'Ask the AI chat to scrape the web (e.g. “scrape reviews of …”). The collected sources land here.'}
+      </EmptyState>
     );
   }
   return (
     <div className={`data-table data-table--scraped${loading ? ' data-table--loading' : ''}`}>
       {rows.map((it, i) => (
-        <button key={i} className={`data-scard${selected === it ? ' data-scard--active' : ''}`} onClick={() => onOpen(it)}>
+        <button
+          key={i}
+          className="data-scard"
+          style={{ background: selected === it ? 'var(--fill-2)' : undefined }}
+          onClick={() => onOpen(it)}
+        >
           <div className="data-scard-head">
-            <span className="data-scrapebadge"><Icon id="i-layers" className="ic" /> Scraped</span>
-            {it.type && <span className="data-spill">{titleCase(it.type)}</span>}
-            {it.sentiment && <span className={`data-sent data-sent--${sentClass(it.sentiment)}`}>{titleCase(it.sentiment)}</span>}
-            {it.rating != null && <span className="data-srating">★ {it.rating}{it.scale ? ` / ${it.scale}` : ''}</span>}
-            {it.date && <span className="data-sdate">{it.date}</span>}
-            <Icon id="i-chev-right" className="ic data-scard-chev" />
+            <Chip mono style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Icon name="layers" size={12} /> Scraped
+            </Chip>
+            {it.type && <Chip mono>{titleCase(it.type)}</Chip>}
+            {it.sentiment && (
+              <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
+                <span className="dot" style={{ background: SENTIMENT_COLOR[sentClass(it.sentiment)] }} />{titleCase(it.sentiment)}
+              </span>
+            )}
+            {it.rating != null && <span className="mono muted" style={{ fontSize: 'var(--t-xs)' }}>★ {it.rating}{it.scale ? ` / ${it.scale}` : ''}</span>}
+            {it.date && <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{it.date}</span>}
+            <Icon name="chevRight" size={14} className="data-scard-chev" />
           </div>
           {it.title && <div className="data-scard-title">{it.title}</div>}
           {it.text && <div className="data-scard-text">{it.text}</div>}
-          {it._url && <span className="data-scard-src"><Icon id="i-link" className="ic" /> {hostOf(it._url)}</span>}
+          {it._url && (
+            <span className="mono faint row gap1" style={{ fontSize: 'var(--t-micro)' }}>
+              <Icon name="link" size={12} /> {hostOf(it._url)}
+            </span>
+          )}
         </button>
       ))}
     </div>
   );
 }
 
-/* ── scraped item detail drawer ── */
-function ScrapedDrawer({ item, onClose }) {
+/* ── scraped item detail drawer body (rides inside the atmos Drawer) ── */
+function ScrapedDrawerBody({ item }) {
   const host = hostOf(item._url);
   return (
-    <>
-      <div className="data-drawer-scrim" onClick={onClose} />
-      <aside className="data-drawer" role="dialog" aria-label="Scraped source detail">
-        <header className="data-drawer-head">
-          <span className="data-drawer-dot" style={{ background: SENTIMENT_COLOR[sentClass(item.sentiment)] }} />
-          <div className="data-drawer-titles">
-            <span className="data-drawer-kind">Scraped source{item.type ? ` · ${titleCase(item.type)}` : ''}</span>
-            <h2 className="data-drawer-title">{item.title || host || 'Scraped item'}</h2>
-          </div>
-          <button className="data-drawer-x" onClick={onClose} aria-label="Close"><Icon id="i-x" /></button>
-        </header>
-        <div className="data-drawer-body">
-          <div className="data-meta-grid">
-            {item.sentiment && <Meta k="Sentiment" v={titleCase(item.sentiment)} />}
-            {item.type && <Meta k="Type" v={titleCase(item.type)} />}
-            {item.rating != null && <Meta k="Rating" v={`${item.rating}${item.scale ? ` / ${item.scale}` : ''}`} />}
-            {item.date && <Meta k="Date" v={item.date} />}
-            {host && <Meta k="Source" v={host} />}
-          </div>
-          {item.text && (
-            <Section title="Content"><p className="data-text">{item.text}</p></Section>
-          )}
-          {item._url && (
-            <Section title="Link">
-              <a className="data-extlink" href={item._url} target="_blank" rel="noreferrer noopener">
-                <Icon id="i-link" className="ic" /> {item._url}
-              </a>
-            </Section>
-          )}
-          <details className="data-raw">
-            <summary>Raw item</summary>
-            <pre>{JSON.stringify(item, null, 2)}</pre>
-          </details>
+    <div className="col gap4">
+      <div className="row between">
+        <span className="status">
+          <span className="dot" style={{ background: SENTIMENT_COLOR[sentClass(item.sentiment)] }} />
+          {item.type ? titleCase(item.type) : 'Scraped source'}
+        </span>
+        {item.date && <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{item.date}</span>}
+      </div>
+
+      <div className="data-meta-grid">
+        {item.sentiment && <Meta k="Sentiment" v={titleCase(item.sentiment)} />}
+        {item.type && <Meta k="Type" v={titleCase(item.type)} />}
+        {item.rating != null && <Meta k="Rating" v={`${item.rating}${item.scale ? ` / ${item.scale}` : ''}`} />}
+        {item.date && <Meta k="Date" v={item.date} />}
+        {host && <Meta k="Source" v={host} />}
+      </div>
+
+      {item.text && (
+        <div className="field"><span className="label">Content</span><p className="data-text">{item.text}</p></div>
+      )}
+      {item._url && (
+        <div className="field">
+          <span className="label">Link</span>
+          <a className="tres" href={item._url} target="_blank" rel="noreferrer noopener">
+            <Icon name="globe" size={13} />
+            <span className="mono" style={{ fontSize: 'var(--t-xs)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item._url}</span>
+            <span className="tres__d">open</span>
+          </a>
         </div>
-      </aside>
-    </>
+      )}
+      <details className="field">
+        <summary className="label" style={{ cursor: 'pointer', listStyle: 'revert' }}>Raw item</summary>
+        <pre className="mono" style={{ fontSize: 'var(--t-micro)', whiteSpace: 'pre-wrap', background: 'var(--fill-2)', padding: 10, borderRadius: 'var(--r)', overflow: 'auto', marginTop: 6 }}>
+          {JSON.stringify(item, null, 2)}
+        </pre>
+      </details>
+    </div>
   );
 }
 
-/* ── KG node detail drawer ── */
+/* ── KG node detail drawer body ── */
 const PAYLOAD_KEYS = ['summary', 'title', 'subject', 'name', 'status', 'state', 'priority', 'type',
   'issuetype', 'amount', 'currency', 'level', 'assignee', 'reporter', 'author', 'event', 'event_type',
   'channel', 'space', 'project', 'team', 'labels', 'tags', 'merged', 'created', 'created_at',
   'created_time', 'createdAt', 'event_time', 'timestamp', 'customer', 'description', 'message', 'culprit'];
 
-function DetailDrawer({ detail, loading, onClose, onOpen }) {
+function DetailDrawerBody({ detail, loading, onOpen }) {
   const node = detail?.node || detail || {};
   const src = detail?.source || {};
-  const color = nodeColor({ node_type: node.node_type, entity_type: node.entity_type, integration: node.integration });
   const payloadRows = useMemo(() => {
     const p = src.payload || {};
     const out = [];
@@ -672,107 +707,96 @@ function DetailDrawer({ detail, loading, onClose, onOpen }) {
     ...(detail?.inbound || []).map((e) => ({ ...e, dir: 'in' }))].slice(0, 40);
 
   return (
-    <>
-      <div className="data-drawer-scrim" onClick={onClose} />
-      <aside className="data-drawer" role="dialog" aria-label="Record detail">
-        <header className="data-drawer-head">
-          <span className="data-drawer-dot" style={{ background: color }} />
-          <div className="data-drawer-titles">
-            <span className="data-drawer-kind">
-              {node.node_type === 'signal' ? `${integName(node.integration)}${node.stream ? ` · ${titleCase(node.stream)}` : ''}`
-                : node.node_type === 'entity' ? titleCase(node.entity_type || 'entity')
-                : NODE_TYPE_LABEL[node.node_type] || 'Record'}
-            </span>
-            <h2 className="data-drawer-title">{cleanLabel(node.label) || (loading ? 'Loading…' : 'Record')}</h2>
+    <div className="col gap4">
+      {loading ? (
+        <div className="col gap2"><div className="data-skel" /><div className="data-skel" /></div>
+      ) : !detail ? (
+        <div className="faint">Could not load this record.</div>
+      ) : (
+        <>
+          <div className="data-meta-grid">
+            {node.node_type && <Meta k="Type" v={NODE_TYPE_LABEL[node.node_type] || node.node_type} />}
+            {node.integration && <Meta k="Integration" v={integName(node.integration)} />}
+            {node.stream && <Meta k="Stream" v={titleCase(node.stream)} />}
+            {node.route && <Meta k="Lane" v={ROUTE_NAME[node.route] || node.route} />}
+            {node.entity_type && <Meta k="Entity type" v={titleCase(node.entity_type)} />}
+            {node.degree != null && <Meta k="Connections" v={fmtNum(node.degree)} />}
+            {node.source_count != null && <Meta k="Mentions" v={fmtNum(node.source_count)} />}
+            {node.member_count != null && <Meta k="Members" v={fmtNum(node.member_count)} />}
           </div>
-          <button className="data-drawer-x" onClick={onClose} aria-label="Close"><Icon id="i-x" /></button>
-        </header>
 
-        {loading ? (
-          <div className="data-drawer-body"><div className="data-skel" /><div className="data-skel" /></div>
-        ) : !detail ? (
-          <div className="data-drawer-body"><div className="data-empty-sub">Could not load this record.</div></div>
-        ) : (
-          <div className="data-drawer-body">
-            <div className="data-meta-grid">
-              {node.node_type && <Meta k="Type" v={NODE_TYPE_LABEL[node.node_type] || node.node_type} />}
-              {node.integration && <Meta k="Integration" v={integName(node.integration)} />}
-              {node.stream && <Meta k="Stream" v={titleCase(node.stream)} />}
-              {node.route && <Meta k="Lane" v={ROUTE_NAME[node.route] || node.route} />}
-              {node.entity_type && <Meta k="Entity type" v={titleCase(node.entity_type)} />}
-              {node.degree != null && <Meta k="Connections" v={fmtNum(node.degree)} />}
-              {node.source_count != null && <Meta k="Mentions" v={fmtNum(node.source_count)} />}
-              {node.member_count != null && <Meta k="Members" v={fmtNum(node.member_count)} />}
+          {src.normalized_text && (
+            <div className="field"><span className="label">Signal text</span><p className="data-text">{src.normalized_text}</p></div>
+          )}
+
+          {fieldRows.length > 0 && (
+            <div className="field">
+              <span className="label">{integName(node.integration) || 'Integration'} fields</span>
+              <div className="data-kv">{fieldRows.map(([k, v]) => (
+                <div className="data-kv-row" key={k}><span className="data-kv-k">{titleCase(k)}</span><span className="data-kv-v">{v}</span></div>
+              ))}</div>
             </div>
+          )}
 
-            {src.normalized_text && (
-              <Section title="Signal text"><p className="data-text">{src.normalized_text}</p></Section>
-            )}
+          {fieldRows.length === 0 && payloadRows.length > 0 && (
+            <div className="field">
+              <span className="label">Source</span>
+              <div className="data-kv">{payloadRows.map(([k, v]) => (
+                <div className="data-kv-row" key={k}><span className="data-kv-k">{titleCase(k)}</span><span className="data-kv-v">{v}</span></div>
+              ))}</div>
+            </div>
+          )}
 
-            {fieldRows.length > 0 && (
-              <Section title={`${integName(node.integration) || 'Integration'} fields`}>
-                <div className="data-kv">{fieldRows.map(([k, v]) => (
-                  <div className="data-kv-row" key={k}><span className="data-kv-k">{titleCase(k)}</span><span className="data-kv-v">{v}</span></div>
-                ))}</div>
-              </Section>
-            )}
+          {Array.isArray(src.resolved_from) && src.resolved_from.length > 0 && (
+            <div className="field">
+              <span className="label">Resolved from</span>
+              <div className="tchip-row">{src.resolved_from.slice(0, 30).map((m, i) => (
+                <span className="tchip" key={i}>{m.mention_text}</span>
+              ))}</div>
+            </div>
+          )}
 
-            {fieldRows.length === 0 && payloadRows.length > 0 && (
-              <Section title="Source">
-                <div className="data-kv">{payloadRows.map(([k, v]) => (
-                  <div className="data-kv-row" key={k}><span className="data-kv-k">{titleCase(k)}</span><span className="data-kv-v">{v}</span></div>
-                ))}</div>
-              </Section>
-            )}
+          {Array.isArray(src.keywords) && src.keywords.length > 0 && (
+            <div className="field">
+              <span className="label">Keywords</span>
+              <div className="tchip-row">{src.keywords.slice(0, 24).map((k, i) => <span className="tchip" key={i}>{k}</span>)}</div>
+            </div>
+          )}
 
-            {Array.isArray(src.resolved_from) && src.resolved_from.length > 0 && (
-              <Section title="Resolved from">
-                <div className="data-chips">{src.resolved_from.slice(0, 30).map((m, i) => (
-                  <span className="data-chip" key={i}>{m.mention_text}</span>
-                ))}</div>
-              </Section>
-            )}
+          {Array.isArray(detail.facts) && detail.facts.length > 0 && (
+            <div className="field">
+              <span className="label">Facts</span>
+              <div className="data-kv">{detail.facts.slice(0, 30).map((f, i) => (
+                <div className="data-kv-row" key={i}><span className="data-kv-k">{titleCase(f.predicate)}</span><span className="data-kv-v">{toScalar(f.value)}</span></div>
+              ))}</div>
+            </div>
+          )}
 
-            {Array.isArray(src.keywords) && src.keywords.length > 0 && (
-              <Section title="Keywords">
-                <div className="data-chips">{src.keywords.slice(0, 24).map((k, i) => <span className="data-chip" key={i}>{k}</span>)}</div>
-              </Section>
-            )}
+          {neighbors.length > 0 && (
+            <div className="field">
+              <span className="label">Connections ({neighbors.length})</span>
+              <div className="data-neighbors">{neighbors.map((e, i) => (
+                <button key={i} className="data-neighbor" onClick={() => onOpen(e.id)}>
+                  <span className="data-neighbor-dot dot" style={{ background: nodeColor({ node_type: e.node_type, entity_type: e.entity_type, integration: e.integration }) }} />
+                  <span className="data-neighbor-rel mono">{e.dir === 'out' ? '→' : '←'} {(e.predicate || e.edge_type || '').toLowerCase().replace(/_/g, ' ')}</span>
+                  <span className="data-neighbor-label">{cleanLabel(e.label)}</span>
+                </button>
+              ))}</div>
+            </div>
+          )}
 
-            {Array.isArray(detail.facts) && detail.facts.length > 0 && (
-              <Section title="Facts">
-                <div className="data-kv">{detail.facts.slice(0, 30).map((f, i) => (
-                  <div className="data-kv-row" key={i}><span className="data-kv-k">{titleCase(f.predicate)}</span><span className="data-kv-v">{toScalar(f.value)}</span></div>
-                ))}</div>
-              </Section>
-            )}
-
-            {neighbors.length > 0 && (
-              <Section title={`Connections (${neighbors.length})`}>
-                <div className="data-neighbors">{neighbors.map((e, i) => (
-                  <button key={i} className="data-neighbor" onClick={() => onOpen(e.id)}>
-                    <span className="data-neighbor-dot" style={{ background: nodeColor({ node_type: e.node_type, entity_type: e.entity_type, integration: e.integration }) }} />
-                    <span className="data-neighbor-rel">{e.dir === 'out' ? '→' : '←'} {(e.predicate || e.edge_type || '').toLowerCase().replace(/_/g, ' ')}</span>
-                    <span className="data-neighbor-label">{cleanLabel(e.label)}</span>
-                  </button>
-                ))}</div>
-              </Section>
-            )}
-
-            {src.payload && (
-              <details className="data-raw">
-                <summary>Raw payload</summary>
-                <pre>{JSON.stringify(src.payload, null, 2)}</pre>
-              </details>
-            )}
-          </div>
-        )}
-      </aside>
-    </>
+          {src.payload && (
+            <details className="field">
+              <summary className="label" style={{ cursor: 'pointer', listStyle: 'revert' }}>Raw payload</summary>
+              <pre className="mono" style={{ fontSize: 'var(--t-micro)', whiteSpace: 'pre-wrap', background: 'var(--fill-2)', padding: 10, borderRadius: 'var(--r)', overflow: 'auto', marginTop: 6 }}>
+                {JSON.stringify(src.payload, null, 2)}
+              </pre>
+            </details>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
-function Meta({ k, v }) { return <div className="data-meta"><span className="data-meta-k">{k}</span><span className="data-meta-v">{v}</span></div>; }
-function Section({ title, children }) {
-  return <section className="data-section"><h3 className="data-section-title">{title}</h3>{children}</section>;
-}
+function Meta({ k, v }) { return <div className="data-meta"><span className="data-meta-k label">{k}</span><span className="data-meta-v">{v}</span></div>; }

@@ -1,10 +1,14 @@
 // Act Plan table — the build sequence steps 3-7 in one grid: set dev-hours (with the AI confidence chip),
 // assign people (skill-ranked picker popover), set blocked-by, then Compute the schedule. Once computed the
 // cockpit lands on the Gantt with the bars resolved.
+// Re-skinned onto atmos-ui (Path A: state/handlers/api calls/PeoplePicker wiring UNCHANGED, only presentation
+// swapped) — the grid is the atmos Table (.tbl, hairline rows, mono ids), the flow tag is a TaskChip (colored
+// via the categorical flow hue = allowed data color), the blocked-by picker is the atmos Select (native
+// <select>/Dropdown banned) with removable Chips, hours use the atmos .input, and Compute is the ONE accent
+// CTA. People go through ActAvatar (util). Scoped under `.atmos-ui`.
 import React, { useState } from 'react';
 import { toast } from '@/lib/notify';
-import Dropdown from '@/components/ui/Dropdown';
-import { Ic } from './icons';
+import { Table, Select, Chip, TaskChip, Button, Icon } from '@/components/atmos-ui';
 import api from '@/lib/actApi';
 import PeoplePicker from './PeoplePicker';
 import { FLOW_META, ActAvatar } from './util';
@@ -27,44 +31,54 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
   const totalHours = top.reduce((a, t) => a + (t.dev_hours || 0), 0);
 
   return (
-    <div className="act-plan">
-      <div className="act-plan-head">
-        <span className="act-eyebrow">Plan the work — set hours, dependencies & owners, then compute</span>
-        <button className="act-primary" disabled={busy} onClick={compute}><Ic k="gantt" size={14} /> {busy ? 'Computing…' : 'Compute schedule'}</button>
+    <div className="atmos-ui act-plan">
+      <div className="row between" style={{ alignItems: 'center', marginBottom: 12 }}>
+        <span className="eyebrow">Plan the work — set hours, dependencies &amp; owners, then compute</span>
+        <Button variant="accent" pill icon="chart" disabled={busy} onClick={compute}>{busy ? 'Computing…' : 'Compute schedule'}</Button>
       </div>
-      <table className="act-plan-tbl">
+      <Table>
         <thead><tr><th>Task</th><th>Flow</th><th>Hours</th><th>Blocked by</th><th>Assignee</th></tr></thead>
         <tbody>
           {top.map((t) => {
             const fm = FLOW_META[t.flow] || FLOW_META.tech;
             const sibs = top.filter((x) => x.id !== t.id);
+            const dhm = t.dev_hours_meta || {};
             return (
               <tr key={t.id}>
-                <td><span className="act-plan-ref">{t.human_id || t.task_ref}</span> {t.title}</td>
-                <td><span className="act-chip" style={{ color: fm.color, borderColor: fm.color }}>{fm.label}</span></td>
                 <td>
-                  <input className="act-plan-hrs" type="number" min="0" defaultValue={t.dev_hours || 0}
-                    onBlur={(e) => setHours(t.id, e.target.value)} />
-                  <span className="act-plan-hmeta" title={(t.dev_hours_meta || {}).label}>{(t.dev_hours_meta || {}).overridden ? 'you' : `n=${(t.dev_hours_meta || {}).n_similar ?? 0}`}</span>
+                  <span className="mono" style={{ fontSize: 'var(--t-2xs)', color: 'var(--text-3)', marginRight: 6 }}>{t.human_id || t.task_ref}</span>
+                  <span className="strong">{t.title}</span>
+                </td>
+                <td><TaskChip color={fm.color}>{fm.label}</TaskChip></td>
+                <td>
+                  <span className="row gap2" style={{ alignItems: 'center' }}>
+                    <input className="input" type="number" min="0" defaultValue={t.dev_hours || 0} style={{ width: 62, height: 26 }}
+                      onBlur={(e) => setHours(t.id, e.target.value)} />
+                    <span className="mono faint" style={{ fontSize: 9 }} title={dhm.label}>{dhm.overridden ? 'you' : `n=${dhm.n_similar ?? 0}`}</span>
+                  </span>
                 </td>
                 <td>
-                  <div className="act-plan-blk">
+                  <div className="row gap1" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
                     {(t.blocked_by || []).map((b) => {
                       const bt = tasks.find((x) => x.id === b);
-                      return <span key={b} className="act-blk-chip act-blk-chip--sm">{bt?.task_ref || b.slice(-5)}<button onClick={() => setBlocked(t.id, t.blocked_by.filter((x) => x !== b))}><Ic k="x" size={10} /></button></span>;
+                      return (
+                        <Chip key={b} mono onClose={() => setBlocked(t.id, t.blocked_by.filter((x) => x !== b))}>
+                          {bt?.task_ref || b.slice(-5)}
+                        </Chip>
+                      );
                     })}
-                    <Dropdown value="" placeholder="+" minWidth={64}
+                    <Select value="" placeholder="+ block" width={72} sm
                       onChange={(id) => id && setBlocked(t.id, [...(t.blocked_by || []), id])}
                       options={sibs.filter((s) => !(t.blocked_by || []).includes(s.id)).map((s) => ({ value: s.id, label: `${s.task_ref} ${s.title.slice(0, 20)}` }))} />
                   </div>
                 </td>
-                <td className="act-plan-asg">
+                <td style={{ position: 'relative' }}>
                   <button className="act-plan-asgbtn" onClick={() => setPickFor(pickFor === t.id ? null : t.id)}>
-                    {t.assignee?.id ? <><ActAvatar person={t.assignee} size={20} /> <span>{t.assignee.name}</span></> : <span className="act-muted">Assign…</span>}
-                    <Ic k="chevron" size={13} />
+                    {t.assignee?.id ? <><ActAvatar person={t.assignee} size={20} /> <span>{t.assignee.name}</span></> : <span className="faint">Assign…</span>}
+                    <Icon name="chevDown" size={13} />
                   </button>
                   {pickFor === t.id && (
-                    <div className="act-plan-pop">
+                    <div className="act-plan-pop" style={{ borderRadius: 0 }}>
                       <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id}
                         onPick={(c) => { setAssignee(t.id, c); setPickFor(null); }} />
                       <div className="act-plan-pop-clear"><button onClick={() => { setAssignee(t.id, null); setPickFor(null); }}>Clear</button></div>
@@ -75,8 +89,10 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
             );
           })}
         </tbody>
-      </table>
-      <div className="act-plan-foot">Total estimate: <b>{totalHours}h</b> across {top.length} tasks</div>
+      </Table>
+      <div className="faint" style={{ marginTop: 12, fontSize: 'var(--t-xs)' }}>
+        Total estimate: <b className="mono" style={{ color: 'var(--text-strong)' }}>{totalHours}h</b> across {top.length} tasks
+      </div>
     </div>
   );
 }

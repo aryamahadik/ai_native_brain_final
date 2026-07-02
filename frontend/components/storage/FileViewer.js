@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import './storage.css';
 import { storageDownloadUrl } from '@/lib/storageApi';
+import { Button, IconButton, Icon } from '@/components/atmos-ui';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    FileViewer — a Quick Look modal that renders ANY attached document type inline:
@@ -70,14 +71,14 @@ export default function FileViewer({ item, onClose, onOpenInStorage }) {
   }
 
   return (
-    <div className="st-vw-overlay" onClick={onClose}>
+    <div className="atmos-ui st-vw-overlay" onClick={onClose}>
       <div className="st-vw" onClick={(e) => e.stopPropagation()}>
         <header className="st-vw-head">
           <div className="st-vw-title" title={item.name}>{item.name}</div>
           <div className="st-vw-actions">
-            {onOpenInStorage ? <button onClick={() => onOpenInStorage(item)} title="Open in Storage">Open in Storage</button> : null}
-            <a href={dlUrl} download={item.name} className="st-vw-dl">Download</a>
-            <button className="st-vw-x" onClick={onClose} aria-label="Close">✕</button>
+            {onOpenInStorage ? <Button size="sm" variant="ghost" onClick={() => onOpenInStorage(item)} title="Open in Storage">Open in Storage</Button> : null}
+            <a href={dlUrl} download={item.name} className="st-vw-dl btn btn--sm"><Icon name="upload" size={14} /> Download</a>
+            <IconButton variant="ghost" size="sm" icon="x" className="st-vw-x" onClick={onClose} aria-label="Close" />
           </div>
         </header>
         <div className="st-vw-body">{body}</div>

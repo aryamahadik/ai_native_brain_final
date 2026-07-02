@@ -6,26 +6,31 @@
   to, or seeded. Each attached signal carries a 4-level WORTH verdict (green/yellow/grey/red) + a grounded
   "how it helps" note. Built + cached server-side (no LLM re-run on view) — this is a pure read + a select.
 
-  Self-contained like HypothesesView/CorrelationsView, OUR theme (design-system tokens, iv-dec2-*).
+  Re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only presentation swapped). Adopts app3's
+  Decide design language: `.sol-list` merged candidate list, `.sol-block`/`hyprow__*` rows, `.route-card`
+  signal-routing cards, `.detail-hero`/`.block-card`/`.block--box` detail, `.kpis` metrics, `.drail`/
+  `.drail-card` right rail, atmos Button/Chip/Avatar/Gauge. Scoped under `.atmos-ui`; structural layout
+  containers kept in decide.css.
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getSolutions, getHypotheses, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
+import { Button, Chip, Icon, EmptyState } from '@/components/atmos-ui';
 import './decide.css';
 
-// ── data colours (kept hardcoded per the theme rule — the worth scale + relation) ──
+// ── data colours (kept as tokens — the worth scale + relation carry meaning) ──
 const WORTH = {
-  green:  { color: '#2f9e6b', label: 'worth it' },
-  yellow: { color: '#b8862f', label: 'a little worth it' },
-  grey:   { color: '#8a8478', label: 'neutral' },
-  red:    { color: '#c0492b', label: 'not worth it' },
+  green:  { color: 'var(--success)', label: 'worth it' },
+  yellow: { color: 'var(--warn)', label: 'a little worth it' },
+  grey:   { color: 'var(--text-3)', label: 'neutral' },
+  red:    { color: 'var(--danger)', label: 'not worth it' },
 };
 const RELATION = {
-  aligns:      { label: 'aligns',      color: '#2f9e6b' },
-  contradicts: { label: 'contradicts', color: '#c0492b' },
-  neither:     { label: 'related',     color: '#8a8478' },
+  aligns:      { label: 'aligns',      color: 'var(--success)' },
+  contradicts: { label: 'contradicts', color: 'var(--danger)' },
+  neither:     { label: 'related',     color: 'var(--text-3)' },
 };
 const SRC = {
   chat:       { icon: '💬', label: 'Live chat' },
@@ -34,30 +39,6 @@ const SRC = {
   file:       { icon: '📄', label: 'File' },
   page:       { icon: '📃', label: 'Page' },
 };
-
-// ── inline icons (stroke, currentColor) ──
-const G = {
-  chev: <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
-  pin: <g><circle cx="12" cy="5" r="2.3" /><path d="M12 7.3V21M5.5 12.5a6.5 6.5 0 0013 0M5.5 12.5H3M18.5 12.5H21" strokeLinecap="round" strokeLinejoin="round" /></g>,
-  check: <path d="M5 12.5l4.2 4.2L19 6.5" strokeLinecap="round" strokeLinejoin="round" />,
-  spark: <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" strokeLinejoin="round" />,
-  bulb: <g><path d="M9 18h6M10 21h4" strokeLinecap="round" /><path d="M12 3a6 6 0 00-4 10.5c.8.8 1.3 1.5 1.5 2.5h5c.2-1 .7-1.7 1.5-2.5A6 6 0 0012 3z" strokeLinejoin="round" /></g>,
-  link: <path d="M9 15l6-6M10.5 7l1.2-1.2a3.5 3.5 0 015 5L16.5 12M13.5 17l-1.2 1.2a3.5 3.5 0 01-5-5L8.5 12" strokeLinecap="round" strokeLinejoin="round" />,
-  trash: <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-9 0l1 13a1 1 0 001 1h6a1 1 0 001-1l1-13" strokeLinecap="round" strokeLinejoin="round" />,
-  arrow: <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
-  chevL: <path d="M15 6l-6 6 6 6" strokeLinecap="round" strokeLinejoin="round" />,
-  chevR: <path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
-  star: <path d="M12 3l2.4 7.4H22l-6.2 4.5 2.4 7.3L12 17.8l-6.2 4.4 2.4-7.3L2 10.4h7.6z" strokeLinejoin="round" />,
-  plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
-  dot: <circle cx="12" cy="12" r="3.2" />,
-  layers: <path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" strokeLinecap="round" strokeLinejoin="round" />,
-};
-function Ic({ k, size = 14, fill = false }) {
-  return (
-    <svg className="iv-dec2-ic" viewBox="0 0 24 24" width={size} height={size} fill={fill ? 'currentColor' : 'none'}
-      stroke={fill ? 'none' : 'currentColor'} strokeWidth="1.7" aria-hidden="true">{G[k] || G.dot}</svg>
-  );
-}
 
 function deriveEffort(sol) {
   const n = sol.support || (sol.attachments || []).length;
@@ -91,70 +72,70 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
   const memberCount = a.member_count || (a.members ? a.members.length : 0);
   const worthScore = a.worth_score != null ? `R ${Number(a.worth_score).toFixed(1)}` : null;
   return (
-    <div className={`iv-dec2-route${open ? ' open' : ''}`}>
-      <div className="iv-dec2-route-head" onClick={() => setOpen(!open)} role="button" tabIndex={0}
+    <div className={`route-card${open ? ' open' : ''}`}>
+      <div className="route-card__head" onClick={() => setOpen(!open)} role="button" tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}>
-        <span className="iv-dec2-route-src" aria-hidden="true">{src.icon}</span>
-        <div className="iv-dec2-route-grow">
-          <div className="iv-dec2-route-t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
-          <div className="iv-dec2-route-meta">
+        <span className="route-card__src" aria-hidden="true">{src.icon}</span>
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="route-card__t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
+          <div className="route-card__meta">
             <span style={{ color: rel.color }}>{rel.label}</span>
-            <span className="iv-dec2-route-dot">·</span>
+            <span className="route-card__dot">·</span>
             <span style={{ color: w.color }}>{w.label}</span>
             {worthScore && (
               <>
-                <span className="iv-dec2-route-dot">·</span>
-                <span className="iv-dec2-route-score">{worthScore}</span>
+                <span className="route-card__dot">·</span>
+                <span className="dec-route-score mono">{worthScore}</span>
               </>
             )}
             {routing && !routing.hideTarget && (
               <>
-                <span className="iv-dec2-route-arrow"><Ic k="arrowR" size={11} /></span>
-                <span style={{ color: routing.color }}>{routing.label}</span>
+                <span className="route-card__arrow"><Icon name="arrowR" size={11} /></span>
+                <span style={{ color: routing.color, fontWeight: 500 }}>{routing.label}</span>
               </>
             )}
             {isLive && (
               <>
-                <span className="iv-dec2-route-dot">·</span>
-                <span className="iv-dec2-route-live">LIVE</span>
+                <span className="route-card__dot">·</span>
+                <span className="dec-route-live mono">LIVE</span>
               </>
             )}
             {a.count > 0 && (
               <>
-                <span className="iv-dec2-route-dot">·</span>
-                <span className="">{a.count} record{a.count > 1 ? 's' : ''}</span>
+                <span className="route-card__dot">·</span>
+                <span>{a.count} record{a.count > 1 ? 's' : ''}</span>
               </>
             )}
             {memberCount > 0 && (
               <>
-                <span className="iv-dec2-route-dot">·</span>
-                <span className="iv-dec2-route-members-count">{memberCount} attached</span>
+                <span className="route-card__dot">·</span>
+                <span className="muted">{memberCount} attached</span>
               </>
             )}
           </div>
         </div>
-        <span className="iv-dec2-route-exp"><Ic k="chev" size={14} /></span>
+        <span className="route-card__exp"><Icon name="chevDown" size={14} /></span>
       </div>
-      {open && a.how && <div className="iv-dec2-route-why">{a.how}</div>}
+      {open && a.how && <div className="route-card__why">{a.how}</div>}
       {open && a.members && a.members.length > 0 && (
-        <div className="iv-dec2-route-members">
+        <div className="dec-route-members">
           {a.members.map((m, mi) => (
-            <div className="iv-dec2-route-member" key={mi}>
-              <span className="iv-dec2-route-member-src">{src.icon}</span>
-              <span className="iv-dec2-route-member-label">{m.label}</span>
-              {m.count > 1 && <span className="iv-dec2-route-member-count">×{m.count}</span>}
+            <div className="dec-route-member" key={mi}>
+              <span className="dec-route-member-src">{src.icon}</span>
+              <span className="dec-route-member-label">{m.label}</span>
+              {m.count > 1 && <span className="dec-route-member-count mono">×{m.count}</span>}
             </div>
           ))}
         </div>
       )}
-      <div className="iv-dec2-route-act">
-        <button type="button" className="iv-btn iv-btn--accent iv-btn--sm" disabled={acceptBusy || !canAccept}
+      <div className="route-card__act">
+        <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
           onClick={() => onAccept && onAccept(a)}>
-          <Ic k="check" size={13} /> {acceptBusy ? 'Adding…' : 'Accept · create task'}
-        </button>
-        <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" disabled={rejectBusy}
-          onClick={() => onReject && onReject(a)}>Reject</button>
-        <span className="iv-dec2-route-rec">{a.worth === 'green' ? 'recommended' : 'review first'}</span>
+          {acceptBusy ? 'Adding…' : 'Accept · create task'}
+        </Button>
+        <Button variant="ghost" size="sm" disabled={rejectBusy}
+          onClick={() => onReject && onReject(a)}>Reject</Button>
+        <span className="route-card__rec">{a.worth === 'green' ? 'recommended' : 'review first'}</span>
       </div>
     </div>
   );
@@ -180,44 +161,46 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter }) {
   const anchoredCount = hyps.filter((h) => h.anchored).length;
 
   return (
-    <div className="iv-dec2-align">
-      <div className="iv-dec2-align-head">
-        <div className="iv-dec2-align-head-l">
-          <span className="iv-dec2-eyebrow">Hypothesis alignment</span>
-          <span className="iv-dec2-align-sub">Every hypothesis this solution is scored against — the best fit is highlighted.</span>
+    <div className="dec-align">
+      <div className="dec-align-head">
+        <div className="dec-align-head-l">
+          <span className="eyebrow" style={{ display: 'block' }}>Hypothesis alignment</span>
+          <span className="dec-align-sub faint">Every hypothesis this solution is scored against — the best fit is highlighted.</span>
         </div>
-        <span className="iv-clsfilter">
-          <button type="button" className={`iv-clsfilter-btn${filter === 'all' ? ' on' : ''}`}
+        <span className="seg seg--box" role="tablist" aria-label="Alignment filter">
+          <button type="button" role="tab" aria-selected={filter === 'all'}
+            className={`seg__item${filter === 'all' ? ' seg__item--active' : ''}`}
             onClick={() => onSetFilter('all')}>All</button>
-          <button type="button" className={`iv-clsfilter-btn${filter === 'anchored' ? ' on' : ''}`}
+          <button type="button" role="tab" aria-selected={filter === 'anchored'}
+            className={`seg__item${filter === 'anchored' ? ' seg__item--active' : ''}`}
             onClick={() => onSetFilter('anchored')} disabled={!anchoredCount}>Anchored only</button>
         </span>
       </div>
       {list.length === 0 ? (
-        <p className="iv-dec2-muted" style={{ margin: 0, fontSize: 'var(--a2-t-xs)' }}>
+        <p className="faint" style={{ margin: 0, fontSize: 'var(--t-xs)' }}>
           {filter === 'anchored'
             ? 'No anchored hypothesis to show — switch the filter to "All".'
             : 'No hypotheses scored against this solution yet.'}
         </p>
       ) : (
-        <div className="iv-dec2-align-cards">
+        <div className="dec-align-cards">
           {list.map((h) => {
             const aligned = sol.best_fit_hyp_id != null && h.id === sol.best_fit_hyp_id;
             const score = fitById[h.id];
             return (
-              <div key={h.id} className={`iv-dec2-hcard${aligned ? ' iv-dec2-hcard--best' : ''}`}>
-                <div className="iv-dec2-hcard-top">
-                  <span className={`iv-chip iv-chip--mono${h.anchored ? ' iv-chip--accent' : ''}`}>
+              <div key={h.id} className={`route-card dec-hcard${aligned ? ' dec-hcard--best' : ''}`}>
+                <div className="dec-hcard-top">
+                  <Chip mono accent={!!h.anchored}>
                     {h.anchored ? `ANCHORED · ${h.human_id || h.id}` : (h.human_id || h.id)}
-                  </span>
-                  {h.id === topConfId && <span className="iv-chip iv-chip--mono iv-chip--ok">TOP CONFIDENCE</span>}
-                  {aligned && <span className="iv-chip iv-chip--mono iv-chip--active">BEST FIT</span>}
-                  <span className="iv-dec2-hcard-score">{score != null ? score.toFixed(2) : '—'}</span>
+                  </Chip>
+                  {h.id === topConfId && <Chip mono active>TOP CONFIDENCE</Chip>}
+                  {aligned && <Chip mono accent>BEST FIT</Chip>}
+                  <span className="dec-hcard-score mono">{score != null ? score.toFixed(2) : ''}</span>
                 </div>
-                <div className="iv-dec2-hcard-t">{h.statement}</div>
+                <div className="hcard__t">{h.statement}</div>
                 {h.rationale && (
-                  <p className="iv-dec2-hcard-r">
-                    {aligned && <b className="iv-dec2-hcard-strong">This solution best fits this hypothesis. </b>}
+                  <p className="dec-hcard-r faint">
+                    {aligned && <b className="strong" style={{ color: 'var(--accent)' }}>This solution best fits this hypothesis. </b>}
                     {h.rationale}
                   </p>
                 )}
@@ -242,10 +225,10 @@ function AlignChip({ sol, hyps }) {
   }
   return (
     <>
-      <span className={`iv-chip iv-chip--mono${h.anchored ? ' iv-chip--accent' : ''}`}>
+      <Chip mono accent={!!h.anchored}>
         {h.anchored ? 'ANCHORED · ' : 'ALIGNS · '}{h.human_id || h.id}
-      </span>
-      {h.id === topConfId && <span className="iv-chip iv-chip--mono iv-chip--ok">TOP CONFIDENCE</span>}
+      </Chip>
+      {h.id === topConfId && <Chip mono active>TOP CONFIDENCE</Chip>}
     </>
   );
 }
@@ -256,62 +239,62 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
   const effort = deriveEffort(sol);
   const totalReview = atts.length + (pendingSignals || []).length;
   return (
-    <div className="iv-dec2-row">
-      <div className="iv-dec2-row-head">
-        <span className="iv-dec2-rank" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+    <div className="sol-block">
+      <div className="sol-block__head">
+        <span className="hyprow__rank" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
-          {sol.is_current ? <Ic k="star" size={15} fill /> : index + 1}
+          {sol.is_current ? <Icon name="star" size={15} /> : index + 1}
         </span>
-        <div className="iv-dec2-main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+        <div className="grow hyprow__main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          style={{ cursor: 'pointer' }}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
-          <div className="iv-dec2-t">{sol.statement}</div>
-          <div className="iv-dec2-m">
-            <span className="iv-ent-code">{sol.human_id || sol.id}</span>
-            {sol.is_current && <span className="iv-chip iv-chip--mono iv-chip--accent">CURRENT</span>}
+          <div className="hyprow__t">{sol.statement}</div>
+          <div className="hyprow__m">
+            <span className="ent-code">{sol.human_id || sol.id}</span>
+            {sol.is_current && <Chip mono accent>CURRENT</Chip>}
             <AlignChip sol={sol} hyps={hyps} />
             <span>Effort {effort}</span>
-            <span className="iv-dec2-sep">·</span>
-            <span className="iv-dec2-status">
-              <span className={`iv-dec2-dot iv-dec2-dot--${verdict.kind}`} />
+            <span>·</span>
+            <span className="status">
+              <span className={`dot dot--${verdict.kind}`} />
               {verdict.label}
             </span>
             {atts.length > 0 && (
               <>
-                <span className="iv-dec2-sep">·</span>
-                <span className="iv-dec2-added">{atts.length} attached</span>
+                <span>·</span>
+                <span style={{ color: 'var(--success)' }}>{atts.length} attached</span>
               </>
             )}
             {(pendingSignals || []).length > 0 && (
               <>
-                <span className="iv-dec2-sep">·</span>
-                <span className="iv-dec2-pending">{(pendingSignals || []).length} pending</span>
+                <span>·</span>
+                <span style={{ color: 'var(--accent)' }}>{(pendingSignals || []).length} pending</span>
               </>
             )}
           </div>
         </div>
-        <div className="iv-dec2-row-r">
-          {totalReview > 0 && (
-            <button type="button" className={`iv-btn iv-btn--sm iv-dec2-toggle-btn${reviewOpen ? ' open' : ''}`}
-              onClick={(e) => { e.stopPropagation(); onToggleReview(); }}>
-              <span className="iv-dec2-dot iv-dec2-dot--accent" />
-              {totalReview} to review <Ic k="chev" size={13} />
-            </button>
-          )}
-          {hyps.length > 0 && (
-            <button type="button" className={`iv-btn iv-btn--sm iv-dec2-toggle-btn${alignOpen ? ' open' : ''}`}
-              onClick={(e) => { e.stopPropagation(); onToggleAlign(); }}>
-              <Ic k="layers" size={13} /> Alignment <Ic k="chev" size={13} />
-            </button>
-          )}
-          <span className="iv-dec2-chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
-            onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }} aria-label="Open solution detail">
-            <Ic k="chevR" size={16} />
-          </span>
-        </div>
+        {totalReview > 0 && (
+          <Button size="sm" className={`sol-block__toggle${reviewOpen ? ' open' : ''}`}
+            onClick={(e) => { e.stopPropagation(); onToggleReview(); }}>
+            <span className="dot dot--accent" />
+            {totalReview} to review <Icon name="chevDown" size={13} />
+          </Button>
+        )}
+        {hyps.length > 0 && (
+          <Button size="sm" icon="layers" iconRight="chevDown" className={`sol-block__toggle${alignOpen ? ' open' : ''}`}
+            onClick={(e) => { e.stopPropagation(); onToggleAlign(); }}>
+            Alignment
+          </Button>
+        )}
+        <span className="hyprow__chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          style={{ cursor: 'pointer' }}
+          onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }} aria-label="Open solution detail">
+          <Icon name="chevRight" size={16} />
+        </span>
       </div>
       {reviewOpen && totalReview > 0 && (
-        <div className="iv-dec2-body">
-          <div className="iv-dec2-grid">
+        <div className="sol-block__sigs">
+          <div className="sig-grid">
             {(pendingSignals || []).map((a) => (
               <RouteCard key={a.signal_id} a={a}
                 routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
@@ -332,7 +315,7 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
         </div>
       )}
       {alignOpen && hyps.length > 0 && (
-        <div className="iv-dec2-body">
+        <div className="sol-block__sigs">
           <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} />
         </div>
       )}
@@ -344,40 +327,38 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   return (
-    <div className="iv-dec2-row iv-dec2-row--new">
-      <div className="iv-dec2-row-head">
-        <span className="iv-dec2-rank" onClick={onToggle} role="button" tabIndex={0}>
-          <Ic k="plus" size={14} />
+    <div className="sol-block sol-block--new">
+      <div className="sol-block__head">
+        <span className="hyprow__rank" onClick={onToggle} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
+          <Icon name="plus" size={14} />
         </span>
-        <div className="iv-dec2-main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}>
-          <div className="iv-dec2-t">New solution · {sol.statement}</div>
-          <div className="iv-dec2-m">
-            <span className="iv-chip iv-dec2-newtag">NEW</span>
+        <div className="grow hyprow__main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
+          <div className="hyprow__t">New solution · {sol.statement}</div>
+          <div className="hyprow__m">
+            <Chip mono>NEW</Chip>
             <span>contradicts every hypothesis</span>
-            <span className="iv-dec2-sep">·</span>
-            <span className="iv-dec2-status">
-              <span className={`iv-dec2-dot iv-dec2-dot--${verdict.kind}`} />
+            <span>·</span>
+            <span className="status">
+              <span className={`dot dot--${verdict.kind}`} />
               {verdict.label}
             </span>
           </div>
         </div>
-        <div className="iv-dec2-row-r">
-          <span className={`iv-dec2-toggle-btn iv-dec2-chev${open ? ' open' : ''}`} onClick={onToggle} role="button" tabIndex={0}
-            aria-expanded={open}>
-            <Ic k="chev" size={14} />
-          </span>
-          <span className="iv-dec2-chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
-            aria-label="Open solution detail">
-            <Ic k="chevR" size={16} />
-          </span>
-        </div>
+        <span className={`sol-block__toggle hyprow__chev${open ? ' open' : ''}`} onClick={onToggle} role="button" tabIndex={0}
+          style={{ cursor: 'pointer' }} aria-expanded={open}>
+          <Icon name="chevDown" size={14} />
+        </span>
+        <span className="hyprow__chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          style={{ cursor: 'pointer' }} aria-label="Open solution detail">
+          <Icon name="chevRight" size={16} />
+        </span>
       </div>
       {open && atts.length > 0 && (
-        <div className="iv-dec2-body">
-          <div className="iv-dec2-grid">
+        <div className="sol-block__sigs">
+          <div className="sig-grid">
             {atts.map((a) => (
               <RouteCard key={a.signal_id} a={a}
-                routing={{ label: 'new solution', color: 'var(--a2-success)', hideTarget: false }}
+                routing={{ label: 'new solution', color: 'var(--success)', hideTarget: false }}
                 onAccept={onAccept} onReject={onReject}
                 acceptBusy={acceptBusySig === a.signal_id}
                 rejectBusy={attBusy === a.signal_id}
@@ -409,75 +390,76 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
   const ps = initiative?.problem_statement || {};
   const snap = initiative?.snapshot || {};
   const hyp = anchoredHypothesis(initiative);
+  // decision-ready confidence ≥0.7 → accent (the one attention signal in the rail)
+  const hypConf = hyp?.confidence_pct != null ? hyp.confidence_pct / 100
+    : (typeof hyp?.confidence === 'number' ? hyp.confidence : null);
 
   return (
-    <div className="iv-dec2-detail">
-      <button type="button" className="iv-dec2-back iv-btn iv-btn--sm iv-btn--ghost" onClick={onBack}>
-        <Ic k="chevL" size={14} /> All solutions
-      </button>
+    <div className="fade-in dec-detail">
+      <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} className="dec-back">All solutions</Button>
 
-      <div className="iv-dec2-dgrid">
-        <div className="iv-dec2-dmain">
-          <div className="iv-dec2-hero">
-            <div className="iv-dec2-hero-chips">
-              <span className="iv-chip iv-chip--mono">{sol.human_id || sol.id}</span>
+      <div className="detail-grid">
+        <div className="col" style={{ gap: 0, minWidth: 0 }}>
+          <div className="detail-hero">
+            <div className="row gap2 wrap" style={{ marginBottom: 11 }}>
+              <Chip mono className="ent-chip">{sol.human_id || sol.id}</Chip>
               {sol.is_current
-                ? <span className="iv-chip iv-chip--mono iv-chip--accent">CURRENT</span>
-                : <span className="iv-chip iv-chip--mono">CANDIDATE</span>}
-              {sol.origin === 'signal' && <span className="iv-chip iv-chip--mono">FROM SIGNAL</span>}
+                ? <Chip mono accent>CURRENT</Chip>
+                : <Chip mono>CANDIDATE</Chip>}
+              {sol.origin === 'signal' && <Chip mono>FROM SIGNAL</Chip>}
             </div>
-            <h2 className="iv-dec2-hero-title">{sol.statement}</h2>
-            {sol.detail && <p className="iv-dec2-hero-lead">{sol.detail}</p>}
+            <h2 className="dec-hero-title">{sol.statement}</h2>
+            {sol.detail && <p className="lead" style={{ marginBottom: 0 }}>{sol.detail}</p>}
           </div>
 
-          <div className="iv-dec2-cardgroup">
+          <div className="block-card">
             {tm?.metric_name && (
-              <section className="iv-dec2-block">
-                <span className="iv-dec2-eyebrow">NORTH STAR · WHAT WE&apos;RE TARGETING</span>
-                <div className="iv-dec2-block-title">{tm.metric_name}</div>
-                <div className="iv-dec2-kpis">
-                  <div className="iv-dec2-kpi">
-                    <span className="iv-dec2-kpi-l">At investigation</span>
-                    <span className="iv-dec2-kpi-v">{tm.value_display || tm.value || '—'}</span>
+              <section className="block block--box">
+                <div className="block__head"><span className="eyebrow">NORTH STAR · WHAT WE&apos;RE TARGETING</span></div>
+                <div className="dec-block-title strong">{tm.metric_name}</div>
+                <div className="kpis">
+                  <div className="kpi">
+                    <span className="kpi__l">At investigation</span>
+                    <span className="kpi__v kpi__v--accent">{tm.value_display || tm.value || ''}</span>
                   </div>
                   {tm.definition && (
-                    <div className="iv-dec2-kpi">
-                      <span className="iv-dec2-kpi-l">Definition</span>
-                      <span className="iv-dec2-kpi-v iv-dec2-kpi-v--accent iv-dec2-kpi-v--sub">
+                    <div className="kpi">
+                      <span className="kpi__l">Definition</span>
+                      <span className="kpi__v dec-kpi-v--sub">
                         {tm.definition.length > 48 ? `${tm.definition.slice(0, 48)}…` : tm.definition}
                       </span>
                     </div>
                   )}
                 </div>
-                {tm.formula && <p className="iv-dec2-formula">{tm.formula}</p>}
+                {tm.formula && <p className="dec-formula mono">{tm.formula}</p>}
               </section>
             )}
 
             {(ps.what || snap.root_cause) && (
-              <section className="iv-dec2-block">
-                <span className="iv-dec2-eyebrow">THE IMPACT</span>
-                <div className="iv-dec2-block-title">What changes if we ship this</div>
-                <div className="iv-dec2-block-body">
-                  {ps.what && <p><b>Problem:</b> {ps.what}</p>}
-                  {snap.root_cause && <p><b>Root cause:</b> {snap.root_cause}</p>}
+              <section className="block block--box">
+                <div className="block__head"><span className="eyebrow">THE IMPACT</span></div>
+                <div className="dec-block-title strong">What changes if we ship this</div>
+                <div className="dec-block-body">
+                  {ps.what && <p><b className="strong">Problem:</b> {ps.what}</p>}
+                  {snap.root_cause && <p><b className="strong">Root cause:</b> {snap.root_cause}</p>}
                 </div>
               </section>
             )}
 
             {sol.detail && (
-              <section className="iv-dec2-block">
-                <span className="iv-dec2-eyebrow">HOW IT WORKS</span>
-                <div className="iv-dec2-block-body">{sol.detail}</div>
+              <section className="block block--box">
+                <div className="block__head"><span className="eyebrow">HOW IT WORKS</span></div>
+                <div className="dec-block-body">{sol.detail}</div>
               </section>
             )}
           </div>
 
           {pend.length > 0 && (
-            <div className="iv-dec2-cardgroup">
-              <section className="iv-dec2-block">
-                <span className="iv-dec2-eyebrow">PENDING REVIEW · {pend.length}</span>
-                <p className="iv-dec2-block-body iv-dec2-muted" style={{ marginBottom: 10 }}>Signals from Validate mapped to this solution — accept to attach them as evidence, or reject.</p>
-                <div className="iv-dec2-grid">
+            <div className="block-card">
+              <section className="block block--box">
+                <div className="block__head"><span className="eyebrow">PENDING REVIEW · {pend.length}</span></div>
+                <p className="dec-block-body faint" style={{ marginBottom: 10 }}>Signals from Validate mapped to this solution — accept to attach them as evidence, or reject.</p>
+                <div className="sig-grid">
                   {pend.map((a) => (
                     <RouteCard key={a.signal_id} a={a}
                       routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
@@ -492,11 +474,11 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
             </div>
           )}
 
-          <div className="iv-dec2-cardgroup">
-            <section className="iv-dec2-block">
-              <span className="iv-dec2-eyebrow">ATTACHED SIGNALS · {atts.length}</span>
+          <div className="block-card">
+            <section className="block block--box">
+              <div className="block__head"><span className="eyebrow">ATTACHED SIGNALS · {atts.length}</span></div>
               {atts.length > 0 ? (
-                <div className="iv-dec2-grid">
+                <div className="sig-grid">
                   {atts.map((a) => (
                     <RouteCard key={a.signal_id} a={a}
                       routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: true }}
@@ -508,66 +490,66 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
                   ))}
                 </div>
               ) : (
-                <p className="iv-dec2-block-body iv-dec2-muted">No signals attached yet.</p>
+                <p className="dec-block-body faint">No signals attached yet.</p>
               )}
             </section>
           </div>
         </div>
 
-        <aside className="iv-dec2-drail">
-          <div className="iv-dec2-drail-group">
-            <div className="iv-dec2-drail-card">
-              <span className="iv-dec2-eyebrow">AT A GLANCE</span>
-              <div className="iv-dec2-statgrid">
-                <div className="iv-dec2-stat">
-                  <span className="iv-dec2-stat-l">Signals</span>
-                  <span className="iv-dec2-stat-v">{atts.length}</span>
+        <aside className="drail">
+          <div className="drail-card">
+            <div className="drail__card">
+              <span className="eyebrow">AT A GLANCE</span>
+              <div className="statgrid">
+                <div className="dec-stat">
+                  <span className="metric__label">Signals</span>
+                  <span className="dec-stat-v mono">{atts.length}</span>
                 </div>
-                <div className="iv-dec2-stat">
-                  <span className="iv-dec2-stat-l">Support</span>
-                  <span className="iv-dec2-stat-v">{sol.support || 0}</span>
+                <div className="dec-stat">
+                  <span className="metric__label">Support</span>
+                  <span className="dec-stat-v mono">{sol.support || 0}</span>
                 </div>
-                <div className="iv-dec2-stat">
-                  <span className="iv-dec2-stat-l">Origin</span>
-                  <span className="iv-dec2-stat-v" style={{ fontSize: '12px' }}>{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
+                <div className="dec-stat">
+                  <span className="metric__label">Origin</span>
+                  <span className="dec-stat-v dec-stat-v--sm mono">{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
                 </div>
-                <div className="iv-dec2-stat">
-                  <span className="iv-dec2-stat-l">Status</span>
-                  <span className="iv-dec2-stat-v" style={{ fontSize: '12px' }}>{sol.is_current ? 'Current' : 'Candidate'}</span>
+                <div className="dec-stat">
+                  <span className="metric__label">Status</span>
+                  <span className="dec-stat-v dec-stat-v--sm mono">{sol.is_current ? 'Current' : 'Candidate'}</span>
                 </div>
               </div>
             </div>
             {hyp?.statement && (
-              <div className="iv-dec2-drail-card">
-                <span className="iv-dec2-eyebrow">ADDRESSES HYPOTHESIS</span>
-                <div className="iv-dec2-hyplink">
-                  <div className="iv-dec2-hyplink-t">{hyp.statement}</div>
+              <div className="drail__card">
+                <span className="eyebrow">ADDRESSES HYPOTHESIS</span>
+                <div className="dec-hyplink">
+                  <div className="hcard__t" style={{ fontSize: 'var(--t-sm)', marginBottom: 8 }}>{hyp.statement}</div>
                   {(hyp.confidence_pct || hyp.confidence) && (
-                    <span className="iv-chip iv-chip--mono iv-chip--accent">
+                    <Chip mono accent={hypConf == null || hypConf >= 0.7}>
                       {hyp.anchored ? 'ANCHORED · ' : ''}
                       {hyp.confidence_pct != null ? `${hyp.confidence_pct}%` : hyp.confidence}
-                    </span>
+                    </Chip>
                   )}
                 </div>
               </div>
             )}
           </div>
-          <div className="iv-dec2-drail-card--solo">
-            <span className="iv-dec2-eyebrow">ACTIONS</span>
-            <div className="iv-dec2-drail-actions">
+          <div className="drail__card dec-drail-solo">
+            <span className="eyebrow">ACTIONS</span>
+            <div className="col gap2 dec-drail-actions">
               {sol.is_current ? (
-                <button type="button" className="iv-btn iv-btn--accent iv-btn--pill" style={{ justifyContent: 'center' }} onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
-                  {moveBusy ? 'Working…' : 'Move to Act'} <Ic k="arrow" size={13} />
-                </button>
+                <Button variant="accent" pill iconRight="arrowR" style={{ justifyContent: 'center' }} onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
+                  {moveBusy ? 'Working…' : 'Move to Act'}
+                </Button>
               ) : (
-                <button type="button" className="iv-btn iv-btn--primary iv-btn--pill" style={{ justifyContent: 'center' }} onClick={() => onSelect(sol)} disabled={busy}>
-                  <Ic k="pin" size={13} /> {busy ? '…' : 'Make current'}
-                </button>
+                <Button variant="primary" pill icon="target" style={{ justifyContent: 'center' }} onClick={() => onSelect(sol)} disabled={busy}>
+                  {busy ? '…' : 'Make current'}
+                </Button>
               )}
               {sol.origin === 'signal' && (
-                <button type="button" className="iv-btn iv-btn--pill" style={{ justifyContent: 'center' }} onClick={() => onRemove(sol)} disabled={busy}>
-                  <Ic k="trash" size={13} /> Remove from Decide
-                </button>
+                <Button pill icon="trash" style={{ justifyContent: 'center' }} onClick={() => onRemove(sol)} disabled={busy}>
+                  Remove from Decide
+                </Button>
               )}
             </div>
           </div>
@@ -711,12 +693,12 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
     finally { if (mounted.current) setBusyId(null); }
   };
 
-  if (err) return <div className="iv-dec2"><div className="iv-dec2-error" role="alert">{err}</div></div>;
+  if (err) return <div className="atmos-ui iv-dec2"><div className="dec-error" role="alert">{err}</div></div>;
   if (!data) {
     return (
-      <div className="iv-dec2">
-        <div className="iv-dec2-skel-head" />
-        {[...Array(3)].map((_, i) => <div key={i} className="iv-dec2-skel" />)}
+      <div className="atmos-ui iv-dec2">
+        <div className="skel dec-skel-head" />
+        {[...Array(3)].map((_, i) => <div key={i} className="skel dec-skel" />)}
       </div>
     );
   }
@@ -728,7 +710,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
 
   if (detailSol) {
     return (
-      <div className="iv-dec2">
+      <div className="atmos-ui iv-dec2">
         <SolutionDetail
           sol={detailSol}
           initiative={initiative}
@@ -754,37 +736,33 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
   const proposed = sols.filter((s) => s.origin === 'signal');
 
   return (
-    <div className="iv-dec2">
+    <div className="atmos-ui iv-dec2">
       {sols.length > 0 && !intro.has_current && (
-        <div className="iv-dec2-pick">
-          <Ic k="bulb" size={15} /> Pick your starting solution — choose the one you&apos;ll pursue with <b>Make current</b>.
+        <div className="dec-pick">
+          <Icon name="spark" size={15} /> Pick your starting solution — choose the one you&apos;ll pursue with <b className="strong">Make current</b>.
         </div>
       )}
 
       {sols.length === 0 ? (
-        <div className="iv-dec2-empty">
-          <div className="iv-dec2-empty-ic"><Ic k="bulb" size={20} /></div>
-          <div className="iv-dec2-empty-title">No solutions yet</div>
-          <p>{data.note || 'This initiative didn’t generate default solutions — run a deeper investigation, or mark chat/meeting signals as evidence in Validate → Correlations and proceed to Decide.'}</p>
-        </div>
+        <EmptyState icon="spark" title="No solutions yet">
+          {data.note || 'This initiative didn’t generate default solutions — run a deeper investigation, or mark chat/meeting signals as evidence in Validate → Correlations and proceed to Decide.'}
+        </EmptyState>
       ) : (
         <>
-          <section className="iv-dec2-section">
-            <div className="iv-dec2-head">
-              <h3 className="iv-dec2-title">Solution candidates</h3>
-              <span className="iv-dec2-count">{candidates.length}</span>
-              <span className="iv-spacer" />
-              <button type="button" className="iv-btn iv-btn--sm" onClick={() => toast('Add a candidate solution')}>
-                <Ic k="plus" size={13} /> Add candidate
-              </button>
+          <section className="dec-section">
+            <div className="block__head">
+              <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Solution candidates</h3>
+              <span className="tab__count">{candidates.length}</span>
+              <span className="grow" />
+              <Button size="sm" icon="plus" onClick={() => toast('Add a candidate solution')}>Add candidate</Button>
             </div>
-            <p className="iv-dec2-sub">
+            <p className="dec-sub faint">
               Ways to solve the anchored hypothesis — &ldquo;{hyp?.statement || initiative?.problem_statement?.what || initiative?.name || 'this initiative'}&rdquo;.
-              Signals from validation are routed here — expand <b>&ldquo;to review&rdquo;</b> to accept (creates a task) or reject. Click a solution for detail.
+              Signals from validation are routed here — expand <b className="strong">&ldquo;to review&rdquo;</b> to accept (creates a task) or reject. Click a solution for detail.
             </p>
 
             {candidates.length > 0 ? (
-              <div className="iv-dec2-list">
+              <div className="sol-list">
                 {candidates.map((s, i) => (
                   <SolBlockRow key={s.id} sol={s} index={i}
                     pendingSignals={pending[s.id] || []}
@@ -804,8 +782,8 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
                 ))}
               </div>
             ) : (
-              <div className="iv-dec2-list">
-                <div className="iv-dec2-row-head" style={{ justifyContent: 'center', color: 'var(--a2-text3)', fontSize: 'var(--a2-t-sm)' }}>
+              <div className="sol-list">
+                <div className="dec-empty-row faint">
                   Default solutions will appear here after the investigation generates them.
                 </div>
               </div>
@@ -813,15 +791,15 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
           </section>
 
           {proposed.length > 0 && (
-            <section className="iv-dec2-section">
-              <div className="iv-dec2-head">
-                <h3 className="iv-dec2-title">Proposed new solutions</h3>
-                <span className="iv-dec2-count">{proposed.length}</span>
+            <section className="dec-section">
+              <div className="block__head">
+                <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Proposed new solutions</h3>
+                <span className="tab__count">{proposed.length}</span>
               </div>
-              <p className="iv-dec2-sub">
+              <p className="dec-sub faint">
                 Signal-born solution clusters carried from Validate. Accept signals to add Act tasks, or open the solution for detail.
               </p>
-              <div className="iv-dec2-list">
+              <div className="sol-list">
                 {proposed.map((s) => (
                   <ProposedNewBlock key={s.id} sol={s}
                     open={!!proposedOpen[s.id]}

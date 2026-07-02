@@ -11,6 +11,7 @@
 */
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import UserAvatar from '@/components/UserAvatar';
+import { IconButton, Button } from '@/components/atmos-ui';
 import { suggestSlots } from '@/lib/calendarApi';
 import {
   WEEKDAYS, MONTHS_SHORT, startOfDay, addDays, sameDay, dateKey, expandEvents, fmtTime, eventOwnedBy,
@@ -49,13 +50,6 @@ function attendeeBusy(uid, allEvents, date, excludeId) {
   return { blocks, allDay };
 }
 
-function Chev({ dir }) {
-  return (
-    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      {dir === 'l' ? <path d="M10 3 5 8l5 5" /> : <path d="M6 3l5 5-5 5" />}
-    </svg>
-  );
-}
 const Sparkle = () => (
   <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
     <path d="M8 1l1.4 3.6L13 6l-3.6 1.4L8 11 6.6 7.4 3 6l3.6-1.4L8 1z" />
@@ -156,10 +150,10 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
       {!compact ? (
         <div className="cal-avail-hd">
           <div className="cal-avail-nav">
-            <button type="button" className="cal-iconbtn" onClick={() => setViewDate(addDays(viewDate, -1))} aria-label="Previous day"><Chev dir="l" /></button>
+            <IconButton variant="ghost" size="sm" icon="chevLeft" onClick={() => setViewDate(addDays(viewDate, -1))} aria-label="Previous day" />
             <span className="cal-avail-date">{WEEKDAYS[viewDate.getDay()]}, {MONTHS_SHORT[viewDate.getMonth()]} {viewDate.getDate()}</span>
-            <button type="button" className="cal-iconbtn" onClick={() => setViewDate(addDays(viewDate, 1))} aria-label="Next day"><Chev dir="r" /></button>
-            {!isToday ? <button type="button" className="cal-avail-today" onClick={() => setViewDate(startOfDay(new Date()))}>Today</button> : null}
+            <IconButton variant="ghost" size="sm" icon="chevRight" onClick={() => setViewDate(addDays(viewDate, 1))} aria-label="Next day" />
+            {!isToday ? <Button variant="ghost" size="sm" style={{ marginLeft: 'var(--s1)' }} onClick={() => setViewDate(startOfDay(new Date()))}>Today</Button> : null}
           </div>
           {showSlot ? (
             <span className={`cal-avail-status${anyConflict ? ' bad' : ' ok'}`}>

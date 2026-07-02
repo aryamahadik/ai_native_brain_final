@@ -1,14 +1,24 @@
 'use client';
+// Inbox — notification center, re-skinned onto atmos-ui (Path A: data/state/handlers
+// UNCHANGED, only presentation swapped). Adopts app3's Inbox design language: the
+// `.inbox-split` two-pane shell (SubnavShell folder rail · `.inbox-list-col` list ·
+// `.nread` centered reading pane), tinted `.nmedal` medallions, `.ntag` type tags,
+// per-kind hero cards (`.nhero`/`.nstats`/`.nquote`/`.nprops`/`.nrow`), atmos Gauge for
+// signal confidence, BrandLogo for integration tools, Avatar for people, atmos Buttons.
+// Scoped under `.atmos-ui`; structural layout classes live in atmos.generated.css.
 
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
-import Avatar from '@/lib/avatars';
-import { AtmosphorMark } from '@/components/AtmosphorLogo';
+import { toast } from '@/lib/notify';
 import {
   listInbox, markInboxRead, markInboxUnread, archiveInbox, deleteInbox,
   openMeeting, openInCalendar,
 } from '@/lib/meetingsApi';
 import * as livechatApi from '@/lib/livechatApi';
-import { toast } from '@/lib/notify';
+import {
+  SubnavShell, SubnavGroup, SubItem,
+  Button, Avatar, BrandLogo, Gauge, Spark,
+  EmptyState, Skeleton, Icon,
+} from '@/components/atmos-ui';
 import './inbox.css';
 
 // ── taxonomy (keep in sync with backend `kind` values) ───────────────────────
@@ -17,16 +27,17 @@ const MEETING_KINDS = new Set([
   'invite', 'meeting_invite', 'rsvp', 'proposal', 'time_changed', 'proposal_declined', 'ooo_declined',
 ]);
 
+// atmos Icon name per kind (app3 `at`→team mention glyph, cam→video)
 const TYPES = {
-  meeting:     { icon: 'cal',     label: 'Meeting',     tint: 'neutral', cat: 'meeting' },
-  mention:     { icon: 'at',      label: 'Mention',     tint: 'neutral', cat: 'mention' },
-  signal:      { icon: 'target',  label: 'Signal',      tint: 'accent',  cat: 'signal' },
-  decision:    { icon: 'check',   label: 'Decision',    tint: 'accent',  cat: 'decision' },
-  act_task:    { icon: 'flag',    label: 'Act task',    tint: 'warn',    cat: 'task' },
-  task:        { icon: 'flag',    label: 'Act task',    tint: 'warn',    cat: 'task' },
-  launch:      { icon: 'rocket',  label: 'Launch',      tint: 'success', cat: 'launch' },
-  integration: { icon: 'plug',    label: 'Integration', tint: 'danger',  cat: 'integration' },
-  digest:      { icon: 'inbox',   label: 'Digest',      tint: 'neutral', cat: 'digest' },
+  meeting:     { icon: 'calendar', label: 'Meeting',     tint: 'neutral', cat: 'meeting' },
+  mention:     { icon: 'team',     label: 'Mention',     tint: 'neutral', cat: 'mention' },
+  signal:      { icon: 'target',   label: 'Signal',      tint: 'accent',  cat: 'signal' },
+  decision:    { icon: 'check',    label: 'Decision',    tint: 'accent',  cat: 'decision' },
+  act_task:    { icon: 'flag',     label: 'Act task',    tint: 'warn',    cat: 'task' },
+  task:        { icon: 'flag',     label: 'Act task',    tint: 'warn',    cat: 'task' },
+  launch:      { icon: 'rocket',   label: 'Launch',      tint: 'success', cat: 'launch' },
+  integration: { icon: 'plug',     label: 'Integration', tint: 'danger',  cat: 'integration' },
+  digest:      { icon: 'inbox',    label: 'Digest',      tint: 'neutral', cat: 'digest' },
 };
 
 function resolveType(kind) {
@@ -39,13 +50,13 @@ function categoryOf(kind) {
 }
 
 const VIEW_FILTERS = [
-  { id: 'all', label: 'All', section: 'views' },
-  { id: 'unread', label: 'Unread', section: 'views', accent: true },
+  { id: 'all', label: 'All', icon: 'inbox' },
+  { id: 'unread', label: 'Unread', icon: 'spark', accent: true },
 ];
 
 const CAT_FILTERS = [
-  { id: 'meeting', label: 'Meetings', icon: 'cal' },
-  { id: 'mention', label: 'Mentions', icon: 'at' },
+  { id: 'meeting', label: 'Meetings', icon: 'calendar' },
+  { id: 'mention', label: 'Mentions', icon: 'team' },
   { id: 'signal', label: 'Signals', icon: 'target' },
   { id: 'decision', label: 'Decisions', icon: 'check' },
   { id: 'task', label: 'Act tasks', icon: 'flag' },
@@ -56,37 +67,7 @@ const CAT_FILTERS = [
 
 const SYSTEM_KINDS = new Set(['meeting_ready', 'meeting_overtime']);
 const hasPerson = (a) => !!(a && (a.avatar || (a.name && a.name.trim() && a.name !== 'Someone')));
-
-const G = {
-  cal: <><rect x="3.5" y="4.5" width="17" height="16" rx="2" /><path d="M3.5 9h17M8 2.5v4M16 2.5v4" /></>,
-  cam: <><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m21 8-5 4 5 4V8z" /></>,
-  bell: <><path d="M6 8a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6Z" /><path d="M9.5 20a2.5 2.5 0 0 0 5 0" /></>,
-  check: <path d="M20 6 9 17l-5-5" />,
-  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
-  at: <><circle cx="12" cy="12" r="10" /><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" /><path d="M12 16v2" /></>,
-  target: <><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="4" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>,
-  flag: <path d="M5 3v18M5 4h11l-2 4 2 4H5" />,
-  rocket: <path d="M4.5 16.5c3-3 6-8 7.5-12 4 1.5 9 4.5 12 7.5-4 1.5-9 4-12 4.5ZM9 12l3 3" />,
-  plug: <><path d="M12 22v-5" /><path d="M9 8V2M15 8V2M7 8h10v4a5 5 0 0 1-10 0V8Z" /></>,
-  inbox: <><path d="M3 13h5l2 3h4l2-3h5" /><path d="M5 5h14l2 8v6H3v-6L5 5Z" /></>,
-  search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
-  archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M10 12h4" /></>,
-  trash: <><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></>,
-  share: <><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" /></>,
-  arrowR: <path d="M5 12h14M13 6l6 6-6 6" />,
-  file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /></>,
-  eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></>,
-  dot: <circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" />,
-};
-
-function Ic({ k, size = 18 }) {
-  return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
-      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {G[k] || G.bell}
-    </svg>
-  );
-}
+function isSystem(kind) { return SYSTEM_KINDS.has(kind); }
 
 function relTime(ts) {
   if (!ts) return '';
@@ -100,18 +81,17 @@ function relTime(ts) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+// ── people: atmos Avatar (carries data-pname → PersonCard); system → Atmos mono medal
 function PersonAvatar({ person, size = 32 }) {
   const p = person || {};
-  if (p.avatar) return <Avatar id={p.avatar} seed={p.id || p.email || p.name || 'x'} size={size} rounded />;
-  const seed = p.id || p.email || p.name || '?';
-  const initials = String(p.name || '?').trim().split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase() || '?';
-  return <span className="ib-initials" style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }}>{initials}</span>;
+  const seed = p.name || p.id || p.email || '?';
+  return <Avatar name={seed} size={size <= 20 ? 'xs' : size <= 26 ? 'sm' : 'md'} style={{ width: size, height: size }} />;
 }
 
 function SystemAvatar({ size = 32 }) {
   return (
-    <span className="ib-sysava" style={{ width: size, height: size }}>
-      <AtmosphorMark size={Math.round(size * 0.58)} />
+    <span className="nmedal nmedal--neutral" style={{ width: size, height: size, borderRadius: size <= 22 ? 6 : 9 }}>
+      <Icon name="spark" size={Math.round(size * 0.55)} />
     </span>
   );
 }
@@ -122,88 +102,48 @@ function ActorAvatar({ n, size = 32 }) {
   return <SystemAvatar size={size} />;
 }
 
+// tinted medallion
 function Medal({ type, size = 'md' }) {
-  const cat = type.cat || 'other';
-  const cls = `ib-medal ib-medal--${cat} ib-medal--tone-${type.tint}${size === 'lg' ? ' ib-medal--lg' : size === 'xs' ? ' ib-medal--xs' : ''}`;
-  return <span className={cls}><Ic k={type.icon} size={size === 'lg' ? 20 : 14} /></span>;
-}
-
-// ── filter rail ───────────────────────────────────────────────────────────────
-function FilterRail({ filter, counts, onFilter }) {
-  return (
-    <aside className="ib-filters">
-      <div className="ib-filters__head">
-        <span className="ib-filters__title">Inbox</span>
-      </div>
-      <div className="ib-filters__body">
-        <div className="ib-filters__group">Views</div>
-        {VIEW_FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            className={`ib-filter ib-filter--${f.id}${filter === f.id ? ' active' : ''}`}
-            onClick={() => onFilter(f.id)}
-          >
-            <span className="ib-filter__label">{f.label}</span>
-            <span className={`ib-filter__count${f.accent && counts.unread ? ' accent' : ''}`}>
-              {f.id === 'all' ? counts.all : counts.unread}
-            </span>
-          </button>
-        ))}
-        <div className="ib-filters__group">Categories</div>
-        {CAT_FILTERS.map((f) => {
-          const n = counts[f.id] || 0;
-          return (
-            <button
-              key={f.id}
-              type="button"
-              className={`ib-filter ib-filter--${f.id}${filter === f.id ? ' active' : ''}`}
-              onClick={() => onFilter(f.id)}
-            >
-              <span className="ib-filter__icon"><Ic k={f.icon} size={14} /></span>
-              <span className="ib-filter__label">{f.label}</span>
-              <span className="ib-filter__count">{n}</span>
-            </button>
-          );
-        })}
-      </div>
-    </aside>
-  );
+  const cls = `nmedal nmedal--${type.tint || 'neutral'}${size === 'lg' ? ' nhead__medal' : size === 'xs' ? ' nmedal--xs' : ''}`;
+  const dim = size === 'lg' ? 54 : size === 'xs' ? 22 : 34;
+  return <span className={cls} style={size === 'md' ? { width: dim, height: dim } : undefined}><Icon name={type.icon} size={size === 'lg' ? 20 : 15} /></span>;
 }
 
 // ── list row ──────────────────────────────────────────────────────────────────
 function InboxItemRow({ n, active, onClick }) {
   const t = resolveType(n.kind);
   return (
-    <button
-      type="button"
-      className={`ib-item ib-item--${t.cat}${active ? ' active' : ''}${n.read ? '' : ' unread'}`}
+    <div
+      className={`inbox-item${!n.read ? ' inbox-item--unread' : ''}${active ? ' inbox-item--active' : ''}`}
       onClick={onClick}
+      role="button"
+      tabIndex={0}
     >
-      <Medal type={t} />
-      <span className="ib-item__body">
-        <span className="ib-item__top">
-          {!n.read ? <span className="ib-item__dot" aria-hidden="true" /> : null}
-          <span className={`ib-item__tag ib-item__tag--${t.tint}`}>{t.label}</span>
-          <span className="ib-item__when">{relTime(n.created_at)}</span>
-        </span>
-        <span className="ib-item__title">{n.title || t.label}</span>
-        {n.body ? <span className="ib-item__sub">{n.body}</span> : null}
-      </span>
-      <Ic k="arrowR" size={14} />
-    </button>
+      <span className="inbox-item__icon nmedal"><Icon name={t.icon} size={15} /></span>
+      <div className="inbox-item__body">
+        <div className="inbox-item__top">
+          {!n.read ? <span className="dot dot--accent" /> : null}
+          <span className={`ntag ntag--${t.tint}`}>{t.label}</span>
+          <span className="inbox-item__when">{relTime(n.created_at)}</span>
+        </div>
+        <div className="inbox-item__t" style={{ marginTop: 3 }}>{n.title || t.label}</div>
+        {n.body ? <div className="inbox-item__sub">{n.body}</div> : null}
+      </div>
+    </div>
   );
 }
 
-// ── reading pane heroes ───────────────────────────────────────────────────────
+// ── reading-pane heroes ─────────────────────────────────────────────────────────
 function StatTriplet({ rows }) {
   return (
-    <div className="ib-stats">
+    <div className="row gap5 nstats">
       {rows.map((r, i) => (
-        <div key={r.label} className="ib-stats__cell">
-          {i > 0 ? <span className="ib-stats__sep" aria-hidden="true" /> : null}
-          <span className="ib-stats__label">{r.label}</span>
-          <span className={`ib-stats__val${r.accent ? ' accent' : ''}`}>{r.v}</span>
+        <div key={r.label} className="row gap5" style={{ alignItems: 'flex-start' }}>
+          {i > 0 ? <span className="vline" style={{ height: 38 }} /> : null}
+          <div className="col gap1">
+            <span className="metric__label">{r.label}</span>
+            <span className={`metric__value${r.accent ? ' metric__value--accent' : ''}`} style={{ fontSize: 24 }}>{r.v}</span>
+          </div>
         </div>
       ))}
     </div>
@@ -214,10 +154,10 @@ function MeetingHero({ n }) {
   const m = n.meta || {};
   const items = m.action_items || [];
   return (
-    <div className="ib-hero">
-      <div className="ib-hero__head">
-        <span className="ib-hero__eyebrow">Captured from meeting</span>
-        {m.dur ? <span className="ib-hero__meta"><Ic k="clock" size={13} /> {m.dur}</span> : null}
+    <div className="card card--pad nhero">
+      <div className="row between" style={{ marginBottom: 12 }}>
+        <span className="eyebrow">CAPTURED FROM MEETING</span>
+        {m.dur ? <span className="status" style={{ fontSize: 'var(--t-xs)' }}><Icon name="clock" size={13} />{m.dur}</span> : null}
       </div>
       <StatTriplet rows={[
         { label: 'Action items', v: m.actions ?? items.length ?? 0 },
@@ -225,11 +165,11 @@ function MeetingHero({ n }) {
         { label: 'Decisions', v: m.decisions ?? 0 },
       ]} />
       {items.length ? (
-        <div className="ib-rows">
+        <div className="nlist" style={{ marginTop: 14 }}>
           {items.map((a, i) => (
-            <div key={i} className="ib-row">
-              <span className="ib-row__t">{a.t}</span>
-              <span className={`ib-chip${a.routed ? ' ok' : ''}`}>{a.routed ? 'ROUTED' : 'OPEN'}</span>
+            <div key={i} className="nrow">
+              <span className="nrow__t">{a.t}</span>
+              <span className={`chip chip--mono${a.routed ? ' chip--ok' : ''}`}>{a.routed ? 'ROUTED' : 'OPEN'}</span>
             </div>
           ))}
         </div>
@@ -243,27 +183,27 @@ function MentionHero({ n, reply, onReplyChange, onReplySend, replyBusy }) {
   const quote = m.quote || n.body;
   return (
     <>
-      <div className="ib-hero ib-quote">
-        <div className="ib-quote__head">
+      <div className="card card--pad nhero nquote">
+        <div className="row gap2" style={{ marginBottom: 8 }}>
           <ActorAvatar n={n} size={28} />
-          <div>
-            <div className="ib-quote__who">{n.actor?.name || 'Someone'}</div>
-            <div className="ib-quote__ctx">in #{m.thread || m.channel_name || 'thread'} · {relTime(n.created_at)} ago</div>
+          <div className="col gap1" style={{ gap: 1 }}>
+            <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{n.actor?.name || 'Someone'}</span>
+            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>in #{m.thread || m.channel_name || 'thread'} · {relTime(n.created_at)} ago</span>
           </div>
         </div>
-        <p className="ib-quote__body">{quote}</p>
+        <p className="nquote__body">{quote}</p>
       </div>
-      <div className="ib-reply">
+      <div className="col gap2" style={{ marginBottom: 16 }}>
         <textarea
-          className="ib-reply__input"
+          className="textarea"
           rows={3}
           placeholder="Write a reply…"
           value={reply}
           onChange={(e) => onReplyChange(e.target.value)}
         />
-        <button type="button" className="ib-btn primary" disabled={!reply.trim() || replyBusy} onClick={onReplySend}>
+        <Button variant="accent" pill icon="share" disabled={!reply.trim() || replyBusy} onClick={onReplySend} style={{ alignSelf: 'flex-start' }}>
           {replyBusy ? 'Sending…' : 'Send reply'}
-        </button>
+        </Button>
       </div>
     </>
   );
@@ -274,29 +214,21 @@ function SignalHero({ n }) {
   const conf = m.conf ?? 0.74;
   const threshold = m.threshold ?? 0.7;
   return (
-    <div className="ib-hero ib-hero--row">
-      <div className="ib-gauge" aria-hidden="true">
-        <svg viewBox="0 0 120 120" width="100" height="100">
-          <circle cx="60" cy="60" r="52" fill="none" stroke="var(--hairline)" strokeWidth="8" />
-          <circle cx="60" cy="60" r="52" fill="none" stroke="var(--ib-orange, var(--accent))" strokeWidth="8"
-            strokeDasharray={`${conf * 327} 327`} transform="rotate(-90 60 60)" strokeLinecap="round" />
-          <text x="60" y="64" textAnchor="middle" fontSize="18" fontWeight="600" fill="var(--ink)">{conf.toFixed(2)}</text>
-        </svg>
-        <span className="ib-gauge__label">Confidence</span>
-      </div>
-      <div className="ib-hero__side">
-        <div className="ib-hero__block">
-          <span className="ib-hero__eyebrow">Threshold</span>
-          <span>Crossed {threshold.toFixed(2)} — now {conf.toFixed(2)}</span>
+    <div className="card card--pad nhero row gap5" style={{ alignItems: 'center' }}>
+      <Gauge value={conf} size={120} label="CONFIDENCE" display={conf.toFixed(2)} />
+      <div className="col gap2" style={{ flex: 1 }}>
+        <div className="col gap1">
+          <span className="eyebrow">THRESHOLD</span>
+          <span className="strong">Crossed {threshold.toFixed(2)} — now {conf.toFixed(2)}</span>
         </div>
         {m.solution ? (
-          <div className="ib-hero__block">
-            <span className="ib-hero__eyebrow">Subject</span>
+          <div className="col gap1">
+            <span className="eyebrow">SUBJECT</span>
             <span>{m.solution}</span>
           </div>
         ) : null}
         {m.ready !== false ? (
-          <span className="ib-pill accent"><Ic k="check" size={12} /> Decision-ready</span>
+          <span className="pill-flag pill-flag--accent"><Icon name="check" size={12} />Decision-ready</span>
         ) : null}
       </div>
     </div>
@@ -307,17 +239,20 @@ function DecisionHero({ n }) {
   const m = n.meta || {};
   const conf = m.conf ?? 0.78;
   return (
-    <div className="ib-hero">
-      <div className="ib-hero__head">
-        <span className="ib-hero__eyebrow">Recommended solution</span>
-        <span className="ib-chip">{m.options || 1} candidates scored</span>
+    <div className="card card--pad nhero">
+      <div className="row between" style={{ marginBottom: 12 }}>
+        <span className="eyebrow">RECOMMENDED SOLUTION</span>
+        <span className="chip chip--mono">{m.options || 1} CANDIDATES SCORED</span>
       </div>
-      <div className="ib-hero__split">
-        <div>
-          <div className="ib-hero__solution">{m.solution || n.title}</div>
-          <p className="ib-hero__hint">Clears the decision bar — approve to generate Act tasks.</p>
+      <div className="row between" style={{ alignItems: 'center' }}>
+        <div className="col gap1">
+          <span className="strong" style={{ fontSize: 16 }}>{m.solution || n.title}</span>
+          <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Clears the decision bar — approve to generate Act tasks.</span>
         </div>
-        <div className="ib-conf-big">{conf.toFixed(2)}</div>
+        <div className="col gap1" style={{ alignItems: 'flex-end', flex: 'none' }}>
+          <span className="metric__value metric__value--accent" style={{ fontSize: 30 }}>{conf.toFixed(2)}</span>
+          <span className="metric__label">CONFIDENCE</span>
+        </div>
       </div>
     </div>
   );
@@ -326,16 +261,23 @@ function DecisionHero({ n }) {
 function TaskHero({ n }) {
   const m = n.meta || {};
   return (
-    <div className={`ib-hero${m.atrisk ? ' risk' : ''}`}>
-      {m.atrisk ? <div className="ib-banner risk"><Ic k="flag" size={13} /> At risk — scheduled finish is past the committed date.</div> : null}
-      <div className="ib-props">
-        <div className="ib-prop"><span className="ib-prop__k">Status</span><span className="ib-prop__v">{m.status || 'In Progress'}</span></div>
-        <div className="ib-prop"><span className="ib-prop__k">Assignee</span><span className="ib-prop__v">{m.assignee || '—'}</span></div>
-        <div className="ib-prop"><span className="ib-prop__k">Due</span><span className="ib-prop__v mono">{m.due || '—'}</span></div>
+    <div className={`card card--pad nhero${m.atrisk ? ' nhero--risk' : ''}`}>
+      {m.atrisk ? <div className="nbanner nbanner--risk"><Icon name="flag" size={13} />At risk — scheduled finish is past the committed date.</div> : null}
+      <div className="nprops">
+        <div className="nprop"><span className="nprop__k">Status</span><span className="nprop__v"><span className="status-pill">{m.status || 'In Progress'}</span></span></div>
+        <div className="nprop">
+          <span className="nprop__k">Assignee</span>
+          <span className="nprop__v row gap1" style={{ alignItems: 'center' }}>
+            {m.assignee ? <><Avatar name={m.assignee} size="xs" /><span>{m.assignee}</span></> : <span>—</span>}
+          </span>
+        </div>
+        <div className="nprop"><span className="nprop__k">Due</span><span className="nprop__v mono">{m.due || '—'}</span></div>
         {m.blocker ? (
-          <div className="ib-prop danger">
-            <span className="ib-prop__k">Blocked by</span>
-            <span className="ib-prop__v">{m.blocker.name || m.blocker.code}</span>
+          <div className="nprop nprop--danger">
+            <span className="nprop__k">Blocked by</span>
+            <span className="nprop__v">
+              {m.blocker.code ? <span className="ent-code">{m.blocker.code}</span> : null} <span>{m.blocker.name || m.blocker.code}</span>
+            </span>
           </div>
         ) : null}
       </div>
@@ -348,23 +290,20 @@ function LaunchHero({ n }) {
   const good = m.good !== false;
   const col = good ? 'var(--success)' : 'var(--danger)';
   const series = m.series || [12, 14, 16, 18, 21];
-  const max = Math.max(...series, 1);
   return (
-    <div className="ib-hero">
-      <div className="ib-hero__head">
-        <span className="ib-hero__eyebrow">Post-ship metric</span>
-        <span className="ib-pill" style={{ color: col }}>{good ? 'Improving' : 'Regressing'}</span>
+    <div className="card card--pad nhero">
+      <div className="row between" style={{ marginBottom: 10 }}>
+        <span className="eyebrow">POST-SHIP METRIC</span>
+        <span className="pill-flag" style={{ color: col }}>
+          <Icon name={good ? 'arrowUp' : 'arrowDn'} size={12} />{good ? 'Improving' : 'Regressing'}
+        </span>
       </div>
-      <div className="ib-hero__split">
-        <div>
-          <div className="ib-hero__solution">{m.metric || 'Metric'}</div>
-          <div className="ib-conf-big" style={{ color: col, fontSize: 28 }}>{m.delta || ''}</div>
+      <div className="row between" style={{ alignItems: 'flex-end' }}>
+        <div className="col gap1">
+          <span className="strong" style={{ fontSize: 15 }}>{m.metric || 'Metric'}</span>
+          <span className="metric__value" style={{ fontSize: 28, color: col }}>{m.delta || ''}</span>
         </div>
-        <svg className="ib-spark" viewBox={`0 0 ${series.length * 12} 48`} width={120} height={48}>
-          {series.map((v, i) => (
-            <rect key={i} x={i * 12 + 2} y={48 - (v / max) * 40} width={8} height={(v / max) * 40} fill={col} rx={2} />
-          ))}
-        </svg>
+        <div style={{ flex: 'none' }}><Spark values={series} w={180} h={48} color={col} /></div>
       </div>
     </div>
   );
@@ -373,14 +312,21 @@ function LaunchHero({ n }) {
 function IntegrationHero({ n }) {
   const m = n.meta || {};
   const st = m.status || 'error';
-  const labels = { error: 'Disconnected', auth: 'Needs re-auth', synced: 'Healthy' };
+  const map = {
+    error: { c: 'var(--danger)', t: 'Disconnected' },
+    auth: { c: 'var(--warn)', t: 'Needs re-auth' },
+    synced: { c: 'var(--success)', t: 'Healthy' },
+  };
+  const s = map[st] || map.error;
   return (
-    <div className="ib-hero ib-hero--row">
-      <span className="ib-tool-logo">{(m.tool || 'Integration').slice(0, 2).toUpperCase()}</span>
-      <div>
-        <div className="ib-hero__solution">{m.tool || n.title}</div>
-        <span className={`ib-pill${st === 'error' ? ' danger' : ''}`}>{labels[st] || labels.error}</span>
-        <p className="ib-hero__hint">{m.detail || n.body}</p>
+    <div className="card card--pad nhero row gap2" style={{ alignItems: 'center' }}>
+      <span className="nlogo"><BrandLogo name={m.tool || 'Datadog'} size={30} /></span>
+      <div className="col gap1" style={{ flex: 1 }}>
+        <div className="row gap2" style={{ alignItems: 'center' }}>
+          <span className="strong">{m.tool || n.title}</span>
+          <span className="pill-flag" style={{ color: s.c }}><span className="dot" style={{ background: s.c }} />{s.t}</span>
+        </div>
+        <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{m.detail || n.body}</span>
       </div>
     </div>
   );
@@ -389,15 +335,17 @@ function IntegrationHero({ n }) {
 function DigestHero({ n }) {
   const stats = (n.meta || {}).stats || [];
   return (
-    <div className="ib-hero">
-      <span className="ib-hero__eyebrow">Since you were away</span>
-      <div className="ib-rows">
+    <div className="card card--pad nhero">
+      <div className="row between" style={{ marginBottom: 6 }}>
+        <span className="eyebrow">SINCE YOU WERE AWAY</span>
+      </div>
+      <div className="nlist">
         {stats.map((s, i) => (
-          <button key={i} type="button" className="ib-row link" onClick={() => s.route && (window.location.hash = s.route)}>
-            <span className={`ib-stats__val${s.accent ? ' accent' : ''}`} style={{ minWidth: 34 }}>{s.n}</span>
-            <span className="ib-row__t">{s.label}</span>
-            <Ic k="arrowR" size={13} />
-          </button>
+          <a key={i} className="nrow nrow--link" href={s.route || '#'} onClick={(e) => { if (s.route) { e.preventDefault(); window.location.hash = s.route; } }}>
+            <span className={`metric__value${s.accent ? ' metric__value--accent' : ''}`} style={{ fontSize: 22, minWidth: 34, textAlign: 'right' }}>{s.n}</span>
+            <span className="nrow__t">{s.label}</span>
+            <Icon name="arrowR" size={13} />
+          </a>
         ))}
       </div>
     </div>
@@ -407,14 +355,14 @@ function DigestHero({ n }) {
 function RoutedCard({ initiativeId, initiativeName, onOpen }) {
   if (!initiativeId) return null;
   return (
-    <div className="ib-routed">
-      <div>
-        <span className="ib-hero__eyebrow">Routed to initiative</span>
-        <div className="ib-routed__name">{initiativeName || initiativeId}</div>
+    <div className="card card--fill card--pad nrouted">
+      <div className="row between">
+        <div className="col gap1">
+          <span className="eyebrow">ROUTED TO INITIATIVE</span>
+          <span className="strong">{initiativeName || initiativeId}</span>
+        </div>
+        <Button pill iconRight="arrowR" onClick={() => onOpen(initiativeId, 'Identify')}>Open</Button>
       </div>
-      <button type="button" className="ib-btn pill" onClick={() => onOpen(initiativeId, 'Identify')}>
-        Open <Ic k="arrowR" size={13} />
-      </button>
     </div>
   );
 }
@@ -426,9 +374,9 @@ function ReadingPane({
 }) {
   if (!n) {
     return (
-      <div className="ib-read-empty">
-        <Medal type={{ icon: 'inbox', tint: 'neutral' }} size="lg" />
-        <h3>Inbox zero</h3>
+      <div className="empty">
+        <div className="empty__icon"><Icon name="inbox" size={22} /></div>
+        <h3 style={{ fontSize: 16 }}>Inbox zero</h3>
         <p>Nothing selected in this folder.</p>
       </div>
     );
@@ -452,91 +400,81 @@ function ReadingPane({
   else if (cat === 'digest') hero = <DigestHero n={n} />;
   else if (n.meeting) {
     hero = (
-      <div className="ib-hero">
-        <div className="ib-hero__solution">{n.meeting.title}</div>
-        <p className="ib-hero__hint">{n.body}</p>
+      <div className="card card--pad nhero">
+        <div className="strong" style={{ fontSize: 16 }}>{n.meeting.title}</div>
+        <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 6 }}>{n.body}</p>
         {n.joinable ? (
-          <button type="button" className="ib-btn primary" onClick={onJoin}><Ic k="cam" size={14} /> Join now</button>
+          <Button variant="accent" pill icon="video" onClick={onJoin} style={{ marginTop: 12 }}>Join now</Button>
         ) : null}
       </div>
     );
   }
 
   return (
-    <div className="ib-read">
-      <header className="ib-read__head">
+    <div className="fade-in nread">
+      <div className="nhead">
         <Medal type={t} size="lg" />
-        <span className="ib-read__eyebrow">{t.label} review</span>
-        <h1 className="ib-read__title">{n.title || t.label}</h1>
-        <p className="ib-read__sub">{n.body}</p>
-        <div className="ib-read__src">
-          <ActorAvatar n={n} size={18} />
-          <span>{hasPerson(n.actor) ? n.actor.name : 'Atmos'} · {relTime(n.created_at)} ago</span>
+        <div className="nhead__main">
+          <div className="row gap2" style={{ alignItems: 'center' }}>
+            <span className="eyebrow">{t.label.toUpperCase()}</span>
+            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{relTime(n.created_at)} ago</span>
+          </div>
+          <h1 className="nhead__title">{n.title || t.label}</h1>
+          <div className="row gap2 nhead__src">
+            <ActorAvatar n={n} size={18} />
+            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{hasPerson(n.actor) ? n.actor.name : 'Atmos'} · {n.body}</span>
+          </div>
         </div>
-      </header>
+      </div>
 
       {hero}
       <RoutedCard initiativeId={initId} initiativeName={initName} onOpen={onOpenInitiative} />
 
       {tags.length ? (
-        <div className="ib-tags">
-          {tags.map((tg) => <span key={tg} className="ib-tag">{tg}</span>)}
+        <div className="row gap2 nread__tags">
+          {tags.map((tg) => <span key={tg} className="chip chip--mono">{String(tg).toUpperCase()}</span>)}
         </div>
       ) : null}
 
-      <div className="ib-read__actions">
+      <div className="nread__foot">
         {cat === 'meeting' && m.page_id ? (
-          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Identify')}>
-            <Ic k="file" size={13} /> Open summary
-          </button>
+          <Button variant="accent" pill icon="file" onClick={() => onOpenInitiative(initId, 'Identify')}>Open summary</Button>
         ) : null}
         {cat === 'meeting' && n.meeting_id ? (
           <>
-            <button type="button" className="ib-btn ghost" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</button>
-            <button type="button" className="ib-btn ghost" onClick={() => onOpenCalendar(n.meeting_id)}><Ic k="eye" size={13} /> Recording</button>
+            <Button pill onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>
+            <Button pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>
           </>
         ) : null}
         {cat === 'mention' ? (
-          <button type="button" className="ib-btn primary" onClick={() => onOpenLiveChat({ scope: m.scope, parent_id: m.parent_id })}>
-            Open in Live chat <Ic k="arrowR" size={13} />
-          </button>
+          <Button variant="accent" pill iconRight="arrowR" onClick={() => onOpenLiveChat({ scope: m.scope, parent_id: m.parent_id })}>Open in Live chat</Button>
         ) : null}
         {cat === 'decision' && initId ? (
-          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Decide')}>
-            Approve & plan <Ic k="check" size={13} />
-          </button>
+          <Button variant="accent" pill icon="check" onClick={() => onOpenInitiative(initId, 'Decide')}>Approve &amp; plan</Button>
         ) : null}
         {cat === 'signal' && initId ? (
-          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Validate')}>
-            Review evidence <Ic k="arrowR" size={13} />
-          </button>
+          <Button variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Validate')}>Review evidence</Button>
         ) : null}
         {cat === 'task' && initId ? (
-          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Act')}>
-            Open ticket <Ic k="arrowR" size={13} />
-          </button>
+          <Button variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Act')}>Open ticket</Button>
         ) : null}
         {cat === 'launch' && initId ? (
-          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Measure')}>
-            Open in Measure <Ic k="arrowR" size={13} />
-          </button>
+          <Button variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Measure')}>Open in Measure</Button>
         ) : null}
         {cat === 'integration' ? (
-          <button type="button" className="ib-btn primary" onClick={() => onNavigate && onNavigate('integrations')}>
-            <Ic k="plug" size={13} /> Reconnect
-          </button>
+          <Button variant="accent" pill icon="plug" onClick={() => onNavigate && onNavigate('integrations')}>Reconnect</Button>
         ) : null}
         {n.joinable ? (
-          <button type="button" className="ib-btn primary" onClick={onJoin}><Ic k="cam" size={14} /> Join meeting</button>
+          <Button variant="accent" pill icon="video" onClick={onJoin}>Join meeting</Button>
         ) : null}
-      </div>
 
-      <footer className="ib-read__foot">
-        <button type="button" className="ib-link" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>Share</button>
-        <button type="button" className="ib-link" onClick={onMarkUnread}>Mark as unread</button>
-        <button type="button" className="ib-link" onClick={onArchive}>Archive</button>
-        <button type="button" className="ib-link danger" onClick={onDelete}>Delete</button>
-      </footer>
+        <span className="vline" style={{ height: 20 }} />
+        <Button variant="ghost" size="sm" icon="share" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>Share</Button>
+        <Button variant="ghost" size="sm" onClick={onMarkUnread}>Mark unread</Button>
+        <Button variant="ghost" size="sm" icon="archive" onClick={onArchive}>Archive</Button>
+        <Button variant="danger" size="sm" icon="trash" onClick={onDelete}>Delete</Button>
+      </div>
+      <div className="nread__hint faint">Select a notification to review it · Archive keeps it, Delete removes it</div>
     </div>
   );
 }
@@ -681,65 +619,93 @@ export default function InboxPage({
   const folderLabel = [...VIEW_FILTERS, ...CAT_FILTERS].find((f) => f.id === filter)?.label || 'All';
 
   return (
-    <div className="ib-v3">
-      <div className="ib-v3-split">
-        <FilterRail filter={filter} counts={counts} onFilter={setFilter} />
+    <div className="atmos-ui ib-v3">
+      <div className="split inbox-split">
+        <SubnavShell sub="NOTIFICATIONS" title="Inbox">
+          <SubnavGroup>Views</SubnavGroup>
+          {VIEW_FILTERS.map((f) => (
+            <SubItem
+              key={f.id}
+              icon={f.icon}
+              label={f.label}
+              badge={f.id === 'all' ? counts.all : counts.unread}
+              badgeAccent={f.accent && counts.unread > 0}
+              active={filter === f.id}
+              onClick={() => { setFilter(f.id); setSelId(null); }}
+              style={{ cursor: 'pointer' }}
+            />
+          ))}
+          <SubnavGroup>Categories</SubnavGroup>
+          {CAT_FILTERS.map((f) => (
+            <SubItem
+              key={f.id}
+              icon={f.icon}
+              label={f.label}
+              badge={counts[f.id] || 0}
+              active={filter === f.id}
+              onClick={() => { setFilter(f.id); setSelId(null); }}
+              style={{ cursor: 'pointer' }}
+            />
+          ))}
+        </SubnavShell>
 
-        <section className="ib-list-col">
-          <header className="ib-list-col__head">
-            <div className="ib-list-col__top">
-              <div>
-                <span className="ib-list-col__eyebrow">{folderLabel.toUpperCase()}</span>
-                <h2 className="ib-list-col__title">
-                  Inbox
-                  {counts.unread ? <span className="ib-list-col__badge">{counts.unread}</span> : null}
-                </h2>
-              </div>
-              <button type="button" className="ib-markall" onClick={markAll} disabled={!counts.unread}>
-                <Ic k="check" size={13} /> Mark all read
-              </button>
+        <div className="inbox-list-col">
+          <div className="row between inbox-list-col__head">
+            <div className="col gap1">
+              <span className="eyebrow">{folderLabel.toUpperCase()}</span>
+              <h2 style={{ fontSize: 17 }} className="row gap2">
+                Inbox
+                {counts.unread ? <span className="ntag ntag--accent" style={{ fontSize: 'var(--t-2xs)' }}>{counts.unread}</span> : null}
+              </h2>
             </div>
-            <label className="ib-search">
-              <Ic k="search" size={14} />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search inbox" />
-            </label>
-          </header>
-          <div className="ib-list-col__scroll">
+            <Button size="sm" icon="check" disabled={!counts.unread} onClick={markAll}>Mark all read</Button>
+          </div>
+          <div className="inbox-list-col__search">
+            <span className="input input--sm row gap2" style={{ alignItems: 'center' }}>
+              <Icon name="search" size={13} />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search inbox"
+                style={{ border: 0, background: 'none', outline: 'none', flex: 1, color: 'inherit', font: 'inherit' }}
+              />
+            </span>
+          </div>
+          <div className="inbox-list-col__scroll">
             {items === null ? (
-              [...Array(6)].map((_, i) => <div key={i} className="ib-skel" />)
+              [...Array(6)].map((_, i) => <Skeleton key={i} height={64} style={{ margin: '10px 16px' }} />)
             ) : filtered.length === 0 ? (
-              <div className="ib-list-empty">
-                <Ic k="inbox" size={22} />
-                <p>Nothing in {folderLabel.toLowerCase()}.</p>
-              </div>
+              <EmptyState icon="inbox" style={{ padding: '48px 24px' }}>Nothing in {folderLabel.toLowerCase()}.</EmptyState>
             ) : (
               filtered.map((n) => (
-                <InboxItemRow key={n.id} n={n} active={n.id === selId} onClick={() => select(n)} />
+                <div className="swipe" key={n.id}>
+                  <InboxItemRow n={n} active={n.id === selId} onClick={() => select(n)} />
+                </div>
               ))
             )}
           </div>
-        </section>
+        </div>
 
-        <section className="ib-read-wrap">
-          <ReadingPane
-            n={selected}
-            reply={reply}
-            onReplyChange={setReply}
-            onReplySend={handleReplySend}
-            replyBusy={replyBusy}
-            onOpenInitiative={onOpenInitiative || (() => {})}
-            onOpenCalendar={openCal}
-            onOpenLiveChat={onOpenLiveChat || (() => {})}
-            onNavigate={onNavigate}
-            onJoin={() => selected?.meeting_id && openMeeting(selected.meeting_id)}
-            onMarkUnread={handleMarkUnread}
-            onArchive={handleArchive}
-            onDelete={handleDelete}
-          />
-        </section>
+        <div className="split__main nread-wrap">
+          <div className="nread-col">
+            <ReadingPane
+              n={selected}
+              reply={reply}
+              onReplyChange={setReply}
+              onReplySend={handleReplySend}
+              replyBusy={replyBusy}
+              onOpenInitiative={onOpenInitiative || (() => {})}
+              onOpenCalendar={openCal}
+              onOpenLiveChat={onOpenLiveChat || (() => {})}
+              onNavigate={onNavigate}
+              onJoin={() => selected?.meeting_id && openMeeting(selected.meeting_id)}
+              onMarkUnread={handleMarkUnread}
+              onArchive={handleArchive}
+              onDelete={handleDelete}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );
 }
-
-function isSystem(kind) { return SYSTEM_KINDS.has(kind); }

@@ -48,8 +48,8 @@
 
 .plan-error {
   width: 100%; max-width: 1120px; margin-bottom: var(--s-4);
-  font-size: var(--t-sm); color: var(--danger, #b30000);
-  background: var(--danger-weak, rgba(179,0,0,.08));
+  font-size: var(--t-sm); color: var(--danger);
+  background: var(--danger-weak);
   border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
   border-radius: var(--r-sm); padding: 10px 12px;
 }
@@ -71,36 +71,23 @@
   padding: 22px 20px;
 }
 .plan-card--featured { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-.plan-badge {
-  position: absolute; top: -10px; left: 20px;
-  background: var(--accent); color: var(--on-primary, #fff);
-  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase;
-  padding: 4px 8px; border-radius: 6px;
-}
-.plan-card-name { font-family: var(--font-display); font-weight: 600; font-size: 20px; color: var(--ink); }
+/* positioning only — the atmos Chip (mono accent) owns the badge styling. */
+.plan-badge { position: absolute; top: -10px; left: 20px; text-transform: uppercase; }
+.plan-card-name { font-family: var(--font-display); font-weight: 500; font-size: 20px; letter-spacing: -0.022em; color: var(--ink); }
 .plan-card-blurb { margin-top: 4px; font-size: var(--t-xs, 12px); color: var(--ink-4); min-height: 30px; }
 .plan-card-price { margin: 12px 0 4px; display: flex; align-items: baseline; gap: 4px; }
-.plan-card-amt { font-family: var(--font-display); font-weight: 600; font-size: 30px; color: var(--ink); letter-spacing: -0.02em; }
+.plan-card-amt { font-family: var(--font-mono); font-weight: 500; font-size: 30px; color: var(--ink); letter-spacing: -0.02em; font-feature-settings: "tnum" 1; }
 .plan-card-per { font-size: var(--t-sm); color: var(--ink-4); }
 
 .plan-feats { list-style: none; margin: 14px 0 18px; padding: 0; display: flex; flex-direction: column; gap: 9px; flex: 1; }
 .plan-feats li { font-size: var(--t-sm); color: var(--ink-2, var(--ink)); padding-left: 22px; position: relative; line-height: 1.35; }
 .plan-feats li::before {
-  content: "✓"; position: absolute; left: 0; top: 0; color: var(--success, #1d7a48); font-weight: 700; font-size: 12px;
+  content: "✓"; position: absolute; left: 0; top: 0; color: var(--success); font-weight: 500; font-size: 12px;
 }
 .plan-feats li.is-off { color: var(--ink-4); }
 .plan-feats li.is-off::before { content: "—"; color: var(--ink-4); font-weight: 400; }
 .plan-feats li.plan-feat-muted { color: var(--ink-4); font-size: var(--t-xs, 12px); }
 .plan-feats li.plan-feat-muted::before { content: ""; }
 
-.plan-cta {
-  width: 100%; height: 42px; padding: 0 14px;
-  font: inherit; font-size: var(--t-sm); font-weight: 600; cursor: pointer;
-  color: var(--ink); background: var(--canvas);
-  border: 1px solid var(--hairline-strong, var(--hairline)); border-radius: 7px;
-  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease), filter var(--dur-2) var(--ease);
-}
-.plan-cta:hover:not(:disabled) { border-color: var(--ink-4); }
-.plan-cta--primary { color: var(--on-primary, #fff); background: var(--primary); border-color: transparent; }
-.plan-cta--primary:hover:not(:disabled) { filter: brightness(1.15); }
-.plan-cta:disabled { opacity: .55; cursor: default; }
+/* atmos Button owns color/shape/register; .plan-cta only stretches it full-width + anchors it. */
+.plan-cta { width: 100%; justify-content: center; margin-top: auto; }

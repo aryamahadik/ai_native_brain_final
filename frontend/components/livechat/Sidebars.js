@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Avatar, roomTitle, roomPeerId, fmtShort, ChannelTile } from './util';
 import { confirmDialog } from '@/lib/notify';
 import Icon from './icons';
+import { IconButton, Badge } from '@/components/atmos-ui';
 
 /* Slack-style nav: one list — Channels (grouped by category) then Direct messages.
    Every row carries the photo/hash tile or avatar+presence, the last-message
@@ -38,12 +39,14 @@ export default function ChatNav({
           </span>
           <span className="lcn-last">{previewLine(p, rosterMap, true)}</span>
         </span>
-        {hasUnread && <span className="lcn-badge">{u.unread > 99 ? '99+' : u.unread}</span>}
+        {hasUnread && <Badge accent className="lcn-badge">{u.unread > 99 ? '99+' : u.unread}</Badge>}
         {isAdmin && (
           <span className="lcn-row-actions" onClick={(e) => e.stopPropagation()}>
-            <button className="lcn-mini" title="Delete channel" onClick={async () => {
-              if (await confirmDialog(`Delete #${c.name}? All its messages are removed.`, { title: 'Delete channel', confirmLabel: 'Delete', danger: true })) onDeleteChannel(c.id);
-            }}><Icon name="trash" size={14} /></button>
+            <IconButton variant="ghost" size="sm" className="lcn-mini" title="Delete channel"
+              icon={<Icon name="trash" size={14} />}
+              onClick={async () => {
+                if (await confirmDialog(`Delete #${c.name}? All its messages are removed.`, { title: 'Delete channel', confirmLabel: 'Delete', danger: true })) onDeleteChannel(c.id);
+              }} />
           </span>
         )}
       </div>
@@ -74,7 +77,7 @@ export default function ChatNav({
           </span>
           <span className="lcn-last">{previewLine(p, rosterMap, r.kind === 'group')}</span>
         </span>
-        {hasUnread && <span className="lcn-badge">{u.unread > 99 ? '99+' : u.unread}</span>}
+        {hasUnread && <Badge accent className="lcn-badge">{u.unread > 99 ? '99+' : u.unread}</Badge>}
       </div>
     );
   };
@@ -95,8 +98,8 @@ export default function ChatNav({
           <span className="lcn-t">Live chat</span>
         </div>
         <div className="lcn-actions">
-          {isAdmin && <button className="lcn-icon-btn" title="New channel" onClick={() => onCreateChannel()}><Icon name="hashplus" size={16} /></button>}
-          <button className="lcn-icon-btn" title="New message" onClick={onNewConversation}><Icon name="compose" size={16} /></button>
+          {isAdmin && <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="New channel" icon={<Icon name="hashplus" size={16} />} onClick={() => onCreateChannel()} />}
+          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="New message" icon={<Icon name="compose" size={16} />} onClick={onNewConversation} />
         </div>
       </div>
       <div className="lcn-scroll">

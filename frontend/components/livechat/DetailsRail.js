@@ -4,17 +4,13 @@ import { Avatar, fmtShort, roomPeerId } from './util';
 import Icon from './icons';
 import { listPins, listConversationFiles, fileUrl, updateChannel, updateRoom } from '@/lib/livechatApi';
 import { toast, confirmDialog } from '@/lib/notify';
+import { FileBadge, IconButton, Button, Badge } from '@/components/atmos-ui';
 
 /* Slack-style details rail: collapsible sections over the open conversation.
    Channel → About · Members · Pinned · Shared files. DM → Profile · Pinned · Shared files.
-   Group → Members (add people / leave) · Pinned · Shared files. */
+   Group → Members (add people / leave) · Pinned · Shared files. Re-skinned onto atmos-ui:
+   atmos FileBadge (type-colored) / IconButton / Button / Badge; structural lcr-* layout kept. */
 
-const FILE_COLORS = {
-  pdf: '#e0443d', csv: '#1f9d57', xls: '#1f9d57', xlsx: '#1f9d57', doc: '#2f6bff', docx: '#2f6bff',
-  ppt: '#d0673f', pptx: '#d0673f', key: '#d0673f', png: '#9a5cb8', jpg: '#9a5cb8', jpeg: '#9a5cb8',
-  gif: '#9a5cb8', webp: '#9a5cb8', svg: '#9a5cb8', fig: '#cf3f93', sketch: '#cf3f93', zip: '#c77d12',
-  json: '#0e9488', txt: '#6c665e', md: '#6c665e', mp4: '#3f7fd0', mov: '#3f7fd0',
-};
 const CAT_ORDER = ['Documents', 'Images', 'Video', 'Spreadsheets', 'Design', 'Data', 'Other'];
 function catOf(ext) {
   ext = (ext || '').toLowerCase();
@@ -28,18 +24,13 @@ function catOf(ext) {
 }
 function extOf(name) { const m = /\.([a-z0-9]+)$/i.exec(name || ''); return m ? m[1].toLowerCase() : ''; }
 
-function FileBadge({ ext, size = 26 }) {
-  const c = FILE_COLORS[(ext || '').toLowerCase()] || '#6c665e';
-  return <span className="lcr-fbadge" style={{ width: size, height: size, background: c }}>{(ext || '?').toUpperCase().slice(0, 4)}</span>;
-}
-
 function Section({ title, count, open, children }) {
   return (
     <details className="lcr-sec" open={open}>
       <summary className="lcr-sec-h">
-        <span className="lcr-sec-t">{title}</span>
+        <span className="lcr-sec-t eyebrow">{title}</span>
         <span className="lcr-sec-side">
-          {count != null && <span className="lcr-count">{count}</span>}
+          {count != null && <Badge className="lcr-count">{count}</Badge>}
           <span className="lcr-chev"><Icon name="chevron" size={13} /></span>
         </span>
       </summary>
@@ -106,22 +97,21 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
   if (!candidates.length) return null;
   return (
     <div>
-      <button className="lcr-add" onClick={() => { setOpen((o) => !o); setPicked(new Set()); }}>
-        <span className="lcr-add-ic"><Icon name="plus" size={14} /></span>{label}
-      </button>
+      <Button size="sm" icon={<Icon name="plus" size={14} />} className="lcr-add" style={{ width: '100%', justifyContent: 'flex-start' }}
+        onClick={() => { setOpen((o) => !o); setPicked(new Set()); }}>{label}</Button>
       {open && (
         <div className="lcr-addlist">
           {candidates.map((u) => (
             <div key={u.id} className="lcr-mem" style={{ cursor: 'pointer' }} onClick={() => toggle(u.id)}>
               <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={26} />
               <div className="lcr-mem-main"><div className="lcr-mem-name">{u.name}</div></div>
-              <span className={`lcr-check ${picked.has(u.id) ? 'lcr-on' : ''}`}>{picked.has(u.id) ? '✓' : ''}</span>
+              <span className={`lcr-check ${picked.has(u.id) ? 'lcr-on' : ''}`}>{picked.has(u.id) ? <Icon name="check" size={12} /> : ''}</span>
             </div>
           ))}
-          <button className="lcr-btn lcr-btn--primary" disabled={!picked.size}
+          <Button variant="accent" pill size="sm" disabled={!picked.size} style={{ width: '100%', justifyContent: 'center', marginTop: 6 }}
             onClick={() => { onAdd(Array.from(picked)); setOpen(false); }}>
             Add {picked.size || ''}
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -217,7 +207,7 @@ export default function DetailsRail({
       <aside className="lcr">
         <div className="lcr-head">
           <div className="lcr-head-t">Profile</div>
-          <button className="lcn-icon-btn" title="Close" onClick={onClose}><Icon name="x" size={15} /></button>
+          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
         </div>
         <div className="lcr-scroll">
           <div className="lcr-prof">
@@ -229,9 +219,9 @@ export default function DetailsRail({
               {view.room.e2ee && <div className="lcr-about-row"><span className="lcr-faint">Encryption</span><span>End-to-end</span></div>}
               <div className="lcr-about-row"><span className="lcr-faint">Conversation since</span><span>{fmtShort(createdAt) || '—'}</span></div>
             </div>
-            <button className="lcr-btn" style={{ width: '100%', marginTop: 12 }} onClick={() => onOpenProfile && onOpenProfile(peer)}>
+            <Button pill style={{ width: '100%', justifyContent: 'center', marginTop: 12 }} onClick={() => onOpenProfile && onOpenProfile(peer)}>
               View full profile
-            </button>
+            </Button>
           </div>
           <Section title="PINNED" count={pins.length}><PinsSection pins={pins} onJumpTo={onJumpTo} /></Section>
           <Section title="SHARED FILES" count={files.length}><FilesSection files={files} onOpenImage={onOpenImage} /></Section>
@@ -250,19 +240,19 @@ export default function DetailsRail({
             <div className="lcr-head-t">{view.title}</div>
             <div className="lcr-faint" style={{ fontSize: 10 }}>{members.length} people</div>
           </div>
-          <button className="lcn-icon-btn" title="Close" onClick={onClose}><Icon name="x" size={15} /></button>
+          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
         </div>
         <div className="lcr-scroll">
           <Section title="MEMBERS" count={members.length} open>
             <div className="lcr-rule"><Icon name="members" size={12} /><span>Group chats — <b>anyone</b> in the group can add people.</span></div>
             <AddPeople candidates={candidates} onAdd={addGroupMembers} label="Add people" />
             {members.map(MemberRow)}
-            <button className="lcr-btn lcr-btn--danger" style={{ width: '100%', marginTop: 10 }}
+            <Button variant="danger" style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
               onClick={async () => {
                 if (await confirmDialog('Leave this group? You will stop receiving its messages.', { title: 'Leave group', confirmLabel: 'Leave', danger: true })) onLeaveRoom && onLeaveRoom(view.id);
               }}>
               Leave group
-            </button>
+            </Button>
           </Section>
           <Section title="PINNED" count={pins.length}><PinsSection pins={pins} onJumpTo={onJumpTo} /></Section>
           <Section title="SHARED FILES" count={files.length}><FilesSection files={files} onOpenImage={onOpenImage} /></Section>
@@ -280,7 +270,7 @@ export default function DetailsRail({
           <div className="lcr-head-t">#{view.title}</div>
           <div className="lcr-faint" style={{ fontSize: 10 }}>{members.length} members</div>
         </div>
-        <button className="lcn-icon-btn" title="Close" onClick={onClose}><Icon name="x" size={15} /></button>
+        <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
       </div>
       <div className="lcr-scroll">
         {channel && channel.photo && (
@@ -301,7 +291,7 @@ export default function DetailsRail({
               <input className="lcr-input" autoFocus value={topicDraft} placeholder="What is this channel about?"
                 onChange={(e) => setTopicDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') saveTopic(); if (e.key === 'Escape') setTopicDraft(null); }} />
-              <button className="lcr-btn lcr-btn--primary" onClick={saveTopic}>Save</button>
+              <Button variant="accent" size="sm" onClick={saveTopic}>Save</Button>
             </div>
           )}
           <div className="lcr-about-row"><span className="lcr-faint">Created</span><span>{fmtShort(createdAt) || '—'}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
@@ -320,7 +310,7 @@ export default function DetailsRail({
                 <input className="lcr-input" autoFocus value={photoDraft} placeholder="Image URL…"
                   onChange={(e) => setPhotoDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') savePhoto(); if (e.key === 'Escape') setPhotoDraft(null); }} />
-                <button className="lcr-btn lcr-btn--primary" onClick={savePhoto}>Save</button>
+                <Button variant="accent" size="sm" onClick={savePhoto}>Save</Button>
               </div>
             )
           )}

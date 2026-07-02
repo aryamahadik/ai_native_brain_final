@@ -8,6 +8,7 @@ import { toast } from '@/lib/notify';
 import MentionMenu from './MentionMenu';
 import { Avatar } from '@/lib/avatars';
 import UserAvatar from '@/components/UserAvatar';
+import { IconButton, Button } from '@/components/atmos-ui';
 
 function initials(name) { return (name || '?').trim().slice(0, 2).toUpperCase(); }
 function rel(ts) {
@@ -81,16 +82,16 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
   const resolvedCount = all.filter((c) => c.resolved).length;
 
   return (
-    <aside className="pg-comments" role="complementary" aria-label="Comments">
+    <aside className="atmos-ui pg-comments" role="complementary" aria-label="Comments">
       <div className="pg-comments-hd">
         <span className="pg-comments-title">Comments</span>
-        <button className="pg-comments-x" onClick={onClose} aria-label="Close">✕</button>
+        <IconButton icon="x" variant="ghost" size="sm" onClick={onClose} aria-label="Close" />
       </div>
       <div className="pg-comments-body">
         {comments === null ? (
-          <div className="pg-comments-empty">Loading…</div>
+          <div className="pg-comments-empty muted">Loading…</div>
         ) : visible.length === 0 ? (
-          <div className="pg-comments-empty">No comments yet. Start the discussion below.</div>
+          <div className="pg-comments-empty muted">No comments yet. Start the discussion below.</div>
         ) : (
           visible.map((c) => (
             <div key={c.id} className={`pg-comment${c.resolved ? ' resolved' : ''}`}>
@@ -100,20 +101,20 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
                 <span className="pg-comment-time">{rel(c.created_at)}</span>
               </div>
               <div className="pg-comment-text">{c.text}</div>
-              <div className="pg-comment-actions">
-                <button onClick={() => toggleResolve(c)}>{c.resolved ? 'Reopen' : 'Resolve'}</button>
-                <button className="pg-comment-del" onClick={() => remove(c)}>Delete</button>
+              <div className="pg-comment-actions row gap1">
+                <Button variant="ghost" size="sm" onClick={() => toggleResolve(c)}>{c.resolved ? 'Reopen' : 'Resolve'}</Button>
+                <Button variant="danger" size="sm" className="pg-comment-del" onClick={() => remove(c)}>Delete</Button>
               </div>
             </div>
           ))
         )}
         {resolvedCount > 0 ? (
-          <button className="pg-comments-showres" onClick={() => setShowResolved((v) => !v)}>{showResolved ? 'Hide' : 'Show'} {resolvedCount} resolved</button>
+          <button className="pg-comments-showres mono" onClick={() => setShowResolved((v) => !v)}>{showResolved ? 'Hide' : 'Show'} {resolvedCount} resolved</button>
         ) : null}
 
         {backlinks.length > 0 ? (
           <div className="pg-backlinks">
-            <div className="pg-backlinks-hd">Linked from</div>
+            <div className="pg-backlinks-hd eyebrow">Linked from</div>
             {backlinks.map((b) => (
               <button key={b.id} className="pg-backlink" onClick={() => onOpenPage && onOpenPage(b.id)}>
                 <span className="pg-backlink-ic">{b.icon || '📄'}</span>{b.title || 'Untitled'}
@@ -126,7 +127,7 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
         <textarea ref={taRef} className="pg-comments-input" value={draft} placeholder="Add a comment… (@ to mention)" rows={1}
           onChange={onDraftChange}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }} />
-        <button className="pg-comments-send" onClick={add} disabled={!draft.trim() || busy}>{busy ? '…' : 'Comment'}</button>
+        <Button variant="accent" className="pg-comments-send" onClick={add} disabled={!draft.trim() || busy}>{busy ? '…' : 'Comment'}</Button>
       </div>
       {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
     </aside>

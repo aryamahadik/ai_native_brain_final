@@ -620,7 +620,9 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
   const handleEditResend = useCallback((userMsgId, newText) => rerunFrom(userMsgId, newText), [rerunFrom]);
 
   return (
-    <div className="cw-root">
+    // Scoped under `.atmos-ui` so the whole chat workspace (thread panel + view + scrape dock)
+    // inherits the atmos design-system tokens/components (Path A re-skin — logic UNCHANGED).
+    <div className="atmos-ui cw-root">
       <ChatThreadPanel
         threads={threads}
         activeId={activeId}

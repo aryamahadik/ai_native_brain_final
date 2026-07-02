@@ -1,4 +1,12 @@
 "use client";
+// Validate → Hypotheses — re-skinned onto atmos-ui (Path A: data/state/handlers
+// UNCHANGED, only presentation swapped). Adopts app3's Validate design language:
+// `.hyplist`/`.hyprow` merged hypothesis list, `.ini-conf` confidence, `.detail-grid`
+// + `.detail-hero` detail, `.chain` mechanism, `.block-card`/`.block--box` sections,
+// the `.ev-block`/`.ev-sec`/`.ev-seg` evidence box, `.corr-item` live correlations,
+// `.hcard`/`.sol-why` solution clusters, and a Gauge + `.statgrid` right rail.
+// Tools → BrandLogo · files → FileBadge · one accent (orange) = ready confidence /
+// current-phase / the anchored CTA. Scoped under `.atmos-ui`.
 
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
@@ -10,14 +18,28 @@ import {
   markEvidence,
 } from "@/lib/initiativesApi";
 import { toast, confirmDialog } from "@/lib/notify";
+import {
+  Button,
+  Chip,
+  BrandLogo,
+  FileBadge,
+  Gauge,
+  Icon,
+  MergedList,
+  DrailCard,
+  DrailSection,
+  EmptyState,
+  Skeleton,
+} from "@/components/atmos-ui";
 import "./hypotheses.css";
 
-// ── colours ──────────────────────────────────────────────────────────────────
-const BAND = { high: "#2f9e6b", medium: "#b8862f", low: "#8a8478" };
+// ── colours (token-driven) ─────────────────────────────────────────────────────
+// bands map to design tokens: high=success, medium=warn, low=muted.
+const BAND = { high: "var(--success)", medium: "var(--warn)", low: "var(--text-3)" };
 const STATUS_BADGE = {
-  likely: { label: "Likely", color: "#2f9e6b" },
-  possible: { label: "Possible", color: "#b8862f" },
-  unlikely: { label: "Unlikely", color: "#8a8478" },
+  likely: { label: "Likely", color: "var(--success)" },
+  possible: { label: "Possible", color: "var(--warn)" },
+  unlikely: { label: "Unlikely", color: "var(--text-3)" },
 };
 const FACTOR_INFO = {
   "Evidence volume": "Number of signals backing this hypothesis",
@@ -143,25 +165,6 @@ function relT(ts) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-const BRAND_ICON = {
-  amplitude: "amplitude-icon",
-  stripe: "stripe",
-  github: "github-icon",
-  gitlab: "gitlab",
-  notion: "notion-icon",
-  linear: "linear-icon",
-  sentry: "sentry-icon",
-  jira: "jira",
-  confluence: "confluence",
-  zendesk: "zendesk-icon",
-  posthog: "posthog-icon",
-  mixpanel: "mixpanel",
-  datadog: "datadog",
-  slack: "slack-icon",
-  figma: "figma",
-  intercom: "intercom-icon",
-  gdrive: "google-drive",
-};
 const ATT_TAG = {
   meeting: "MEETING",
   transcript: "TRANSCRIPT",
@@ -179,29 +182,11 @@ const ATT_GLYPH = {
   page: "📃",
 };
 
+// Tools/sources → BrandLogo (real colored favicon). Maps our integration slug to
+// the brand name BrandLogo's domain map understands (gdrive → google drive).
+const BRAND_NAME = { gdrive: "google drive" };
 function Logo({ slug, name, size = 18 }) {
-  const [bad, setBad] = useState(false);
-  const icon = BRAND_ICON[slug];
-  if (!icon || bad) {
-    return (
-      <span
-        className="iv-vh-att-logo iv-vh-att-logo--init"
-        style={{ width: size, height: size }}
-      >
-        {(name || slug || "?")[0]?.toUpperCase()}
-      </span>
-    );
-  }
-  return (
-    <span className="iv-vh-att-logo" style={{ width: size, height: size }}>
-      <img
-        src={`https://api.iconify.design/logos:${icon}.svg`}
-        alt=""
-        loading="lazy"
-        onError={() => setBad(true)}
-      />
-    </span>
-  );
+  return <BrandLogo name={BRAND_NAME[slug] || slug || name || "?"} size={size} />;
 }
 
 function sigToAttached(sig) {
@@ -230,11 +215,7 @@ function sigToAttached(sig) {
 function attLead(att) {
   if (att.type === "file") {
     const ext = (att.label.split(".").pop() || "txt").toLowerCase();
-    return (
-      <span className="iv-vh-att-filebadge" aria-hidden="true">
-        {ext.slice(0, 4).toUpperCase()}
-      </span>
-    );
+    return <FileBadge ext={ext} size={22} />;
   }
   const slug =
     /datadog/i.test(att.label)
@@ -248,7 +229,7 @@ function attLead(att) {
             : null;
   if (slug && att.by === "Atmos") return <Logo slug={slug} name={att.label} size={22} />;
   return (
-    <span className="iv-vh-att-glyph" aria-hidden="true">
+    <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>
       {ATT_GLYPH[att.type] || "💬"}
     </span>
   );
@@ -283,55 +264,67 @@ function AttDetail({ att, pair, iid, onClose }) {
     "";
 
   return (
-    <div className="iv-vh-att-detail">
-      <div className="iv-vh-att-detail-head">
-        <span className="iv-vh-att-detail-tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
-        <button type="button" className="iv-vh-att-detail-close" onClick={onClose}>
+    <div className="att-detail">
+      <div className="row between gap2" style={{ marginBottom: 10 }}>
+        <span className="metric__label">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+        <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
           Close
-        </button>
+        </Button>
       </div>
       {att.type === "message" && (
-        <div className="iv-vh-att-bubble">
-          <div className="iv-vh-att-bubble-head">
-            <span className="iv-vh-att-bubble-who">{att.by}</span>
-            <span className="iv-vh-att-bubble-time">{att.when}</span>
+        <div className="att-bubble">
+          <div className="att-bubble__head">
+            <span className="strong">{att.by}</span>
+            <span className="att-bubble__time">{att.when}</span>
           </div>
-          <p className="iv-vh-att-bubble-txt">{excerpt || att.label}</p>
+          <div className="att-bubble__txt">{excerpt || att.label}</div>
         </div>
       )}
       {att.type === "transcript" && (
-        <div className="iv-vh-att-script">
-          <div className="iv-vh-att-turn">
-            <span className="iv-vh-att-turn-sp">{att.by}</span>
-            <span className="iv-vh-att-turn-tx">{excerpt || att.label}</span>
+        <div className="att-script">
+          <div className="att-turn">
+            <span className="att-turn__sp">{att.by}</span>
+            <span className="att-turn__tx">{excerpt || att.label}</span>
           </div>
         </div>
       )}
       {(att.type === "statement" || att.type === "file" || att.type === "page") && (
-        <div className="iv-vh-att-state">
-          <div className="iv-vh-att-state-row">
-            <span className="iv-vh-att-state-k">Statement</span>
-            <span>{att.label}</span>
+        <div className="att-state">
+          <div className="att-state__row">
+            <span className="att-state__k">Statement</span>
+            <span className="strong">{att.label}</span>
           </div>
-          <div className="iv-vh-att-state-row">
-            <span className="iv-vh-att-state-k">Source</span>
+          <div className="att-state__row">
+            <span className="att-state__k">Source</span>
             <span>{pair?.src || att.source || "Initiative evidence"}</span>
           </div>
-          <div className="iv-vh-att-state-row">
-            <span className="iv-vh-att-state-k">Observed</span>
-            <span>
+          <div className="att-state__row">
+            <span className="att-state__k">Observed</span>
+            <span className="num">
               {att.when}
               {pair?.records ? ` · across ${pair.records} records` : ""}
             </span>
           </div>
         </div>
       )}
-      {loading && <p className="iv-vh-att-loading">Loading full content…</p>}
+      {loading && (
+        <p className="faint" style={{ fontSize: "var(--t-xs)", marginTop: 10 }}>
+          Loading full content…
+        </p>
+      )}
       {!loading && file?.blocks?.length > 0 && (
-        <div className="iv-vh-att-blocks">
+        <div className="col gap2" style={{ marginTop: 10 }}>
           {file.blocks.slice(0, 6).map((b, i) =>
             b?.text ? (
-              <p key={i} className="iv-vh-att-block-txt">
+              <p
+                key={i}
+                style={{
+                  fontSize: "var(--t-sm)",
+                  lineHeight: 1.55,
+                  color: "var(--text-2)",
+                  margin: 0,
+                }}
+              >
                 {b.text}
               </p>
             ) : null,
@@ -344,63 +337,36 @@ function AttDetail({ att, pair, iid, onClose }) {
 
 function AttRow({ att, onOpen }) {
   return (
-    <button type="button" className="iv-vh-att-row" onClick={() => onOpen(att)}>
-      <span className="iv-vh-att-row-lead">{attLead(att)}</span>
-      <span className="iv-vh-att-row-t">{att.label}</span>
-      <span className="iv-vh-att-row-tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
-      <span className="iv-vh-att-row-by">
+    <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(att)}>
+      <span className="att-row__lead">{attLead(att)}</span>
+      <span className="att-row__t">{att.label}</span>
+      <span className="att-row__tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+      <span className="att-row__by">
         {att.by === "Atmos" ? `Atmos · ${att.when}` : `${att.by} · ${att.when}`}
       </span>
-      <span className="iv-vh-att-row-go" aria-hidden="true">
-        <Ic k="chevR" size={13} />
+      <span className="att-row__go" aria-hidden="true">
+        <Icon name="chevRight" size={13} />
       </span>
-    </button>
+    </div>
   );
 }
 
-// ── ConfGauge — semi-circle confidence dial ───────────────────────────────────
+// ── ConfGauge — atmos Gauge (half-gauge confidence dial). value is R/10. ────────
 function ConfGauge({ value, color, base, boost, threshold }) {
-  const r = 52,
-    cx = 62,
-    cy = 64,
-    circ = Math.PI * r;
   const p = Math.max(0, Math.min(1, (value || 0) / 10));
-  const d = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
   return (
-    <div className="iv-vh-gauge">
-      <div className="iv-vh-gauge-eyebrow">CONFIDENCE</div>
-      <div className="iv-vh-gauge-wrap">
-        <svg
-          viewBox="0 0 124 78"
-          className="iv-vh-gauge-svg"
-          aria-hidden="true"
-        >
-          <path
-            d={d}
-            stroke="var(--hairline-strong)"
-            strokeWidth="9"
-            fill="none"
-            strokeLinecap="round"
-          />
-          <path
-            d={d}
-            stroke={color}
-            strokeWidth="9"
-            fill="none"
-            strokeLinecap="round"
-            strokeDasharray={circ}
-            strokeDashoffset={circ * (1 - p)}
-          />
-        </svg>
-        <div className="iv-vh-gauge-cen">
-          <span className="iv-vh-gauge-num" style={{ color }}>
-            {(value || 0).toFixed(1)}
-          </span>
-          <span className="iv-vh-gauge-unit">R / 10</span>
-        </div>
-      </div>
+    <div style={{ textAlign: "center" }}>
+      <span className="eyebrow">CONFIDENCE</span>
+      <Gauge
+        value={p}
+        size={150}
+        stroke={9}
+        label="R / 10"
+        display={(value || 0).toFixed(1)}
+        color={color}
+      />
       {(base != null || threshold != null) && (
-        <div className="iv-vh-gauge-sub">
+        <div className="faint" style={{ fontSize: "var(--t-xs)", marginTop: 2 }}>
           {base != null && boost != null
             ? `base ${base} + boost ${boost}`
             : base != null
@@ -413,25 +379,23 @@ function ConfGauge({ value, color, base, boost, threshold }) {
   );
 }
 
-// ── FactorBar — one confidence factor row ─────────────────────────────────────
+// ── FactorBar — one confidence factor row (app3 rlink + .bar treatment) ─────────
 function FactorBar({ label, score, max }) {
   const pct = max ? Math.round((score / max) * 100) : 0;
-  const color = pct >= 70 ? "#2f9e6b" : pct >= 40 ? "#b8862f" : "#8a8478";
+  const fill = pct >= 70 ? "var(--accent)" : pct >= 40 ? "var(--warn)" : "var(--fill-2)";
   return (
-    <div className="iv-vh-fac">
-      <div className="iv-vh-fac-top">
-        <span className="iv-vh-fac-lbl" title={FACTOR_INFO[label] || label}>
-          {label}
-        </span>
-        <span className="iv-vh-fac-score" style={{ color }}>
+    <div className="rlink" style={{ margin: "9px -4px 0", padding: "5px 4px" }}>
+      <div
+        className="row between"
+        style={{ fontSize: "var(--t-xs)", color: "var(--text-2)", marginBottom: 3 }}
+      >
+        <span title={FACTOR_INFO[label] || label}>{label}</span>
+        <span className="mono">
           {score}/{max}
         </span>
       </div>
-      <div className="iv-vh-fac-track">
-        <span
-          className="iv-vh-fac-fill"
-          style={{ width: `${pct}%`, background: color }}
-        />
+      <div className="bar">
+        <div className="bar__fill" style={{ width: `${pct}%`, background: fill }} />
       </div>
     </div>
   );
@@ -445,30 +409,26 @@ function InvEvidenceRow({ item, onOpen, active }) {
       ? "TELEMETRY"
       : (item.stream || "FACT").toUpperCase().slice(0, 12);
   return (
-    <button
-      type="button"
-      className={`iv-vh-att-row iv-vh-inv-att${active ? " iv-vh-inv-att--open" : ""}`}
-      onClick={() => onOpen(item)}
-    >
-      <span className="iv-vh-att-row-lead">
+    <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(item)}>
+      <span className="att-row__lead">
         {slug ? (
           <Logo slug={slug} name={item.integration || item.label} size={22} />
         ) : (
-          <span className="iv-vh-inv-ref iv-vh-inv-ref--fact">[{item.ref}]</span>
+          <span className="ent-code">[{item.ref}]</span>
         )}
       </span>
-      <span className="iv-vh-att-row-t">{item.label || item.claim}</span>
-      <span className="iv-vh-att-row-tag">{tag}</span>
-      <span className="iv-vh-att-row-by">
+      <span className="att-row__t">{item.label || item.claim}</span>
+      <span className="att-row__tag">{tag}</span>
+      <span className="att-row__by">
         {item.integration
           ? `${item.integration}${item.stream ? ` · ${item.stream}` : ""}`
           : "Investigation"}
         {item.time ? ` · ${relT(item.time)}` : ""}
       </span>
-      <span className="iv-vh-att-row-go" aria-hidden="true">
-        <Ic k="chevR" size={13} />
+      <span className="att-row__go" aria-hidden="true">
+        <Icon name="chevRight" size={13} />
       </span>
-    </button>
+    </div>
   );
 }
 
@@ -476,17 +436,31 @@ function InvEvidenceDetail({ item, onClose }) {
   if (!item) return null;
   const slug = item.integration_slug || item.integration;
   return (
-    <div className="iv-vh-inv-detail">
-      <div className="iv-vh-inv-detail-hdr">
-        <span className="iv-vh-inv-ref iv-vh-inv-ref--fact">[{item.ref}]</span>
-        {slug && <Logo slug={slug} name={item.integration} size={18} />}
-        <button type="button" className="iv-vh-inv-detail-x" onClick={onClose}>
+    <div className="att-detail">
+      <div className="row between gap2">
+        <span className="row gap2" style={{ alignItems: "center" }}>
+          <span className="ent-code">[{item.ref}]</span>
+          {slug && <Logo slug={slug} name={item.integration} size={18} />}
+        </span>
+        <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
           Close
-        </button>
+        </Button>
       </div>
-      <p className="iv-vh-inv-detail-claim">{item.claim}</p>
+      <p
+        style={{
+          fontSize: "var(--t-sm)",
+          lineHeight: 1.55,
+          color: "var(--text)",
+          margin: 0,
+        }}
+      >
+        {item.claim}
+      </p>
       {(item.integration || item.time) && (
-        <div className="iv-vh-inv-meta">
+        <div
+          className="row gap3"
+          style={{ fontFamily: "var(--mono)", fontSize: "var(--t-xs)", color: "var(--text-3)" }}
+        >
           {item.integration && (
             <span>
               {item.integration}
@@ -509,11 +483,16 @@ const POST_SRC_LABEL = { chat: "Chat", transcript: "Meeting", page: "Page", file
 
 function InvEvidenceRowList({ items }) {
   const [openItem, setOpenItem] = useState(null);
-  if (!items.length) return <p className="iv-vh-evsec-empty">None linked yet.</p>;
+  if (!items.length)
+    return (
+      <p className="faint" style={{ fontSize: "var(--t-xs)" }}>
+        None linked yet.
+      </p>
+    );
   return openItem ? (
     <InvEvidenceDetail item={openItem} onClose={() => setOpenItem(null)} />
   ) : (
-    <div className="iv-vh-evrows">
+    <div>
       {items.map((it) => (
         <InvEvidenceRow key={it.ref} item={it} active={false} onOpen={setOpenItem} />
       ))}
@@ -526,7 +505,12 @@ function PostEvidenceRowList({ items, iid }) {
   // hooks run unconditionally (Rules of Hooks) — items can go non-empty → empty across a re-render
   // of this SAME mounted list, so useMemo must sit before any early return.
   const attached = useMemo(() => items.map(sigToAttached), [items]);
-  if (!attached.length) return <p className="iv-vh-evsec-empty">None linked yet.</p>;
+  if (!attached.length)
+    return (
+      <p className="faint" style={{ fontSize: "var(--t-xs)" }}>
+        None linked yet.
+      </p>
+    );
   return openItem ? (
     <AttDetail
       att={openItem}
@@ -535,7 +519,7 @@ function PostEvidenceRowList({ items, iid }) {
       onClose={() => setOpenItem(null)}
     />
   ) : (
-    <div className="iv-vh-evrows">
+    <div>
       {attached.map((a) => (
         <AttRow key={a.id} att={a} onOpen={setOpenItem} />
       ))}
@@ -550,37 +534,36 @@ function EvidenceRowSection({ label, sub, forItems, againstItems, RowList, rowLi
   const [tab, setTab] = useState(forItems.length ? "for" : "against");
   if (!hasAny) {
     return (
-      <div className="iv-vh-evsec">
-        <div className="iv-vh-evsec-head">
-          <span className="iv-vh-sec-lbl">{label}</span>
-          <span className="iv-vh-sec-muted">{sub}</span>
+      <div className="ev-sec">
+        <div className="ev-sec__head">
+          <span className="eyebrow">{label}</span>
+          <span className="ev-sec__sub">{sub}</span>
         </div>
-        <p className="iv-vh-evsec-empty">
-          No {emptyWord} signals map to this hypothesis yet.
-        </p>
+        <p className="ev-note">No {emptyWord} signals map to this hypothesis yet.</p>
       </div>
     );
   }
   const active = tab === "against" ? againstItems : forItems;
   return (
-    <div className="iv-vh-evsec">
-      <div className="iv-vh-evsec-head">
-        <span className="iv-vh-sec-lbl">{label}</span>
-        <span className="iv-vh-sec-muted">{sub}</span>
-        <span className="iv-clsfilter iv-vh-evtoggle">
+    <div className="ev-sec">
+      <div className="ev-sec__head">
+        <span className="eyebrow">{label}</span>
+        <span className="ev-sec__sub">{sub}</span>
+        <span className="grow" />
+        <span className="seg seg--box ev-seg">
           <button
             type="button"
-            className={`iv-clsfilter-btn${tab === "for" ? " on" : ""}`}
+            className={`seg__item${tab === "for" ? " seg__item--active" : ""}`}
             onClick={() => setTab("for")}
           >
-            Supporting evidence <span className="iv-vh-evtoggle-n">{forItems.length}</span>
+            Supporting evidence<span className="ev-seg__n">{forItems.length}</span>
           </button>
           <button
             type="button"
-            className={`iv-clsfilter-btn${tab === "against" ? " on" : ""}`}
+            className={`seg__item${tab === "against" ? " seg__item--active" : ""}`}
             onClick={() => setTab("against")}
           >
-            Counter-evidence <span className="iv-vh-evtoggle-n">{againstItems.length}</span>
+            Counter-evidence<span className="ev-seg__n">{againstItems.length}</span>
           </button>
         </span>
       </div>
@@ -599,22 +582,23 @@ function EvidenceBlock({ h, iid }) {
   if (!total) return null;
 
   return (
-    <div className="iv-vh-section iv-vh-evblock">
-      <button
-        type="button"
-        className="iv-vh-evblock-head"
+    <div className="block block--box ev-block">
+      <div
+        className="block__head ev-block__head"
+        role="button"
+        tabIndex={0}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
       >
-        <span className="iv-vh-sec-lbl">EVIDENCE</span>
+        <span className="eyebrow">EVIDENCE</span>
         <span className="grow" />
-        <span className="iv-idblock-n">{total} LINKED</span>
-        <span className="iv-vh-evblock-chev" aria-hidden="true">
-          {open ? <Ic k="chevU" size={14} /> : <Ic k="chev" size={14} />}
+        <Chip mono>{total} LINKED</Chip>
+        <span className={`ev-block__chev${open ? " open" : ""}`} aria-hidden="true">
+          <Icon name="chevDown" size={16} />
         </span>
-      </button>
+      </div>
       {open && (
-        <div className="iv-vh-evblock-body">
+        <div className="ev-block__body">
           <EvidenceRowSection
             label="PRE-INITIATIVE EVIDENCE"
             sub="captured before the initiative existed"
@@ -632,9 +616,9 @@ function EvidenceBlock({ h, iid }) {
             rowListProps={{ iid }}
             emptyWord="post-initiative"
           />
-          <p className="iv-vh-shared-note">
+          <p className="ev-note">
             A signal can back more than one hypothesis — those are tagged{" "}
-            <b>SHARED</b>. Unlinking recomputes confidence.
+            <b className="strong">SHARED</b>. Unlinking recomputes confidence.
           </p>
         </div>
       )}
@@ -646,20 +630,25 @@ function CausalChainSection({ steps, fallback }) {
   if (!steps?.length && !fallback) return null;
   const chain = steps?.length ? steps : [fallback].filter(Boolean);
   return (
-    <div className="iv-vh-section iv-vh-causal">
-      <div className="iv-vh-sec-lbl">CAUSAL CHAIN</div>
-      <p className="iv-vh-sec-muted iv-vh-sec-muted--tight">
-        Because this happened → we believe this follows → this is what we think
-        is going on.
+    <div className="block--box">
+      <div className="block__head">
+        <span className="eyebrow">CAUSAL CHAIN</span>
+      </div>
+      <p
+        className="faint"
+        style={{ fontSize: "var(--t-xs)", margin: "-4px 0 12px", lineHeight: 1.5 }}
+      >
+        Because this happened → we believe this follows → this is what we think is going on.
       </p>
-      <div className="iv-vh-causal-chain">
+      <div className="chain">
         {chain.map((step, i) => (
-          <span key={i} className="iv-vh-causal-step">
-            <span className="iv-vh-causal-num">{i + 1}</span>
-            <span className="iv-vh-causal-text">{step}</span>
-            {i < chain.length - 1 && (
-              <span className="iv-vh-mech-arrow" aria-hidden="true">→</span>
+          <span key={i} className="row" style={{ alignItems: "center", gap: 2 }}>
+            {i > 0 && (
+              <span className="chain__arrow" aria-hidden="true">
+                <Icon name="arrowR" size={13} />
+              </span>
             )}
+            <span className="chain__node">{step}</span>
           </span>
         ))}
       </div>
@@ -694,102 +683,150 @@ function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
   };
 
   return (
-    <div className="iv-vh-unrelated">
-      <button
-        type="button"
-        className={`iv-vh-un-toggle${open ? ' iv-vh-un-toggle--open' : ''}`}
+    <div className="block" style={{ marginTop: 8 }}>
+      <div
+        className="hyprow"
+        role="button"
+        tabIndex={0}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
+        style={{ border: "1px solid var(--hairline)", borderRadius: "var(--r)", background: "var(--bg-elev)" }}
       >
-        <span className="iv-vh-un-left">
-          <span className="iv-vh-un-dot" aria-hidden="true" />
-          <span className="iv-vh-un-title">Unrelated signals</span>
-          <span className="iv-vh-un-n">{unrelated.length}</span>
+        <span className="hyprow__rank" aria-hidden="true">
+          <Icon name="inbox" size={15} />
         </span>
-        <span className="iv-vh-un-right">
-          <span className="iv-vh-unrow-badge">UNSORTED</span>
-          <span className="iv-vh-un-chev" aria-hidden="true">
-            {open ? <Ic k="chevU" size={13} /> : <Ic k="chev" size={13} />}
-          </span>
+        <div className="hyprow__main">
+          <div className="hyprow__t" style={{ color: "var(--text-2)" }}>
+            Unrelated signals
+          </div>
+          <div className="hyprow__m">
+            <span>{unrelated.length} signals</span>
+            <span>·</span>
+            <span>don&apos;t map to any hypothesis yet</span>
+          </div>
+        </div>
+        <Chip mono>
+          <span className="dot" /> UNSORTED
+        </Chip>
+        <span className="hyprow__chev" aria-hidden="true">
+          <Icon name={open ? "arrowUp" : "chevDown"} size={16} />
         </span>
-      </button>
+      </div>
 
       {open && (
-        <div className="iv-vh-un-list">
-          <p className="iv-vh-un-sub">
-            These signals scored below the hypothesis threshold. Mark one as evidence to route it into hypothesis scoring.
+        <div className="col gap2" style={{ marginTop: 12 }}>
+          <p className="faint" style={{ fontSize: "var(--t-xs)", margin: 0 }}>
+            These signals scored below the hypothesis threshold. Mark one as evidence to route it
+            into hypothesis scoring.
           </p>
           {unrelated.map((sig) => {
             const isExp = expandedId === sig.id;
             const glyph = SRC_GLYPH[sig.source] || '💬';
             const label = SRC_LABEL[sig.source] || 'Chat';
             const score = typeof sig.relation_score === 'number' ? sig.relation_score : null;
-            const band = score == null ? '#8a8478' : score >= 8 ? '#2f9e6b' : score >= 5 ? '#b8862f' : '#8a8478';
+            const band = score == null ? 'var(--text-3)' : score >= 8 ? 'var(--success)' : score >= 5 ? 'var(--warn)' : 'var(--text-3)';
             const isMarked = localMarked[sig.id] || sig.marked;
             return (
-              <div key={sig.id} className={`iv-vh-unsig${isExp ? ' iv-vh-unsig--open' : ''}`}>
-                <div className="iv-vh-unsig-head">
-                  <button
-                    type="button"
-                    className="iv-vh-unsig-toggle"
+              <div key={sig.id} className={`corr-item${isExp ? ' open' : ''}`}>
+                <div className="corr-item__head">
+                  <span
+                    className="corr-item__l"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setExpandedId(isExp ? null : sig.id)}
-                    aria-expanded={isExp}
+                    style={{ cursor: 'pointer' }}
                   >
-                    <span className="iv-vh-unsig-glyph" aria-hidden="true">{glyph}</span>
-                    <span className="iv-vh-unsig-label">{sig.label}</span>
-                    {score != null && (
-                      <span className="iv-vh-unsig-r" style={{ color: band }}>R {score.toFixed(1)}</span>
-                    )}
-                    <span className="iv-vh-unsig-chev" aria-hidden="true">
-                      {isExp ? <Ic k="chevU" size={12} /> : <Ic k="chev" size={12} />}
+                    <span className="corr-item__pair">
+                      <span aria-hidden="true">{glyph}</span>
+                      <span className="strong">{sig.label}</span>
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`iv-vh-mark-btn${isMarked ? ' iv-vh-mark-btn--done' : ''}`}
-                    onClick={() => doMark(sig)}
-                    disabled={!!marking || isMarked}
-                    title={isMarked ? 'Already marked as evidence' : 'Mark as evidence for this initiative'}
-                  >
-                    {isMarked
-                      ? <><Ic k="check" size={13} /> Evidence</>
-                      : marking === sig.id
-                        ? '…'
-                        : <><Ic k="plus" size={13} /> Mark as evidence</>}
-                  </button>
+                  </span>
+                  <span className="corr-item__r">
+                    {score != null && (
+                      <span className="mono" style={{ fontSize: 'var(--t-xs)' }}>
+                        R <span style={{ color: band }}>{score.toFixed(1)}</span>
+                      </span>
+                    )}
+                    <Button
+                      variant={isMarked ? 'accent' : 'default'}
+                      size="sm"
+                      icon={isMarked ? 'check' : 'plus'}
+                      onClick={(e) => { e.stopPropagation(); doMark(sig); }}
+                      disabled={!!marking || isMarked}
+                      title={isMarked ? 'Already marked as evidence' : 'Mark as evidence for this initiative'}
+                    >
+                      {isMarked ? 'Evidence' : marking === sig.id ? '…' : 'Mark as evidence'}
+                    </Button>
+                    <span
+                      className="corr-item__exp"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setExpandedId(isExp ? null : sig.id)}
+                      aria-hidden="true"
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <Icon name="chevDown" size={14} />
+                    </span>
+                  </span>
                 </div>
 
                 {isExp && (
-                  <div className="iv-vh-unsig-body">
-                    {sig.summary && <p className="iv-vh-unsig-sum">{sig.summary}</p>}
-                    <div className="iv-vh-cor-2col" style={{ marginTop: 10 }}>
-                      <div className="iv-vh-cor-sec">
-                        <div className="iv-vh-cor-seclbl">SIGNAL DETAIL</div>
-                        <div className="iv-vh-cor-secbody">
-                          <div className="iv-vh-cor-detrow">
-                            <Ic k="dot" size={10} fill />
-                            {label}{sig.by?.name ? ` · ${sig.by.name}` : ''}
-                          </div>
-                          {sig.time && (
-                            <div className="iv-vh-cor-detrow">
-                              <Ic k="dot" size={10} fill /> Last seen {relT(sig.time)}
-                            </div>
-                          )}
+                  <div className="corr-item__att" style={{ display: 'block' }}>
+                    {sig.summary && (
+                      <p
+                        style={{
+                          fontSize: 'var(--t-sm)',
+                          lineHeight: 1.55,
+                          color: 'var(--text-2)',
+                          margin: '6px 0 0',
+                        }}
+                      >
+                        {sig.summary}
+                      </p>
+                    )}
+                    <div className="row gap5 wrap" style={{ marginTop: 10, alignItems: 'flex-start' }}>
+                      <div className="col gap1" style={{ minWidth: 180 }}>
+                        <span className="metric__label">SIGNAL DETAIL</span>
+                        <div className="status" style={{ marginTop: 3 }}>
+                          <span className="dot" /> {label}
+                          {sig.by?.name ? ` · ${sig.by.name}` : ''}
                         </div>
+                        {sig.time && (
+                          <div className="status">
+                            <span className="dot" /> Last seen {relT(sig.time)}
+                          </div>
+                        )}
                       </div>
                       {score != null && (
-                        <div className="iv-vh-cor-sec">
-                          <div className="iv-vh-cor-seclbl">COVERAGE</div>
-                          <p className="iv-vh-cor-secbody">
-                            GLM relationship score {score.toFixed(1)}/10 — grounded in signal text vs problem &amp; hypotheses.
+                        <div className="col gap1" style={{ minWidth: 180, flex: 1 }}>
+                          <span className="metric__label">COVERAGE</span>
+                          <p
+                            style={{
+                              fontSize: 'var(--t-sm)',
+                              lineHeight: 1.5,
+                              color: 'var(--text-2)',
+                              margin: '3px 0 0',
+                            }}
+                          >
+                            GLM relationship score {score.toFixed(1)}/10 — grounded in signal text vs
+                            problem &amp; hypotheses.
                           </p>
                         </div>
                       )}
                     </div>
                     {sig.why && (
-                      <div className="iv-vh-cor-sec" style={{ marginTop: 10 }}>
-                        <div className="iv-vh-cor-seclbl">WHY IT MAY RELATE</div>
-                        <p className="iv-vh-cor-secbody">{sig.why}</p>
+                      <div className="col gap1" style={{ marginTop: 10 }}>
+                        <span className="metric__label">WHY IT MAY RELATE</span>
+                        <p
+                          style={{
+                            fontSize: 'var(--t-sm)',
+                            lineHeight: 1.5,
+                            color: 'var(--text-2)',
+                            margin: '3px 0 0',
+                          }}
+                        >
+                          {sig.why}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -826,12 +863,12 @@ function CorCard({
     typeof sig.relation_score === "number" ? sig.relation_score : null;
   const band =
     score == null
-      ? "#8a8478"
+      ? "var(--text-3)"
       : score >= 8
-        ? "#2f9e6b"
+        ? "var(--success)"
         : score >= 5
-          ? "#b8862f"
-          : "#8a8478";
+          ? "var(--warn)"
+          : "var(--text-3)";
   const verdict =
     score == null
       ? null
@@ -855,132 +892,147 @@ function CorCard({
   const recordCount = Math.max(sig.dupe_count || 1, sig.signal_count || 0);
 
   return (
-    <div
-      className={`iv-vh-cor iv-vh-cor--live${open ? " iv-vh-cor--open" : ""}`}
-    >
+    <div className={`corr-item${open ? " open" : ""}`}>
       {/* collapsed header row */}
-      <div className="iv-vh-cor-head">
-        <button
-          type="button"
-          className="iv-vh-cor-toggle"
+      <div className="corr-item__head">
+        <span className="corr-item__exp" aria-hidden="true">
+          <Icon name="chevDown" size={14} />
+        </span>
+        <span
+          className="corr-item__l"
+          role="button"
+          tabIndex={0}
           onClick={onToggle}
           aria-expanded={open}
+          style={{ cursor: "pointer" }}
         >
-          <span className="iv-vh-cor-chev" aria-hidden="true">
-            {open ? <Ic k="chevU" size={13} /> : <Ic k="chev" size={13} />}
-          </span>
-          <span className="iv-vh-cor-pair">
-            <span className="iv-vh-cor-label">
-              <span className="iv-vh-cor-icon" aria-hidden="true">
-                {srcIcon}
-              </span>{" "}
-              {sig.label}
+          <span className="corr-item__pair">
+            <span className="strong">
+              <span aria-hidden="true">{srcIcon}</span> {sig.label}
             </span>
-            <span className="iv-vh-cor-linkic" aria-hidden="true">
-              <Ic k="link" size={12} />
+            <span className="corr-item__link" aria-hidden="true">
+              <Icon name="link" size={12} />
             </span>
-            <span className="iv-vh-cor-target">{target}</span>
+            <span className="faint">{target}</span>
             {sharedCount > 1 && (
               <span
-                className="iv-vh-mcor-shared"
+                className="corr-item__shared"
                 title={`Also linked to ${sharedCount - 1} other hypothesis(es)`}
               >
-                <span className="iv-vh-mcor-shared-dot" /> SHARED ×{sharedCount}
+                <span className="dot dot--info" /> SHARED ×{sharedCount}
               </span>
             )}
           </span>
+          <span className="corr-item__meta">
+            <span className="pill-flag pill-flag--accent">LIVE</span>
+            {recordCount > 0 && <> · {recordCount} records</>}
+            {attached.length > 0 && <> · {attached.length} attached</>}
+            {sig.by?.name && (
+              <>
+                {" "}
+                · {srcLabel} · {sig.by.name}
+              </>
+            )}
+            {!recordCount && !attached.length && !sig.by?.name && <> · {srcLabel}</>}
+          </span>
+        </span>
+        <span className="corr-item__r">
           {score != null && (
-            <span className="iv-vh-cor-r">
+            <span className="mono" style={{ fontSize: "var(--t-xs)" }}>
               R <span style={{ color: band }}>{score.toFixed(1)}</span>
             </span>
           )}
-        </button>
-        <button
-          type="button"
-          className="iv-vh-cor-unlink-btn"
-          onClick={(e) => {
-            e.stopPropagation();
-            onUnlink();
-          }}
-          disabled={unlinking}
-          title="Unlink from this hypothesis"
-        >
-          {unlinking ? "…" : "Unlink"}
-        </button>
-      </div>
-      <div className="iv-vh-cor-meta">
-        <span className="iv-vh-live-badge">LIVE</span>
-        {recordCount > 0 && <span>{recordCount} records</span>}
-        {attached.length > 0 && <span>· {attached.length} attached</span>}
-        {sig.by?.name && (
-          <span>
-            · {srcLabel} · {sig.by.name}
-          </span>
-        )}
-        {!recordCount && !attached.length && !sig.by?.name && (
-          <span>{srcLabel}</span>
-        )}
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="link"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUnlink();
+            }}
+            disabled={unlinking}
+            title="Unlink from this hypothesis"
+          >
+            {unlinking ? "…" : "Unlink"}
+          </Button>
+        </span>
       </div>
 
       {/* expanded body */}
       {open && (
-        <div className="iv-vh-cor-body">
+        <div className="corr-item__att" style={{ display: "block" }}>
           {sig.why && (
-            <div className="iv-vh-cor-sec">
-              <div className="iv-vh-cor-seclbl">HOW THEY RELATE</div>
-              <p className="iv-vh-cor-secbody">{sig.why}</p>
+            <div className="col gap1" style={{ paddingTop: 8 }}>
+              <span className="metric__label">HOW THEY RELATE</span>
+              <p
+                style={{
+                  fontSize: "var(--t-sm)",
+                  lineHeight: 1.55,
+                  color: "var(--text-2)",
+                  margin: "3px 0 0",
+                }}
+              >
+                {sig.why}
+              </p>
             </div>
           )}
-          <div className="iv-vh-cor-2col">
+          <div className="row gap5 wrap" style={{ marginTop: 10, alignItems: "flex-start" }}>
             {sig.hypothesis_impact && (
-              <div className="iv-vh-cor-sec">
-                <div className="iv-vh-cor-seclbl">MECHANISM</div>
-                <div className="iv-vh-cor-secbody">
-                  <b>{sig.hypothesis_impact}</b>
+              <div className="col gap1" style={{ minWidth: 180 }}>
+                <span className="metric__label">MECHANISM</span>
+                <div className="strong" style={{ fontSize: "var(--t-sm)", marginTop: 3 }}>
+                  {sig.hypothesis_impact}
                 </div>
               </div>
             )}
-            <div className="iv-vh-cor-sec">
-              <div className="iv-vh-cor-seclbl">SIGNAL DETAIL</div>
-              <div className="iv-vh-cor-secbody">
-                <div className="iv-vh-cor-detrow">
-                  <Ic k="dot" size={11} fill /> {srcLabel}
-                  {sig.by?.name ? ` · ${sig.by.name}` : ""}
-                </div>
-                {sig.time && (
-                  <div className="iv-vh-cor-detrow">
-                    <Ic k="dot" size={11} fill /> Last updated {relT(sig.time)}
-                  </div>
-                )}
+            <div className="col gap1" style={{ minWidth: 180, flex: 1 }}>
+              <span className="metric__label">SIGNAL DETAIL</span>
+              <div className="status" style={{ marginTop: 3 }}>
+                <span className="dot" /> {srcLabel}
+                {sig.by?.name ? ` · ${sig.by.name}` : ""}
               </div>
+              {sig.time && (
+                <div className="status">
+                  <span className="dot" /> Last updated {relT(sig.time)}
+                </div>
+              )}
             </div>
           </div>
           {score != null && (
-            <div className="iv-vh-cor-sec">
-              <div className="iv-vh-cor-seclbl">COVERAGE</div>
-              <p className="iv-vh-cor-secbody">
-                GLM relationship score {score.toFixed(1)}/10 — grounded in the
-                signal text vs the problem &amp; hypotheses, not inferred.
+            <div className="col gap1" style={{ marginTop: 10 }}>
+              <span className="metric__label">COVERAGE</span>
+              <p
+                style={{
+                  fontSize: "var(--t-sm)",
+                  lineHeight: 1.5,
+                  color: "var(--text-2)",
+                  margin: "3px 0 0",
+                }}
+              >
+                GLM relationship score {score.toFixed(1)}/10 — grounded in the signal text vs the
+                problem &amp; hypotheses, not inferred.
               </p>
             </div>
           )}
           {verdict && (
             <div
-              className="iv-vh-cor-verdict"
+              className="status"
               style={{
+                marginTop: 10,
+                gap: 6,
                 color: band,
-                borderColor: `${band}40`,
-                background: `${band}0e`,
+                fontSize: "var(--t-xs)",
+                fontWeight: 500,
               }}
             >
-              <Ic k="check" size={13} /> {verdict}
+              <Icon name="check" size={13} /> {verdict}
             </div>
           )}
           {attached.length > 0 && (
-            <div className="iv-vh-mcor-attached">
-              <div className="iv-vh-mcor-atth">
-                <span className="iv-vh-mcor-atth-lbl">ATTACHED EVIDENCE · {attached.length}</span>
-                <span className="iv-vh-mcor-atth-sub">
+            <div style={{ marginTop: 12 }}>
+              <div className="corr-item__atth">
+                <span className="metric__label">ATTACHED EVIDENCE · {attached.length}</span>
+                <span className="faint" style={{ fontSize: "var(--t-xs)" }}>
                   messages, transcripts &amp; statements — click any to open
                 </span>
               </div>
@@ -1007,57 +1059,45 @@ function CorCard({
 // ── HypList — the list of hypotheses (default landing) ────────────────────────
 function HypList({ hyps, corsById, intro, onOpen }) {
   const anchored = hyps.filter((h) => h.anchored).length;
+  // confidence band → app3 confidence class (ready ≥.7 = accent, low <.5 = muted)
+  const confCls = (c) => (c >= 0.7 ? "ini-conf__n--ready" : c < 0.5 ? "ini-conf__n--low" : "");
   return (
-    <div className="iv-vh-list">
-      <div className="iv-vh-list-hdr">
-        <div className="iv-vh-list-hdrl">
-          <h2 className="iv-vh-list-title">Hypotheses</h2>
-          {hyps.length > 0 && (
-            <span className="iv-vh-list-n">{hyps.length}</span>
-          )}
-          {anchored > 0 && (
-            <span className="iv-vh-anchbadge">{anchored} anchored</span>
-          )}
-        </div>
+    <div className="fade-in">
+      <div className="block__head iv-vh-list-hdr">
+        <h3 style={{ fontSize: "var(--t-subtitle)" }}>Hypotheses</h3>
+        {hyps.length > 0 && <span className="tab__count">{hyps.length}</span>}
+        <span className="grow" />
+        {anchored > 0 && (
+          <span className="faint" style={{ fontSize: "var(--t-xs)", marginRight: 8 }}>
+            {anchored} anchored
+          </span>
+        )}
         <div className="iv-vh-list-actions">
-          <button
-            type="button"
-            className="iv-btn iv-btn--sm"
-            onClick={() => toast("Signal graph coming soon")}
-          >
-            <Ic k="share" size={13} /> Signal graph
-          </button>
-          <button
-            type="button"
-            className="iv-btn iv-btn--sm"
-            onClick={() => toast("Add a hypothesis")}
-          >
-            <Ic k="plus" size={13} /> Add
-          </button>
+          <Button size="sm" icon="share" onClick={() => toast("Signal graph coming soon")}>
+            Signal graph
+          </Button>
+          <Button size="sm" icon="plus" onClick={() => toast("Add a hypothesis")}>
+            Add
+          </Button>
         </div>
       </div>
-      <p className="iv-vh-list-sub">
-        Each hypothesis is a possible cause. Open one to see the signals that
-        support or contradict it.
+      <p className="faint" style={{ fontSize: "var(--t-xs)", margin: "-4px 0 14px" }}>
+        Each hypothesis is a possible cause. Open one to see the signals that support or
+        contradict it.
       </p>
 
       {hyps.length === 0 ? (
-        <div className="iv-hyp-empty">
-          <div className="iv-hyp-empty-ic">
-            <Ic k="spark" size={20} />
-          </div>
-          <div className="iv-hyp-empty-title">No hypotheses yet</div>
-          <p>
-            Run a &quot;why&quot; investigation in chat and generate this
-            initiative from the results to populate hypotheses.
-          </p>
-        </div>
+        <EmptyState icon="spark" title="No hypotheses yet">
+          Run a &quot;why&quot; investigation in chat and generate this initiative from the results
+          to populate hypotheses.
+        </EmptyState>
       ) : (
-        <div className="iv-vh-rows">
+        <MergedList className="hyplist">
           {hyps.map((h, i) => {
             const band = BAND[h.band] || BAND.low;
             const rScore = (h.confidence_pct || 0) / 10;
             const pct = h.confidence_pct || 0;
+            const conf = pct / 100;
             const cors = corsById[h.human_id] || corsById[h.id] || [];
             const invForLen = h.investigation_evidence_for?.length;
             const invAgainstLen = h.investigation_evidence_against?.length;
@@ -1084,67 +1124,64 @@ function HypList({ hyps, corsById, intro, onOpen }) {
                       .startsWith("weak"),
                   ).length;
             return (
-              <button
+              <div
                 key={h.id}
-                type="button"
-                className={`iv-vh-row${h.anchored ? " iv-vh-row--anchored" : ""}`}
+                className="hyprow"
+                role="button"
+                tabIndex={0}
                 onClick={() => onOpen(h)}
               >
-                <div
-                  className="iv-vh-row-icon"
-                  style={{ color: h.anchored ? "#b8862f" : "var(--ink-4)" }}
-                >
-                  {h.anchored ? (
-                    <Ic k="anchor" size={15} />
-                  ) : (
-                    <span className="iv-vh-row-hnum">H{i + 1}</span>
-                  )}
-                </div>
-                <div className="iv-vh-row-body">
-                  <div className="iv-vh-row-stmt">{h.statement}</div>
-                  <div className="iv-vh-row-meta">
-                    <span className="iv-vh-row-id">{h.human_id || h.id}</span>
+                <span className="hyprow__rank">
+                  {h.anchored ? <Ic k="anchor" size={15} /> : `H${i + 1}`}
+                </span>
+                <div className="hyprow__main">
+                  <div className="hyprow__t">{h.statement}</div>
+                  <div className="hyprow__m">
+                    <span className="ent-code">{h.human_id || h.id}</span>
                     {h.anchored && (
-                      <span className="iv-vh-row-abadge">ANCHORED</span>
+                      <Chip accent mono>
+                        ANCHORED
+                      </Chip>
                     )}
                     {(supCount > 0 || ctrCount > 0 || liveCount > 0) && (
-                      <span className="iv-vh-row-ev">
-                        {supCount} supporting · {ctrCount} against
+                      <>
+                        <span>{supCount} supporting</span>
+                        <span>·</span>
+                        <span>{ctrCount} against</span>
                         {liveCount > 0 && (
-                          <span className="iv-vh-row-live">
-                            · {liveCount} live
-                          </span>
+                          <>
+                            <span>·</span>
+                            <span>{liveCount} live</span>
+                          </>
                         )}
-                      </span>
+                      </>
                     )}
                   </div>
                 </div>
-                <div className="iv-vh-row-right">
-                  <div className="iv-vh-conf-block">
-                    <span className="iv-vh-conf-lbl">CONFIDENCE</span>
-                    <span className="iv-vh-conf-val" style={{ color: band }}>
-                      {(pct / 100).toFixed(2)}
-                    </span>
-                    <div className="iv-vh-conf-bar">
-                      <span
-                        className="iv-vh-conf-fill"
-                        style={{ width: `${pct}%`, background: band }}
-                      />
-                    </div>
-                    <span className="iv-vh-conf-r" style={{ color: band }}>
-                      R {rScore.toFixed(1)}
-                    </span>
+                <div className="hyprow__bar">
+                  <span className="metric__label" style={{ display: "block", marginBottom: 3 }}>
+                    confidence
+                  </span>
+                  <div className="bar">
+                    <div
+                      className="bar__fill"
+                      style={{ width: `${pct}%`, background: band }}
+                    />
                   </div>
                 </div>
-                <span className="iv-vh-row-arr" aria-hidden="true">
-                  <Ic k="chev" size={16} />
+                <div className="hyprow__score">
+                  <span className={`ini-conf__n ${confCls(conf)}`} style={{ fontSize: 20 }}>
+                    {conf.toFixed(2)}
+                  </span>
+                  <span className="metric__label">R {rScore.toFixed(1)}</span>
+                </div>
+                <span className="hyprow__chev" aria-hidden="true">
+                  <Icon name="chevRight" size={16} />
                 </span>
-              </button>
+              </div>
             );
           })}
-
-          {/* Unrelated signals — now rendered as UnrelatedSection below HypList */}
-        </div>
+        </MergedList>
       )}
     </div>
   );
@@ -1239,180 +1276,193 @@ function HypDetail({
         .filter(Boolean)
     : null;
 
+  // one accent: an anchored hypothesis (the PM's committed cause) is the primary CTA.
+  const anchorReady = h.anchored;
   return (
-    <div className="iv-vh-detail">
+    <div className="fade-in">
       {/* back nav */}
-      <button type="button" className="iv-vh-back" onClick={onBack}>
-        <Ic k="back" size={15} /> All hypotheses
-      </button>
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="chevLeft"
+        onClick={onBack}
+        style={{ marginBottom: 14, paddingLeft: 6 }}
+      >
+        All hypotheses
+      </Button>
 
-      <div className="iv-vh-det-grid">
+      <div className="detail-grid">
         {/* ── LEFT main ── */}
-        <div className="iv-vh-det-main">
+        <div className="col" style={{ gap: 0 }}>
           {/* hypothesis header */}
-          <div className="iv-vh-det-hdr">
-            <div className="iv-vh-det-chips">
-              <span className="iv-vh-det-id">{h.human_id || h.id}</span>
-              <span
-                className="iv-vh-det-status"
-                style={{
-                  color: statusBadge.color,
-                  borderColor: `${statusBadge.color}55`,
-                  background: `${statusBadge.color}14`,
-                }}
+          <div className="detail-hero">
+            <div className="row gap2 wrap" style={{ marginBottom: 11 }}>
+              <Chip mono className="ent-chip">
+                {h.human_id || h.id}
+              </Chip>
+              <Chip
+                mono
+                style={{ color: statusBadge.color, borderColor: statusBadge.color }}
               >
-                <span
-                  className="iv-vh-det-sdot"
-                  style={{ background: statusBadge.color }}
-                />
+                <span className="dot" style={{ background: statusBadge.color }} />
                 {statusBadge.label.toUpperCase()}
-              </span>
+              </Chip>
               {h.anchored && (
-                <span className="iv-vh-det-anchored">
+                <Chip accent mono>
                   <Ic k="anchor" size={11} /> ANCHORED
-                </span>
+                </Chip>
               )}
-              {h.origin === "investigation" && (
-                <span className="iv-vh-det-origin">FROM INVESTIGATION</span>
-              )}
+              {h.origin === "investigation" && <Chip mono>FROM INVESTIGATION</Chip>}
             </div>
-            <h2 className="iv-vh-det-title">{h.statement}</h2>
+            <h2 style={{ fontSize: 23, lineHeight: 1.3 }}>{h.statement}</h2>
           </div>
 
-          {/* PROPOSED MECHANISM — shown when h.mechanism is available */}
-          {mechanismSteps && mechanismSteps.length > 1 && (
-            <div className="iv-vh-section iv-vh-mechanism">
-              <div className="iv-vh-sec-lbl">PROPOSED MECHANISM</div>
-              <div className="iv-vh-mech-chain">
-                {mechanismSteps.map((step, i) => (
-                  <span key={i} className="iv-vh-mech-step">
-                    <span className="iv-vh-mech-chip">{step}</span>
-                    {i < mechanismSteps.length - 1 && (
-                      <span className="iv-vh-mech-arrow" aria-hidden="true">
-                        →
-                      </span>
-                    )}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* CAUSAL CHAIN — investigation reasoning */}
-          <CausalChainSection
-            steps={h.causal_chain}
-            fallback={h.rationale || h.investigation_relates}
-          />
-
-          {/* EVIDENCE — one collapsible block, Pre-/Post-initiative each with a Supporting/Counter toggle
-              over a flat row list (replaces the old stacked-card design to match the target UI). */}
-          <EvidenceBlock h={h} iid={iid} />
-
-          {/* LIVE CORRELATIONS — post-create signals */}
-          <div className="iv-vh-section">
-            <div className="iv-vh-sec-lbl">LIVE CORRELATIONS</div>
-            <p className="iv-vh-sec-muted iv-vh-sec-muted--tight">
-              Chat messages, meeting transcripts, and tagged pages scored after
-              this initiative was created.
-            </p>
-            <div className="iv-vh-sec-count">
-              {supporting.length} proposed solution
-              {supporting.length !== 1 ? "s" : ""}
-            </div>
-            {supporting.length === 0 ? (
-              <p className="iv-vh-sec-muted">
-                No live signals are linked yet. Tag chat or attach transcripts —
-                as they score they appear here with attached evidence.
-              </p>
-            ) : (
-              <div className="iv-vh-cors">
-                {supporting.map((item) => (
-                  <CorCard
-                    key={item.id}
-                    sig={item}
-                    open={openCorId === item.id}
-                    onToggle={() =>
-                      setOpenCorId(openCorId === item.id ? null : item.id)
-                    }
-                    onUnlink={() => unlink(item)}
-                    unlinking={unlinking === item.id}
-                    iid={iid}
-                    sharedCount={sharedHypCount(item.id, hyps, corsById)}
-                  />
-                ))}
-              </div>
-            )}
-            {cors.length > 0 && (
-              <p className="iv-vh-shared-note">
-                A live signal can back more than one hypothesis — those are
-                tagged <b>SHARED</b>. Unlinking recomputes confidence.
-              </p>
-            )}
-          </div>
-
-          {/* LIVE COUNTER-SIGNALS */}
-          {counter.length > 0 && (
-            <div className="iv-vh-section">
-              <div className="iv-vh-sec-lbl">LIVE COUNTER-SIGNALS</div>
-              <div className="iv-vh-sec-count">
-                {counter.length} signal{counter.length !== 1 ? "s" : ""}
-              </div>
-              <div className="iv-vh-cors">
-                {counter.map((item) => (
-                  <CorCard
-                    key={item.id}
-                    sig={item}
-                    open={openCorId === item.id}
-                    onToggle={() =>
-                      setOpenCorId(openCorId === item.id ? null : item.id)
-                    }
-                    onUnlink={() => unlink(item)}
-                    unlinking={unlinking === item.id}
-                    iid={iid}
-                    sharedCount={sharedHypCount(item.id, hyps, corsById)}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* SOLUTION ALIGNMENT */}
-          {(h.solution_clusters || []).length > 0 && (
-            <div className="iv-vh-section">
-              <div className="iv-vh-sec-lbl">SOLUTION CLUSTERS (LIVE)</div>
-              <div className="iv-vh-sec-count">
-                {h.solution_clusters.length} cluster
-                {h.solution_clusters.length !== 1 ? "s" : ""} from live signals
-              </div>
-              <div className="iv-vh-sols">
-                {h.solution_clusters.map((sc) => (
-                  <div key={sc.cluster_id} className="iv-vh-sol">
-                    <span className="iv-vh-sol-stmt">{sc.statement}</span>
-                    <div className="iv-vh-sol-foot">
-                      {sc.count > 0 && (
-                        <span className="iv-vh-sol-meta">
-                          EFFORT M · {sc.count} SIGNAL
-                          {sc.count !== 1 ? "S" : ""}
+          <div className="block-card">
+            {/* PROPOSED MECHANISM — shown when h.mechanism is available */}
+            {mechanismSteps && mechanismSteps.length > 1 && (
+              <div className="block--box">
+                <div className="block__head">
+                  <span className="eyebrow">PROPOSED MECHANISM</span>
+                </div>
+                <div className="chain">
+                  {mechanismSteps.map((step, i) => (
+                    <span key={i} className="row" style={{ alignItems: "center", gap: 2 }}>
+                      {i > 0 && (
+                        <span className="chain__arrow" aria-hidden="true">
+                          <Icon name="arrowR" size={13} />
                         </span>
                       )}
-                      <span
-                        className={`iv-vh-sol-verdict${sc.is_new ? " is-new" : ""}`}
-                      >
-                        <span className="iv-vh-sol-dot" />{" "}
-                        {sc.is_new ? "creates new" : "aligns"}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                      <span className="chain__node">{step}</span>
+                    </span>
+                  ))}
+                </div>
               </div>
+            )}
+
+            {/* CAUSAL CHAIN — investigation reasoning */}
+            <CausalChainSection
+              steps={h.causal_chain}
+              fallback={h.rationale || h.investigation_relates}
+            />
+
+            {/* EVIDENCE — one collapsible block, Pre-/Post-initiative each with a
+                Supporting/Counter toggle over a flat row list. */}
+            <EvidenceBlock h={h} iid={iid} />
+
+            {/* LIVE CORRELATIONS — post-create signals */}
+            <div className="block--box">
+              <div className="block__head">
+                <span className="eyebrow">LIVE CORRELATIONS</span>
+              </div>
+              <p
+                className="faint"
+                style={{ fontSize: "var(--t-xs)", margin: "-4px 0 10px", lineHeight: 1.5 }}
+              >
+                Chat messages, meeting transcripts, and tagged pages scored after this initiative
+                was created.
+              </p>
+              <div className="metric__label" style={{ marginBottom: 10 }}>
+                {supporting.length} proposed solution
+                {supporting.length !== 1 ? "s" : ""}
+              </div>
+              {supporting.length === 0 ? (
+                <p className="faint" style={{ fontSize: "var(--t-xs)", lineHeight: 1.5 }}>
+                  No live signals are linked yet. Tag chat or attach transcripts — as they score
+                  they appear here with attached evidence.
+                </p>
+              ) : (
+                <div className="col gap2">
+                  {supporting.map((item) => (
+                    <CorCard
+                      key={item.id}
+                      sig={item}
+                      open={openCorId === item.id}
+                      onToggle={() =>
+                        setOpenCorId(openCorId === item.id ? null : item.id)
+                      }
+                      onUnlink={() => unlink(item)}
+                      unlinking={unlinking === item.id}
+                      iid={iid}
+                      sharedCount={sharedHypCount(item.id, hyps, corsById)}
+                    />
+                  ))}
+                </div>
+              )}
+              {cors.length > 0 && (
+                <p className="ev-note" style={{ marginTop: 12 }}>
+                  A live signal can back more than one hypothesis — those are tagged{" "}
+                  <b className="strong">SHARED</b>. Unlinking recomputes confidence.
+                </p>
+              )}
             </div>
-          )}
+
+            {/* LIVE COUNTER-SIGNALS */}
+            {counter.length > 0 && (
+              <div className="block--box">
+                <div className="block__head">
+                  <span className="eyebrow">LIVE COUNTER-SIGNALS</span>
+                </div>
+                <div className="metric__label" style={{ marginBottom: 10 }}>
+                  {counter.length} signal{counter.length !== 1 ? "s" : ""}
+                </div>
+                <div className="col gap2">
+                  {counter.map((item) => (
+                    <CorCard
+                      key={item.id}
+                      sig={item}
+                      open={openCorId === item.id}
+                      onToggle={() =>
+                        setOpenCorId(openCorId === item.id ? null : item.id)
+                      }
+                      onUnlink={() => unlink(item)}
+                      unlinking={unlinking === item.id}
+                      iid={iid}
+                      sharedCount={sharedHypCount(item.id, hyps, corsById)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* SOLUTION ALIGNMENT — solution/task clusters aligned to this hypothesis */}
+            {(h.solution_clusters || []).length > 0 && (
+              <div className="block--box">
+                <div className="block__head">
+                  <span className="eyebrow">SOLUTION CLUSTERS (LIVE)</span>
+                </div>
+                <div className="metric__label" style={{ marginBottom: 10 }}>
+                  {h.solution_clusters.length} cluster
+                  {h.solution_clusters.length !== 1 ? "s" : ""} from live signals
+                </div>
+                <div className="col gap2">
+                  {h.solution_clusters.map((sc) => (
+                    <div key={sc.cluster_id} className="hcard">
+                      <div className="row between gap2">
+                        <span className="hcard__t" style={{ fontSize: "var(--t-sm)" }}>
+                          {sc.statement}
+                        </span>
+                        <span className="status">
+                          <span className={`dot${sc.is_new ? " dot--accent" : " dot--success"}`} />
+                          {sc.is_new ? "creates new" : "aligns"}
+                        </span>
+                      </div>
+                      {sc.count > 0 && (
+                        <div className="metric__label">
+                          EFFORT M · {sc.count} SIGNAL{sc.count !== 1 ? "S" : ""}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* ── RIGHT rail ── */}
-        <aside className="iv-vh-det-rail">
+        <DrailCard>
           {/* confidence gauge */}
-          <div className="iv-vh-rail-card">
+          <DrailSection>
             <ConfGauge
               value={rScore}
               color={band}
@@ -1420,59 +1470,64 @@ function HypDetail({
               boost={h.confidence_boost}
               threshold={threshold}
             />
-          </div>
+          </DrailSection>
 
           {/* confidence factors */}
           {factors.length > 0 && (
-            <div className="iv-vh-rail-card">
-              <div className="iv-vh-rail-lbl">CONFIDENCE FACTORS</div>
-              <div className="iv-vh-facs">
+            <DrailSection>
+              <span className="eyebrow">CONFIDENCE FACTORS</span>
+              <div>
                 {factors.map((f, i) => (
-                  <FactorBar
-                    key={i}
-                    label={f.label}
-                    score={f.score}
-                    max={f.max}
-                  />
+                  <FactorBar key={i} label={f.label} score={f.score} max={f.max} />
                 ))}
               </div>
-            </div>
+            </DrailSection>
           )}
 
           {/* evidence stats 2×2 grid */}
-          <div className="iv-vh-rail-card">
-            <div className="iv-vh-rail-lbl">EVIDENCE</div>
-            <div className="iv-vh-evgrid">
-              <div className="iv-vh-evstat">
-                <span className="iv-vh-evstat-l">INVEST · SUPPORT</span>
-                <span className="iv-vh-evstat-v">{invSup}</span>
+          <DrailSection>
+            <span className="eyebrow">EVIDENCE</span>
+            <div className="statgrid">
+              <div className="col gap1">
+                <span className="metric__label">INVEST · SUPPORT</span>
+                <span className="metric__value" style={{ fontSize: 23 }}>
+                  {invSup}
+                </span>
               </div>
-              <div className="iv-vh-evstat">
-                <span className="iv-vh-evstat-l">INVEST · AGAINST</span>
-                <span className="iv-vh-evstat-v">{invCtr}</span>
+              <div className="col gap1">
+                <span className="metric__label">INVEST · AGAINST</span>
+                <span className="metric__value" style={{ fontSize: 23 }}>
+                  {invCtr}
+                </span>
               </div>
-              <div className="iv-vh-evstat">
-                <span className="iv-vh-evstat-l">LIVE · SUPPORT</span>
-                <span className="iv-vh-evstat-v">{supporting.length}</span>
+              <div className="col gap1">
+                <span className="metric__label">LIVE · SUPPORT</span>
+                <span className="metric__value" style={{ fontSize: 23 }}>
+                  {supporting.length}
+                </span>
               </div>
-              <div className="iv-vh-evstat">
-                <span className="iv-vh-evstat-l">LIVE · AGAINST</span>
-                <span className="iv-vh-evstat-v">{counter.length}</span>
+              <div className="col gap1">
+                <span className="metric__label">LIVE · AGAINST</span>
+                <span className="metric__value" style={{ fontSize: 23 }}>
+                  {counter.length}
+                </span>
               </div>
             </div>
-          </div>
+          </DrailSection>
 
-          {/* anchor button */}
-          <button
-            type="button"
-            className={`iv-vh-anchor-btn${h.anchored ? " on" : ""}`}
+          {/* anchor button — accent when anchored (the one committed CTA) */}
+          <Button
+            variant={anchorReady ? "accent" : "primary"}
+            size="lg"
+            pill
+            icon={h.anchored ? "check" : "target"}
             onClick={toggleAnchor}
             disabled={anchorBusy}
+            style={{ width: "100%", justifyContent: "center" }}
           >
-            <Ic k={h.anchored ? "check" : "anchor"} size={15} />
             {anchorBusy ? "…" : h.anchored ? "Anchored" : "Anchor hypothesis"}
-          </button>
-        </aside>
+          </Button>
+        </DrailCard>
       </div>
     </div>
   );
@@ -1525,20 +1580,20 @@ export default function HypothesesView({ iid, data }) {
 
   if (err) {
     return (
-      <div className="iv-hyp">
-        <div className="iv-hyp-error" role="alert">
+      <div className="atmos-ui iv-hyp">
+        <EmptyState icon="help" title="Could not load hypotheses">
           {err}
-        </div>
+        </EmptyState>
       </div>
     );
   }
 
   if (!hypsData || !evidData) {
     return (
-      <div className="iv-hyp">
-        <div className="iv-hyp-intro iv-hyp-intro--skel" />
+      <div className="atmos-ui iv-hyp">
+        <Skeleton height={28} width="40%" style={{ marginBottom: 16 }} />
         {[...Array(3)].map((_, i) => (
-          <div key={i} className="iv-hyp-skel" />
+          <Skeleton key={i} height={64} style={{ marginBottom: 10 }} />
         ))}
       </div>
     );
@@ -1553,24 +1608,26 @@ export default function HypothesesView({ iid, data }) {
     const currentH = hyps.find((h) => h.id === hypDetail.id) || hypDetail;
     const cors = corsById[currentH.human_id] || corsById[currentH.id] || [];
     return (
-      <HypDetail
-        h={currentH}
-        hyps={hyps}
-        cors={cors}
-        corsById={corsById}
-        validate={validate}
-        intro={intro}
-        iid={iid}
-        onBack={() => setHypDetail(null)}
-        onHypsUpdate={(fresh) => {
-          if (fresh && fresh.hypotheses) setHypsData(fresh);
-        }}
-      />
+      <div className="atmos-ui iv-hyp">
+        <HypDetail
+          h={currentH}
+          hyps={hyps}
+          cors={cors}
+          corsById={corsById}
+          validate={validate}
+          intro={intro}
+          iid={iid}
+          onBack={() => setHypDetail(null)}
+          onHypsUpdate={(fresh) => {
+            if (fresh && fresh.hypotheses) setHypsData(fresh);
+          }}
+        />
+      </div>
     );
   }
 
   return (
-    <>
+    <div className="atmos-ui iv-hyp">
       <HypList
         hyps={hyps}
         corsById={corsById}
@@ -1586,6 +1643,6 @@ export default function HypothesesView({ iid, data }) {
           }
         }}
       />
-    </>
+    </div>
   );
 }

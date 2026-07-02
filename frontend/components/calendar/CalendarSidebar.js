@@ -8,6 +8,7 @@ import MiniMonth from './MiniMonth';
 import MeetWith from './MeetWith';
 import InlineScheduler from './InlineScheduler';
 import ProposalPanel from './ProposalPanel';
+import { Button, IconButton } from '@/components/atmos-ui';
 
 function CreateMenu({ onCreate }) {
   const [open, setOpen] = useState(false);
@@ -18,20 +19,15 @@ function CreateMenu({ onCreate }) {
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, [open]);
   return (
-    <div className="cal-create-wrap" ref={ref}>
-      <button type="button" className="cal-create cal-create--full" onClick={() => onCreate('event')}>
-        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M9 4v10M4 9h10" /></svg>
-        Create
-      </button>
-      <button type="button" className="cal-create-caret" onClick={() => setOpen((o) => !o)} aria-label="Create options">
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 6l4 4 4-4" /></svg>
-      </button>
+    <div className="cal-create-wrap" ref={ref} style={{ display: 'flex', alignItems: 'center', gap: 'var(--s1)' }}>
+      <Button variant="primary" pill icon="plus" onClick={() => onCreate('event')} style={{ flex: 1, justifyContent: 'center' }}>Create</Button>
+      <IconButton variant="primary" size="md" icon="chevDown" onClick={() => setOpen((o) => !o)} aria-label="Create options" />
       {open ? (
         <div className="cal-pop cal-create-menu" role="menu">
-          <button type="button" onClick={() => { onCreate('event'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#1a73e8' }} />Event</button>
-          <button type="button" onClick={() => { onCreate('meeting'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#039be5' }} />Video meeting</button>
-          <button type="button" onClick={() => { onCreate('focus'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#8e24aa' }} />Focus time</button>
-          <button type="button" onClick={() => { onCreate('ooo'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#d50000' }} />Out of office</button>
+          <button type="button" onClick={() => { onCreate('event'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#3b6390' }} />Event</button>
+          <button type="button" onClick={() => { onCreate('meeting'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#2f6f86' }} />Video meeting</button>
+          <button type="button" onClick={() => { onCreate('focus'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#6f5388' }} />Focus time</button>
+          <button type="button" onClick={() => { onCreate('ooo'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#a8443a' }} />Out of office</button>
         </div>
       ) : null}
     </div>

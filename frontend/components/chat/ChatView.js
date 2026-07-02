@@ -9,6 +9,11 @@ import { fmtTokens } from '@/lib/chatMeta';
 import { extractFile, fileKind, shortFileName } from '@/lib/chatFiles';
 import { RjrTimeline, RjrDetails } from '@/components/Investigation';
 import { VizPanel } from '@/components/InvestigationViz';
+// atmos-ui — re-skin presentation onto the shared design system (Path A: data/logic UNCHANGED,
+// only markup + which components render). The whole view is scoped under `.atmos-ui` (see the root
+// <main> below), and discrete presentational surfaces (avatar, file badges, icon buttons, primary
+// CTA, empty-state, eyebrows, mono instruments) compose from atmos-ui.
+import { Avatar, FileBadge, Icon, EmptyState, BrandLogo } from '@/components/atmos-ui';
 
 function fmtThought(ms) {
   const s = Math.max(1, Math.round((ms || 0) / 1000));
@@ -1111,9 +1116,10 @@ function FileCard({ f, onRemove }) {
         : f.tokens ? ` · ${fmtTokens(f.tokens)} tokens` : ''}${f.truncated ? ' · truncated to fit' : ''}`}>
       {onRemove ? (
         <button type="button" className="cw-fcard-x" onClick={onRemove} aria-label="Remove file">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          <Icon name="x" size={13} />
         </button>
       ) : null}
+      <FileBadge ext={(f.name || '').split('.').pop()} size={26} className="cw-fcard-badgeicon" />
       <div className="cw-fcard-name">{shortFileName(f.name)}</div>
       <div className="cw-fcard-foot">
         {status === 'extracting' ? (
@@ -1501,15 +1507,12 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   );
 
   return (
-    <main className={`cw-main${home ? ' cw-main--home' : ''}`}>
+    <main className={`atmos-ui cw-main${home ? ' cw-main--home' : ''}`}>
       <div className="cw-topbar">
         <div className="cw-topbar-left">
           {panelCollapsed && (
             <button className="cw-iconbtn" onClick={onTogglePanel} title="Show chats" aria-label="Show chats">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M9 4v16" />
-              </svg>
+              <Icon name="collapse" size={19} />
             </button>
           )}
           <span className="cw-title">{thread?.title || 'New chat'}</span>
@@ -1517,16 +1520,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         <div className="cw-topbar-right">
           {/* the sidebar collapse button now lives in the chat panel's top bar (Claude-style) */}
           <button className="cw-iconbtn" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
-            {theme === 'dark' ? (
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-                <circle cx="9" cy="9" r="3.5" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M3.7 14.3l1.4-1.4M12.9 5.1l1.4-1.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-                <path d="M15 10.3A6.5 6.5 0 1 1 7.7 3a5 5 0 0 0 7.3 7.3z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-              </svg>
-            )}
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
           </button>
         </div>
       </div>
@@ -1544,7 +1538,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                 built from STARTERS. They slide+fade away while typing and animate back when cleared;
                 hidden ones are non-interactive. Click prefills the composer. */}
             <div className={`cw-suggest${(draft.trim() || sent) ? ' cw-suggest--hidden' : ''}`} aria-hidden={!!(draft.trim() || sent)}>
-              <div className="cw-suggest-eyebrow">Start with</div>
+              <div className="cw-suggest-eyebrow eyebrow">Start with</div>
               <div className="cw-suggest-grid">
                 {STARTERS.map((s, i) => (
                   <button key={s.label} type="button" className="cw-starter" style={{ transitionDelay: `${i * 45}ms` }}
@@ -1557,12 +1551,11 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                     <span className="cw-starter-body">
                       <span className="cw-starter-top">
                         <span className="cw-starter-label">{s.label}</span>
-                        <span className="cw-starter-tag">{s.tag}</span>
+                        <span className="cw-starter-tag mono">{s.tag}</span>
                       </span>
                       <span className="cw-starter-desc">{s.desc}</span>
                     </span>
-                    <svg className="cw-starter-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                      strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8h8.5M8 4.5 11.5 8 8 11.5" /></svg>
+                    <Icon name="arrowR" size={16} className="cw-starter-arrow" aria-hidden="true" />
                   </button>
                 ))}
               </div>

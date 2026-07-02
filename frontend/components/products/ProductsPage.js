@@ -26,8 +26,16 @@ import { listInitiatives } from '@/lib/initiativesApi';
 import { teamApi } from '@/lib/teamApi';
 import './products.css';
 import { confirmDialog } from '@/lib/notify';
-import Dropdown from '@/components/ui/Dropdown';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+// atmos-ui — re-skin onto the shared Atmosphor design system (Path A: data/state/handlers
+// UNCHANGED, presentation swapped). Adopts app3's Products design language: `.phead` header,
+// `.ptile`/`.ptile-grid` catalog tiles, `.kpis`, `.ini-tbl` initiatives table, `.subnav`
+// catalog rail, `.tabs`, `.pset-nav`/`.set-sec` settings, atmos Button/Select/Modal.
+import {
+  Button, IconButton, Select, Field, Input, Textarea, Search,
+  SubnavShell, SubnavGroup, SubItem, Tabs, Breadcrumb,
+  EmptyState, Skeleton, Icon,
+} from '@/components/atmos-ui';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — order = the ladder.
 const INITIATIVE_STAGE = {
@@ -96,9 +104,14 @@ function Avatar({ name, avatar, size = 24 }) {
   return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name} style={{ borderRadius: '50%' }} />;
 }
 
+// Health = a neutral status marker with a state dot (success = healthy, warn = at-risk).
 function HealthChip({ product }) {
-  const h = healthOf(product);
-  return <span className="pr-health"><span className="pr-health-dot" style={{ background: h.color }} />{h.label}</span>;
+  const isHealthy = (product.health || 'healthy') === 'healthy';
+  return (
+    <span className="status" style={{ flex: 'none' }}>
+      <span className={`dot dot--${isHealthy ? 'success' : 'warn'}`} />{healthOf(product).label}
+    </span>
+  );
 }
 
 /* ── Generative tile art — deterministic isometric black-&-orange illustrations that mirror the
@@ -313,102 +326,75 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
     catch (e) { setProducts(prev); setError(e.message || 'Could not delete the product'); }
   }
 
-  // ── Middle catalog rail (Health filters + Owners) ──
+  // ── Contextual catalog rail (Health filters + Owners) — atmos Subnav ──
   const rail = (
-    <aside className="pr-rail">
-      <div className="pr-rail-head">
-        <div className="pr-rail-eyebrow">Catalog</div>
-        <div className="pr-rail-titlerow">
-          <span className="pr-rail-title">Products</span>
-          <button className="pr-rail-add" onClick={() => setModal(true)} aria-label="New product">
-            <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
-          </button>
-        </div>
-      </div>
-      <div className="pr-rail-scroll">
-        <div className="pr-rail-group">
-          <div className="pr-rail-glabel">Health</div>
-          <button className={`pr-rail-item${isActive('all') ? ' pr-rail-item--active' : ''}`} onClick={() => { setFilter({ type: 'all' }); setSel(null); }}>
-            <svg className="ic" aria-hidden="true"><use href="#i-grid" /></svg>
-            <span className="pr-rail-lbl">All products</span>
-            <span className="pr-rail-count">{(products || []).length}</span>
-          </button>
-          <button className={`pr-rail-item pr-rail-ico--green${isActive('health', 'healthy') ? ' pr-rail-item--active' : ''}`} onClick={() => { setFilter({ type: 'health', value: 'healthy' }); setSel(null); }}>
-            <svg className="ic" aria-hidden="true"><use href="#i-check" /></svg>
-            <span className="pr-rail-lbl">Healthy</span>
-            <span className="pr-rail-count">{healthyCount}</span>
-          </button>
-          <button className={`pr-rail-item pr-rail-ico--orange${isActive('health', 'at_risk') ? ' pr-rail-item--active' : ''}`} onClick={() => { setFilter({ type: 'health', value: 'at_risk' }); setSel(null); }}>
-            <svg className="ic" aria-hidden="true"><use href="#i-flag" /></svg>
-            <span className="pr-rail-lbl">At risk</span>
-            <span className="pr-rail-count">{atRiskCount}</span>
-          </button>
-        </div>
-        {owners.length > 0 && (
-          <div className="pr-rail-group">
-            <div className="pr-rail-glabel">Owners</div>
-            {owners.map((o) => (
-              <button key={o.name} className={`pr-rail-item${isActive('owner', o.name) ? ' pr-rail-item--active' : ''}`} onClick={() => { setFilter({ type: 'owner', value: o.name }); setSel(null); }}>
-                <span className="pr-rail-avatar"><Avatar name={o.name} avatar={o.avatar} size={18} /></span>
-                <span className="pr-rail-lbl">{o.name}</span>
-                <span className="pr-rail-count">{o.count}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </aside>
+    <SubnavShell
+      sub="Catalog"
+      title="Products"
+      actions={<IconButton variant="ghost" size="sm" icon="plus" title="New product" onClick={() => setModal(true)} />}
+    >
+      <SubnavGroup>Health</SubnavGroup>
+      <SubItem
+        icon="grid" label="All products" badge={(products || []).length}
+        active={isActive('all')} style={{ cursor: 'pointer' }}
+        onClick={() => { setFilter({ type: 'all' }); setSel(null); }}
+      />
+      <SubItem
+        icon="check" label="Healthy" badge={healthyCount}
+        active={isActive('health', 'healthy')} style={{ cursor: 'pointer' }}
+        onClick={() => { setFilter({ type: 'health', value: 'healthy' }); setSel(null); }}
+      />
+      <SubItem
+        icon="flag" label="At risk" badge={atRiskCount}
+        active={isActive('health', 'at_risk')} style={{ cursor: 'pointer' }}
+        onClick={() => { setFilter({ type: 'health', value: 'at_risk' }); setSel(null); }}
+      />
+      {owners.length > 0 && (
+        <>
+          <SubnavGroup>Owners</SubnavGroup>
+          {owners.map((o) => (
+            <SubItem
+              key={o.name} avatar={o.name} label={o.name} badge={o.count}
+              active={isActive('owner', o.name)} style={{ cursor: 'pointer' }}
+              onClick={() => { setFilter({ type: 'owner', value: o.name }); setSel(null); }}
+            />
+          ))}
+        </>
+      )}
+    </SubnavShell>
   );
 
-  // ── Command bar (breadcrumb + search + quick-add + bell + zoom + theme) ──
+  // ── Command bar (breadcrumb + search + quick-add + bell + theme) — atmos topbar ──
+  const backToGrid = () => { setSel(null); setTab('overview'); };
+  const crumbItems = selected
+    ? [
+        { label: workspaceName || 'Workspace', onClick: (e) => { e.preventDefault(); backToGrid(); } },
+        { label: 'Products', onClick: (e) => { e.preventDefault(); backToGrid(); } },
+        { label: selected.name },
+      ]
+    : [{ label: workspaceName || 'Workspace' }, { label: 'Products' }];
   const topbar = (
-    <header className="pr-topbar">
-      <div className="pr-crumb">
-        {selected ? (
-          <>
-            <button className="pr-crumb-link" onClick={() => { setSel(null); setTab('overview'); }}>{workspaceName || 'Workspace'}</button>
-            <svg className="ic" aria-hidden="true"><use href="#i-chev-right" /></svg>
-            <button className="pr-crumb-link" onClick={() => { setSel(null); setTab('overview'); }}>Products</button>
-            <svg className="ic" aria-hidden="true"><use href="#i-chev-right" /></svg>
-            <span className="pr-crumb-cur">{selected.name}</span>
-          </>
-        ) : (
-          <>
-            <span className="pr-crumb-ws">{workspaceName || 'Workspace'}</span>
-            <svg className="ic" aria-hidden="true"><use href="#i-chev-right" /></svg>
-            <span className="pr-crumb-cur">Products</span>
-          </>
-        )}
-      </div>
-      <div className="pr-topactions">
-        <div className="pr-topsearch">
-          <svg className="ic" aria-hidden="true"><use href="#i-search" /></svg>
-          <input type="text" placeholder="Search or jump to…" aria-label="Search or jump to" />
-          <span className="pr-kbd">⌘K</span>
-        </div>
-        <button className="pr-topbtn" type="button" aria-label="Quick add" onClick={() => setModal(true)}>
-          <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
-        </button>
-        <button className="pr-topbtn" type="button" aria-label="Notifications">
-          <svg className="ic" aria-hidden="true"><use href="#i-bell" /></svg>
-        </button>
-        <span className="pr-zoom">100%</span>
-        <button className="pr-topbtn" type="button" aria-label="Toggle theme" onClick={onToggleTheme}>
-          <svg className="ic" aria-hidden="true"><use href={theme === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
-        </button>
-      </div>
+    <header className="topbar">
+      <Breadcrumb items={crumbItems} />
+      <span className="topbar__spacer" />
+      <Search placeholder="Search or jump to…" aria-label="Search or jump to" style={{ width: 220 }} />
+      <IconButton variant="ghost" size="sm" icon="plus" title="Quick add" onClick={() => setModal(true)} />
+      <IconButton variant="ghost" size="sm" icon="bell" title="Notifications" />
+      <IconButton variant="ghost" size="sm" icon={theme === 'dark' ? 'sun' : 'moon'} title="Toggle theme" onClick={onToggleTheme} />
     </header>
   );
 
   return (
-    <div className="pr-shell">
+    <div className="atmos-ui pr-shell">
       {rail}
       <div className="pr-main">
         {topbar}
         <div className="pr-scroll">
-          <div className="pr-scroll-inner">
+          <div className="pr-scroll-inner view__pad view__pad--wide">
             {!products ? (
-              <div className="pr-grid">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="pr-tile pr-tile--skel"><div className="pr-art" /></div>)}</div>
+              <div className="ptile-grid">{[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="ptile"><div className="ptile__art"><Skeleton height="100%" style={{ borderRadius: 0 }} /></div><div className="ptile__body"><Skeleton width="60%" /><Skeleton width="40%" /></div></div>
+              ))}</div>
             ) : selected ? (
               <ProductDetail
                 product={selected}
@@ -426,60 +412,56 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
               />
             ) : (
               <>
-                <div className="pr-phead">
-                  <div className="pr-phead-text">
-                    <div className="pr-eyebrow">Catalog</div>
-                    <h1 className="pr-h1">Products</h1>
-                    <div className="pr-psub">
-                      <span className="pr-num">{products.length}</span><span>product{products.length === 1 ? '' : 's'}</span>
+                <div className="phead">
+                  <div className="phead__title">
+                    <div className="eyebrow">CATALOG</div>
+                    <h1>Products</h1>
+                    <div className="phead__sub">
+                      <span className="num">{products.length}</span><span>product{products.length === 1 ? '' : 's'}</span>
                       <span>·</span><span>{(inits || []).length} active initiative{(inits || []).length === 1 ? '' : 's'}</span>
                     </div>
                   </div>
-                  <button className="pr-btn pr-btn--primary" onClick={() => setModal(true)}>
-                    <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> New product
-                  </button>
+                  <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>New product</Button>
                 </div>
                 {error && <div className="pr-error" role="alert">{error}</div>}
                 {products.length === 0 ? (
-                  <div className="pr-blank">
-                    <div className="pr-blank-icon"><svg className="ic" aria-hidden="true"><use href="#i-grid" /></svg></div>
-                    <h2 className="pr-blank-title">No products yet</h2>
-                    <p className="pr-blank-sub">Add your first product — everything you investigate and ship orbits it.</p>
-                    <button className="pr-btn pr-btn--primary" onClick={() => setModal(true)}>
-                      <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> Add product
-                    </button>
-                  </div>
+                  <EmptyState icon="grid" title="No products yet">
+                    <p style={{ marginBottom: 14 }}>Add your first product — everything you investigate and ship orbits it.</p>
+                    <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>Add product</Button>
+                  </EmptyState>
                 ) : shown.length === 0 ? (
-                  <div className="pr-blank">
-                    <div className="pr-blank-icon"><svg className="ic" aria-hidden="true"><use href="#i-filter" /></svg></div>
-                    <h2 className="pr-blank-title">Nothing here</h2>
-                    <p className="pr-blank-sub">No products match this filter.</p>
-                    <button className="pr-btn" onClick={() => setFilter({ type: 'all' })}>Clear filter</button>
-                  </div>
+                  <EmptyState icon="filter" title="Nothing here">
+                    <p style={{ marginBottom: 14 }}>No products match this filter.</p>
+                    <Button onClick={() => setFilter({ type: 'all' })}>Clear filter</Button>
+                  </EmptyState>
                 ) : (
-                  <div className="pr-grid">
+                  <div className="ptile-grid">
                     {shown.map((p) => {
                       const st = statsById[p.id] || { items: [], sig: 0, avg: 0 };
                       return (
-                        <button key={p.id} className="pr-tile" onClick={() => { setSel(p.id); setTab('overview'); }}>
-                          <ProductArt product={p} kind={artKindById[p.id]} />
-                          <div className="pr-tile-body">
-                            <div className="pr-tile-top">
-                              <span className="pr-tile-name">{p.name}</span>
+                        <div key={p.id} className="ptile" role="button" tabIndex={0}
+                          onClick={() => { setSel(p.id); setTab('overview'); }}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSel(p.id); setTab('overview'); } }}>
+                          <div className="ptile__art"><ProductArt product={p} kind={artKindById[p.id]} /></div>
+                          <div className="ptile__body">
+                            <div className="ptile__top">
+                              <div className="col gap1" style={{ minWidth: 0 }}>
+                                <span className="ptile__name">{p.name}</span>
+                                <span className="ptile__tag"><span className="ent-code">{codeById[p.id]}</span> · {p.area || 'Product area'}</span>
+                              </div>
                               <HealthChip product={p} />
                             </div>
-                            <div className="pr-tile-tag"><span className="pr-code">{codeById[p.id]}</span> · {p.area || 'Product area'}</div>
-                            <div className="pr-tile-foot">
-                              <span className="pr-tile-owner">
-                                <Avatar name={p.owner || '—'} avatar={(owners.find((o) => o.name === (p.owner || '').trim()) || {}).avatar} size={20} />
-                                <span>{(p.owner || 'Unassigned').split(' ')[0]}</span>
+                            <div className="ptile__foot">
+                              <span className="row gap2">
+                                <Avatar name={p.owner || 'Unassigned'} avatar={(owners.find((o) => o.name === (p.owner || '').trim()) || {}).avatar} size={20} />
+                                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{(p.owner || 'Unassigned').split(' ')[0]}</span>
                               </span>
-                              <span className="pr-tile-stats">
-                                <b>{st.items.length}</b> init · <b>{fmtSig(st.sig)}</b> sig · <b>{st.avg.toFixed(2)}</b>
+                              <span className="ptile__stats">
+                                <b className="strong">{st.items.length}</b> init · <b className="strong">{fmtSig(st.sig)}</b> sig · <b className="strong">{st.avg.toFixed(2)}</b>
                               </span>
                             </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -501,33 +483,27 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
 function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack, onNavigate, onOpenInitiative, onProductUpdated, onDelete }) {
   return (
     <>
-      <button className="pr-back" onClick={onBack}>
-        <svg className="ic" aria-hidden="true"><use href="#i-chev-left" /></svg> All products
-      </button>
-      <div className="pr-phead">
-        <div className="pr-phead-text">
-          <div className="pr-eyebrow">PRODUCT · {code || 'PRD'}</div>
-          <h1 className="pr-h1">{product.name}</h1>
-          <div className="pr-psub">
+      <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} style={{ marginBottom: 14, paddingLeft: 6 }}>All products</Button>
+      <div className="phead">
+        <div className="phead__title">
+          <div className="eyebrow">PRODUCT · {code || 'PRD'}</div>
+          <h1>{product.name}</h1>
+          <div className="phead__sub">
             <HealthChip product={product} />
             <span>·</span>
-            <span className="pr-ownerrow"><Avatar name={product.owner || '—'} size={20} /> owner {product.owner || 'Unassigned'}</span>
+            <span className="row gap2"><Avatar name={product.owner || 'Unassigned'} size={20} /> owner {product.owner || 'Unassigned'}</span>
           </div>
-          {product.description ? <p className="pr-desc">{product.description}</p> : null}
+          {product.description ? <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 8, maxWidth: 560 }}>{product.description}</p> : null}
         </div>
-        <button className="pr-btn pr-btn--primary pr-btn--pill" onClick={() => onNavigate && onNavigate('initiatives')}>
-          <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> New initiative
-        </button>
+        <Button variant="accent" pill icon="plus" onClick={() => onNavigate && onNavigate('initiatives')}>New initiative</Button>
       </div>
 
-      <nav className="pr-tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'overview'} className={`pr-tab${tab === 'overview' ? ' pr-tab--active' : ''}`} onClick={() => onTab('overview')}>
-          Overview
-        </button>
-        <button role="tab" aria-selected={tab === 'settings'} className={`pr-tab${tab === 'settings' ? ' pr-tab--active' : ''}`} onClick={() => onTab('settings')}>
-          <svg className="ic" aria-hidden="true"><use href="#i-sliders" /></svg> Settings
-        </button>
-      </nav>
+      <Tabs
+        className="ptabs"
+        value={tab}
+        onChange={onTab}
+        tabs={[{ value: 'overview', label: 'Overview' }, { value: 'settings', label: 'Settings' }]}
+      />
 
       {tab === 'settings'
         ? <SettingsTab product={product} code={code} team={team} onNavigate={onNavigate} onDelete={onDelete} onProductUpdated={onProductUpdated} />
@@ -537,10 +513,14 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack
 }
 
 /* ── Overview — banner art · 4 KPIs · initiatives table (stage ladder + confidence) ── */
+// atmos `.ladder` — segmented step ladder. Done segments filled ink, the current step accent.
 function Ladder({ idx }) {
   return (
-    <span className="pr-ladder" aria-hidden="true">
-      {STAGE_ORDER.map((s, i) => <span key={s} className={`pr-ladder-seg${i <= idx ? ' on' : ''}`} />)}
+    <span className="ladder" aria-hidden="true">
+      {STAGE_ORDER.map((s, i) => {
+        const cls = i < idx ? 'ladder__seg ladder__seg--done' : i === idx ? 'ladder__seg ladder__seg--current' : 'ladder__seg';
+        return <span key={s} className={cls} />;
+      })}
     </span>
   );
 }
@@ -548,47 +528,55 @@ function Ladder({ idx }) {
 function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
   const list = stats.items;
   return (
-    <div className="pr-ovwrap">
-      <ProductArt product={product} kind={artKind} banner />
-      <div className="pr-kpis">
-        <div className="pr-kpi"><span className="pr-kpi-l">Active initiatives</span><span className="pr-kpi-v">{pad2(list.length)}</span></div>
-        <div className="pr-kpi"><span className="pr-kpi-l">Captured signals</span><span className="pr-kpi-v pr-kpi-v--accent">{fmtSig(stats.sig)}</span></div>
-        <div className="pr-kpi"><span className="pr-kpi-l">Avg confidence</span><span className="pr-kpi-v">{stats.avg.toFixed(2)}</span></div>
-        <div className="pr-kpi"><span className="pr-kpi-l">Decision-ready</span><span className="pr-kpi-v">{pad2(stats.ready)}</span></div>
+    <div>
+      <div className="pdetail-hero">
+        <div className="ptile__art ptile__art--banner"><ProductArt product={product} kind={artKind} banner /></div>
+      </div>
+      <div className="kpis" style={{ margin: '18px 0' }}>
+        <div className="kpi"><span className="kpi__l">Active initiatives</span><span className="kpi__v">{pad2(list.length)}</span></div>
+        <div className="kpi"><span className="kpi__l">Captured signals</span><span className="kpi__v kpi__v--accent">{fmtSig(stats.sig)}</span></div>
+        <div className="kpi"><span className="kpi__l">Avg confidence</span><span className="kpi__v">{stats.avg.toFixed(2)}</span></div>
+        <div className="kpi"><span className="kpi__l">Decision-ready</span><span className="kpi__v">{pad2(stats.ready)}</span></div>
       </div>
 
-      <section className="pr-block">
-        <div className="pr-block-head">
-          <h3 className="pr-block-title">Initiatives</h3>
-          <span className="pr-count">{list.length}</span>
+      <section className="block">
+        <div className="block__head">
+          <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Initiatives</h3>
+          <span className="tab__count">{list.length}</span>
         </div>
         {list.length === 0 ? (
-          <div className="pr-empty">
-            <div className="pr-empty-ic"><svg className="ic" aria-hidden="true"><use href="#i-rocket" /></svg></div>
-            <div className="pr-empty-title">No active initiatives for this product yet</div>
-            <div className="pr-empty-sub">Run an investigation for this product in chat, then “Generate initiative” — it will appear here.</div>
-          </div>
+          <EmptyState icon="rocket" title="No active initiatives for this product yet">
+            Run an investigation for this product in chat, then “Generate initiative” — it will appear here.
+          </EmptyState>
         ) : (
-          <div className="pr-initbl">
-            {list.map((it) => {
-              const stageIdx = Math.max(0, STAGE_ORDER.indexOf(it.stage));
-              const stg = INITIATIVE_STAGE[it.stage] || INITIATIVE_STAGE.discovered;
-              const c = confPct(it);
-              const isProblem = String(it.type || '').toLowerCase() === 'problem';
-              return (
-                <button key={it.id} className="pr-inirow" onClick={() => onOpenInitiative && onOpenInitiative(it.id)}>
-                  <span className="pr-inirow-main">
-                    <span className="pr-inirow-name">{it.name}</span>
-                    <span className="pr-inirow-meta">
-                      <span className="pr-typedot" style={{ background: isProblem ? '#cf5a7a' : '#3b7dd8' }} />
-                      {it.type || 'Initiative'} · {stg.label}
-                    </span>
-                  </span>
-                  <Ladder idx={stageIdx} />
-                  <span className={`pr-conf${c >= 70 ? ' pr-conf--ready' : c < 50 ? ' pr-conf--low' : ''}`}>{(c / 100).toFixed(2)}</span>
-                </button>
-              );
-            })}
+          <div className="ini-box">
+            <table className="ini-tbl">
+              <tbody>
+                {list.map((it) => {
+                  const stageIdx = Math.max(0, STAGE_ORDER.indexOf(it.stage));
+                  const stg = INITIATIVE_STAGE[it.stage] || INITIATIVE_STAGE.discovered;
+                  const c = confPct(it);
+                  const isProblem = String(it.type || '').toLowerCase() === 'problem';
+                  return (
+                    <tr key={it.id} style={{ cursor: 'pointer' }} onClick={() => onOpenInitiative && onOpenInitiative(it.id)}>
+                      <td>
+                        <div className="ini-name">
+                          <span className="ini-name__t">{it.name}</span>
+                          <span className="ini-name__m">
+                            <span className={`dot dot--${isProblem ? 'danger' : 'info'}`} />
+                            {it.type || 'Initiative'} · {stg.label}
+                          </span>
+                        </div>
+                      </td>
+                      <td style={{ width: 110 }}><Ladder idx={stageIdx} /></td>
+                      <td className="td-right" style={{ width: 84 }}>
+                        <span className={`ini-conf__n${c >= 70 ? ' ini-conf__n--ready' : c < 50 ? ' ini-conf__n--low' : ''}`}>{(c / 100).toFixed(2)}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </section>
@@ -596,33 +584,37 @@ function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
   );
 }
 
-/* ── Settings — feature nav (General · Workflows · Signal sources · Members · Danger) + panes ── */
+/* ── Settings — feature nav (General · Signal sources · Members · Danger) + panes ── */
 function PaneHead({ title, sub }) {
-  return <div className="pr-set-head"><h2 className="pr-set-title">{title}</h2>{sub && <p className="pr-set-sub">{sub}</p>}</div>;
+  return <div className="pset-head"><h2>{title}</h2>{sub && <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 4, maxWidth: 580, lineHeight: 1.5 }}>{sub}</p>}</div>;
 }
 
 function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdated }) {
   const [pane, setPane] = useState('general');
   const memberCount = (team ? team.length : 0) + ((product.owner && !(team || []).some((m) => (m.name || '').trim().toLowerCase() === product.owner.trim().toLowerCase())) ? 1 : 0);
   const PANES = [
-    { key: 'general',   label: 'General',        icon: 'i-sliders' },
-    { key: 'sources',   label: 'Signal sources', icon: 'i-bolt',   count: Object.keys(product.integrations || {}).length || undefined },
-    { key: 'members',   label: 'Members',        icon: 'i-users',  count: memberCount || undefined },
-    { key: 'danger',    label: 'Danger zone',    icon: 'i-warn',   danger: true },
+    { value: 'general', label: 'General',        icon: 'settings' },
+    { value: 'sources', label: 'Signal sources', icon: 'bolt',     badge: Object.keys(product.integrations || {}).length || undefined },
+    { value: 'members', label: 'Members',        icon: 'users',    badge: memberCount || undefined },
+    { value: 'danger',  label: 'Danger zone',    icon: 'flag',     danger: true },
   ];
   return (
-    <div className="pr-set">
-      <nav className="pr-set-nav">
-        <div className="pr-set-navgroup">Product settings</div>
+    <div className="psettings">
+      <nav className="pset-nav">
+        <div className="pset-nav__group">Product settings</div>
         {PANES.map((p) => (
-          <button key={p.key} className={`pr-set-item${pane === p.key ? ' pr-set-item--active' : ''}${p.danger ? ' pr-set-item--danger' : ''}`} onClick={() => setPane(p.key)}>
-            <svg className="ic" aria-hidden="true"><use href={`#${p.icon}`} /></svg>
-            <span className="pr-set-item-t">{p.label}</span>
-            {p.count ? <span className="pr-set-item-badge">{p.count}</span> : null}
+          <button
+            key={p.value}
+            className={`pset-item${pane === p.value ? ' pset-item--active' : ''}${p.danger ? ' pset-item--danger' : ''}`}
+            onClick={() => setPane(p.value)}
+          >
+            <Icon name={p.icon} size={16} />
+            <span className="pset-item__t">{p.label}</span>
+            {p.badge != null ? <span className="pset-item__badge">{p.badge}</span> : null}
           </button>
         ))}
       </nav>
-      <div className="pr-set-main">
+      <div className="pset-main">
         {pane === 'general'   && <GeneralPane product={product} code={code} team={team} onProductUpdated={onProductUpdated} />}
         {pane === 'sources'   && <SourcesPane product={product} onNavigate={onNavigate} />}
         {pane === 'members'   && <MembersPane product={product} team={team} onNavigate={onNavigate} />}
@@ -669,44 +661,50 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
   return (
     <div className="pr-set-pane">
       <PaneHead title="General" sub="Identity and ownership for this product. Renaming it updates everywhere it’s referenced." />
-      <div className="pr-set-card">
-        <label className="pr-field"><span className="pr-field-label">Product name</span>
-          <input className="pr-input" value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <div className="pr-field-row">
-          <label className="pr-field"><span className="pr-field-label">Owner</span>
+      <div className="set-sec">
+        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Details</h3></div>
+        <Field label="Product name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <div className="row gap3" style={{ marginTop: 14 }}>
+          <Field label="Owner" className="grow">
             {ownerOpts.length
-              ? <Dropdown className="pr-dd" value={owner} onChange={setOwner} ariaLabel="Owner" options={ownerOpts} />
-              : <input className="pr-input" value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Alberto Ruiz" />}
-          </label>
-          <label className="pr-field"><span className="pr-field-label">Health</span>
-            <Dropdown className="pr-dd" value={health} onChange={setHealth} ariaLabel="Health"
-              options={[{ value: 'healthy', label: 'Healthy' }, { value: 'at_risk', label: 'At risk' }]} /></label>
+              ? <Select value={owner} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner" style={{ width: '100%' }} />
+              : <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Alberto Ruiz" />}
+          </Field>
+          <Field label="Health" className="grow">
+            <Select value={health} onChange={setHealth} aria-label="Health" style={{ width: '100%' }}
+              options={[{ value: 'healthy', label: 'Healthy', dot: 'var(--success)' }, { value: 'at_risk', label: 'At risk', dot: 'var(--warn)' }]} />
+          </Field>
         </div>
-        <div className="pr-field-row">
-          <label className="pr-field"><span className="pr-field-label">Area</span>
-            <input className="pr-input" value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" /></label>
-          <label className="pr-field"><span className="pr-field-label">Status</span>
-            <Dropdown className="pr-dd" value={status} onChange={setStatus} ariaLabel="Status"
-              options={Object.entries(PRODUCT_STATUS).map(([k, v]) => ({ value: k, label: v.label }))} /></label>
+        <div className="row gap3" style={{ marginTop: 14 }}>
+          <Field label="Area" className="grow">
+            <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
+          </Field>
+          <Field label="Status" className="grow">
+            <Select value={status} onChange={setStatus} aria-label="Status" style={{ width: '100%' }}
+              options={Object.entries(PRODUCT_STATUS).map(([k, v]) => ({ value: k, label: v.label }))} />
+          </Field>
         </div>
-        <div className="pr-field"><span className="pr-field-label">Color</span>
+        <Field label="Color" style={{ marginTop: 14 }}>
           <div className="pr-swatches">
             {SWATCHES.map((c) => (
               <button type="button" key={c} className={`pr-swatch${color === c ? ' pr-swatch--on' : ''}`}
                 style={{ background: c }} onClick={() => setColor(c)} aria-label={`Color ${c}`}>
-                {color === c && <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="m20 6-11 11-5-5" /></svg>}
+                {color === c && <Icon name="check" size={14} style={{ color: 'var(--on-accent)' }} />}
               </button>
             ))}
           </div>
-        </div>
-        <label className="pr-field"><span className="pr-field-label">Description</span>
-          <textarea className="pr-input pr-textarea" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" /></label>
+        </Field>
+        <Field label="Description" style={{ marginTop: 14 }}>
+          <Textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" />
+        </Field>
         {err && <div className="pr-error" role="alert">{err}</div>}
-        <div className="pr-set-cardfoot">
-          <span className="pr-code">{code}</span>
-          <button className="pr-btn pr-btn--primary" onClick={save} disabled={busy || !name.trim()}>
-            {busy ? 'Saving…' : saved ? 'Saved ✓' : 'Save changes'}
-          </button>
+        <div className="row between" style={{ marginTop: 16, alignItems: 'center' }}>
+          <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{code}</span>
+          <Button variant="accent" pill icon={saved ? 'check' : undefined} onClick={save} disabled={busy || !name.trim()}>
+            {busy ? 'Saving…' : saved ? 'Saved' : 'Save changes'}
+          </Button>
         </div>
       </div>
     </div>
@@ -718,25 +716,24 @@ function SourcesPane({ product, onNavigate }) {
   return (
     <div className="pr-set-pane">
       <PaneHead title="Signal sources" sub="Connected integrations feeding signals into this product. Coverage is managed on each integration." />
-      <div className="pr-set-card">
+      <div className="set-sec">
+        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Connected</h3></div>
         {entries.length === 0 ? (
-          <div className="pr-empty-sub" style={{ padding: '8px 0' }}>No integrations cover this product yet.</div>
+          <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '8px 0' }}>No integrations cover this product yet.</div>
         ) : entries.map(([slug, stv]) => (
-          <div key={slug} className="pr-listrow">
-            <div className="pr-listrow-l">
-              <Logo slug={slug} name={INT_NAME[slug]} size={22} />
-              <div className="pr-listrow-txt">
-                <span className="pr-listrow-name">{INT_NAME[slug] || slug}</span>
-                <span className="pr-listrow-sub">{stv === 'enabled' ? 'Feeding signals' : 'Paused'}</span>
+          <div key={slug} className="set-row">
+            <div className="row gap3" style={{ minWidth: 0 }}>
+              <span style={{ flex: 'none' }}><Logo slug={slug} name={INT_NAME[slug]} size={20} /></span>
+              <div className="col gap1" style={{ minWidth: 0 }}>
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{INT_NAME[slug] || slug}</span>
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{stv === 'enabled' ? 'Feeding signals' : 'Paused'}</span>
               </div>
             </div>
-            <span className={`pr-src-chip pr-src-chip--${stv === 'enabled' ? 'on' : 'off'}`}>{stv === 'enabled' ? 'Enabled' : 'Disabled'}</span>
+            <span className={`status-pill${stv === 'enabled' ? ' status-pill--ok' : ' status-pill--off'}`}>{stv === 'enabled' ? 'Enabled' : 'Disabled'}</span>
           </div>
         ))}
-        <div className="pr-set-cardfoot"><span />
-          <button className="pr-btn" onClick={() => onNavigate && onNavigate('integrations')}>
-            <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> Connect source
-          </button>
+        <div style={{ marginTop: 14 }}>
+          <Button pill icon="plus" onClick={() => onNavigate && onNavigate('integrations')}>Connect source</Button>
         </div>
       </div>
     </div>
@@ -749,34 +746,36 @@ function MembersPane({ product, team, onNavigate }) {
   return (
     <div className="pr-set-pane">
       <PaneHead title="Members" sub="People with access to this product — its owner and the workspace team." />
-      <div className="pr-set-card">
+      <div className="set-sec">
+        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Team</h3></div>
         {product.owner ? (
-          <div className="pr-listrow">
-            <div className="pr-listrow-l">
+          <div className="set-row">
+            <div className="row gap3" style={{ minWidth: 0 }}>
               <Avatar name={product.owner} size={30} />
-              <div className="pr-listrow-txt"><span className="pr-listrow-name">{product.owner}</span><span className="pr-listrow-sub">Product owner</span></div>
+              <div className="col gap1" style={{ minWidth: 0 }}>
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{product.owner}</span>
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Product owner</span>
+              </div>
             </div>
-            <span className="pr-src-chip pr-src-chip--on">Owner</span>
+            <span className="chip">Owner</span>
           </div>
         ) : null}
         {team === null ? (
-          <div className="pr-empty-sub" style={{ padding: '8px 0' }}>Loading team…</div>
+          <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '8px 0' }}>Loading team…</div>
         ) : rest.map((m) => (
-          <div key={m.user_id} className="pr-listrow">
-            <div className="pr-listrow-l">
+          <div key={m.user_id} className="set-row">
+            <div className="row gap3" style={{ minWidth: 0 }}>
               <Avatar name={m.name} avatar={m.avatar} size={30} />
-              <div className="pr-listrow-txt">
-                <span className="pr-listrow-name">{m.name}{m.is_me ? ' (you)' : ''}</span>
-                <span className="pr-listrow-sub">{m.email}</span>
+              <div className="col gap1" style={{ minWidth: 0 }}>
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{m.name}{m.is_me ? ' (you)' : ''}</span>
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{m.email}</span>
               </div>
             </div>
-            <span className="pr-src-chip">{roleLabel(m.role)}</span>
+            <span className="chip">{roleLabel(m.role)}</span>
           </div>
         ))}
-        <div className="pr-set-cardfoot"><span />
-          <button className="pr-btn" onClick={() => onNavigate && onNavigate('team')}>
-            <svg className="ic" aria-hidden="true"><use href="#i-users" /></svg> Add member
-          </button>
+        <div style={{ marginTop: 14 }}>
+          <Button pill icon="users" onClick={() => onNavigate && onNavigate('team')}>Add member</Button>
         </div>
       </div>
     </div>
@@ -787,14 +786,14 @@ function DangerPane({ product, onDelete }) {
   return (
     <div className="pr-set-pane">
       <PaneHead title="Danger zone" sub="Irreversible actions for this product." />
-      <div className="pr-danger-card">
-        <div className="pr-danger-txt">
-          <span className="pr-danger-title">Delete product</span>
-          <span className="pr-danger-sub">Removes {product.name} from the catalog. Linked initiatives are unlinked. This can’t be undone.</span>
+      <div className="card card--danger card--pad">
+        <div className="row between" style={{ alignItems: 'center', gap: 16 }}>
+          <div className="col gap1" style={{ minWidth: 0 }}>
+            <span className="strong" style={{ color: 'var(--danger)' }}>Delete product</span>
+            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Removes {product.name} from the catalog. Linked initiatives are unlinked. This can’t be undone.</span>
+          </div>
+          <Button variant="danger" pill icon="trash" onClick={onDelete} style={{ flex: 'none' }}>Delete product</Button>
         </div>
-        <button className="pr-btn pr-btn--danger" onClick={onDelete}>
-          <svg className="ic" aria-hidden="true"><use href="#i-trash" /></svg> Delete product
-        </button>
       </div>
     </div>
   );
@@ -824,58 +823,62 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
     onSave({ name: name.trim(), area: area.trim(), owner: owner.trim(), health, color, status: 'active', description: description.trim() });
   };
 
+  // Self-contained atmos modal (`.scrim` + `.modal`, both position:fixed, sharp corners).
+  // Rendered inline inside the `.atmos-ui` scope so the design-system styles apply without
+  // requiring an AtmosProvider host (this section mounts outside one in production).
   return (
-    <div className="pr-modal-overlay" onClick={onClose} role="presentation">
-      <div className="pr-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Add a product">
-        <div className="pr-modal-head">
+    <>
+      <div className="scrim" onClick={onClose} role="presentation" />
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Add a product">
+        <div className="modal__head">
           <div>
-            <div className="pr-eyebrow">NEW PRODUCT</div>
-            <h3 className="pr-modal-title">Add a product</h3>
+            <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>NEW PRODUCT</div>
+            <h2 style={{ fontSize: 21 }}>Add a product</h2>
           </div>
-          <button className="pr-iconbtn" onClick={onClose} aria-label="Close"><svg className="ic" aria-hidden="true"><use href="#i-x" /></svg></button>
+          <IconButton icon="x" variant="ghost" onClick={onClose} aria-label="Close" />
         </div>
-        <form className="pr-modal-body" onSubmit={submit}>
-          <label className="pr-field">
-            <span className="pr-field-label">Product name</span>
-            <input ref={nameRef} className="pr-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Subscriptions" />
-          </label>
-          <div className="pr-field-row">
-            <label className="pr-field"><span className="pr-field-label">Owner</span>
+        <form className="modal__body" onSubmit={submit}>
+          <Field label="Product name">
+            <Input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Subscriptions" />
+          </Field>
+          <div className="row gap3" style={{ marginTop: 14 }}>
+            <Field label="Owner" className="grow">
               {ownerOpts.length
-                ? <Dropdown className="pr-dd" value={owner || ownerOpts[0]?.value} onChange={setOwner} ariaLabel="Owner" options={ownerOpts} />
-                : <input className="pr-input" value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Alberto Ruiz" />}
-            </label>
-            <label className="pr-field"><span className="pr-field-label">Health</span>
-              <Dropdown className="pr-dd" value={health} onChange={setHealth} ariaLabel="Health"
-                options={[{ value: 'healthy', label: 'Healthy' }, { value: 'at_risk', label: 'At risk' }]} /></label>
+                ? <Select value={owner || ownerOpts[0]?.value} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner" style={{ width: '100%' }} />
+                : <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Alberto Ruiz" />}
+            </Field>
+            <Field label="Health" className="grow">
+              <Select value={health} onChange={setHealth} aria-label="Health" style={{ width: '100%' }}
+                options={[{ value: 'healthy', label: 'Healthy', dot: 'var(--success)' }, { value: 'at_risk', label: 'At risk', dot: 'var(--warn)' }]} />
+            </Field>
           </div>
-          <div className="pr-field-row">
-            <label className="pr-field"><span className="pr-field-label">Area</span>
-              <input className="pr-input" value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" /></label>
-            <div className="pr-field"><span className="pr-field-label">Color</span>
+          <div className="row gap3" style={{ marginTop: 14 }}>
+            <Field label="Area" className="grow">
+              <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
+            </Field>
+            <Field label="Color" className="grow">
               <div className="pr-swatches">
                 {SWATCHES.map((c) => (
                   <button type="button" key={c} className={`pr-swatch${color === c ? ' pr-swatch--on' : ''}`}
                     style={{ background: c }} onClick={() => setColor(c)} aria-label={`Color ${c}`}>
-                    {color === c && <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="m20 6-11 11-5-5" /></svg>}
+                    {color === c && <Icon name="check" size={14} style={{ color: 'var(--on-accent)' }} />}
                   </button>
                 ))}
               </div>
-            </div>
+            </Field>
           </div>
-          <label className="pr-field">
-            <span className="pr-field-label">Description</span>
-            <textarea className="pr-input pr-textarea" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" />
-          </label>
-          {error && <div className="pr-error" role="alert">{error}</div>}
-          <div className="pr-modal-foot">
-            <button type="button" className="pr-btn" onClick={onClose} disabled={busy}>Cancel</button>
-            <button type="submit" className="pr-btn pr-btn--primary" disabled={!name.trim() || busy}>
+          <Field label="Description" style={{ marginTop: 14 }}>
+            <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" />
+          </Field>
+          {error && <div className="pr-error" role="alert" style={{ marginTop: 12 }}>{error}</div>}
+          <div className="modal__foot">
+            <Button type="button" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button type="submit" variant="accent" pill disabled={!name.trim() || busy}>
               {busy ? 'Saving…' : 'Add product'}
-            </button>
+            </Button>
           </div>
         </form>
       </div>
-    </div>
+    </>
   );
 }

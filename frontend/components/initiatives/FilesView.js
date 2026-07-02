@@ -14,6 +14,9 @@ import {
 } from '@/lib/initiativesApi';
 import { fileKind, shortFileName } from '@/lib/chatFiles';
 import { confirmDialog, toast } from '@/lib/notify';
+import {
+  Button, IconButton, FileBadge, Chip, Spinner, EmptyState, KPIs, KPI,
+} from '@/components/atmos-ui';
 import './files.css';
 
 // ── inline icons (stroke, currentColor) ──
@@ -37,7 +40,6 @@ function Ic({ k, size = 16, fill = false }) {
   );
 }
 
-const KIND_COLOR = { code: '#3b7dd8', doc: '#c0492b', sheet: '#2f9e6b', text: '#7a5bd8', image: '#b8862f', archive: '#8a8478', default: '#5c6b8c' };
 const ENGINE_LABEL = { ppocrv5: 'PP-OCRv5', kreuzberg: 'Kreuzberg', text: 'text' };
 
 function fmtBytes(n) {
@@ -109,12 +111,12 @@ function Blocks({ blocks }) {
 
 function FreshBadge({ freshness, applied, compact }) {
   if (applied?.updated) {
-    return <span className="iv-fzr-tag iv-fzr-tag--up"><Ic k="arrowUp" size={11} /> Updated initiative</span>;
+    return <Chip mono className="iv-fzr-tag iv-fzr-tag--up"><Ic k="arrowUp" size={11} /> Updated initiative</Chip>;
   }
-  if (freshness?.relevant === false) return <span className="iv-fzr-tag iv-fzr-tag--muted">Not relevant</span>;
-  if (freshness?.fresh) return <span className="iv-fzr-tag iv-fzr-tag--fresh"><Ic k="spark" size={11} /> Fresh evidence</span>;
-  if (freshness?.relevant) return <span className="iv-fzr-tag iv-fzr-tag--ok">Relevant</span>;
-  return compact ? null : <span className="iv-fzr-tag iv-fzr-tag--muted">Filed</span>;
+  if (freshness?.relevant === false) return <Chip mono className="iv-fzr-tag iv-fzr-tag--muted">Not relevant</Chip>;
+  if (freshness?.fresh) return <Chip mono accent className="iv-fzr-tag iv-fzr-tag--fresh"><Ic k="spark" size={11} /> Fresh evidence</Chip>;
+  if (freshness?.relevant) return <Chip mono className="iv-fzr-tag iv-fzr-tag--ok">Relevant</Chip>;
+  return compact ? null : <Chip mono className="iv-fzr-tag iv-fzr-tag--muted">Filed</Chip>;
 }
 
 function NotionPage({ iid, file, onBack, onDelete }) {
@@ -128,18 +130,22 @@ function NotionPage({ iid, file, onBack, onDelete }) {
   const eng = ENGINE_LABEL[(full || file).engine] || (full || file).engine;
   const ap = (full || file).applied || {};
   const fr = (full || file).freshness || {};
+  const ext = (full?.name || file.name || '').split('.').pop();
   return (
     <div className="iv-fz-page">
       <div className="iv-fz-page-top">
-        <button className="iv-fz-back" onClick={onBack}><Ic k="back" size={15} /> All files</button>
-        <button className="iv-fz-del" onClick={() => onDelete(file)}>
-          <Ic k="trash" size={14} /> Delete
-        </button>
+        <Button variant="ghost" size="sm" icon="chevLeft" className="iv-fz-back" onClick={onBack}>All files</Button>
+        <Button variant="danger" size="sm" icon={<Ic k="trash" size={14} />} className="iv-fz-del" onClick={() => onDelete(file)}>
+          Delete
+        </Button>
       </div>
       <header className="iv-fz-page-head">
-        <span className="iv-fz-badge" style={{ color: KIND_COLOR[k.category], borderColor: `${KIND_COLOR[k.category]}55`, background: `${KIND_COLOR[k.category]}12` }}>{k.label}</span>
+        <div className="row gap3" style={{ alignItems: 'center' }}>
+          <FileBadge ext={ext} size={34} />
+          <Chip mono className="iv-fz-badge">{k.label}</Chip>
+        </div>
         <h1 className="iv-fz-page-title">{full?.name || file.name}</h1>
-        <div className="iv-fz-page-meta">
+        <div className="iv-fz-page-meta mono">
           {fmtDate((full || file).created_at)} · {fmtBytes((full || file).size_bytes)} · {(full || file).chars?.toLocaleString()} chars · read by {eng}
         </div>
       </header>
@@ -174,23 +180,23 @@ function ChangeList({ changes, reason }) {
 
 function FileCard({ f, onOpen, onDelete }) {
   const k = fileKind(f.name);
+  const ext = (f.name || '').split('.').pop();
   return (
     // a div (not <button>) so the nested delete control is valid interactive content
-    <div className="iv-fzr-row" role="button" tabIndex={0} onClick={() => onOpen(f)}
+    <div className="att-row iv-fzr-row" role="button" tabIndex={0} onClick={() => onOpen(f)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(f); } }}>
       <span className="iv-fzr-row-l">
-        <span className="iv-fzr-badge" style={{ color: KIND_COLOR[k.category], borderColor: `${KIND_COLOR[k.category]}55`, background: `${KIND_COLOR[k.category]}12` }}>{k.label}</span>
+        <FileBadge ext={ext} size={30} />
         <span className="iv-fzr-meta">
-          <span className="iv-fzr-name">{shortFileName(f.name, 46)}</span>
-          <span className="iv-fzr-sub">{k.label} · {fmtBytes(f.size_bytes)} · {ENGINE_LABEL[f.engine] || f.engine}</span>
+          <span className="iv-fzr-name strong">{shortFileName(f.name, 46)}</span>
+          <span className="iv-fzr-sub mono faint">{k.label} · {fmtBytes(f.size_bytes)} · {ENGINE_LABEL[f.engine] || f.engine}</span>
         </span>
       </span>
       <span className="iv-fzr-right">
         <FreshBadge freshness={f.freshness} applied={f.applied} compact />
-        <button type="button" className="btn btn--icon btn--ghost btn--sm iv-fzr-del"
-          onClick={(e) => { e.stopPropagation(); onDelete(f); }} title="Delete" aria-label="Delete file">
-          <Ic k="trash" size={14} />
-        </button>
+        <IconButton variant="ghost" size="sm" className="iv-fzr-del"
+          icon={<Ic k="trash" size={14} />}
+          onClick={(e) => { e.stopPropagation(); onDelete(f); }} title="Delete" aria-label="Delete file" />
         <span className="iv-fzr-arrow"><Ic k="arrowR" size={15} /></span>
       </span>
     </div>
@@ -207,7 +213,7 @@ function UpdateNotice({ applied, fileName, onDismiss }) {
         {applied.summary && <p>{applied.summary}</p>}
         {applied.updated && <ChangeList changes={applied.changes} reason={applied.confidence_reason} />}
       </div>
-      <button className="iv-fzr-notice-x" onClick={onDismiss} aria-label="Dismiss"><Ic k="x" size={14} /></button>
+      <IconButton variant="ghost" size="sm" className="iv-fzr-notice-x" icon={<Ic k="x" size={14} />} onClick={onDismiss} aria-label="Dismiss" />
     </div>
   );
 }
@@ -260,74 +266,66 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
     catch (e) { toast(e?.message || 'Could not delete the file', { type: 'error' }); load(); }
   };
 
-  if (open) return <div className="iv-files"><NotionPage iid={iid} file={open} onBack={() => setOpen(null)} onDelete={onDelete} /></div>;
+  if (open) return <div className="atmos-ui iv-files"><NotionPage iid={iid} file={open} onBack={() => setOpen(null)} onDelete={onDelete} /></div>;
 
   const fileCount = files?.length || 0;
   const totalBytes = (files || []).reduce((sum, f) => sum + (Number(f.size_bytes) || 0), 0);
 
   return (
-    <div className="iv-files">
-      <div className="iv-block-head iv-fzr-head">
+    <div className="atmos-ui iv-files">
+      <div className="block__head iv-fzr-head">
         <h3>Files</h3>
-        <span className="iv-tab-count">{fileCount}</span>
+        <span className="tab__count">{fileCount}</span>
       </div>
 
       <div className="iv-dgrid">
         <div className="col">
           <UpdateNotice applied={notice?.applied} fileName={notice?.fileName} onDismiss={() => setNotice(null)} />
 
-          <div className={`iv-card iv-card--frame iv-fzr-drop${drag ? ' over' : ''}`}
+          <div className={`card card--frame iv-fzr-drop${drag ? ' over' : ''}`}
             onClick={() => inputRef.current?.click()}
             onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
             onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files); }}>
-            <div className="iv-fzr-drop-ic"><Ic k="upload" size={20} /></div>
-            <div className="iv-fzr-drop-title">Drop files or click to upload</div>
-            <p className="iv-fzr-drop-sub">Read via PP-OCRv5 · judged as fresh evidence against open hypotheses</p>
+            <div className="empty__icon iv-fzr-drop-ic"><Ic k="upload" size={20} /></div>
+            <div className="strong iv-fzr-drop-title">Drop files or click to upload</div>
+            <p className="faint iv-fzr-drop-sub">Read via PP-OCRv5 · judged as fresh evidence against open hypotheses</p>
             <input ref={inputRef} type="file" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
           </div>
 
           {busy && (
-            <div className="iv-fzr-proc"><span className="iv-fzr-spin" /> {progress || 'Processing…'}</div>
+            <div className="iv-fzr-proc"><Spinner size={14} /> {progress || 'Processing…'}</div>
           )}
-          {err && <div className="iv-fzr-err" role="alert">{err} <button onClick={() => setErr(null)}>dismiss</button></div>}
+          {err && <div className="iv-fzr-err" role="alert">{err} <button type="button" className="btn btn--ghost btn--sm" onClick={() => setErr(null)}>dismiss</button></div>}
 
           {files === null ? (
-            <div className="iv-fzr-rows">{[...Array(2)].map((_, i) => <div key={i} className="iv-fzr-skel-row" />)}</div>
+            <div className="iv-fzr-rows">{[...Array(2)].map((_, i) => <div key={i} className="skel iv-fzr-skel-row" />)}</div>
           ) : files.length === 0 ? (
             !busy && (
-              <div className="iv-fzr-empty">
-                <div className="iv-fzr-empty-ic"><Ic k="doc" size={20} /></div>
-                <div className="iv-fzr-empty-title">No files yet</div>
-                <p>Attach a report, screenshot, spreadsheet or doc related to this investigation. Each becomes a readable page, and fresh findings update the initiative automatically.</p>
-              </div>
+              <EmptyState icon="file" title="No files yet">
+                Attach a report, screenshot, spreadsheet or doc related to this investigation. Each becomes a readable page, and fresh findings update the initiative automatically.
+              </EmptyState>
             )
           ) : (
-            <div className="iv-fzr-rows">
+            <div className="au-list iv-fzr-rows">
               {files.map((f) => <FileCard key={f.id} f={f} onOpen={setOpen} onDelete={onDelete} />)}
             </div>
           )}
         </div>
 
-        <div className="iv-drail">
-          <div className="iv-drail-card">
+        <div className="drail drail--flat iv-drail">
+          <div className="drail__card iv-drail-card">
             <div className="iv-drail-sec">
-              <span className="iv-eyebrow">Storage</span>
-              <div className="iv-statgrid">
-                <div>
-                  <div className="iv-metric-l">Files</div>
-                  <div className="iv-metric-v">{fileCount}</div>
-                </div>
-                <div>
-                  <div className="iv-metric-l">Size</div>
-                  <div className="iv-metric-v">{fmtBytes(totalBytes)}</div>
-                </div>
-              </div>
+              <span className="eyebrow">Storage</span>
+              <KPIs className="iv-statgrid">
+                <KPI label="Files" value={<span className="num">{fileCount}</span>} />
+                <KPI label="Size" value={<span className="num">{fmtBytes(totalBytes)}</span>} />
+              </KPIs>
             </div>
             <div className="iv-drail-sec">
-              <span className="iv-eyebrow">Evidence status</span>
+              <span className="eyebrow">Evidence status</span>
               <div className="iv-fzr-evidence">
-                <span className="iv-dot iv-dot--success" />
+                <span className="dot dot--success" />
                 <span>All files OCR-read &amp; judged against open hypotheses</span>
               </div>
             </div>

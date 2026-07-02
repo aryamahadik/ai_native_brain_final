@@ -15,6 +15,7 @@ import CalendarSidebar from './CalendarSidebar';
 import CalendarBell from './CalendarBell';
 import EventPopover from './EventPopover';
 import Avatar from '@/lib/avatars';
+import { IconButton, SegmentedControl, Button } from '@/components/atmos-ui';
 import { listEvents, createEvent, updateEvent, deleteEvent } from '@/lib/calendarApi';
 import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, declineProposal } from '@/lib/meetingsApi';
 import { listInitiatives } from '@/lib/initiativesApi';
@@ -28,10 +29,6 @@ import {
 const HOUR_PX = 48;
 const MAX_OVERLAY = 8;   // max teammates you can overlay at once (readability ceiling for the grid)
 const VIEWS = [{ id: 'month', label: 'Month' }, { id: 'week', label: 'Week' }, { id: 'day', label: 'Day' }];
-
-function Chev({ dir }) {
-  return <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{dir === 'left' ? <path d="M10 3 5 8l5 5" /> : <path d="M6 3l5 5-5 5" />}</svg>;
-}
 
 // greedy interval-graph laning for overlapping timed events
 function layoutDay(items) {
@@ -272,8 +269,8 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
     const PRESETS = {
       event: {},
       meeting: { is_meeting: true },
-      focus: { title: 'Focus time', color: '#8e24aa', busy: true },
-      ooo: { title: 'Out of office', color: '#d50000', busy: true, all_day: true, out_of_office: true },
+      focus: { title: 'Focus time', color: '#6f5388', busy: true },
+      ooo: { title: 'Out of office', color: '#a8443a', busy: true, all_day: true, out_of_office: true },
     };
     setScheduling({ __new: true, is_meeting: false, color: EVENT_COLORS[0].hex, recurrence: 'none', busy: true, all_day: false,
       notifications: [{ method: 'notification', minutes: 30 }], ...(PRESETS[kind] || {}) });
@@ -479,25 +476,28 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   };
 
   return (
-    <div className="cal-root">
+    <div className="atmos-ui cal-root">
       <header className="cal-header">
         <div className="cal-header-l">
-          <h1 className="cal-h1">Calendar</h1>
-          <button type="button" className="cal-today" onClick={goToday}>Today</button>
-          <div className="cal-nav">
-            <button type="button" className="cal-iconbtn" onClick={() => nav(-1)} aria-label="Previous"><Chev dir="left" /></button>
-            <button type="button" className="cal-iconbtn" onClick={() => nav(1)} aria-label="Next"><Chev dir="right" /></button>
+          <div className="cal-titleblock">
+            <div className="eyebrow">SCHEDULE</div>
+            <h1 className="cal-h1">Calendar</h1>
           </div>
-          <span className="cal-range">{headerLabel}</span>
+          <Button size="sm" onClick={goToday}>Today</Button>
+          <div className="cal-nav">
+            <IconButton variant="ghost" size="sm" icon="chevLeft" onClick={() => nav(-1)} aria-label="Previous" />
+            <IconButton variant="ghost" size="sm" icon="chevRight" onClick={() => nav(1)} aria-label="Next" />
+          </div>
+          <span className="cal-range mono">{headerLabel}</span>
           {loading ? <span className="cal-loading" /> : null}
         </div>
         <div className="cal-header-r">
           <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
-          <div className="cal-viewseg">
-            {VIEWS.map((v) => (
-              <button type="button" key={v.id} className={`cal-viewseg-btn${view === v.id ? ' on' : ''}`} onClick={() => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setView(v.id); }}>{v.label}</button>
-            ))}
-          </div>
+          <SegmentedControl
+            options={VIEWS.map((v) => ({ value: v.id, label: v.label }))}
+            value={view}
+            onChange={(v) => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setView(v); }}
+          />
         </div>
       </header>
 
@@ -632,7 +632,7 @@ function DayPopover({ date, items, comparing, onOpen, onClose }) {
             <div className="cal-daypop-dow">{WEEKDAYS_FULL[date.getDay()]}</div>
             <div className="cal-daypop-num">{MONTHS_SHORT[date.getMonth()]} {date.getDate()}</div>
           </div>
-          <button type="button" className="cal-iconbtn" onClick={onClose} aria-label="Close"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M5 5l10 10M15 5L5 15" /></svg></button>
+          <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
         </div>
         <div className="cal-daypop-list">
           {items.map((o) => (

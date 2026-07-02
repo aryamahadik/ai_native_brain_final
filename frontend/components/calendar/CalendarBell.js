@@ -5,6 +5,7 @@
    count of both. Computed from the workspace events + the current user. */
 import { useState, useRef, useEffect, useMemo } from 'react';
 import UserAvatar from '@/components/UserAvatar';
+import { Button } from '@/components/atmos-ui';
 import { openMeeting } from '@/lib/meetingsApi';
 import { WEEKDAYS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
 
@@ -85,7 +86,7 @@ export default function CalendarBell({ events, myId, members, onOpen, onRsvp }) 
                       <button type="button" className="cal-nt-ttl" onClick={() => { setOpen(false); onOpen(ev); }}>{ev.title || '(no title)'}</button>
                       <div className="cal-nt-sub">{when(s, en)}</div>
                       <div className="cal-nt-acts">
-                        <button type="button" className="cal-nt-join" onClick={() => { setOpen(false); openMeeting(ev.id); }}><Cam /> Join now</button>
+                        <Button size="sm" variant="accent" icon={<Cam />} onClick={() => { setOpen(false); openMeeting(ev.id); }}>Join now</Button>
                       </div>
                     </div>
                   </div>

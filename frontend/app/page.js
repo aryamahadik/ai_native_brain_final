@@ -25,6 +25,7 @@ import InboxPage from '@/components/inbox/InboxPage';
 import DataPage from '@/components/data/DataPage';
 import LaunchesPage from '@/components/launches/LaunchesPage';
 import ReportsPage from '@/components/reports/ReportsPage';
+import HelpPage from '@/components/help/HelpPage';
 import StoragePage from '@/components/storage/StoragePage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
@@ -436,6 +437,7 @@ export default function App() {
       />
     );
     else if (activeSection === 'reports') content = <ReportsPage />;
+    else if (activeSection === 'help') content = <HelpPage onNavigate={setActiveSection} />;
     else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
     else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} />;

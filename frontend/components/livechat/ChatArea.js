@@ -5,6 +5,7 @@ import Composer from './Composer';
 import { groupMessages, dayKey, fmtDayDivider, fmtShort, Avatar, ChannelTile, roomPeerId } from './util';
 import { searchMessages } from '@/lib/livechatApi';
 import Icon from './icons';
+import { IconButton } from '@/components/atmos-ui';
 
 export default function ChatArea({
   view, messages, me, rosterMap, presence, isAdmin, typingUsers = [], e2eeMap = {},
@@ -168,13 +169,11 @@ export default function ChatArea({
             ))}
           </span>
         )}
-        <button className={`lcn-icon-btn ${searchOpen ? 'lcn-on' : ''}`} title="Search this conversation"
-          onClick={() => { setSearchOpen((s) => !s); setSearchQ(''); }}>
-          <Icon name="search" size={16} />
-        </button>
-        <button className={`lcn-icon-btn ${railOpen ? 'lcn-on' : ''}`} title="Conversation details" onClick={onToggleRail}>
-          <Icon name="members" size={17} />
-        </button>
+        <IconButton variant="ghost" size="sm" className={`lcn-icon-btn ${searchOpen ? 'lcn-on' : ''}`} title="Search this conversation"
+          icon={<Icon name="search" size={16} />}
+          onClick={() => { setSearchOpen((s) => !s); setSearchQ(''); }} />
+        <IconButton variant="ghost" size="sm" className={`lcn-icon-btn ${railOpen ? 'lcn-on' : ''}`} title="Conversation details"
+          icon={<Icon name="members" size={17} />} onClick={onToggleRail} />
       </div>
 
       {searchOpen && (
@@ -183,10 +182,9 @@ export default function ChatArea({
           <input ref={searchRef} className="lca-search-in" placeholder="Search this conversation…"
             value={searchQ} onChange={(e) => setSearchQ(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') { setSearchOpen(false); setSearchQ(''); } }} />
-          <span className="lca-search-count">{searching ? `${matchCount} result${matchCount === 1 ? '' : 's'}` : ''}</span>
-          <button className="lcn-icon-btn" title="Close search" onClick={() => { setSearchOpen(false); setSearchQ(''); }}>
-            <Icon name="x" size={14} />
-          </button>
+          <span className="lca-search-count mono">{searching ? `${matchCount} result${matchCount === 1 ? '' : 's'}` : ''}</span>
+          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Close search"
+            icon={<Icon name="x" size={14} />} onClick={() => { setSearchOpen(false); setSearchQ(''); }} />
         </div>
       )}
 

@@ -7,6 +7,7 @@
    meeting time. Never the left panel — this floats over the calendar like Google's card. */
 import { useEffect, useMemo } from 'react';
 import UserAvatar from '@/components/UserAvatar';
+import { Button, IconButton } from '@/components/atmos-ui';
 import { openMeeting } from '@/lib/meetingsApi';
 import { confirmDialog } from '@/lib/notify';
 import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
@@ -76,11 +77,11 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
         <div className="cal-evpop-top">
           {amOrg ? (
             <div className="cal-evpop-acts">
-              <button type="button" className="cal-iconbtn" onClick={() => onEdit(occ)} aria-label="Edit"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M13 4l3 3M4 16l1-3 8-8 2 2-8 8-3 1Z" /></svg></button>
-              <button type="button" className="cal-iconbtn" onClick={doDelete} aria-label="Delete"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 6h11M8 6V4.6h4V6M6 6l.7 9h6.6L15 6" /></svg></button>
+              <IconButton variant="ghost" size="sm" icon="edit" onClick={() => onEdit(occ)} aria-label="Edit" />
+              <IconButton variant="ghost" size="sm" icon="trash" onClick={doDelete} aria-label="Delete" />
             </div>
           ) : <span className="cal-evpop-kind">{amGuest ? 'Invitation' : 'Event'}</span>}
-          <button type="button" className="cal-iconbtn" onClick={onClose} aria-label="Close"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M5 5l10 10M15 5L5 15" /></svg></button>
+          <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
         </div>
 
         <div className="cal-evpop-body">
@@ -88,10 +89,7 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
           <div className="cal-evpop-time">{dateLabel}<br />{timeLabel}</div>
 
           {canJoin ? (
-            <button type="button" className="cal-meet-join" onClick={() => { openMeeting(occ.id); onClose(); }}>
-              <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="9.5" height="8" rx="1.6" /><path d="M12.5 9l4-2.2v6.4l-4-2.2Z" /></svg>
-              {occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}
-            </button>
+            <Button size="sm" variant="accent" icon="video" style={{ alignSelf: 'flex-start' }} onClick={() => { openMeeting(occ.id); onClose(); }}>{occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
           ) : ended ? (
             <div className="cal-evpop-hint">{occ.ended_reason === 'not_started'
               ? 'This meeting wasn’t held in time.'
@@ -111,10 +109,7 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
                     <span className="cal-prop-by">{p.by_name || 'A guest'} proposed</span>
                     <span className="cal-prop-when">{fmtProp(p)}</span>
                   </div>
-                  <button type="button" className="cal-prop-view" onClick={() => onViewProposal(occ, p)}>
-                    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4.5" width="13" height="12" rx="2" /><path d="M3.5 8h13M7 2.5v3M13 2.5v3" /></svg>
-                    View in calendar
-                  </button>
+                  <Button size="sm" icon="calendar" onClick={() => onViewProposal(occ, p)}>View in calendar</Button>
                 </div>
               ))}
             </div>
@@ -137,10 +132,7 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
           {canPropose ? (
             <div className="cal-prop-block">
               {myPending ? <div className="cal-prop-mine">You proposed <b>{fmtProp(myPending)}</b> — waiting for the organizer.</div> : null}
-              <button type="button" className="cal-prop-open" onClick={() => onProposeOnCalendar(occ)}>
-                <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4.5" width="13" height="12" rx="2" /><path d="M3.5 8h13M7 2.5v3M13 2.5v3M10 10.5v3M8.5 12h3" /></svg>
-                {myPending ? 'Propose a different time' : 'Propose a new time'}
-              </button>
+              <Button size="sm" icon="clock" style={{ alignSelf: 'flex-start' }} onClick={() => onProposeOnCalendar(occ)}>{myPending ? 'Propose a different time' : 'Propose a new time'}</Button>
             </div>
           ) : null}
 

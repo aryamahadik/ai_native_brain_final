@@ -656,3 +656,34 @@ textarea.lc-input { height: auto; min-height: 64px; padding: 8px 12px; resize: v
   .lcr { position: absolute; right: 0; top: 0; bottom: 0; z-index: 30; box-shadow: -10px 0 28px rgba(0, 0, 0, .16); }
 }
 @media (max-width: 960px) { .lcn { width: 224px; flex-basis: 224px; } .lca-faces { display: none; } }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   ATMOS RE-SKIN (Path A) — later-wins tweaks so the live-chat overlays follow the
+   atmos design system: sharp overlay containers (DESIGN-RULES §Sharp corners),
+   plus styling for the modal helper elements introduced by the atmos-ui swap
+   (Icon glyphs replacing emoji, atmos Button/Switch/Chip). Structural layout and
+   the token-derived surfaces above are untouched.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+/* sharp overlay containers */
+.lc-root .lc-modal { border-radius: 0; }
+.lc-root .lc-picker { border-radius: 0; }
+.lc-root .lc-tagmodal { border-radius: 0; }
+
+/* modal field glyph (the # / lock beside the channel-name input) */
+.lc-field-glyph { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.lc-mp-glyph { width: 30px; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+
+/* private-channel toggle row copy (was inline styles) */
+.lc-toggle-label { font-weight: 600; color: var(--ink); font-size: 13px; display: flex; align-items: center; gap: 5px; }
+.lc-toggle-sub { font-size: 12px; color: var(--lc-muted); margin-top: 2px; }
+
+/* checkbox marks sharpen to match the atmos flat aesthetic */
+.lc-root .lc-mp-check { border-radius: 0; }
+
+/* forward-message preview box (was an inline-styled div w/ raw px radius) */
+.lc-forward-preview {
+  background: var(--lc-fill); border: 1px solid var(--lc-line); border-radius: var(--r-sm);
+  padding: 8px 12px; margin-bottom: 12px; font-size: 14px; color: var(--ink-2);
+  max-height: 90px; overflow: hidden;
+}

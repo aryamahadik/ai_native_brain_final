@@ -6,7 +6,7 @@
    people (passed in), so adding someone shows their calendar AND invites them. start/end are CONTROLLED
    by CalendarPage so the main grid can draw + drive the proposed slot. */
 import { useState, useRef, useEffect, useMemo } from 'react';
-import Dropdown from '@/components/ui/Dropdown';
+import { Select, Button, IconButton } from '@/components/atmos-ui';
 import Avatar from '@/lib/avatars';
 import { confirmDialog } from '@/lib/notify';
 import { openMeeting } from '@/lib/meetingsApi';
@@ -189,16 +189,13 @@ export default function InlineScheduler({
       <div className="cal-sched">
         <div className="cal-sched-top">
           <span className="cal-sched-ttl">{rsvpMode ? 'Invitation' : 'Event details'}</span>
-          <button type="button" className="cal-btn-ghost" onClick={onCancel}>Close</button>
+          <Button variant="ghost" size="sm" onClick={onCancel}>Close</Button>
         </div>
         <div className="cal-sched-readtitle"><span className="cal-dot" style={{ background: ev.color }} />{ev.title || '(no title)'}</div>
         <div className="cal-sched-readmeta">{dateLabel}<br />{timeLabel}</div>
 
         {ev.is_meeting ? (
-          <button type="button" className="cal-meet-join" onClick={() => openMeeting(ev.id)}>
-            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="9.5" height="8" rx="1.6" /><path d="M12.5 9l4-2.2v6.4l-4-2.2Z" /></svg>
-            {ev.meeting_state === 'live' ? 'Join now' : 'Join meeting'}
-          </button>
+          <Button size="sm" variant="accent" icon="video" style={{ alignSelf: 'flex-start' }} onClick={() => openMeeting(ev.id)}>{ev.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
         ) : null}
 
         {/* Going? — only when YOU are an invited guest */}
@@ -259,16 +256,16 @@ export default function InlineScheduler({
           <DateField value={start} onChange={changeStartDate} />
           {!allDay ? (
             <div className="cal-sched-times">
-              <Dropdown className="cal-time-dd" value={timeVal(start)} onChange={changeStartTime} options={TIME_OPTS} ariaLabel="Start time" />
+              <Select sm className="cal-time-dd" value={timeVal(start)} onChange={changeStartTime} options={TIME_OPTS} aria-label="Start time" />
               <span className="cal-when-to">to</span>
-              <Dropdown className="cal-time-dd" value={timeVal(end)} onChange={changeEndTime} options={TIME_OPTS} ariaLabel="End time" />
+              <Select sm className="cal-time-dd" value={timeVal(end)} onChange={changeEndTime} options={TIME_OPTS} aria-label="End time" />
             </div>
           ) : null}
         </div>
       </div>
       <div className="cal-sched-opts">
         <label className="cal-check"><input type="checkbox" checked={allDay} onChange={(e) => setAllDayFlag(e.target.checked)} /><span>All day</span></label>
-        <Dropdown className="cal-repeat-dd" value={recurrence} onChange={setRecurrence} options={REPEAT_OPTS} ariaLabel="Repeat" />
+        <Select sm className="cal-repeat-dd" value={recurrence} onChange={setRecurrence} options={REPEAT_OPTS} aria-label="Repeat" />
       </div>
 
       {/* AI SUGGESTED TIMES — right after the "Meet with" people (only once you've added someone) */}
@@ -291,15 +288,12 @@ export default function InlineScheduler({
           {isMeeting ? (
             <div className="cal-meet-panel">
               {!isNew ? (
-                <button type="button" className="cal-meet-join" onClick={() => openMeeting(ev.id)}>
-                  <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="9.5" height="8" rx="1.6" /><path d="M12.5 9l4-2.2v6.4l-4-2.2Z" /></svg>
-                  Join meeting now
-                </button>
+                <Button size="sm" variant="accent" icon="video" style={{ alignSelf: 'flex-start' }} onClick={() => openMeeting(ev.id)}>Join meeting now</Button>
               ) : null}
               <div className="cal-meet-init">
                 <span className="cal-meet-init-lbl">Initiative</span>
-                <Dropdown className="cal-meet-init-dd" value={initiativeId || ''} onChange={setInitiativeId}
-                  options={[{ value: '', label: 'None — anyone in workspace can join' }, ...(initiativeOpts || [])]} ariaLabel="Link an initiative" />
+                <Select sm className="cal-meet-init-dd" value={initiativeId || ''} onChange={setInitiativeId}
+                  options={[{ value: '', label: 'None — anyone in workspace can join' }, ...(initiativeOpts || [])]} aria-label="Link an initiative" />
               </div>
               {initiativeId ? <div className="cal-meet-note">The initiative’s owner/assignee is added as a <b>required</b> guest; the transcript stays private to attendees.</div> : null}
             </div>
@@ -329,7 +323,7 @@ export default function InlineScheduler({
               </div>
             ) : null}
           </div>
-          <Dropdown className="cal-busy-dd" value={busy} onChange={setBusy} options={BUSY_OPTS} ariaLabel="Busy or free" />
+          <Select sm className="cal-busy-dd" value={busy} onChange={setBusy} options={BUSY_OPTS} aria-label="Busy or free" />
         </div>
       </div>
 
@@ -339,12 +333,12 @@ export default function InlineScheduler({
           {notifs.map((n, i) => (
             <div className="cal-notif-row" key={i}>
               <input className="cal-notif-num" type="number" min="0" value={n.n} onChange={(e) => patchNotif(i, { n: Math.max(0, Number(e.target.value) || 0) })} />
-              <Dropdown className="cal-notif-unit" value={n.unit} onChange={(v) => patchNotif(i, { unit: v })} options={NOTIF_UNIT} ariaLabel="Notification unit" />
+              <Select sm className="cal-notif-unit" value={n.unit} onChange={(v) => patchNotif(i, { unit: v })} options={NOTIF_UNIT} aria-label="Notification unit" />
               <span className="cal-notif-before">before</span>
               <button type="button" className="cal-mini-x" onClick={() => setNotifs(notifs.filter((_, j) => j !== i))} aria-label="Remove">×</button>
             </div>
           ))}
-          <button type="button" className="cal-addbtn" onClick={addNotif}>Add notification</button>
+          <Button variant="ghost" size="sm" icon="plus" style={{ alignSelf: 'flex-start' }} onClick={addNotif}>Add notification</Button>
         </div>
       </div>
 
@@ -354,20 +348,17 @@ export default function InlineScheduler({
       </div>
       </>
       ) : (
-        <button type="button" className="cal-morebtn" onClick={() => setShowMore(true)}>
-          More options
-          <svg className="cal-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
-        </button>
+        <Button variant="ghost" size="sm" iconRight="chevDown" style={{ alignSelf: 'flex-start', margin: 'var(--s1) 0' }} onClick={() => setShowMore(true)}>More options</Button>
       )}
 
       {/* actions at the BOTTOM of the panel (sticky so Save is always reachable) */}
       <div className="cal-sched-footer">
         {!isNew && onDelete ? (
-          <button type="button" className="cal-btn-ghost cal-btn-danger" onClick={async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(); }}>Delete</button>
+          <Button variant="danger" size="sm" onClick={async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(); }}>Delete</Button>
         ) : null}
         <span className="cal-sched-footer-sp" />
-        <button type="button" className="cal-btn-ghost" onClick={onCancel}>Cancel</button>
-        <button type="button" className="cal-btn-primary" onClick={() => onSave(buildPayload())} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+        <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" size="sm" onClick={() => onSave(buildPayload())} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
       </div>
     </div>
   );

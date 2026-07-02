@@ -1,0 +1,57 @@
+/* Help & docs — LAYOUT ONLY (hx- prefix). The article/doc styling all reuses the
+   existing .dx-* / .callout / .doc__* classes in atmos.generated.css (scoped under
+   .atmos-ui). This file only lays out the 3-column shell: the atmos Subnav rail +
+   a scrollable main that holds the .dx-grid (article + on-this-page rail). Mirrors
+   the Reports rp-* shell pattern. Tokens only — no raw hex/px for color. */
+
+.hx-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+.hx-shell {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  height: 100%;
+  border-top: 1px solid var(--hairline);
+}
+
+/* the atmos .subnav is fixed 236px + border-box; give it the section rail chrome */
+.hx-page .hx-subnav {
+  flex: none;
+  border-right: 1px solid var(--hairline);
+}
+
+/* search field sits just under the subnav head, above the tree */
+.hx-page .hx-search {
+  display: flex;
+  width: auto;
+  margin: 4px 4px 6px;
+}
+.hx-page .hx-search .input {
+  height: 30px;
+}
+
+.hx-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 980px) {
+  .hx-shell { flex-direction: column; }
+  .hx-page .hx-subnav {
+    width: 100%;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+}

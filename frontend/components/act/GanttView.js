@@ -8,6 +8,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { Ic } from './icons';
 import api from '@/lib/actApi';
 import { ActAvatar, STATUS_LABEL } from './util';
+import { SegmentedControl, EmptyState } from '@/components/atmos-ui';
 
 const ZOOMS = { week: 54, '2wk': 32, month: 18 };   // px per day at each zoom (dummy density)
 const GUTTER = 224;
@@ -78,12 +79,12 @@ export default function GanttView({ gantt, tasks = [], allTasks, rollup, regionW
 
   if (!model || rows.length === 0) {
     return (
-      <div className="act-gantt">
+      <div className="atmos-ui act-gantt">
         <div className="act-gantt-bar"><GanttZoom zoom={zoom} setZoom={setZoom} /></div>
         {regionWarning && <div className="act-warn-chip"><Ic k="warn" size={13} /> {regionWarning}</div>}
-        <div className="act-empty" style={{ padding: 60, textAlign: 'center' }}>
-          No scheduled tasks yet — set dev-hours &amp; assignees, then hit <b>Compute</b>.
-        </div>
+        <EmptyState icon="calendar" title="Nothing scheduled yet">
+          Set dev-hours &amp; assignees, then hit <b>Compute</b>.
+        </EmptyState>
       </div>
     );
   }
@@ -92,7 +93,7 @@ export default function GanttView({ gantt, tasks = [], allTasks, rollup, regionW
   for (let d = 0; d < win; d += 1) cols.push(d);
 
   return (
-    <div className="act-gantt">
+    <div className="atmos-ui act-gantt">
       <div className="act-gantt-bar">
         <GanttZoom zoom={zoom} setZoom={setZoom} />
         <span className="act-g-hint">scroll → for later dates · ◆ = committed deadline</span>
@@ -209,10 +210,12 @@ function BarPopover({ row, x, y }) {
 }
 
 function GanttZoom({ zoom, setZoom }) {
-  const Z = [['week', 'Week'], ['2wk', '2 wks'], ['month', 'Month']];
   return (
-    <div className="act-zoom">
-      {Z.map(([k, label]) => <button key={k} className={`act-zoom-b${zoom === k ? ' on' : ''}`} onClick={() => setZoom(k)}>{label}</button>)}
-    </div>
+    <SegmentedControl
+      box
+      value={zoom}
+      onChange={setZoom}
+      options={[{ value: 'week', label: 'Week' }, { value: '2wk', label: '2 wks' }, { value: 'month', label: 'Month' }]}
+    />
   );
 }

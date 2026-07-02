@@ -2,6 +2,10 @@
 // executable work: Launcher → BuildWizard → PlanTable → Board / Gantt / Triage, with the plan-settings bar,
 // filters, a live rollup rail + red critical-chain banner, and the auto-bug loop running underneath. The
 // incoming git/Sentry wire is open (driveable from the task drawer's simulate controls).
+//
+// Re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only presentation swapped). The view
+// switch is a SegmentedControl, the cockpit stats are KPIs + a Ring, buttons are atmos Buttons, empties are
+// EmptyState. Root scoped under `.atmos-ui`; structural act-* layout kept in act.css.
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toast } from '@/lib/notify';
 import { updateInitiative } from '@/lib/initiativesApi';
@@ -15,6 +19,7 @@ import TriageView from './TriageView';
 import TaskDrawer from './TaskDrawer';
 import FilterBar from './FilterBar';
 import { FLOW_META, childrenOf, isClosed } from './util';
+import { Button, KPIs, KPI, Ring, EmptyState } from '@/components/atmos-ui';
 
 const VIEWS = [
   { k: 'gantt', label: 'Gantt', ic: 'gantt' },
@@ -78,14 +83,18 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     return tasks.filter((t) => (!t.parent_id ? topOk.has(t.id) : topOk.has(t.root_id) || topOk.has(t.parent_id)));
   }, [tasks, filter]);
 
-  if (err) return <div className="act-empty" role="alert">Couldn’t load Act — {err}</div>;
-  if (!cock) return <div className="act-wrap"><div className="act-skel" /><div className="act-skel" /><div className="act-skel" /></div>;
+  if (err) return (
+    <div className="atmos-ui act-wrap" role="alert">
+      <EmptyState icon="bolt" title="Couldn’t load Act">{err}</EmptyState>
+    </div>
+  );
+  if (!cock) return <div className="atmos-ui act-wrap"><div className="act-skel" /><div className="act-skel" /><div className="act-skel" /></div>;
 
   const sel = open ? tasks.find((t) => t.id === open) : null;
 
   if (!cock.started) return <Launcher iid={iid} cock={cock} onStarted={load} />;
   if (tasks.length === 0) {
-    return <div className="act-wrap"><BuildWizard iid={iid} solution={cock.solution} onCreated={() => { setView('plan'); load(); }} /></div>;
+    return <div className="atmos-ui act-wrap"><BuildWizard iid={iid} solution={cock.solution} onCreated={() => { setView('plan'); load(); }} /></div>;
   }
 
   const launch = async () => {
@@ -112,7 +121,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const rl = cock.rollup || {};
   const g = cock.gantt || {};
   return (
-    <div className="act-shell">
+    <div className="atmos-ui act-shell">
       {(rl.state === 'red' || (rl.critical_chain || []).length > 0) && (
         <div className="act-banner act-banner--red">
           <Ic k="flag" size={15} fill />
@@ -132,24 +141,23 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
       <div className="act-cockpit act-cockpit--full">
         <div className="act-main">
           <div className="act-toolbar">
-            <div className="act-views">
+            <div className="actx-views">
               {VIEWS.map((v) => (
-                <button key={v.k} className={`act-vtab${view === v.k ? ' on' : ''}`} onClick={() => setView(v.k)}>
-                  <Ic k={v.ic} size={14} /> {v.label}</button>
+                <button key={v.k} type="button" className={`actx-seg${view === v.k ? ' is-on' : ''}`} onClick={() => setView(v.k)}>
+                  <Ic k={v.ic} size={13} /> {v.label}</button>
               ))}
             </div>
-            <span className="act-tb-spacer" />
-            <button className="act-compute" onClick={compute} disabled={computing}>
-              <Ic k="spark" size={14} /> {computing ? 'Computing…' : 'Compute'}</button>
-            <button className="act-add act-add--accent" onClick={addTask}><Ic k="plus" size={14} /> Add task</button>
+            <span className="grow" />
+            <Button size="sm" icon="spark" onClick={compute} disabled={computing}>{computing ? 'Computing…' : 'Compute'}</Button>
+            <Button size="sm" variant="accent" icon="plus" onClick={addTask}>Add task</Button>
           </div>
           {(view === 'board' || view === 'gantt') && (
             <div className="act-toolbar act-toolbar--sub">
               {view === 'board' && (
-                <div className="act-flowsel">
+                <div className="actx-views">
                   {Object.keys(FLOW_META).map((ff) => (
-                    <button key={ff} className={`act-flowtab${flow === ff ? ' on' : ''}`} onClick={() => setFlow(ff)}
-                      style={flow === ff ? { color: FLOW_META[ff].color, borderColor: FLOW_META[ff].color } : undefined}>{FLOW_META[ff].label}</button>
+                    <button key={ff} type="button" className={`actx-seg${flow === ff ? ' is-on' : ''}`} onClick={() => setFlow(ff)}>
+                      <span className="spill__dot" style={{ background: FLOW_META[ff].color }} /> {FLOW_META[ff].label}</button>
                   ))}
                 </div>
               )}
@@ -171,7 +179,8 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   );
 }
 
-// v7 cockpit stat strip — DONE · AT-RISK · OPEN-BUGS · TARGET-SHIP · % ring + Ship-it
+// v7 cockpit stat strip — KPIs (DONE · AT-RISK · OPEN-BUGS · TARGET-SHIP · COMPLETION%) + a progress Ring
+// and the Ship-it CTA. The completion % is the ONE accent number (KPI hero); Ship goes accent only when ready.
 function CockpitStrip({ rl, g, onShip }) {
   const total = rl.total || (g.rows || []).length || 0;
   const done = (rl.counts || {}).done || 0;
@@ -182,38 +191,20 @@ function CockpitStrip({ rl, g, onShip }) {
   const canShip = bugs === 0 && done === total && total > 0;
   return (
     <div className="act-cstrip">
-      <Cell label="Done" value={`${done}/${total}`} />
-      <Cell label="At risk" value={atRisk} mod={atRisk > 0 ? 'risk' : ''} />
-      <Cell label="Open bugs" value={bugs} mod={bugs > 0 ? 'risk' : ''} />
-      <Cell label="Target ship" value={target} />
-      <div className="act-cstrip-cell act-cstrip-cell--ship">
-        <Ring pct={pct} />
-        <div className="act-cstrip-shipinfo">
-          <div className="act-cstrip-pct"><b>{pct}%</b> <span>complete</span></div>
-          <div className="act-cstrip-gate">{canShip ? 'ready to ship' : `ship gate: ${bugs ? `${bugs} open bug${bugs === 1 ? '' : 's'}` : 'no open children'}`}</div>
-        </div>
-        <button className={`act-ship${canShip ? ' act-ship--ready' : ''}`} onClick={onShip} title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>
-          <Ic k="rocket" size={14} /> Ship it</button>
+      <KPIs className="kpis--hero" style={{ flex: 1, minWidth: 0 }}>
+        <KPI accent label="Completion" value={`${pct}%`}
+          sub={<span className="kpi__s"><Ring value={pct / 100} size={22} stroke={3} /> {done}/{total} done</span>} />
+        <KPI label="Done" value={`${done}/${total}`} />
+        <KPI label="At risk" value={atRisk} sub={atRisk > 0 ? <span className="delta delta--down">at risk</span> : null} />
+        <KPI label="Open bugs" value={bugs} sub={bugs > 0 ? <span className="delta delta--down">open</span> : null} />
+        <KPI label="Target ship" value={target} />
+      </KPIs>
+      <div className="act-cstrip-ship">
+        <span className="act-cstrip-gate">{canShip ? 'ready to ship' : `ship gate: ${bugs ? `${bugs} open bug${bugs === 1 ? '' : 's'}` : 'no open children'}`}</span>
+        <Button variant={canShip ? 'accent' : 'primary'} pill icon="rocket" disabled={!canShip} onClick={onShip}
+          title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>Ship it</Button>
       </div>
     </div>
-  );
-}
-function Cell({ label, value, mod }) {
-  return (
-    <div className="act-cstrip-cell">
-      <span className="act-cstrip-l">{label}</span>
-      <span className={`act-cstrip-v${mod ? ` act-cstrip-v--${mod}` : ''}`}>{value}</span>
-    </div>
-  );
-}
-function Ring({ pct }) {
-  const r = 17, c = 2 * Math.PI * r, off = c * (1 - (pct || 0) / 100);
-  return (
-    <svg className="act-cstrip-ring" width="42" height="42" viewBox="0 0 42 42">
-      <circle cx="21" cy="21" r={r} fill="none" stroke="var(--hairline)" strokeWidth="3.5" />
-      <circle cx="21" cy="21" r={r} fill="none" stroke="var(--accent)" strokeWidth="3.5" strokeLinecap="round"
-        strokeDasharray={c} strokeDashoffset={off} transform="rotate(-90 21 21)" />
-    </svg>
   );
 }
 
@@ -224,10 +215,10 @@ function Launcher({ iid, cock, onStarted }) {
   const ready = !!sol;
   const start = async () => { setBusy(true); try { await api.startAct(iid); onStarted(); } catch (e) { toast(e.message); } finally { setBusy(false); } };
   return (
-    <div className="act-wrap">
+    <div className="atmos-ui act-wrap">
       <div className="act-launch-card">
         <div className="act-launch-glow" />
-        <div className="act-eyebrow"><Ic k="rocket" size={13} /> Act — turn the decision into work</div>
+        <div className="eyebrow"><Ic k="rocket" size={13} /> Act — turn the decision into work</div>
         {ready ? (
           <>
             <h2 className="act-launch-title">Plan the chosen solution</h2>
@@ -241,8 +232,8 @@ function Launcher({ iid, cock, onStarted }) {
                 <span key={i} className="act-launch-step"><span className="act-launch-stepn">{i + 1}</span> {s}</span>
               ))}
             </div>
-            <button className="act-primary act-primary--lg" disabled={busy} onClick={start}>
-              {busy ? 'Starting…' : 'Plan this solution →'}</button>
+            <Button variant="accent" size="lg" pill iconRight="arrowR" disabled={busy} onClick={start}>
+              {busy ? 'Starting…' : 'Plan this solution'}</Button>
           </>
         ) : (
           <>

@@ -14,6 +14,7 @@ import { getPresence, onPresence, coarsePresence, applyRealtimeStatus } from '@/
 import { notify } from '@/lib/notifications';
 import { openUserProfile } from '@/lib/userProfile';
 import { listInitiatives } from '@/lib/initiativesApi';
+import { Spinner, EmptyState } from '@/components/atmos-ui';
 
 const SEND_LIMIT = 80;
 
@@ -496,11 +497,11 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   }, [typing, view]);
   const activeKey = view ? `${view.kind === 'room' ? 'room' : 'channel'}:${view.id}` : null;
 
-  if (error) return <div className="lc-root"><div className="lc-empty"><div className="lc-empty-emoji">⚠️</div><div>{error}</div></div></div>;
-  if (!boot) return <div className="lc-root"><div className="lc-loading"><div className="lc-spinner" /></div></div>;
+  if (error) return <div className="atmos-ui lc-root"><div className="lc-empty"><EmptyState icon="bell" title="Chat unavailable">{error}</EmptyState></div></div>;
+  if (!boot) return <div className="atmos-ui lc-root"><div className="lc-loading"><Spinner size={22} /></div></div>;
 
   return (
-    <div className="lc-root">
+    <div className="atmos-ui lc-root">
       <ChatNav workspaceName={wsName} categories={categories} channels={channels} rooms={rooms}
         previews={previews} unread={unread} presence={presence} rosterMap={rosterMap} me={me}
         activeKey={activeKey} isAdmin={isAdmin}
@@ -531,7 +532,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
             )}
           </div>
         ) : (
-          <div className="lc-empty"><div className="lc-empty-emoji">💬</div><h2 style={{ margin: 0 }}>No conversation open</h2><p>Pick a channel or start a DM.</p></div>
+          <div className="lc-empty"><EmptyState icon="inbox" title="No conversation open">Pick a channel or start a DM.</EmptyState></div>
         )}
       </div>
 
@@ -550,7 +551,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       {/* lightbox */}
       {lightbox && (
         <div className="lc-scrim" style={{ zIndex: 700 }} onClick={() => setLightbox(null)}>
-          <img src={lightbox} alt="" style={{ maxWidth: '90vw', maxHeight: '90vh', borderRadius: 8 }} />
+          <img src={lightbox} alt="" style={{ maxWidth: '90vw', maxHeight: '90vh', borderRadius: 0 }} />
         </div>
       )}
     </div>

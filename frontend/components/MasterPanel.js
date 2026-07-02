@@ -147,7 +147,15 @@ export default function MasterPanel({
   const roleLabel = activeRole === 'owner' ? 'Owner' : activeRole === 'admin' ? 'Admin' : 'Member';
 
   return (
-    <nav className={`master-panel${collapsed ? ' master-panel--collapsed' : ''}`} aria-label="Primary">
+    <nav className={`atmos-ui master-panel${collapsed ? ' master-panel--collapsed' : ''}`} aria-label="Primary">
+      {/* Brand lockup — atmos brand mark (accent square, the one sanctioned accent here) + wordmark */}
+      <div className="master-panel-brand">
+        <div className="brand">
+          <div className="brand__mark"><i /></div>
+          <span className="brand__name master-brand-name">Atmosphor</span>
+        </div>
+      </div>
+
       {/* Workspace switcher — a boxy bordered card; the chevron opens the dropdown */}
       <div className="master-workspace" ref={wsRef}>
         <button

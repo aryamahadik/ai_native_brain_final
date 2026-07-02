@@ -5,8 +5,15 @@
 // mini-Gantt: overlapping commitments stack into rows so a double-booking is impossible to miss, and the
 // overlap windows are called out explicitly. This is what lets a PM "see the overlap times" of a person
 // BEFORE (or right after) assigning work — the headline of the Act calendar-sync feature.
+//
+// Re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only presentation swapped). Chrome adopts
+// the app3 design language — `.eyebrow` title, mono instruments, `.ini-conf` style overlap chip, atmos
+// Spinner. The mini-Gantt itself is a data-viz canvas (KEEP SEPARATE per DESIGN-RULES) whose bars carry the
+// sanctioned categorical Gantt-state colors (task=accent, meeting/OOO muted), styled inline. Scoped under
+// `.atmos-ui`; structural Gantt geometry kept in act.css.
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { Icon, Spinner } from '@/components/atmos-ui';
 import api from '@/lib/actApi';
 
 const DAY = 86400000;
@@ -19,6 +26,8 @@ function parseDT(s) {
 }
 function dayStr(d) { return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
 
+// categorical Gantt-state colors — sanctioned data-viz palette (DESIGN-RULES §Orange discipline allows
+// multi-color where the data needs it: the Gantt state machine). task uses the one accent; the rest recede.
 const KIND_META = {
   task: { c: 'var(--accent)', label: 'Task' },
   event: { c: '#5b8def', label: 'Meeting' },
@@ -72,22 +81,22 @@ export default function AvailabilityOverlay({ uid, name, compact = false }) {
   }, [av]);
 
   if (!uid) return null;
-  if (err) return <div className="act-av-msg">Couldn’t load availability.</div>;
-  if (!av) return <div className="act-av-msg"><span className="spin spin--sm" /> Reading {name || 'their'} calendar…</div>;
+  if (err) return <div className="atmos-ui act-av-msg muted" style={{ fontSize: 'var(--t-sm)' }}>Couldn’t load availability.</div>;
+  if (!av) return <div className="atmos-ui act-av-msg muted row gap2" style={{ fontSize: 'var(--t-sm)' }}><Spinner size={13} /> Reading {name || 'their'} calendar…</div>;
 
   const overK = av.conflict_count || 0;
   return (
-    <div className={`act-av${compact ? ' act-av--compact' : ''}`}>
-      <div className="act-av-head">
-        <span className="act-av-title">{name ? `${name}’s schedule` : 'Schedule'}</span>
+    <div className={`atmos-ui act-av${compact ? ' act-av--compact' : ''}`}>
+      <div className="act-av-head row gap2" style={{ alignItems: 'center' }}>
+        <span className="eyebrow" style={{ margin: 0 }}>{name ? `${name}’S SCHEDULE` : 'SCHEDULE'}</span>
         {overK > 0
-          ? <span className="act-av-chip act-av-chip--over">{overK} overlap{overK === 1 ? '' : 's'}</span>
-          : <span className="act-av-chip act-av-chip--free">No conflicts</span>}
-        <span className="act-av-count">{av.busy_count || 0} commitment{(av.busy_count || 0) === 1 ? '' : 's'}</span>
+          ? <span className="ini-conf__n ini-conf__n--low" style={{ fontSize: 'var(--t-micro)' }}>{overK} overlap{overK === 1 ? '' : 's'}</span>
+          : <span className="ini-conf__n ini-conf__n--ready" style={{ fontSize: 'var(--t-micro)' }}>No conflicts</span>}
+        <span className="mono faint" style={{ fontSize: 'var(--t-xs)', marginLeft: 'auto' }}>{av.busy_count || 0} commitment{(av.busy_count || 0) === 1 ? '' : 's'}</span>
       </div>
 
       {model?.empty ? (
-        <div className="act-av-msg act-av-msg--free">Fully open — no calendar events or assigned tasks.</div>
+        <div className="act-av-msg muted" style={{ fontSize: 'var(--t-sm)' }}>Fully open — no calendar events or assigned tasks.</div>
       ) : (
         <>
           <div className="act-av-timeline" style={{ height: model.laneCount * 22 + 18 }}>
@@ -120,7 +129,7 @@ export default function AvailabilityOverlay({ uid, name, compact = false }) {
             <div className="act-av-axis">
               {model.days.filter((_, i) => i % Math.ceil(model.days.length / 6) === 0).map((d, i) => {
                 const left = ((d.getTime() - model.lo) / model.span) * 100;
-                return <span key={`a${i}`} className="act-av-tick" style={{ left: `${left}%` }}>{dayStr(d)}</span>;
+                return <span key={`a${i}`} className="act-av-tick mono" style={{ left: `${left}%` }}>{dayStr(d)}</span>;
               })}
             </div>
           </div>
@@ -130,17 +139,17 @@ export default function AvailabilityOverlay({ uid, name, compact = false }) {
               {model.conf.slice(0, 5).map((c, i) => (
                 <li key={`cl${i}`}>
                   <span className="act-av-cdot" />
-                  <b>{dayStr(c._a)}{c._b - c._a > DAY ? `–${dayStr(c._b)}` : ''}</b>
-                  <span className="act-av-cx">{c.a?.title || '—'} <em>overlaps</em> {c.b?.title || '—'}</span>
+                  <b className="mono strong">{dayStr(c._a)}{c._b - c._a > DAY ? `–${dayStr(c._b)}` : ''}</b>
+                  <span className="act-av-cx muted">{c.a?.title || '—'} <em>overlaps</em> {c.b?.title || '—'}</span>
                 </li>
               ))}
             </ul>
           )}
-          <div className="act-av-legend">
+          <div className="act-av-legend row gap3" style={{ flexWrap: 'wrap' }}>
             {['task', 'event', 'ooo'].map((k) => (
-              <span key={k} className="act-av-leg"><span className="act-av-leg-dot" style={{ background: KIND_META[k].c }} /> {KIND_META[k].label}</span>
+              <span key={k} className="act-av-leg mono faint row gap1" style={{ fontSize: 'var(--t-micro)' }}><span className="act-av-leg-dot" style={{ background: KIND_META[k].c }} /> {KIND_META[k].label}</span>
             ))}
-            <span className="act-av-leg"><span className="act-av-leg-dot act-av-leg-dot--conf" /> Overlap</span>
+            <span className="act-av-leg mono faint row gap1" style={{ fontSize: 'var(--t-micro)' }}><span className="act-av-leg-dot act-av-leg-dot--conf" /> Overlap</span>
           </div>
         </>
       )}

@@ -17,9 +17,10 @@
 import { useState } from 'react';
 import { lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
+import { Button, Chip, EmptyState, KPIs } from '@/components/atmos-ui';
 import './measure.css';
 
-// ── inline icons (stroke, currentColor) ──
+// ── inline icons (stroke, currentColor) — kept for the domain-specific glyphs ──
 const G = {
   target: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.4" /></>,
   lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" strokeLinecap="round" /></>,
@@ -41,17 +42,18 @@ function Ic({ k, size = 16, fill = false }) {
   );
 }
 
+// suitability / confidence / status → neutral ink tones (orange reserved for the hero + primary CTA)
 const SUIT = {
-  suitable:       { label: 'Suitable',       color: 'var(--a2-success)' },
-  suggestive:     { label: 'Suggestive',     color: 'var(--a2-warn)' },
-  not_measurable: { label: 'Not measurable', color: 'var(--a2-text3)' },
+  suitable:       { label: 'Suitable',       color: 'var(--success)' },
+  suggestive:     { label: 'Suggestive',     color: 'var(--warn)' },
+  not_measurable: { label: 'Not measurable', color: 'var(--text-3)' },
 };
-const CONF = { high: 'var(--a2-success)', medium: 'var(--a2-warn)', low: 'var(--a2-text3)' };
+const CONF = { high: 'var(--success)', medium: 'var(--warn)', low: 'var(--text-3)' };
 const STATUS_META = {
-  tracking:    { label: 'Tracking',     color: 'var(--a2-info)' },
-  shipped:     { label: 'Shipped',      color: 'var(--a2-success)' },
-  rolled_back: { label: 'Rolled back',  color: 'var(--a2-danger)' },
-  paused:      { label: 'Paused',       color: 'var(--a2-text3)' },
+  tracking:    { label: 'Tracking',     color: 'var(--text-2)' },
+  shipped:     { label: 'Shipped',      color: 'var(--success)' },
+  rolled_back: { label: 'Rolled back',  color: 'var(--danger)' },
+  paused:      { label: 'Paused',       color: 'var(--text-3)' },
 };
 
 function fmtWindow(w) {
@@ -60,7 +62,7 @@ function fmtWindow(w) {
     const d = (s) => (s || '').slice(0, 10);
     return `${d(a[0])} → ${d(a[1])}`;
   }
-  return (w && w.source) || '—';
+  return (w && w.source) || '';
 }
 
 // ── receipt disclosure: the exact filter recipe behind a count ──
@@ -70,18 +72,18 @@ function Receipt({ side }) {
   const r = side.recipe || {};
   return (
     <div className="iv-ms-receipt">
-      <button className="iv-ms-receipt-btn" onClick={() => setOpen((o) => !o)}>
+      <button className="btn btn--ghost btn--sm iv-ms-receipt-btn" onClick={() => setOpen((o) => !o)}>
         <Ic k="receipt" size={13} /> {open ? 'Hide' : 'Show'} receipt
       </button>
       {open && (
         <div className="iv-ms-receipt-body">
-          <div className="iv-ms-kv"><span>integration</span><b>{r.integration || side.integration}</b></div>
-          <div className="iv-ms-kv"><span>field (dim)</span><b>{r.dim || side.dim}</b></div>
-          <div className="iv-ms-kv"><span>method</span><b>{r.method || 'breakdown_sum'}</b></div>
-          <div className="iv-ms-kv"><span>window</span><b>{Array.isArray(r.window) ? `${(r.window[0]||'').slice(0,10)} → ${(r.window[1]||'').slice(0,10)}` : 'corpus-wide'}</b></div>
+          <div className="iv-ms-kv"><span className="mono faint">integration</span><b className="mono">{r.integration || side.integration}</b></div>
+          <div className="iv-ms-kv"><span className="mono faint">field (dim)</span><b className="mono">{r.dim || side.dim}</b></div>
+          <div className="iv-ms-kv"><span className="mono faint">method</span><b className="mono">{r.method || 'breakdown_sum'}</b></div>
+          <div className="iv-ms-kv"><span className="mono faint">window</span><b className="mono">{Array.isArray(r.window) ? `${(r.window[0]||'').slice(0,10)} → ${(r.window[1]||'').slice(0,10)}` : 'corpus-wide'}</b></div>
           <div className="iv-ms-rows">
             {(side.rows || []).map((row, i) => (
-              <span key={i} className="iv-ms-chip"><b>{row.value}</b> {row.count}</span>
+              <Chip key={i} mono className="iv-ms-chip"><b>{row.value}</b> {row.count}</Chip>
             ))}
           </div>
         </div>
@@ -98,57 +100,61 @@ function MathCard({ metric }) {
   const conf = metric.confidence || metric?.suitability?.confidence;
   const N = metric?.suitability?.sample_size;
   const capped = metric?.suitability?.capped;
+  const win = fmtWindow(metric.window);
   return (
-    <div className="iv-ms-math">
-      <span className="iv-ms-math-eyebrow">The math</span>
+    <div className="iv-ms-math card">
+      <span className="eyebrow">The math</span>
       <div className="iv-ms-math-head">
         <div className="iv-ms-math-name">
           <Ic k="target" size={18} /> {metric.metric_name}
         </div>
         <div className={`iv-ms-bigval${lower ? ' lower' : ''}`}>
           <Ic k={lower ? 'arrowDn' : 'arrowUp'} size={18} />
-          <span>{metric.value_display}</span>
+          <span className="num">{metric.value_display}</span>
         </div>
       </div>
       {metric.definition && <p className="iv-ms-def">{metric.definition}</p>}
 
-      <div className="iv-ms-formula"><code>{metric.formula}</code></div>
+      <div className="iv-ms-formula"><code className="mono">{metric.formula}</code></div>
 
-      <div className="iv-ms-sides">
-        <div className="iv-ms-side">
-          <div className="iv-ms-side-top"><span>Numerator</span><b>{metric.numerator?.count}</b></div>
+      <KPIs className="iv-ms-sides">
+        <div className="kpi iv-ms-side">
+          <span className="kpi__l">Numerator</span>
+          <span className="kpi__v num">{metric.numerator?.count}</span>
           <div className="iv-ms-side-ev">{(metric.numerator?.events || []).join(' + ')}</div>
           <Receipt side={metric.numerator} />
         </div>
         {metric.denominator ? (
-          <div className="iv-ms-side">
-            <div className="iv-ms-side-top"><span>Denominator</span><b>{metric.denominator?.count}</b></div>
+          <div className="kpi iv-ms-side">
+            <span className="kpi__l">Denominator</span>
+            <span className="kpi__v num">{metric.denominator?.count}</span>
             <div className="iv-ms-side-ev">{(metric.denominator?.events || []).join(' + ')}</div>
             <Receipt side={metric.denominator} />
           </div>
         ) : (
-          <div className="iv-ms-side iv-ms-side--muted">
-            <div className="iv-ms-side-top"><span>Type</span><b>count</b></div>
+          <div className="kpi iv-ms-side iv-ms-side--muted">
+            <span className="kpi__l">Type</span>
+            <span className="kpi__v">count</span>
             <div className="iv-ms-side-ev">a volume metric (no denominator)</div>
           </div>
         )}
-      </div>
+      </KPIs>
 
       {metric.derivation_reasoning && (
         <div className="iv-ms-why">
-          <div className="iv-ms-why-lbl">Why this metric</div>
+          <div className="eyebrow iv-ms-why-lbl">Why this metric</div>
           <p>{metric.derivation_reasoning}</p>
         </div>
       )}
 
       <div className="iv-ms-meta">
         <span className="iv-ms-badge" style={{ '--c': suit.color }}>{suit.label}</span>
-        {conf && <span className="iv-ms-badge" style={{ '--c': CONF[conf] || 'var(--a2-text3)' }}>{conf} confidence</span>}
-        {typeof N === 'number' && <span className="iv-ms-tag">N = {N}</span>}
-        {(metric.scope_integrations || []).map((s) => <span key={s} className="iv-ms-tag">{s}</span>)}
-        <span className="iv-ms-tag">window: {fmtWindow(metric.window)}</span>
-        {capped && <span className="iv-ms-tag iv-ms-tag--warn">sampled (cap)</span>}
-        {metric.source === 'deterministic_fallback' && <span className="iv-ms-tag">auto-derived</span>}
+        {conf && <span className="iv-ms-badge" style={{ '--c': CONF[conf] || 'var(--text-3)' }}>{conf} confidence</span>}
+        {typeof N === 'number' && <Chip mono className="iv-ms-tag">N = {N}</Chip>}
+        {(metric.scope_integrations || []).map((s) => <Chip key={s} mono className="iv-ms-tag">{s}</Chip>)}
+        {win && <Chip mono className="iv-ms-tag">window: {win}</Chip>}
+        {capped && <Chip mono className="iv-ms-tag iv-ms-tag--warn">sampled (cap)</Chip>}
+        {metric.source === 'deterministic_fallback' && <Chip mono className="iv-ms-tag">auto-derived</Chip>}
       </div>
     </div>
   );
@@ -205,31 +211,33 @@ function OutcomeGraphCard({ active, baseline, measure }) {
     ? `${d > 0 ? '+' : ''}${pct ? `${(d * 100).toFixed(1)}%` : d}`
     : null;
 
+  const shipDate = (baseline.locked_at || '').slice(0, 10);
+  const curDisp = (last && last.value_display) || baseline.value_display || '';
   return (
-    <div className="iv-ms-lgraph">
-      <div className="iv-ms-lgraph-top">
+    <div className="lgraph">
+      <div className="lgraph__top">
         <div style={{ minWidth: 0 }}>
-          <div className="iv-ms-lgraph-metric">{active.metric_name}</div>
-          <div className="iv-ms-lgraph-from">shipped {(baseline.locked_at || '').slice(0, 10) || '—'}</div>
+          <div className="lgraph__metric">{active.metric_name}</div>
+          <div className="lgraph__from mono">{shipDate ? `shipped ${shipDate}` : 'shipped'}</div>
         </div>
         {deltaDisp && (
-          <span className={`iv-ms-lgraph-delta${good ? ' good' : ' bad'}`}>{deltaDisp}</span>
+          <span className="lgraph__delta num" style={{ color: good ? 'var(--success)' : 'var(--warn)' }}>{deltaDisp}</span>
         )}
       </div>
 
-      <div className="iv-ms-lgraph-chart">
+      <div className="lgraph__chart">
         <Spark baseline={baseline.value} snapshots={measure.snapshots} metric={active} good={good} />
       </div>
 
-      <div className="iv-ms-lgraph-foot">
-        <span className="iv-ms-lgraph-base">
-          {baseline.value_display || '—'}
+      <div className="lgraph__foot">
+        <span className="lgraph__base mono">
+          {baseline.value_display || ''}
           <Ic k="arrowR" size={11} />
-          <b className="iv-ms-strong">{(last && last.value_display) || baseline.value_display || '—'}</b>
+          <b className="strong">{curDisp}</b>
         </span>
         {last && (
-          <span className={`iv-ms-lgraph-tag${good ? ' good' : ' bad'}`}>
-            <span className="iv-ms-dot" />{good ? 'improving' : 'regressing'}
+          <span className="lgraph__tag" style={{ color: good ? 'var(--success)' : 'var(--warn)' }}>
+            <span className="dot" style={{ background: good ? 'var(--success)' : 'var(--warn)' }} />{good ? 'improving' : 'regressing'}
           </span>
         )}
       </div>
@@ -262,14 +270,12 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
   // ── empty: the investigation found no measurable metric ──
   if (!hasMetric) {
     return (
-      <div className="iv-ms">
-        <div className="iv-ms-empty">
-          <div className="iv-ms-empty-ic"><Ic k="target" size={22} /></div>
-          <div className="iv-ms-empty-title">No tracking metric yet</div>
-          <p>This investigation didn’t surface a measurable North-Star metric — there was no clean
-            event funnel (e.g. an analytics conversion) to ground one. Re-run the investigation after
-            connecting Amplitude/Mixpanel, or once more event data has synced.</p>
-        </div>
+      <div className="atmos-ui iv-ms">
+        <EmptyState icon="target" title="No tracking metric yet">
+          This investigation didn’t surface a measurable North-Star metric — there was no clean
+          event funnel (e.g. an analytics conversion) to ground one. Re-run the investigation after
+          connecting Amplitude/Mixpanel, or once more event data has synced.
+        </EmptyState>
       </div>
     );
   }
@@ -284,20 +290,20 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
   const nBad = typeof d === 'number' && !(lower ? d < 0 : d > 0) ? 1 : 0;
 
   return (
-    <div className="iv-ms">
+    <div className="atmos-ui iv-ms">
       {/* header — POST-SHIP eyebrow + Outcome graphs title */}
-      <div className="iv-ms-head">
-        <div className="iv-ms-head-l">
-          <span className="iv-ms-eyebrow">{locked ? 'Post-ship' : 'North-star metric · derived at investigation'}</span>
-          <h3 className="iv-ms-title">{locked ? 'Outcome graphs' : active.metric_name}</h3>
+      <div className="block__head iv-ms-head">
+        <div className="col gap1">
+          <span className="eyebrow">{locked ? 'Post-ship' : 'North-star metric · derived at investigation'}</span>
+          <h3>{locked ? 'Outcome graphs' : active.metric_name}</h3>
         </div>
-        <span className="iv-ms-grow" />
+        <span className="grow" />
         {locked
-          ? <span className="iv-ms-status" style={{ '--c': sm.color }}><Ic k="dot" size={10} fill /> {sm.label}</span>
-          : <span className="iv-ms-status iv-ms-status--cand"><Ic k="flask" size={13} /> Candidate</span>}
+          ? <span className="status-pill iv-ms-status" style={{ '--c': sm.color }}><span className="dot" style={{ background: sm.color }} /> {sm.label}</span>
+          : <span className="status-pill iv-ms-status iv-ms-status--cand"><Ic k="flask" size={13} /> Candidate</span>}
       </div>
       {locked && (
-        <p className="iv-ms-sub">
+        <p className="faint iv-ms-sub">
           The metric this initiative set out to move, tracked since ship. This rolls up into Launches.
         </p>
       )}
@@ -308,35 +314,35 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
           <MathCard metric={active} />
 
           {/* lock bar */}
-          <div className="iv-ms-lockbar">
+          <div className="card iv-ms-lockbar">
             <div className="iv-ms-lockbar-text">
-              <b>Lock this as the baseline.</b> The value computed at investigation time ({active.value_display})
+              <b className="strong">Lock this as the baseline.</b> The value computed at investigation time ({active.value_display})
               becomes the immutable baseline, and Measure starts tracking how it moves.
             </div>
-            <button className="iv-ms-btn iv-ms-btn--primary" disabled={busy === 'lock'}
+            <Button variant="accent" pill icon={<Ic k="lock" size={15} />} disabled={busy === 'lock'}
               onClick={() => run('lock', () => lockMeasure(iid))}>
-              <Ic k="lock" size={15} /> {busy === 'lock' ? 'Locking…' : 'Lock as baseline'}
-            </button>
+              {busy === 'lock' ? 'Locking…' : 'Lock as baseline'}
+            </Button>
           </div>
         </>
       ) : (
         <div className="iv-ms-grid">
           {/* main column */}
           <div className="iv-ms-col">
-            <div className="iv-ms-lgrid">
+            <div className="lgrid iv-ms-lgrid">
               <OutcomeGraphCard active={active} baseline={baseline} measure={measure} />
             </div>
 
             {/* take a reading */}
             <div className="iv-ms-actions">
-              <button className="iv-ms-btn" disabled={busy === 'read'}
+              <Button icon={<Ic k="refresh" size={14} />} disabled={busy === 'read'}
                 onClick={() => run('read', async () => {
                   const out = await takeMeasureReading(iid, { current: true });
                   if (out?.reading) toast(`Reading: ${out.reading.value_display}`, { type: 'success' });
                   return out;
                 })}>
-                <Ic k="refresh" size={14} /> {busy === 'read' ? 'Measuring…' : 'Take a reading'}
-              </button>
+                {busy === 'read' ? 'Measuring…' : 'Take a reading'}
+              </Button>
             </div>
 
             {/* the math (locked) */}
@@ -344,55 +350,55 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
 
             {/* resolve */}
             <div className="iv-ms-resolve">
-              <span className="iv-ms-resolve-lbl">Resolution</span>
+              <span className="eyebrow iv-ms-resolve-lbl">Resolution</span>
               <div className="iv-ms-resolve-btns">
                 {['shipped', 'rolled_back', 'tracking'].map((s) => (
-                  <button key={s} className={`iv-ms-pill${status === s ? ' on' : ''}`} disabled={busy === 's' + s}
-                    style={status === s ? { '--c': (STATUS_META[s] || {}).color } : undefined}
-                    onClick={() => run('s' + s, () => setMeasureStatus(iid, s))}>
+                  <Chip key={s} active={status === s} className="iv-ms-pill" role="button" tabIndex={0}
+                    aria-disabled={busy === 's' + s}
+                    onClick={() => busy === 's' + s ? null : run('s' + s, () => setMeasureStatus(iid, s))}>
                     {(STATUS_META[s] || {}).label || s}
-                  </button>
+                  </Chip>
                 ))}
               </div>
-              <button className="iv-ms-unlock" disabled={busy === 'unlock'}
+              <Button variant="ghost" size="sm" className="iv-ms-unlock" disabled={busy === 'unlock'}
                 onClick={async () => {
                   if (await confirmDialog('Unlock the baseline? The derived metric stays, but the baseline + readings are cleared.')) {
                     run('unlock', () => unlockMeasure(iid));
                   }
-                }}>Unlock</button>
+                }}>Unlock</Button>
             </div>
           </div>
 
           {/* right rail — target vs actual + verdict */}
-          <div className="iv-ms-drail">
-            <div className="iv-ms-drail-card">
-              <span className="iv-ms-drail-eyebrow">Target vs actual</span>
-              <div className="iv-ms-tkrow">
-                <div className="iv-ms-tkrow-l">
+          <div className="drail drail--flat iv-ms-drail">
+            <div className="drail__card iv-ms-drail-card">
+              <span className="eyebrow">Target vs actual</span>
+              <div className="tk__row iv-ms-tkrow">
+                <div className="col iv-ms-tkrow-l">
                   <span className="iv-ms-tkrow-name">Baseline (at investigation)</span>
-                  <span className="iv-ms-tkrow-goal">locked {(baseline.locked_at || '').slice(0, 10) || '—'}</span>
+                  <span className="mono faint iv-ms-tkrow-goal">{(baseline.locked_at || '').slice(0, 10) ? `locked ${(baseline.locked_at || '').slice(0, 10)}` : 'locked'}</span>
                 </div>
-                <span className="iv-ms-tkrow-val">{baseline.value_display || '—'}</span>
+                <span className="num strong iv-ms-tkrow-val">{baseline.value_display || ''}</span>
               </div>
-              <div className="iv-ms-tkrow iv-ms-tkrow--last">
-                <div className="iv-ms-tkrow-l">
+              <div className="tk__row iv-ms-tkrow iv-ms-tkrow--last">
+                <div className="col iv-ms-tkrow-l">
                   <span className="iv-ms-tkrow-name">Latest reading</span>
-                  <span className="iv-ms-tkrow-goal">
+                  <span className="mono faint iv-ms-tkrow-goal">
                     {last ? (typeof d === 'number'
                       ? `${d > 0 ? '+' : ''}${active.type === 'rate' || active.type === 'percentage' ? `${(d * 100).toFixed(1)}pp` : d} vs baseline`
                       : (last.at || '').slice(0, 10)) : 'no readings yet'}
                   </span>
                 </div>
-                <span className="iv-ms-tkrow-val" style={{ color: last ? (nBad ? 'var(--a2-danger)' : 'var(--a2-success)') : undefined }}>
-                  {(last && last.value_display) || '—'}
+                <span className="num strong iv-ms-tkrow-val" style={{ color: last ? (nBad ? 'var(--danger)' : 'var(--success)') : undefined }}>
+                  {(last && last.value_display) || ''}
                 </span>
               </div>
             </div>
 
-            <div className="iv-ms-drail-card">
-              <span className="iv-ms-drail-eyebrow">Verdict</span>
+            <div className="drail__card iv-ms-drail-card">
+              <span className="eyebrow">Verdict</span>
               <div className="iv-ms-verdict">
-                <span className={`iv-ms-vdot${nBad ? ' warn' : ' success'}`} />
+                <span className={`dot ${nBad ? 'dot--warn' : 'dot--success'} iv-ms-vdot`} />
                 <span className="iv-ms-verdict-txt">
                   {!last
                     ? 'No readings yet — take one to see how the metric is moving.'

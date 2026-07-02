@@ -1,14 +1,20 @@
-// Act task drawer — the full task/sub-bug detail: flow + status, transitions, assignee, dev-hours (with the
-// confidence chip), blocked-by, the git panel + Verifying gate (CI / Sentry-window / QA Pass-Fail), the
-// recursive sub-bug tree, comments, and the manual incoming-event controls (the OPEN data seam — drive a
-// branch/PR/merge/Sentry event by hand until the live producer is wired).
+'use client';
+// Act task drawer — re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only
+// presentation swapped). Adopts app3's ticket design language: `.tkt` grid, `.tkt-card`/`.tkt-sec`
+// sections, `.tkt-props`/`.tkt-prop`/`.tkt-edit` detail rail, `.tkt-flow`, `.tkt-act` activity, and
+// atmos primitives (Button/IconButton/Chip/Avatar/Menu/DatePicker). Scoped under `.atmos-ui`.
+//
+// The full task/sub-bug detail: transitions + status, assignee (inline fit-ranked PeoplePicker),
+// dev-hours (with the confidence chip), blocked-by, the git panel + Verifying gate (CI / Sentry-window /
+// QA Pass-Fail), the recursive sub-bug tree, comments, and the manual incoming-event controls (the OPEN
+// data seam — drive a branch/PR/merge/Sentry event by hand until the live producer is wired).
 import React, { useEffect, useState, useCallback } from 'react';
 import { toast, confirmDialog } from '@/lib/notify';
-import Dropdown from '@/components/ui/Dropdown';
 import { Ic } from './icons';
 import api from '@/lib/actApi';
 import { FLOW_META, STATUS_LABEL, PRIORITY_META, ActAvatar, isClosed, childrenOf, fmtDateTime } from './util';
 import PeoplePicker from './PeoplePicker';
+import { Button, IconButton, Chip, Icon, Select } from '@/components/atmos-ui';
 
 const LEGAL = {
   tech: { todo: ['in_progress', 'canceled'], in_progress: ['in_review', 'todo', 'canceled'],
@@ -46,90 +52,132 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
   };
 
   return (
-    <div className="act-detail">
-      <div className="act-detail-bar">
-        <button className="act-detail-back" onClick={onClose}><Ic k="back" size={15} /> Board</button>
-        <span className="act-card-ref">{t.human_id || t.task_ref}</span>
-        {t.kind === 'subbug' && <span className="act-chip act-chip--bug"><Ic k="bug" size={11} /> sub-bug</span>}
-        <span className="act-chip" style={{ color: fm.color, borderColor: fm.color }}>{fm.label}</span>
-        <span className={`act-status act-status--${t.status}${canceled ? ' act-status--cancel' : ''}`}>
-          {canceled ? 'Canceled' : STATUS_LABEL[t.status]}</span>
+    <div className="atmos-ui tkt fade-in">
+      <div className="tkt-bar">
+        <Button variant="ghost" size="sm" icon="chevLeft" onClick={onClose}>Board</Button>
+        <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{t.human_id || t.task_ref}</span>
+        {t.kind === 'subbug' && <span className="tchip" style={{ '--tc': 'var(--danger)' }}><Ic k="bug" size={11} /> SUB-BUG</span>}
+        <span className="role-pill" style={{ color: fm.color }}>{fm.label}</span>
+        <span className="grow" />
+        <span className="spill">
+          <span className="spill__dot" style={{ background: canceled ? 'var(--danger)' : t.status === 'done' ? 'var(--success)' : 'var(--text-3)' }} />
+          {canceled ? 'Canceled' : STATUS_LABEL[t.status]}
+        </span>
       </div>
 
       <TitleEditor t={t} onChanged={onChanged} />
 
       {assignOpen && (
-        <div className="act-detail-assignbar">
-          <div className="act-detail-assignbar-h">
-            <span className="act-detail-assignbar-t"><Ic k="user" size={13} /> Assign · best fit — click a teammate to preview their week &amp; overlaps, then assign</span>
-            <button className="act-detail-assignbar-x" onClick={() => setAssignOpen(false)} aria-label="Close"><Ic k="x" size={15} /></button>
+        <div className="tkt-card" style={{ marginBottom: 16 }}>
+          <div className="tkt-sec">
+            <div className="row between" style={{ alignItems: 'center', marginBottom: 6 }}>
+              <div className="eyebrow"><Ic k="user" size={12} /> Assign · best fit</div>
+              <IconButton variant="ghost" size="sm" icon="x" aria-label="Close" onClick={() => setAssignOpen(false)} />
+            </div>
+            <p className="faint" style={{ fontSize: 'var(--t-xs)', margin: '0 0 8px' }}>
+              Click a teammate to preview their week &amp; overlaps, then assign.
+            </p>
+            <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id} onPick={pickAssignee} />
           </div>
-          <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id} onPick={pickAssignee} />
         </div>
       )}
 
-      <div className="act-detail-grid">
-        <div className="act-detail-main">
+      <div className="tkt-grid">
+        <div className="tkt-main">
           {!canceled && legal.length > 0 && (
-            <div className="act-dr-moves">
+            <div className="row gap2" style={{ flexWrap: 'wrap' }}>
               {legal.map((to) => (
-                <button key={to} className={`act-move${to === 'canceled' ? ' act-move--cancel' : to === 'done' ? ' act-move--done' : ''}`}
-                  onClick={() => move(to)}>{to === 'canceled' ? 'Cancel' : `→ ${STATUS_LABEL[to]}`}</button>
+                <Button
+                  key={to}
+                  size="sm"
+                  variant={to === 'done' ? 'accent' : to === 'canceled' ? 'ghost' : 'default'}
+                  icon={to === 'canceled' ? undefined : 'arrowR'}
+                  onClick={() => move(to)}
+                >
+                  {to === 'canceled' ? 'Cancel' : STATUS_LABEL[to]}
+                </Button>
               ))}
             </div>
           )}
           {!canceled && <FlagToggles t={t} onChanged={onChanged} />}
 
-          <div className="act-detail-card"><Description t={t} onChanged={onChanged} /></div>
+          <div className="tkt-card"><Description t={t} onChanged={onChanged} /></div>
 
           {t.flow === 'tech' && t.code_analysis && t.code_analysis.status && t.code_analysis.status !== 'none' &&
-            <div className="act-detail-card"><CodeAnalysisPanel ca={t.code_analysis} /></div>}
-          {t.flow === 'tech' && <div className="act-detail-card"><GitPanel t={t} onChanged={onChanged} /></div>}
-          {t.flow === 'tech' && t.status === 'verifying' && <div className="act-detail-card"><VerifyPanel t={t} onChanged={onChanged} /></div>}
+            <div className="tkt-card"><CodeAnalysisPanel ca={t.code_analysis} /></div>}
+          {t.flow === 'tech' && <div className="tkt-card"><GitPanel t={t} onChanged={onChanged} /></div>}
+          {t.flow === 'tech' && t.status === 'verifying' && <div className="tkt-card"><VerifyPanel t={t} onChanged={onChanged} /></div>}
 
-          <div className="act-detail-card">
+          <div className="tkt-card">
             <Section label={`Sub-bugs${kids.length ? ` · ${kids.length}` : ''}`}>
               <SubBugTree task={t} tasks={tasks} onChanged={onChanged} />
             </Section>
           </div>
 
-          <div className="act-detail-card"><Comments t={t} /></div>
+          <div className="tkt-activity"><Comments t={t} /></div>
         </div>
 
-        <aside className="act-detail-side">
-          <div className="act-detail-props">
-            <div className="act-detail-props-h">Details</div>
-            <div className="act-detail-prop">
-              <span className="act-detail-pk">Assignee</span>
-              <button className={`act-detail-assignbtn${assignOpen ? ' on' : ''}`} onClick={() => setAssignOpen((x) => !x)}>
-                {t.assignee?.id
-                  ? <><ActAvatar person={t.assignee} size={18} /> <span className="act-detail-aname">{(t.assignee.name || '').split(' ')[0]}</span></>
-                  : <span className="act-muted">Unassigned</span>}
-                <Ic k="chevron" size={12} className={`act-detail-chev${assignOpen ? ' open' : ''}`} />
-              </button>
+        <aside className="tkt-side">
+          <div className="tkt-props">
+            <div className="tkt-props__h">Details</div>
+            <div className="tkt-prop">
+              <span className="tkt-prop__k"><Ic k="user" size={13} /> Assignee</span>
+              <span className="tkt-prop__v">
+                <button className={`tkt-edit${assignOpen ? ' on' : ''}`} onClick={() => setAssignOpen((x) => !x)}>
+                  {t.assignee?.id
+                    ? <><ActAvatar person={t.assignee} size={18} /> <span>{(t.assignee.name || '').split(' ')[0]}</span></>
+                    : <span className="faint">Unassigned</span>}
+                  <Icon name="chevDown" size={11} />
+                </button>
+              </span>
             </div>
-            <div className="act-detail-prop"><span className="act-detail-pk">Reporter</span><span className="act-detail-pv">{t.reporter?.name || '—'}</span></div>
-            <div className="act-detail-prop"><span className="act-detail-pk">Priority</span>
-              <span className="act-detail-pv" style={{ color: pm.color }} title="Inherited from the initiative (read-only)"><Ic k="flag" size={12} fill /> {pm.label}</span></div>
-            {t.label && <div className="act-detail-prop"><span className="act-detail-pk">Label</span><span className="act-detail-pv">{t.label}</span></div>}
-            {t.version && <div className="act-detail-prop"><span className="act-detail-pk">Version</span><span className="act-detail-pv">{t.version}</span></div>}
+            <div className="tkt-prop">
+              <span className="tkt-prop__k"><Ic k="edit" size={13} /> Reporter</span>
+              <span className="tkt-prop__v">{t.reporter?.name || <span className="faint">—</span>}</span>
+            </div>
+            <div className="tkt-prop">
+              <span className="tkt-prop__k"><Ic k="flag" size={13} /> Priority</span>
+              <span className="tkt-prop__v" style={{ color: pm.color }} title="Inherited from the initiative (read-only)">
+                <span className="prio__dot" style={{ background: pm.color }} /> {pm.label}
+              </span>
+            </div>
+            {t.label && (
+              <div className="tkt-prop">
+                <span className="tkt-prop__k"><Ic k="dot" size={13} /> Label</span>
+                <span className="tkt-prop__v"><span className="lbl">{t.label}</span></span>
+              </div>
+            )}
+            {t.version && (
+              <div className="tkt-prop">
+                <span className="tkt-prop__k"><Ic k="dot" size={13} /> Version</span>
+                <span className="tkt-prop__v"><span className="mono">{t.version}</span></span>
+              </div>
+            )}
           </div>
 
-          <div className="act-detail-props">
-            <div className="act-detail-props-h">Estimate</div>
+          <div className="tkt-props" style={{ marginTop: 12 }}>
+            <div className="tkt-props__h">Estimate</div>
             <DevHours t={t} onChanged={onChanged} />
           </div>
 
-          <div className="act-detail-props">
-            <div className="act-detail-props-h">Dependencies</div>
+          <div className="tkt-props" style={{ marginTop: 12 }}>
+            <div className="tkt-props__h">Dependencies</div>
             <BlockedBy t={t} tasks={tasks} onChanged={onChanged} />
           </div>
 
-          <button className="act-del act-del--side" onClick={async () => {
-            if (await confirmDialog('Delete this task and its sub-bugs?', { confirmLabel: 'Delete', danger: true })) {
-              try { await api.deleteTask(t.id); onChanged(true); } catch (e) { toast(e.message); }
-            }
-          }}><Ic k="trash" size={14} /> Delete task</button>
+          <div className="tkt-acts">
+            <Button
+              size="sm"
+              variant="danger"
+              icon="trash"
+              style={{ justifyContent: 'center' }}
+              onClick={async () => {
+                if (await confirmDialog('Delete this task and its sub-bugs?', { confirmLabel: 'Delete', danger: true })) {
+                  try { await api.deleteTask(t.id); onChanged(true); } catch (e) { toast(e.message); }
+                }
+              }}
+            >Delete task</Button>
+          </div>
         </aside>
       </div>
     </div>
@@ -146,7 +194,7 @@ function Description({ t, onChanged }) {
   };
   return (
     <Section label="Description">
-      <textarea className="act-detail-desc" value={v} placeholder="Add a description — context, goal, acceptance…"
+      <textarea className="tkt-desc" value={v} placeholder="Add a description — context, goal, acceptance…"
         onChange={(e) => setV(e.target.value)} onBlur={save} />
     </Section>
   );
@@ -159,18 +207,15 @@ function FlagToggles({ t, onChanged }) {
     try { await api.updateTask(t.id, { cross_flags: next }); onChanged(); } catch (e) { toast(e.message); }
   };
   return (
-    <div className="act-dr-flags">
-      <button className={`act-flagtog${flags.includes('blocked') ? ' on' : ''}`} onClick={() => toggle('blocked')}><Ic k="link" size={12} /> Blocked</button>
-      <button className={`act-flagtog${flags.includes('blocked_in_progress') ? ' on' : ''}`} onClick={() => toggle('blocked_in_progress')}><Ic k="link" size={12} /> In progress but blocked</button>
+    <div className="row gap2" style={{ flexWrap: 'wrap' }}>
+      <Button size="sm" variant={flags.includes('blocked') ? 'primary' : 'default'} icon="link" onClick={() => toggle('blocked')}>Blocked</Button>
+      <Button size="sm" variant={flags.includes('blocked_in_progress') ? 'primary' : 'default'} icon="link" onClick={() => toggle('blocked_in_progress')}>In progress but blocked</Button>
     </div>
   );
 }
 
 function Section({ label, children }) {
-  return <section className="act-dr-sec"><div className="act-dr-seclbl">{label}</div>{children}</section>;
-}
-function Field({ label, children }) {
-  return <div className="act-dr-field"><span className="act-dr-fl">{label}</span><div className="act-dr-fv">{children}</div></div>;
+  return <section className="tkt-sec"><div className="eyebrow">{label}</div>{children}</section>;
 }
 
 // Technical-task code analysis: the grounded issues + the located code (file:line) the agent found, with an
@@ -179,39 +224,48 @@ function CodeAnalysisPanel({ ca }) {
   if (ca.status === 'analyzing') {
     return (
       <Section label="Code analysis">
-        <div className="act-ca-analyzing"><span className="act-ca-spin" />
-          {ca.retry_note || 'Analyzing the codebase to locate the work…'}</div>
-        {ca.retry_note && <div className="act-ca-wait-sub">The provider is busy — staying idle and retrying automatically until it answers. No action needed.</div>}
+        <div className="row gap2" style={{ alignItems: 'center', fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>
+          <Ic k="rings" size={14} />
+          {ca.retry_note || 'Analyzing the codebase to locate the work…'}
+        </div>
+        {ca.retry_note && <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 6 }}>The provider is busy — staying idle and retrying automatically until it answers. No action needed.</div>}
       </Section>
     );
   }
   if (ca.status === 'failed') {
-    return <Section label="Code analysis"><div className="act-muted">Analysis didn’t complete{ca.error ? ` (${ca.error})` : '.'}</div></Section>;
+    return <Section label="Code analysis"><div className="faint" style={{ fontSize: 'var(--t-sm)' }}>Analysis didn’t complete{ca.error ? ` (${ca.error})` : '.'}</div></Section>;
   }
   const issues = ca.grounded_issues || [];
   const located = ca.located || [];
   return (
     <Section label="Code analysis">
       {issues.length > 0 && (
-        <Field label="Grounded issues">
-          <ul className="act-ca-issues">{issues.map((g, i) => <li key={i}>{g}</li>)}</ul>
-        </Field>
+        <div style={{ marginTop: 8 }}>
+          <div className="dev-meta__k" style={{ marginBottom: 6 }}>Grounded issues</div>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--t-sm)', color: 'var(--text)', lineHeight: 1.6 }}>{issues.map((g, i) => <li key={i}>{g}</li>)}</ul>
+        </div>
       )}
       {located.length > 0 && (
-        <Field label="Located code">
-          <div className="act-ca-loc">
+        <div style={{ marginTop: 12 }}>
+          <div className="dev-meta__k" style={{ marginBottom: 6 }}>Located code</div>
+          <div className="tkt-atts">
             {located.map((l, i) => (
-              <div key={i} className="act-ca-locrow">
-                <code className="act-ca-file">{l.file}{l.line ? `:${l.line}` : ''}</code>
-                {l.symbol ? <span className="act-ca-sym"> · {l.symbol}</span> : null}
-                {l.why ? <span className="act-ca-why"> — {l.why}</span> : null}
+              <div key={i} className="dev-chip dev-chip--wrap" style={{ display: 'block' }}>
+                <code className="mono strong">{l.file}{l.line ? `:${l.line}` : ''}</code>
+                {l.symbol ? <span className="faint"> · {l.symbol}</span> : null}
+                {l.why ? <span style={{ color: 'var(--text-2)' }}> — {l.why}</span> : null}
               </div>
             ))}
           </div>
-        </Field>
+        </div>
       )}
-      {ca.summary && <Field label="Summary"><div className="act-ca-sum">{ca.summary}</div></Field>}
-      {!issues.length && !located.length && !ca.summary && <div className="act-muted">No code located.</div>}
+      {ca.summary && (
+        <div style={{ marginTop: 12 }}>
+          <div className="dev-meta__k" style={{ marginBottom: 6 }}>Summary</div>
+          <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text)', lineHeight: 1.6 }}>{ca.summary}</div>
+        </div>
+      )}
+      {!issues.length && !located.length && !ca.summary && <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>No code located.</div>}
     </Section>
   );
 }
@@ -220,9 +274,9 @@ function TitleEditor({ t, onChanged }) {
   const [edit, setEdit] = useState(false);
   const [v, setV] = useState(t.title);
   useEffect(() => setV(t.title), [t.title, t.id]);
-  if (!edit) return <h2 className="act-dr-title" onClick={() => setEdit(true)} title="Click to edit">{t.title}</h2>;
+  if (!edit) return <h2 className="tkt-title" onClick={() => setEdit(true)} title="Click to edit" style={{ cursor: 'text' }}>{t.title}</h2>;
   return (
-    <input className="act-dr-titlein" autoFocus value={v} onChange={(e) => setV(e.target.value)}
+    <input className="tkt-title" autoFocus value={v} onChange={(e) => setV(e.target.value)}
       onBlur={async () => { setEdit(false); if (v.trim() && v !== t.title) { try { await api.updateTask(t.id, { title: v }); onChanged(); } catch { /* */ } } }}
       onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { setV(t.title); setEdit(false); } }} />
   );
@@ -234,16 +288,16 @@ function DevHours({ t, onChanged }) {
   const meta = t.dev_hours_meta || {};
   const save = async () => { if (Number(v) !== t.dev_hours) { try { await api.updateTask(t.id, { dev_hours: Number(v) }); onChanged(); } catch (e) { toast(e.message); } } };
   return (
-    <div className="act-hours">
-      <div className="act-hours-row">
-        <button className="act-step" onClick={() => setV((x) => Math.max(0, Number(x) - 1))}>−</button>
-        <input className="act-hours-in" type="number" min="0" value={v}
+    <div style={{ padding: '11px 14px' }}>
+      <div className="row gap2" style={{ alignItems: 'center' }}>
+        <IconButton variant="ghost" size="sm" icon="collapse" aria-label="Decrease" onClick={() => setV((x) => Math.max(0, Number(x) - 1))} />
+        <input className="tkt-input" type="number" min="0" value={v} style={{ width: 64 }}
           onChange={(e) => setV(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && e.target.blur()} />
-        <span className="act-hours-u">hours</span>
-        <button className="act-step" onClick={() => { setV((x) => Number(x) + 1); }}>+</button>
+        <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>hours</span>
+        <IconButton variant="ghost" size="sm" icon="plus" aria-label="Increase" onClick={() => { setV((x) => Number(x) + 1); }} />
       </div>
-      <div className={`act-hours-meta${meta.overridden ? ' you' : ''}`}>
-        {meta.overridden ? 'You set this estimate' : (meta.label || 'Estimate')}
+      <div className="mono" style={{ marginTop: 8, fontSize: 'var(--t-2xs)', letterSpacing: '.06em', color: meta.overridden ? 'var(--accent)' : 'var(--text-3)' }}>
+        {meta.overridden ? 'YOU SET THIS ESTIMATE' : (meta.label || 'ESTIMATE')}
       </div>
     </div>
   );
@@ -255,16 +309,17 @@ function BlockedBy({ t, tasks, onChanged }) {
   const refOf = (id) => (tasks.find((x) => x.id === id) || {}).task_ref || id.slice(-5);
   const titleOf = (id) => (tasks.find((x) => x.id === id) || {}).title || '(external task)';
   return (
-    <div className="act-blk">
-      <div className="act-blk-chips">
-        {(t.blocked_by || []).length === 0 && <span className="act-muted">Nothing blocking this task.</span>}
+    <div style={{ padding: '11px 14px', display: 'flex', flexDirection: 'column', gap: 9 }}>
+      <div className="row gap1" style={{ flexWrap: 'wrap' }}>
+        {(t.blocked_by || []).length === 0 && <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>Nothing blocking this task.</span>}
         {(t.blocked_by || []).map((b) => (
-          <span key={b} className="act-blk-chip"><Ic k="link" size={11} /> {refOf(b)} · {titleOf(b).slice(0, 26)}
-            <button onClick={() => set((t.blocked_by || []).filter((x) => x !== b))}><Ic k="x" size={11} /></button></span>
+          <Chip key={b} mono onClose={() => set((t.blocked_by || []).filter((x) => x !== b))}>
+            <Ic k="link" size={11} /> {refOf(b)} · {titleOf(b).slice(0, 26)}
+          </Chip>
         ))}
       </div>
-      <Dropdown value="" placeholder="+ Blocked by…" onChange={(id) => id && set([...(t.blocked_by || []), id])}
-        options={sibs.map((s) => ({ value: s.id, label: `${s.task_ref} · ${s.title}` }))} />
+      <Select value="" placeholder="+ Blocked by…" search onChange={(id) => id && set([...(t.blocked_by || []), id])}
+        options={sibs.map((s) => ({ value: s.id, label: `${s.task_ref} · ${s.title}`, icon: 'flag' }))} />
     </div>
   );
 }
@@ -274,18 +329,19 @@ function GitPanel({ t, onChanged }) {
   const ev = async (kind, payload) => { try { const r = await api.hook(kind, { task_id: t.id, ref: t.task_ref, ...payload }); if (!r.ok) toast(r.reason || 'No match'); onChanged(); } catch (e) { toast(e.message); } };
   return (
     <Section label="Git & auto-state">
-      <div className="act-git">
-        {g.branch ? <div className="act-git-row"><Ic k="branch" size={13} /> {g.branch}</div>
-          : <div className="act-muted">No git activity linked yet. Branch/PR with <b>{t.task_ref}</b> in the name to auto-link.</div>}
-        {g.pr_url && <div className="act-git-row"><Ic k="link" size={13} /> PR {g.pr_state}</div>}
+      <div className="dev-meta" style={{ marginTop: 8 }}>
+        {g.branch
+          ? <div className="dev-meta__row"><span className="dev-meta__k"><Ic k="branch" size={12} /> Branch</span><div className="dev-meta__v"><span className="dev-chip dev-chip--wrap"><span className="dev-chip__dot" style={{ background: 'var(--accent)' }} />{g.branch}</span></div></div>
+          : <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '4px 0' }}>No git activity linked yet. Branch/PR with <b className="strong">{t.task_ref}</b> in the name to auto-link.</div>}
+        {g.pr_url && <div className="dev-meta__row"><span className="dev-meta__k"><Ic k="link" size={12} /> Pull request</span><div className="dev-meta__v"><span className="dev-chip">PR {g.pr_state}</span></div></div>}
       </div>
-      <div className="act-seam">
-        <span className="act-seam-lbl">Simulate incoming events (data wire — open)</span>
-        <div className="act-seam-btns">
-          {t.status === 'todo' && <button onClick={() => ev('branch', { branch: `feat/${t.task_ref}` })}>Branch pushed</button>}
-          {t.status === 'in_progress' && <button onClick={() => ev('pr_open', { pr_url: '#', pr_number: 1 })}>PR opened</button>}
-          {t.status === 'in_review' && <button onClick={() => ev('pr_merge', { merge_sha: 'abc123' })}>PR merged</button>}
-          {t.status === 'verifying' && <button className="act-seam-bug" onClick={() => ev('sentry', { title: 'Sentry error', tie: 'time' })}>Sentry fires</button>}
+      <div style={{ marginTop: 12 }}>
+        <div className="dev-meta__k" style={{ marginBottom: 8 }}>Simulate incoming events (data wire — open)</div>
+        <div className="row gap2" style={{ flexWrap: 'wrap' }}>
+          {t.status === 'todo' && <Button size="sm" onClick={() => ev('branch', { branch: `feat/${t.task_ref}` })}>Branch pushed</Button>}
+          {t.status === 'in_progress' && <Button size="sm" onClick={() => ev('pr_open', { pr_url: '#', pr_number: 1 })}>PR opened</Button>}
+          {t.status === 'in_review' && <Button size="sm" onClick={() => ev('pr_merge', { merge_sha: 'abc123' })}>PR merged</Button>}
+          {t.status === 'verifying' && <Button size="sm" variant="danger" onClick={() => ev('sentry', { title: 'Sentry error', tie: 'time' })}>Sentry fires</Button>}
         </div>
       </div>
     </Section>
@@ -298,7 +354,7 @@ function VerifyPanel({ t, onChanged }) {
   const ciState = g.ci?.state || 'unknown';
   return (
     <Section label="Verifying gate">
-      <div className="act-gate">
+      <div className="dev-meta" style={{ marginTop: 8 }}>
         <GateRow label="CI" state={ciState === 'unknown' ? 'CI not connected — Sentry-only' : ciState}
           tone={ciState === 'pass' ? 'ok' : ciState === 'fail' ? 'bad' : 'wait'} />
         <GateRow label="Error window" state={g.sentry?.state === 'fired' ? 'errors fired' : g.sentry?.state === 'clean' ? 'clean' : `watching · until ${fmtDateTime(g.window_until)}`}
@@ -306,38 +362,45 @@ function VerifyPanel({ t, onChanged }) {
         {g.qa?.required && <GateRow label="QA" state={g.qa.result === 'pass' ? 'passed' : g.qa.result === 'fail' ? 'failed' : 'awaiting tester'}
           tone={g.qa.result === 'pass' ? 'ok' : g.qa.result === 'fail' ? 'bad' : 'wait'} />}
       </div>
-      <div className="act-gate-acts">
-        <button className="act-gate-pass" onClick={() => run({ ci: 'pass', sentry: 'clean', qa_result: g.qa?.required ? 'pass' : undefined })}>Mark clear → Done</button>
-        <button className="act-gate-fail" onClick={() => run({ qa_result: 'fail' })}>QA Fail → bug</button>
-        <button className="act-gate-recheck" onClick={() => run({})}>Recheck</button>
+      <div className="row gap2" style={{ flexWrap: 'wrap', marginTop: 12 }}>
+        <Button size="sm" variant="accent" icon="check" onClick={() => run({ ci: 'pass', sentry: 'clean', qa_result: g.qa?.required ? 'pass' : undefined })}>Mark clear → Done</Button>
+        <Button size="sm" variant="danger" icon="flag" onClick={() => run({ qa_result: 'fail' })}>QA Fail → bug</Button>
+        <Button size="sm" icon="refresh" onClick={() => run({})}>Recheck</Button>
       </div>
     </Section>
   );
 }
 function GateRow({ label, state, tone }) {
-  return <div className="act-gate-row"><span className={`act-gate-dot act-gate-dot--${tone}`} /><b>{label}</b><span>{state}</span></div>;
+  const c = tone === 'ok' ? 'var(--success)' : tone === 'bad' ? 'var(--danger)' : 'var(--warn)';
+  return (
+    <div className="dev-meta__row row gap2" style={{ alignItems: 'center' }}>
+      <span className="dev-chip__dot" style={{ background: c }} />
+      <b className="strong" style={{ fontSize: 'var(--t-sm)' }}>{label}</b>
+      <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>{state}</span>
+    </div>
+  );
 }
 
 function SubBugTree({ task, tasks, onChanged }) {
   const kids = childrenOf(task.id, tasks);
   const fileBug = async () => { try { await api.fileBug(task.id, { reason: 'Reported from the drawer' }); onChanged(); toast('Sub-bug filed — parent bounced.'); } catch (e) { toast(e.message); } };
   return (
-    <div className="act-subtree">
-      {kids.length === 0 && <span className="act-muted">No sub-bugs. A regression in Verifying auto-files one here.</span>}
+    <div style={{ marginTop: 8 }}>
+      {kids.length === 0 && <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>No sub-bugs. A regression in Verifying auto-files one here.</span>}
       {kids.map((k) => <BugNode key={k.id} node={k} tasks={tasks} depth={0} onChanged={onChanged} />)}
-      {task.flow === 'tech' && <button className="act-addbug" onClick={fileBug}><Ic k="bug" size={13} /> File a bug</button>}
+      {task.flow === 'tech' && <div style={{ marginTop: 10 }}><Button size="sm" variant="ghost" icon={<Ic k="bug" size={13} />} onClick={fileBug}>File a bug</Button></div>}
     </div>
   );
 }
 function BugNode({ node, tasks, depth, onChanged }) {
   const kids = childrenOf(node.id, tasks);
   return (
-    <div className="act-bugnode" style={{ marginLeft: Math.min(depth, 4) * 14 }}>
-      <span className="act-bugnode-row">
-        <Ic k="bug" size={12} style={{ color: '#c0492b' }} />
-        <span className="act-bugnode-ref">{node.task_ref}</span>
-        <span className="act-bugnode-title">{node.title}</span>
-        <span className={`act-status act-status--mini act-status--${node.status}`}>{isClosed(node) ? 'Done' : STATUS_LABEL[node.status]}</span>
+    <div style={{ marginLeft: Math.min(depth, 4) * 14 }}>
+      <span className="tkt-sub">
+        <span className="kb-flag"><Ic k="bug" size={12} /></span>
+        <span className="mono faint" style={{ fontSize: 'var(--t-2xs)' }}>{node.task_ref}</span>
+        <span className="grow">{node.title}</span>
+        <span className="lbl">{isClosed(node) ? 'Done' : STATUS_LABEL[node.status]}</span>
         {node.assignee?.id && <ActAvatar person={node.assignee} size={15} />}
       </span>
       {kids.map((k) => <BugNode key={k.id} node={k} tasks={tasks} depth={depth + 1} onChanged={onChanged} />)}
@@ -352,21 +415,22 @@ function Comments({ t }) {
   useEffect(() => { load(); }, [load]);
   const add = async () => { if (!v.trim()) return; try { await api.addComment(t.id, v); setV(''); load(); } catch (e) { toast(e.message); } };
   return (
-    <Section label="Comments">
-      <div className="act-cmts">
+    <>
+      <div className="eyebrow">Activity</div>
+      <div style={{ marginTop: 8 }}>
         {(list || []).map((c) => (
-          <div key={c.id} className={`act-cmt${c.system ? ' act-cmt--sys' : ''}`}>
-            <span className="act-cmt-author">{c.author?.name || 'Act'}</span>
-            <span className="act-cmt-body">{c.body}</span>
+          <div key={c.id} className="tkt-act">
+            <span className="tkt-act__a">{c.author?.name ? <ActAvatar person={c.author} size={22} /> : <ActAvatar person={{ name: 'Act' }} size={22} />}</span>
+            <div className="tkt-act__b"><b className="strong">{c.author?.name || 'Act'}</b> {c.body}</div>
           </div>
         ))}
-        {list && list.length === 0 && <span className="act-muted">No comments yet.</span>}
+        {list && list.length === 0 && <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>No comments yet.</span>}
       </div>
-      <div className="act-cmt-add">
-        <input value={v} onChange={(e) => setV(e.target.value)} placeholder="Add a comment…"
+      <div className="tkt-cbar">
+        <input className="tkt-input grow" value={v} onChange={(e) => setV(e.target.value)} placeholder="Add a comment…"
           onKeyDown={(e) => e.key === 'Enter' && add()} />
-        <button onClick={add}><Ic k="arrowR" size={14} /></button>
+        <Button size="sm" variant="accent" icon="arrowR" onClick={add}>Send</Button>
       </div>
-    </Section>
+    </>
   );
 }

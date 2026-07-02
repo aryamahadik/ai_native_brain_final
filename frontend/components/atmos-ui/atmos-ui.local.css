@@ -11,6 +11,18 @@
   --vh100: calc(100vh / var(--zoom, 0.8));
 }
 
+/* ── V7 alignment for the atmos scope ──────────────────────────────────────────
+   The generated atmos tokens are already warm + orange (#ff6300) + boxy, matching
+   V7. Two additions complete the alignment platform-wide:
+   • expose the V7 editorial serif display face (Fraunces) as --serif / --display so
+     nav brand + section titles rendered in the atmos scope can read editorial;
+   • unify mono to Geist Mono (the V7 spec face) with IBM Plex as fallback. */
+.atmos-ui {
+  --serif: "Fraunces", "Martina Plantijn", Georgia, "Times New Roman", serif;
+  --display: "Fraunces", "Martina Plantijn", Georgia, serif;
+  --mono: "Geist Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 /* MergedList — the DESIGN-RULES "merge homogeneous stacks" rule as a reusable
    primitive (the reference realizes it per-context as .hyplist/.sol-list/.cluster-list;
    this is the same pattern generically): ONE box with internal hairline dividers,

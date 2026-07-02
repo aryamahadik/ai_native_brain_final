@@ -4,6 +4,7 @@
    searchable, category tabs, recent list. Themed with our design tokens. */
 import { useState, useMemo, useEffect, useRef } from 'react';
 import GROUPS from 'unicode-emoji-json/data-by-group.json';
+import { Icon } from '@/components/atmos-ui';
 
 const CAT_ICON = {
   'Smileys & Emotion': '😀', 'People & Body': '👋', 'Animals & Nature': '🐻', 'Food & Drink': '🍔',
@@ -40,8 +41,8 @@ export default function EmojiPicker({ onPick, onRemove, onClose }) {
   return (
     <div className="pg-emojipick" ref={ref} onMouseDown={(e) => e.stopPropagation()}>
       <div className="pg-emojipick-top">
-        <input className="pg-emojipick-search" autoFocus placeholder="Search all emoji…" value={q} onChange={(e) => setQ(e.target.value)} />
-        {onRemove ? <button type="button" className="pg-emojipick-remove" onClick={onRemove} title="Remove icon">Remove</button> : null}
+        <span className="search pg-emojipick-search-wrap"><Icon name="search" size={13} /><input className="input" autoFocus placeholder="Search all emoji…" value={q} onChange={(e) => setQ(e.target.value)} /></span>
+        {onRemove ? <button type="button" className="btn btn--ghost btn--sm pg-emojipick-remove" onClick={onRemove} title="Remove icon">Remove</button> : null}
       </div>
       <div className="pg-emojipick-scroll">
         {!q && recent.length ? (

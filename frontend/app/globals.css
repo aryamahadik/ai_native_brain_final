@@ -56,9 +56,12 @@
   --color-error:           var(--danger);
   --color-success:         var(--success);
 
-  /* App-specific serif alias → the carved Cohere display face (Space Grotesk; no serif in Cohere) */
-  --font-serif: var(--font-display);
-  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* V7 editorial display face — Fraunces serif (300–400). --font-serif + --font-display
+     both resolve to it so every page title / hero across the app reads editorial-serif. */
+  --font-serif: "Fraunces", "Martina Plantijn", Georgia, "Times New Roman", serif;
+  --font-display: "Fraunces", "Martina Plantijn", Georgia, "Times New Roman", serif;
+  /* A functional grotesque, kept available for UI headings that must stay sans (opt-in). */
+  --font-grotesk: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 
   /* Radii → design-system scale */
   --radius-sm:   var(--r-sm);

@@ -6,12 +6,14 @@ export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
 export const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Google-Calendar-style event palette
+// Muted, premium event palette (app3 design-contract signature) — desaturated tones that read
+// calm at full bleed, dark enough for ink-on-tint event blocks, never rainbow. Categorical calendar
+// colors are the one place multi-color is allowed; the orange accent stays reserved for CTAs elsewhere.
 export const EVENT_COLORS = [
-  { name: 'Blue', hex: '#1a73e8' }, { name: 'Sage', hex: '#33b679' }, { name: 'Grape', hex: '#8e24aa' },
-  { name: 'Flamingo', hex: '#e67c73' }, { name: 'Banana', hex: '#f6bf26' }, { name: 'Tangerine', hex: '#f4511e' },
-  { name: 'Peacock', hex: '#039be5' }, { name: 'Graphite', hex: '#616161' }, { name: 'Basil', hex: '#0b8043' },
-  { name: 'Tomato', hex: '#d50000' },
+  { name: 'Steel', hex: '#3b6390' }, { name: 'Sage', hex: '#4f7d5e' }, { name: 'Plum', hex: '#6f5388' },
+  { name: 'Rose', hex: '#b06a64' }, { name: 'Ochre', hex: '#a9842f' }, { name: 'Clay', hex: '#b56a3d' },
+  { name: 'Teal', hex: '#2f6f86' }, { name: 'Graphite', hex: '#5c5852' }, { name: 'Basil', hex: '#3f7349' },
+  { name: 'Brick', hex: '#a8443a' },
 ];
 
 // Does an event/occurrence belong to user `uid` — i.e. they organize it or are a guest? The single

@@ -8,6 +8,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { authApi } from '@/lib/authApi';
+import { Avatar, Button, Input, EmptyState } from '@/components/atmos-ui';
 
 export default function DiscussionTab({ iid, initiative }) {
   const [me, setMe] = useState(null);
@@ -71,46 +72,37 @@ export default function DiscussionTab({ iid, initiative }) {
 
   if (loading) {
     return (
-      <div className="iv-disc">
-        <div className="iv-disc-empty">Loading discussion…</div>
+      <div className="atmos-ui iv-disc">
+        <div className="iv-disc-empty faint">Loading discussion…</div>
       </div>
     );
   }
 
   return (
-    <div className="iv-disc">
-      <div className="iv-disc-head">
-        <div className="iv-disc-title">Discussion</div>
-        <div className="iv-disc-count">{messages.length} {messages.length === 1 ? 'message' : 'messages'}</div>
+    <div className="atmos-ui iv-disc">
+      <div className="block__head iv-disc-head">
+        <h3 className="iv-disc-title">Discussion</h3>
+        <span className="tab__count">{messages.length}</span>
       </div>
 
       <div className="iv-disc-body">
         {messages.length === 0 ? (
-          <div className="iv-disc-empty">
-            <div className="iv-disc-empty-ic">💬</div>
-            <div>No messages yet</div>
-            <div className="iv-disc-empty-sub">Ask a question, note a concern, or discuss trade-offs.</div>
-          </div>
+          <EmptyState icon="inbox" title="No messages yet">
+            Ask a question, note a concern, or discuss trade-offs.
+          </EmptyState>
         ) : (
           messages.map((m, i) => {
             const mine = me && m.user_id === me.id;
+            const who = m.user_name || 'Anonymous';
             return (
               <div key={m.id || i} className={`iv-disc-msg${mine ? ' mine' : ''}`}>
-                {!mine && (
-                  <div className="iv-disc-avatar" style={{ background: m.avatar_color || 'var(--accent-weak)' }}>
-                    {m.user_name ? m.user_name[0].toUpperCase() : '?'}
-                  </div>
-                )}
+                {!mine && <Avatar name={who} size="sm" className="iv-disc-avatar" />}
                 <div className={`iv-disc-bubble${mine ? ' mine' : ''}`}>
-                  {!mine && <div className="iv-disc-author">{m.user_name || 'Anonymous'}</div>}
+                  {!mine && <div className="iv-disc-author strong">{who}</div>}
                   <div className="iv-disc-text">{m.text}</div>
-                  <div className="iv-disc-time">{formatTime(m.created_at)}</div>
+                  <div className="iv-disc-time mono faint">{formatTime(m.created_at)}</div>
                 </div>
-                {mine && (
-                  <div className="iv-disc-avatar mine" style={{ background: m.avatar_color || 'var(--accent-weak)' }}>
-                    {m.user_name ? m.user_name[0].toUpperCase() : '?'}
-                  </div>
-                )}
+                {mine && <Avatar name={who} size="sm" className="iv-disc-avatar mine" />}
               </div>
             );
           })
@@ -119,16 +111,17 @@ export default function DiscussionTab({ iid, initiative }) {
       </div>
 
       <form className="iv-disc-input" onSubmit={send}>
-        <input
+        <Input
           type="text"
           placeholder="Type a message…"
           value={text}
           onChange={(e) => setText(e.target.value)}
           disabled={sending}
+          style={{ flex: 1 }}
         />
-        <button type="submit" disabled={!text.trim() || sending}>
+        <Button type="submit" variant="accent" disabled={!text.trim() || sending}>
           {sending ? '…' : 'Send'}
-        </button>
+        </Button>
       </form>
     </div>
   );

@@ -7,22 +7,23 @@ import {
   createFolder, renameFolder, deleteFolder, updateItem, deleteItem, uploadFile, storageDownloadUrl,
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
+import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner } from '@/components/atmos-ui';
 import FileViewer from './FileViewer';
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   Storage — the workspace file registry as a premium, Finder-grade browser.
-   A 3-zone layout: a left rail (smart views + auto-folder tree + a pinned quota
-   meter) · a main pane (breadcrumb + toolbar + grid/list of files with domain
-   status badges) · a right Inspector drawer (preview, metadata, the storage
-   receipt, inline-rename, star, delete). Every file across the app (chat,
-   initiatives, pages, reports, recordings, scrapes, uploads) is indexed here.
-   Metadata-only — direct uploads register name/size, never the bytes.
-   Token-driven so dark mode auto-switches. `st-` prefix.
+   Storage — re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only
+   presentation swapped). Adopts the atmos design language used across the app:
+   atmos Button/IconButton/Icon/Select/Search/EmptyState/Spinner, `.eyebrow` +
+   `.mono` instruments, `.ptile` folder tiles, hairline `.au-list` merged file list.
+   The 3-zone geometry (rail · main · inspector) is preserved via the section's own
+   structural layout classes in storage.css; visual element chrome is atmos.
+   Scoped under `.atmos-ui`. `st-` prefix.
    ──────────────────────────────────────────────────────────────────────────── */
 
 const GB = 1024 ** 3;
 
-// source → display label · color · short badge (grounded in the app's domains)
+// source → display label · color · short badge (grounded in the app's domains —
+// categorical file/source identity, allowed per DESIGN-RULES §Logos/avatars/files)
 const SOURCE_META = {
   recording:  { label: 'Recording',  badge: 'REC',     color: '#e8593f' },
   initiative: { label: 'Initiative', badge: 'Initiative', color: '#1863dc' },
@@ -70,11 +71,9 @@ function midTrunc(name, max = 34) {
   return base.slice(0, Math.ceil(keep * 0.6)) + '…' + base.slice(-Math.floor(keep * 0.4)) + ext;
 }
 
-const Ic = ({ n, className = 'st-ic' }) => (
-  <svg className={className} viewBox="0 0 24 24" aria-hidden="true"><use href={`#${n}`} /></svg>
-);
-
-// a dog-eared file-type glyph (rounded sheet + folded corner), tinted per kind
+// a dog-eared file-type glyph (rounded sheet + folded corner), tinted per kind —
+// a semantic file-type instrument (FileBadge covers extensions; this shows the kind
+// family with a colored dog-ear). Categorical color per DESIGN-RULES §Logos/files.
 function FileGlyph({ kind, ext, size = 40 }) {
   const tint = kindTint(kind);
   const label = (ext || kind || '').slice(0, 4).toUpperCase();
@@ -89,11 +88,12 @@ function FileGlyph({ kind, ext, size = 40 }) {
   );
 }
 
+// smart-view → atmos Icon name
 const SMART_VIEWS = [
-  { id: 'home', label: 'Home', icon: 'i-home' },
-  { id: 'all', label: 'All files', icon: 'i-folder' },
-  { id: 'recent', label: 'Recent', icon: 'i-clock' },
-  { id: 'starred', label: 'Starred', icon: 'i-star' },
+  { id: 'home', label: 'Home', icon: 'home' },
+  { id: 'all', label: 'All files', icon: 'layers' },
+  { id: 'recent', label: 'Recent', icon: 'clock' },
+  { id: 'starred', label: 'Starred', icon: 'star' },
 ];
 const SMART_IDS = ['home', 'all', 'recent', 'starred'];
 const SORTS = [
@@ -104,6 +104,7 @@ const SORTS = [
   { id: 'size', label: 'Largest first' },
   { id: 'size_asc', label: 'Smallest first' },
 ];
+const SORT_OPTS = SORTS.map((s) => ({ value: s.id, label: s.label }));
 
 export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
   const [folders, setFolders] = useState([]);
@@ -263,30 +264,28 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
   const pct = usage ? Math.min(usage.pct || 0, 100) : 0;
 
   return (
-    <div className={`st-page${dragOver ? ' st-dragging' : ''}`}
+    <div className={`atmos-ui st-page${dragOver ? ' st-dragging' : ''}`}
          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
          onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
          onDrop={onDrop}>
       {/* ── LEFT RAIL ── */}
       <aside className="st-rail">
         <div className="st-rail-head">
-          <span className="st-rail-eyebrow">Storage</span>
-          <button className="st-new" onClick={() => fileInputRef.current && fileInputRef.current.click()}>
-            <Ic n="i-upload" /> Upload
-          </button>
+          <span className="eyebrow">Storage</span>
+          <Button size="sm" icon="upload" onClick={() => fileInputRef.current && fileInputRef.current.click()}>Upload</Button>
         </div>
 
         <nav className="st-views">
           {SMART_VIEWS.map((v) => (
             <button key={v.id} className={`st-view${view === v.id ? ' is-active' : ''}`} onClick={() => { setView(v.id); setSelected(null); }}>
-              <Ic n={v.icon} /><span>{v.label}</span>
+              <Icon name={v.icon} size={16} /><span>{v.label}</span>
             </button>
           ))}
         </nav>
 
         <div className="st-tree-head">
           <span>Folders</span>
-          <button className="st-tree-add" title="New folder" onClick={onNewFolder}><Ic n="i-plus" /></button>
+          <IconButton variant="ghost" size="sm" icon="plus" title="New folder" onClick={onNewFolder} />
         </div>
         <div className="st-tree">
           <FolderTree nodes={childFolders('')} folders={folders} childFolders={childFolders}
@@ -299,8 +298,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
         {/* quota meter pinned to the rail bottom */}
         <div className="st-meter">
           <div className="st-meter-top">
-            <span className="st-meter-used">{usedGb < 1 ? fmtBytes(usage ? usage.used_bytes : 0) : `${usedGb.toFixed(usedGb < 10 ? 2 : 0)} GB`}</span>
-            <span className="st-meter-total">{usage && usage.unlimited ? 'Unlimited' : (totalGb != null ? `of ${totalGb} GB` : '')}</span>
+            <span className="st-meter-used mono">{usedGb < 1 ? fmtBytes(usage ? usage.used_bytes : 0) : `${usedGb.toFixed(usedGb < 10 ? 2 : 0)} GB`}</span>
+            <span className="st-meter-total mono">{usage && usage.unlimited ? 'Unlimited' : (totalGb != null ? `of ${totalGb} GB` : '')}</span>
           </div>
           {!(usage && usage.unlimited) && (
             <div className="st-meter-bar">
@@ -320,47 +319,38 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
         <header className="st-band">
           <div className="st-band-top">
             <div className="st-crumbs">
-              <button className="st-crumb" onClick={() => setView('all')}><Ic n="i-home" /></button>
+              <button className="st-crumb" onClick={() => setView('all')}><Icon name="home" size={15} /></button>
               {crumbs.map((c) => (
                 <span key={c.id} className="st-crumb-seg">
-                  <Ic n="i-chev-right" className="st-crumb-sep" />
+                  <Icon name="chevRight" size={13} className="st-crumb-sep" />
                   <button className="st-crumb" onClick={() => setView(c.id)}>{c.name}</button>
                 </span>
               ))}
               {!isFolderView && <span className="st-crumb-cur">{SMART_VIEWS.find((v) => v.id === view)?.label}</span>}
             </div>
-            <div className="st-search">
-              <Ic n="i-search" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files…" />
-              {q && <button className="st-search-x" onClick={() => setQ('')}><Ic n="i-x" /></button>}
-            </div>
+            <Search className="st-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files…" />
           </div>
           <div className="st-toolbar">
             <div className="st-tool-left">
-              <span className="st-count">{total} item{total === 1 ? '' : 's'}</span>
+              <span className="st-count mono">{total} item{total === 1 ? '' : 's'}</span>
             </div>
             <div className="st-tool-right">
-              <label className="st-sort">
-                <select value={sort} onChange={(e) => setSort(e.target.value)}>
-                  {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </select>
-                <Ic n="i-chev-down" />
-              </label>
-              <div className="st-seg">
-                <button className={layout === 'list' ? 'is-active' : ''} onClick={() => setLayout('list')} title="List"><Ic n="i-layers" /></button>
-                <button className={layout === 'grid' ? 'is-active' : ''} onClick={() => setLayout('grid')} title="Grid"><Ic n="i-grid" /></button>
+              <Select value={sort} options={SORT_OPTS} onChange={setSort} sm search={false} className="st-sort-dd" />
+              <div className="st-seg" role="tablist">
+                <button className={layout === 'list' ? 'is-active' : ''} onClick={() => setLayout('list')} title="List"><Icon name="layers" size={15} /></button>
+                <button className={layout === 'grid' ? 'is-active' : ''} onClick={() => setLayout('grid')} title="Grid"><Icon name="grid" size={15} /></button>
               </div>
-              <button className="st-new-folder" onClick={onNewFolder}><Ic n="i-plus" /> Folder</button>
+              <Button size="sm" icon="plus" onClick={onNewFolder}>Folder</Button>
             </div>
           </div>
         </header>
 
         <div className="st-body">
-          {/* FOLDERS — big Finder/Eden tiles */}
+          {/* FOLDERS — atmos .ptile tile grid */}
           {subFolders.length > 0 && (
             <section className="st-section">
-              <h3 className="st-section-h">Folders <span className="st-section-n">{subFolders.length}</span></h3>
-              <div className="st-tiles">
+              <h3 className="st-section-h">Folders <span className="st-section-n mono">{subFolders.length}</span></h3>
+              <div className="st-tiles ptile-grid">
                 {subFolders.map((f) => (
                   <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)} onDelete={() => onDeleteFolder(f)}
                               renaming={renamingId === f.id} onStartRename={() => setRenamingId(f.id)}
@@ -375,10 +365,10 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
             <div className="st-skel-grid">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="st-skel" />)}</div>
           ) : !rows.length ? (
             subFolders.length ? null
-              : <EmptyState view={view} onUpload={() => fileInputRef.current && fileInputRef.current.click()} onNavigate={onNavigate} />
+              : <StorageEmpty view={view} onUpload={() => fileInputRef.current && fileInputRef.current.click()} onNavigate={onNavigate} />
           ) : (
             <section className="st-section">
-              {subFolders.length > 0 && <h3 className="st-section-h">Files <span className="st-section-n">{total}</span></h3>}
+              {subFolders.length > 0 && <h3 className="st-section-h">Files <span className="st-section-n mono">{total}</span></h3>}
               {layout === 'grid' ? (
                 <div className="st-grid">
                   {rows.map((it) => (
@@ -387,7 +377,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
                   ))}
                 </div>
               ) : (
-                <div className="st-list">
+                <div className="st-list au-list">
                   <div className="st-list-head">
                     <span>Name</span><span>Source</span><span className="st-c-right">Size</span><span className="st-c-right">Modified</span><span />
                   </div>
@@ -401,8 +391,12 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
           )}
 
           {hasMore && (
-            <div className="st-more"><button onClick={() => loadRows(page + 1, true)} disabled={loading}>
-              {loading ? 'Loading…' : 'Load more'}</button></div>
+            <div className="st-more">
+              <Button size="sm" variant="ghost" onClick={() => loadRows(page + 1, true)} disabled={loading}
+                      icon={loading ? <Spinner size={13} /> : undefined}>
+                {loading ? 'Loading…' : 'Load more'}
+              </Button>
+            </div>
           )}
         </div>
       </main>
@@ -423,7 +417,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
 
       {/* full-window drop overlay */}
       {dragOver && (
-        <div className="st-drop-overlay"><div className="st-drop-card"><Ic n="i-upload" className="st-drop-ic" />
+        <div className="st-drop-overlay"><div className="st-drop-card"><Icon name="upload" size={30} className="st-drop-ic" />
           <div className="st-drop-title">Drop to add to storage</div>
           <div className="st-drop-sub">Files are indexed by name &amp; size — no bytes leave your machine.</div></div></div>
       )}
@@ -445,9 +439,9 @@ function FolderTree({ nodes, folders, childFolders, expanded, setExpanded, activ
         <div className={`st-tree-row${active === f.id ? ' is-active' : ''}`} style={{ paddingLeft: 8 + depth * 14 }}
              onClick={() => !renaming && onOpen(f.id)} onDoubleClick={() => onStartRename(f.id)}>
           <button className={`st-tw${isOpen ? ' is-open' : ''}${kids.length ? '' : ' is-leaf'}`} onClick={kids.length ? toggle : undefined}>
-            {kids.length ? <Ic n="i-chev-right" /> : null}
+            {kids.length ? <Icon name="chevRight" size={13} /> : null}
           </button>
-          <Ic n={f.icon || 'i-folder'} className="st-tree-ic" />
+          <Icon name="layers" size={16} className="st-tree-ic" />
           {renaming ? (
             <input className="st-tree-rename" autoFocus defaultValue={f.name}
                    onClick={(e) => e.stopPropagation()} onFocus={(e) => e.target.select()}
@@ -456,8 +450,8 @@ function FolderTree({ nodes, folders, childFolders, expanded, setExpanded, activ
           ) : (
             <span className="st-tree-label">{f.name}</span>
           )}
-          <button className="st-tree-act" title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(f.id); }}><Ic n="i-edit" /></button>
-          <button className="st-tree-del" title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(f); }}><Ic n="i-trash" /></button>
+          <button className="st-tree-act" title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(f.id); }}><Icon name="edit" size={13} /></button>
+          <button className="st-tree-del" title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(f); }}><Icon name="trash" size={13} /></button>
         </div>
         {isOpen && kids.length > 0 && (
           <FolderTree nodes={kids} folders={folders} childFolders={childFolders} expanded={expanded}
@@ -490,13 +484,13 @@ function StatLegend({ usage }) {
   return (
     <ul className="st-legend">
       {segs.map(([s, v]) => (
-        <li key={s}><i style={{ background: srcMeta(s).color }} /><span>{srcMeta(s).label}</span><b>{v.count}</b></li>
+        <li key={s}><i style={{ background: srcMeta(s).color }} /><span>{srcMeta(s).label}</span><b className="mono">{v.count}</b></li>
       ))}
     </ul>
   );
 }
 
-// ── folder glyph, themed to the product accent (Finder / Eden form, cobalt fill) ──
+// ── folder glyph, themed to the product accent (Finder / Eden form, orange fill) ──
 function FolderGlyph({ size = 64 }) {
   return (
     <svg width={size} height={Math.round(size * 0.82)} viewBox="0 0 64 52" aria-hidden="true">
@@ -509,17 +503,17 @@ function FolderGlyph({ size = 64 }) {
   );
 }
 
-// ── big folder tile (double-click to open · hover rename / delete) ──
+// ── folder tile — atmos .ptile (double-click to open · hover rename / delete) ──
 function FolderTile({ f, onOpen, onDelete, renaming, onStartRename, onRename }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    <div className="st-tile" onDoubleClick={renaming ? undefined : onOpen}
+    <div className="st-tile ptile" onDoubleClick={renaming ? undefined : onOpen}
          onClick={(e) => { if (!renaming && e.detail === 0) onOpen(); }}
          role="button" tabIndex={0} title="Double-click to open"
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
       <div className="st-tile-acts">
-        <button className="st-tile-act" title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(); }}><Ic n="i-edit" /></button>
-        <button className="st-tile-act st-tile-del" title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(); }}><Ic n="i-trash" /></button>
+        <button className="st-tile-act" title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(); }}><Icon name="edit" size={13} /></button>
+        <button className="st-tile-act st-tile-del" title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(); }}><Icon name="trash" size={13} /></button>
       </div>
       <span className="st-tile-glyph"><FolderGlyph size={64} /></span>
       {renaming ? (
@@ -529,9 +523,9 @@ function FolderTile({ f, onOpen, onDelete, renaming, onStartRename, onRename }) 
                onBlur={(e) => onRename(e.target.value)}
                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = f.name; e.currentTarget.blur(); } }} />
       ) : (
-        <span className="st-tile-name" title={f.name}>{f.name}</span>
+        <span className="st-tile-name ptile__name" title={f.name}>{f.name}</span>
       )}
-      <span className="st-tile-sub">{sub}</span>
+      <span className="st-tile-sub mono">{sub}</span>
     </div>
   );
 }
@@ -544,15 +538,15 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
          title="Double-click to open" onKeyDown={(e) => { if (e.key === 'Enter') onView(); }}>
       <div className="st-card-thumb">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={46} />
-        <span className="st-badge" style={{ '--bc': sm.color }}>{it.source === 'recording' && <i className="st-rec-dot" />}{sm.badge}</span>
-        <button className={`st-star${it.starred ? ' is-on' : ''}`} onClick={onStar} title={it.starred ? 'Unstar' : 'Star'}><Ic n="i-star" /></button>
+        <span className="st-badge mono" style={{ '--bc': sm.color }}>{it.source === 'recording' && <i className="st-rec-dot" />}{sm.badge}</span>
+        <button className={`st-star${it.starred ? ' is-on' : ''}`} onClick={onStar} title={it.starred ? 'Unstar' : 'Star'}><Icon name="star" size={15} /></button>
         <div className="st-card-hover">
-          <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Ic n="i-eye" /></button>
-          <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Ic n="i-download" /></a>
+          <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Icon name="eye" size={15} /></button>
+          <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Icon name="upload" size={15} /></a>
         </div>
       </div>
       <div className="st-card-name" title={it.name}>{midTrunc(it.name, 30)}</div>
-      <div className="st-card-meta"><span>{fmtBytes(it.size_bytes)}</span><span>·</span><span>{fmtWhen(it.created_at)}</span></div>
+      <div className="st-card-meta mono"><span>{fmtBytes(it.size_bytes)}</span><span>·</span><span>{fmtWhen(it.created_at)}</span></div>
     </div>
   );
 }
@@ -568,13 +562,13 @@ function FileRow({ it, active, onOpen, onView, onStar, onDelete }) {
           {it.preview ? <small>{it.preview.slice(0, 70)}</small> : null}</div>
       </div>
       <div className="st-row-src"><span className="st-chip" style={{ '--bc': sm.color }}>{it.source === 'recording' && <i className="st-rec-dot" />}{sm.label}</span></div>
-      <div className="st-row-size st-c-right">{fmtBytes(it.size_bytes)}</div>
-      <div className="st-row-when st-c-right">{fmtWhen(it.created_at)}</div>
+      <div className="st-row-size st-c-right mono">{fmtBytes(it.size_bytes)}</div>
+      <div className="st-row-when st-c-right mono">{fmtWhen(it.created_at)}</div>
       <div className="st-row-actions">
-        <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Ic n="i-eye" /></button>
-        <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Ic n="i-download" /></a>
-        <button className={it.starred ? 'is-on' : ''} onClick={(e) => { e.stopPropagation(); onStar(e); }} title="Star"><Ic n="i-star" /></button>
-        <button onClick={(e) => { e.stopPropagation(); onDelete(); }} title="Remove"><Ic n="i-trash" /></button>
+        <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Icon name="eye" size={14} /></button>
+        <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Icon name="upload" size={14} /></a>
+        <button className={it.starred ? 'is-on' : ''} onClick={(e) => { e.stopPropagation(); onStar(e); }} title="Star"><Icon name="star" size={14} /></button>
+        <button onClick={(e) => { e.stopPropagation(); onDelete(); }} title="Remove"><Icon name="trash" size={14} /></button>
       </div>
     </div>
   );
@@ -590,8 +584,8 @@ function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
   return (
     <aside className="st-inspector">
       <div className="st-insp-head">
-        <span className="st-insp-eyebrow">{sm.label}</span>
-        <button className="st-insp-x" onClick={onClose}><Ic n="i-x" /></button>
+        <span className="eyebrow">{sm.label}</span>
+        <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} title="Close" />
       </div>
       <div className="st-insp-hero">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={72} />
@@ -608,41 +602,43 @@ function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
       {it.preview ? <div className="st-insp-preview">{it.preview}</div> : null}
       <dl className="st-insp-grid">
         <dt>Kind</dt><dd>{it.file_kind}{it.ext ? ` · .${it.ext}` : ''}</dd>
-        <dt>Size</dt><dd>{fmtBytes(it.size_bytes)}</dd>
-        {it.mime ? <><dt>Type</dt><dd className="st-mono">{it.mime}</dd></> : null}
+        <dt>Size</dt><dd className="mono">{fmtBytes(it.size_bytes)}</dd>
+        {it.mime ? <><dt>Type</dt><dd className="st-mono mono">{it.mime}</dd></> : null}
         <dt>Source</dt><dd><span className="st-chip" style={{ '--bc': sm.color }}>{sm.label}</span></dd>
-        <dt>Added</dt><dd>{fmtWhen(it.created_at)}</dd>
+        <dt>Added</dt><dd className="mono">{fmtWhen(it.created_at)}</dd>
         {it.created_by && it.created_by.name ? <><dt>By</dt><dd>{it.created_by.name}</dd></> : null}
       </dl>
       <div className="st-insp-receipt">
-        <span className="st-insp-rlabel">Stored as</span>
-        <code>{it.content_ref || `${it.source}:${it.source_id || it.id}`}</code>
+        <span className="st-insp-rlabel eyebrow">Stored as</span>
+        <code className="mono">{it.content_ref || `${it.source}:${it.source_id || it.id}`}</code>
         <p className="st-insp-rnote">Indexed reference — the original lives where it was created. No bytes are copied.</p>
       </div>
       <div className="st-insp-actions">
-        <button onClick={onView}><Ic n="i-eye" /> View</button>
-        <a className="st-insp-dl" href={storageDownloadUrl(it.id)} download={it.name}><Ic n="i-download" /> Download</a>
+        <Button size="sm" icon="eye" onClick={onView}>View</Button>
+        <a className="st-insp-dl btn btn--sm" href={storageDownloadUrl(it.id)} download={it.name}><Icon name="upload" size={14} /> Download</a>
       </div>
       <div className="st-insp-actions st-insp-actions--sec">
-        <button className={it.starred ? 'is-on' : ''} onClick={onStar}><Ic n="i-star" /> {it.starred ? 'Starred' : 'Star'}</button>
-        <button className="st-danger" onClick={onDelete}><Ic n="i-trash" /> Remove</button>
+        <Button size="sm" variant="ghost" className={it.starred ? 'is-on' : ''} icon="star" onClick={onStar}>{it.starred ? 'Starred' : 'Star'}</Button>
+        <Button size="sm" variant="danger" icon="trash" onClick={onDelete}>Remove</Button>
       </div>
     </aside>
   );
 }
 
-// ── empty state ──
-function EmptyState({ view, onUpload, onNavigate }) {
+// ── empty state (atmos EmptyState) ──
+function StorageEmpty({ view, onUpload, onNavigate }) {
   return (
-    <div className="st-empty">
-      <div className="st-empty-glyph"><Ic n="i-folder" /></div>
-      <h3>{view === 'starred' ? 'No starred files yet' : 'Your storage is empty'}</h3>
+    <AtmosEmpty
+      icon="layers"
+      title={view === 'starred' ? 'No starred files yet' : 'Your storage is empty'}
+      className="st-empty"
+    >
       <p>Files land here automatically as you work — meeting recordings, files added to initiatives and pages,
         exported reports, chat attachments, and web scrapes all appear in their own folders. You can also add files directly.</p>
       <div className="st-empty-actions">
-        <button className="st-empty-up" onClick={onUpload}><Ic n="i-upload" /> Upload a file</button>
-        {onNavigate && <button className="st-empty-link" onClick={() => onNavigate('initiatives')}>Go to Initiatives →</button>}
+        <Button icon="upload" onClick={onUpload}>Upload a file</Button>
+        {onNavigate && <Button variant="ghost" iconRight="arrowR" onClick={() => onNavigate('initiatives')}>Go to Initiatives</Button>}
       </div>
-    </div>
+    </AtmosEmpty>
   );
 }

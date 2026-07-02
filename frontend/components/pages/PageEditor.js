@@ -24,6 +24,7 @@ import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
 import { renderInto } from './mentionRender';
 import { stripMarks } from './inlineText';
+import { Button, IconButton, Chip, Icon } from '@/components/atmos-ui';
 
 // ── caret / selection helpers ──
 const uid = () => 'b_' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36).slice(-3);
@@ -844,13 +845,18 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   }
   return (
     <div className={`pg-editor${locked ? ' pg-editor--locked' : ''}`}>
-      <div className="pg-saving">{verified ? <span className="pg-verified-pill" title="This page is marked verified">✔ Verified</span> : null}{locked ? <span className="pg-locked-pill" title="This page is locked (read-only)">🔒 Locked</span> : null}{wordCount > 0 ? <span className="pg-wordcount">{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}{saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}</div>
+      <div className="pg-saving mono">
+        {verified ? <Chip mono className="chip--ok" title="This page is marked verified">✔ Verified</Chip> : null}
+        {locked ? <Chip mono title="This page is locked (read-only)">🔒 Locked</Chip> : null}
+        {wordCount > 0 ? <span className="pg-wordcount">{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}
+        {saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}
+      </div>
       {crumbs && crumbs.length > 1 ? (
-        <nav className="pg-crumbs" aria-label="Breadcrumb">
+        <nav className="crumb pg-crumbs" aria-label="Breadcrumb">
           {crumbs.map((c, i) => (
             <span key={c.id} className="pg-crumb-seg">
               {i > 0 ? <span className="pg-crumb-sep">/</span> : null}
-              <button type="button" className={`pg-crumb${i === crumbs.length - 1 ? ' pg-crumb--cur' : ''}`} onClick={() => i !== crumbs.length - 1 && onOpenCrumb && onOpenCrumb(c.id)}>
+              <button type="button" className={`crumb__link pg-crumb${i === crumbs.length - 1 ? ' pg-crumb--cur' : ''}`} onClick={() => i !== crumbs.length - 1 && onOpenCrumb && onOpenCrumb(c.id)}>
                 <span className="pg-crumb-ic">{c.icon || '📄'}</span>{c.title || 'Untitled'}
               </button>
             </span>
@@ -868,81 +874,74 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       <div className="pg-doc">
         <div className="pg-toptools">
           {!cover ? (
-            <button className="pg-tbtn pg-tbtn--ghost" onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image"><span className="pg-tbtn-ic">🖼</span> Add cover</button>
+            <Button variant="ghost" size="sm" icon={<span className="pg-tbtn-ic">🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
           ) : <span aria-hidden="true" />}
           <div className="pg-toptools-right">
             <div className="pg-pageai-wrap">
-              <button className={`pg-tbtn pg-tbtn--ai${pageAiBusy ? ' busy' : ''}`} onClick={() => setPageAiMenu((v) => !v)} disabled={pageAiBusy} title="AI tools for this page">
-                <span className="pg-tbtn-ic">✦</span> {pageAiBusy ? 'Thinking…' : 'AI'}
-              </button>
+              <Button size="sm" icon={<span className="pg-tbtn-ic">✦</span>} className={pageAiBusy ? 'pg-tbtn--busy' : ''} onClick={() => setPageAiMenu((v) => !v)} disabled={pageAiBusy} title="AI tools for this page">
+                {pageAiBusy ? 'Thinking…' : 'AI'}
+              </Button>
               {pageAiMenu ? (
-                <div className="pg-pageai-menu" onMouseLeave={() => setPageAiMenu(false)}>
-                  <button onClick={() => runPageAi('summarize')}>📝 Summarize page</button>
-                  <button onClick={() => runPageAi('actions')}>✅ Extract action items</button>
+                <div className="menu pg-pageai-menu" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0 }} onMouseLeave={() => setPageAiMenu(false)}>
+                  <div className="menu__item" role="button" onClick={() => runPageAi('summarize')}><span className="pg-tbtn-ic">📝</span><span className="menu__item-t">Summarize page</span></div>
+                  <div className="menu__item" role="button" onClick={() => runPageAi('actions')}><span className="pg-tbtn-ic">✅</span><span className="menu__item-t">Extract action items</span></div>
                 </div>
               ) : null}
             </div>
-            <button className="pg-tbtn" onClick={openTagPicker} title="Send this page to an initiative as a signal (it'll be analyzed for relevance, like a chat tag)">
-              <span className="pg-tbtn-ic">🎯</span> Tag
-            </button>
-            <button className={`pg-tbtn${showComments ? ' on' : ''}`} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">
-              <span className="pg-tbtn-ic">💬</span>{commentCount > 0 ? ` ${commentCount}` : ''}
-            </button>
-            <button className={`pg-tbtn${verified ? ' on' : ''}`} onClick={toggleVerified} title={verified ? 'Verified — click to unverify' : 'Mark this page as verified/trusted'}>
-              <span className="pg-tbtn-ic">✔</span> {verified ? 'Verified' : 'Verify'}
-            </button>
-            <button className={`pg-tbtn${locked ? ' on' : ''}`} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>
-              <span className="pg-tbtn-ic">{locked ? '🔒' : '🔓'}</span> {locked ? 'Locked' : 'Lock'}
-            </button>
-            <button className={`pg-tbtn${visibility === 'private' ? ' on' : ''}`} onClick={toggleVisibility} disabled={!canManage}
+            <Button size="sm" icon={<span className="pg-tbtn-ic">🎯</span>} onClick={openTagPicker} title="Send this page to an initiative as a signal (it'll be analyzed for relevance, like a chat tag)">Tag</Button>
+            <Button size="sm" variant={showComments ? 'primary' : 'default'} icon={<span className="pg-tbtn-ic">💬</span>} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">{commentCount > 0 ? commentCount : ''}</Button>
+            <Button size="sm" variant={verified ? 'primary' : 'default'} icon={<span className="pg-tbtn-ic">✔</span>} onClick={toggleVerified} title={verified ? 'Verified — click to unverify' : 'Mark this page as verified/trusted'}>{verified ? 'Verified' : 'Verify'}</Button>
+            <Button size="sm" variant={locked ? 'primary' : 'default'} icon={<span className="pg-tbtn-ic">{locked ? '🔒' : '🔓'}</span>} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>{locked ? 'Locked' : 'Lock'}</Button>
+            <Button size="sm" variant={visibility === 'private' ? 'primary' : 'default'} icon={<span className="pg-tbtn-ic">{visibility === 'private' ? '🔒' : '🌐'}</span>} onClick={toggleVisibility} disabled={!canManage}
               title={!canManage ? 'Only the page’s creator can change its visibility.'
-                : visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>
-              <span className="pg-tbtn-ic">{visibility === 'private' ? '🔒' : '🌐'}</span> {visibility === 'private' ? 'Private' : 'Public'}
-            </button>
-            <button className="pg-tbtn" onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">
-              <span className="pg-tbtn-ic">⬆</span> {importing ? 'Importing…' : 'Import'}
-            </button>
+                : visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>{visibility === 'private' ? 'Private' : 'Public'}</Button>
+            <Button size="sm" icon={<span className="pg-tbtn-ic">⬆</span>} onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">{importing ? 'Importing…' : 'Import'}</Button>
             <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
           </div>
           {coverEdit && (<div className="pg-coveredit"><input autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
         </div>
 
         {tagOpen && (
-          <div className="pg-taginit-scrim" onClick={() => !tagBusy && setTagOpen(false)}>
-            <div className="pg-taginit" onClick={(e) => e.stopPropagation()}>
-              <div className="pg-taginit-head">
-                <div className="pg-taginit-title">🎯 Send this page to initiative(s)</div>
-                <button className="pg-taginit-x" onClick={() => setTagOpen(false)} aria-label="Close">✕</button>
+          <div className="scrim pg-taginit-scrim" onClick={() => !tagBusy && setTagOpen(false)}>
+            <div className="modal pg-taginit" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+              <div className="modal__head pg-taginit-head">
+                <div>
+                  <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>SEND TO INITIATIVE</div>
+                  <h2 style={{ fontSize: 21 }}>🎯 Send this page to initiative(s)</h2>
+                </div>
+                <IconButton icon="x" variant="ghost" onClick={() => setTagOpen(false)} aria-label="Close" />
               </div>
-              <p className="pg-taginit-sub">The whole page is sent as a signal — analyzed for relevance and routed into the initiative (correlations, hypotheses, Decide), just like a live-chat tag.</p>
-              <input className="pg-taginit-search" autoFocus placeholder="Search initiatives…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} />
-              <div className="pg-taginit-list">
-                {tagInits === null ? (
-                  <div className="pg-taginit-empty">Loading initiatives…</div>
-                ) : (() => {
-                  const q = tagQ.trim().toLowerCase();
-                  const opts = (tagInits || []).filter((i) => !q || (i.name || '').toLowerCase().includes(q)).slice(0, 60);
-                  if (!opts.length) return <div className="pg-taginit-empty">{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
-                  return opts.map((i) => {
-                    const on = tagSel.includes(i.id);
-                    return (
-                      <button key={i.id} type="button" className={`pg-taginit-opt${on ? ' on' : ''}`}
-                        onClick={() => setTagSel((s) => on ? s.filter((x) => x !== i.id) : [...s, i.id])}>
-                        <span className="pg-taginit-check">{on ? '✓' : ''}</span>
-                        <span className="pg-taginit-name">{i.name || 'Untitled initiative'}</span>
-                        {i.stage && <span className="pg-taginit-stage">{i.stage}</span>}
-                      </button>
-                    );
-                  });
-                })()}
+              <div className="modal__body">
+                <p className="pg-taginit-sub">The whole page is sent as a signal — analyzed for relevance and routed into the initiative (correlations, hypotheses, Decide), just like a live-chat tag.</p>
+                <span className="search pg-taginit-search-wrap"><Icon name="search" size={14} /><input className="input" autoFocus placeholder="Search initiatives…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} /></span>
+                <div className="pg-taginit-list">
+                  {tagInits === null ? (
+                    <div className="pg-taginit-empty muted">Loading initiatives…</div>
+                  ) : (() => {
+                    const q = tagQ.trim().toLowerCase();
+                    const opts = (tagInits || []).filter((i) => !q || (i.name || '').toLowerCase().includes(q)).slice(0, 60);
+                    if (!opts.length) return <div className="pg-taginit-empty muted">{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
+                    return opts.map((i) => {
+                      const on = tagSel.includes(i.id);
+                      return (
+                        <button key={i.id} type="button" className={`pg-taginit-opt${on ? ' on' : ''}`}
+                          onClick={() => setTagSel((s) => on ? s.filter((x) => x !== i.id) : [...s, i.id])}>
+                          <span className={`check${on ? ' check--on' : ''} pg-taginit-check`}>{on ? <Icon name="check" size={11} /> : ''}</span>
+                          <span className="pg-taginit-name">{i.name || 'Untitled initiative'}</span>
+                          {i.stage && <span className="lbl pg-taginit-stage">{i.stage}</span>}
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
               </div>
-              <div className="pg-taginit-foot">
-                <span className="pg-taginit-count">{tagSel.length} selected</span>
-                <div className="pg-taginit-actions">
-                  <button className="pg-taginit-btn" onClick={() => setTagOpen(false)} disabled={tagBusy}>Cancel</button>
-                  <button className="pg-taginit-btn pg-taginit-btn--primary" onClick={sendPageToInitiatives} disabled={tagBusy || !tagSel.length}>
+              <div className="modal__foot pg-taginit-foot">
+                <span className="pg-taginit-count mono">{tagSel.length} selected</span>
+                <div className="pg-taginit-actions row gap2">
+                  <Button variant="ghost" onClick={() => setTagOpen(false)} disabled={tagBusy}>Cancel</Button>
+                  <Button variant="accent" pill onClick={sendPageToInitiatives} disabled={tagBusy || !tagSel.length}>
                     {tagBusy ? 'Sending…' : `Send to ${tagSel.length || ''} initiative${tagSel.length === 1 ? '' : 's'}`}
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>

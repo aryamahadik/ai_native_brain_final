@@ -26,7 +26,16 @@ import DiscussionTab from "./DiscussionTab";
 import ActivityTab from "./ActivityTab";
 import InitiativeSidebar from "./InitiativeSidebar";
 import ActTab from "@/components/act/ActTab";
-import Dropdown from "@/components/ui/Dropdown";
+import {
+  Button,
+  IconButton,
+  Chip,
+  Switch,
+  Select as AtmosSelect,
+  Modal,
+  Drawer,
+  EmptyState,
+} from "@/components/atmos-ui";
 import "./initiatives.css";
 import "@/components/act/act.css";
 import { confirmDialog, toast } from "@/lib/notify";
@@ -571,15 +580,16 @@ function TcSnapshot({ tc }) {
   );
 }
 
-// ── a small themed select (custom dropdown — native <select> popups can't be themed) ──
+// ── a small themed select — the atmos-ui Select (the ONLY select; native <select> banned) ──
 function Select({ value, onChange, options, label }) {
   return (
-    <Dropdown
+    <AtmosSelect
       className="iv-dd"
       value={value}
       onChange={onChange}
       options={options}
-      ariaLabel={label}
+      placeholder={label}
+      aria-label={label}
     />
   );
 }
@@ -940,7 +950,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
 
   if (items === null) {
     return (
-      <div className="iv-page">
+      <div className="atmos-ui iv-page">
         <div className="iv-skelrow" />
         {[...Array(6)].map((_, i) => (
           <div key={i} className="iv-skel" />
@@ -952,7 +962,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   const activeTotal = nonArchivedAll.length;
 
   return (
-    <div className="iv-page iv-page--shell">
+    <div className="atmos-ui iv-page iv-page--shell">
       {/* ── LEFT SIDEBAR ── */}
       <aside className="iv-sidebar">
         <div className="iv-sb-brand">
@@ -1054,15 +1064,17 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
                 </button>
               ))}
             </div>
-            <button className="iv-btn" onClick={exportCsv}>
-              <Ic k="download" size={15} /> Export
-            </button>
-            <button
-              className="iv-btn iv-btn--accent iv-btn--pill"
+            <Button icon="upload" onClick={exportCsv}>
+              Export
+            </Button>
+            <Button
+              variant="accent"
+              pill
+              icon="plus"
               onClick={() => setModal(true)}
             >
-              <Ic k="plus" size={15} /> New initiative
-            </button>
+              New initiative
+            </Button>
           </div>
         </header>
 
@@ -1116,24 +1128,24 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
             ]}
           />
           <div className="iv-spacer" />
-          <button
-            className={`iv-toggle${hasValidation ? " on" : ""}`}
-            onClick={() => setHasValidation((v) => !v)}
-            role="switch"
-            aria-checked={hasValidation}
-          >
-            <span className="iv-toggle-knob" /> Has validation
-          </button>
+          <label className="iv-switch-lbl">
+            <Switch
+              checked={hasValidation}
+              onChange={() => setHasValidation((v) => !v)}
+              aria-label="Has validation"
+            />
+            Has validation
+          </label>
           {showArchived && (
-            <button
-              className="iv-chip on"
-              onClick={() => {
+            <Chip
+              active
+              onClose={() => {
                 setShowArchived(false);
                 setSidebarView("all");
               }}
             >
-              Archived ({counts.archived}) ×
-            </button>
+              Archived ({counts.archived})
+            </Chip>
           )}
         </div>
 
@@ -1162,34 +1174,25 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
           <KanbanView rows={filtered} onOpen={setOpenId} members={memberOpts} />
         )}
         {view === "graph" && (
-          <div className="iv-empty">
-            <div className="iv-empty-ic">
-              <Ic k="graph" size={22} />
-            </div>
-            <div className="iv-empty-title">Graph view</div>
-            <p>
-              A relationship graph of initiatives, products and shared signals
-              is coming next. Use Table or Kanban for now.
-            </p>
-          </div>
+          <EmptyState icon="node" title="Graph view">
+            A relationship graph of initiatives, products and shared signals is
+            coming next. Use Table or Kanban for now.
+          </EmptyState>
         )}
 
         {view !== "graph" && filtered.length === 0 && !showArchived && (
-          <div className="iv-empty">
-            <div className="iv-empty-ic">
-              <Ic k="flag" size={22} />
-            </div>
-            <div className="iv-empty-title">
-              {items.length === 0
+          <EmptyState
+            icon="flag"
+            title={
+              items.length === 0
                 ? "No initiatives yet"
-                : "No initiatives match these filters"}
-            </div>
-            <p>
-              {items.length === 0
-                ? 'Run an investigation in chat, then click "Generate initiative" to create one from the findings.'
-                : "Adjust or clear the filters above."}
-            </p>
-          </div>
+                : "No initiatives match these filters"
+            }
+          >
+            {items.length === 0
+              ? 'Run an investigation in chat, then click "Generate initiative" to create one from the findings.'
+              : "Adjust or clear the filters above."}
+          </EmptyState>
         )}
       </div>
 
@@ -1833,15 +1836,15 @@ function LRow({
       {/* Action menu */}
       <td className="iv-itd iv-itd--menu" onClick={(e) => e.stopPropagation()}>
         <div className="iv-menuwrap">
-          <button
+          <IconButton
             ref={btnRef}
-            className="iv-iconbtn"
+            variant="ghost"
+            size="sm"
+            icon={<Ic k="dots" size={15} fill />}
             onClick={toggleMenu}
             aria-label="Actions"
             aria-expanded={menu}
-          >
-            <Ic k="dots" size={15} fill />
-          </button>
+          />
           {menu && (
             <div
               ref={menuRef}
@@ -2151,96 +2154,88 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
   };
 
   return (
-    <div className="iv-modal-overlay" onClick={onClose} role="presentation">
-      <div
-        className="iv-modal"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label="New initiative"
-      >
-        <div className="iv-modal-head">
-          <h3>New initiative</h3>
-          <button className="iv-iconbtn" onClick={onClose} aria-label="Close">
-            <Ic k="x" size={16} />
-          </button>
-        </div>
-        <form className="iv-modal-body" onSubmit={submit}>
+    <Modal
+      open
+      onClose={onClose}
+      eyebrow="INITIATIVE"
+      title="New initiative"
+      footer={
+        <>
+          <Button onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button
+            variant="accent"
+            pill
+            onClick={submit}
+            disabled={!name.trim() || busy}
+          >
+            {busy ? "Creating…" : "Create initiative"}
+          </Button>
+        </>
+      }
+    >
+      <form className="iv-modal-body" onSubmit={submit}>
+        <label className="iv-field">
+          <span>Name</span>
+          <input
+            ref={ref}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Reduce checkout abandonment"
+          />
+        </label>
+        <label className="iv-field">
+          <span>Product</span>
+          <AtmosSelect
+            className="iv-dd is-block"
+            value={productId}
+            onChange={setProductId}
+            aria-label="Product"
+            placeholder="No product"
+            options={[
+              { value: "", label: "No product" },
+              ...products.map(([id, nm]) => ({ value: id, label: nm })),
+            ]}
+          />
+        </label>
+        <div className="iv-field-row">
           <label className="iv-field">
-            <span>Name</span>
-            <input
-              ref={ref}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Reduce checkout abandonment"
-            />
-          </label>
-          <label className="iv-field">
-            <span>Product</span>
-            <Dropdown
+            <span>Type</span>
+            <AtmosSelect
               className="iv-dd is-block"
-              value={productId}
-              onChange={setProductId}
-              ariaLabel="Product"
-              options={[
-                { value: "", label: "No product" },
-                ...products.map(([id, nm]) => ({ value: id, label: nm })),
-              ]}
+              value={type}
+              onChange={setType}
+              aria-label="Type"
+              options={TYPES.map((t) => ({
+                value: t,
+                label: TYPE_META[t].label,
+              }))}
             />
           </label>
-          <div className="iv-field-row">
-            <label className="iv-field">
-              <span>Type</span>
-              <Dropdown
-                className="iv-dd is-block"
-                value={type}
-                onChange={setType}
-                ariaLabel="Type"
-                options={TYPES.map((t) => ({
-                  value: t,
-                  label: TYPE_META[t].label,
-                }))}
-              />
-            </label>
-            <label className="iv-field">
-              <span>Impact</span>
-              <Dropdown
-                className="iv-dd is-block"
-                value={impact}
-                onChange={setImpact}
-                ariaLabel="Impact"
-                options={IMPACTS.map((im) => ({
-                  value: im,
-                  label: IMPACT_META[im].label,
-                }))}
-              />
-            </label>
+          <label className="iv-field">
+            <span>Impact</span>
+            <AtmosSelect
+              className="iv-dd is-block"
+              value={impact}
+              onChange={setImpact}
+              aria-label="Impact"
+              options={IMPACTS.map((im) => ({
+                value: im,
+                label: IMPACT_META[im].label,
+              }))}
+            />
+          </label>
+        </div>
+        {err && (
+          <div className="iv-error" role="alert">
+            {err}
           </div>
-          {err && (
-            <div className="iv-error" role="alert">
-              {err}
-            </div>
-          )}
-          <div className="iv-modal-foot">
-            <button
-              type="button"
-              className="iv-btn"
-              onClick={onClose}
-              disabled={busy}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="iv-btn iv-btn--primary"
-              disabled={!name.trim() || busy}
-            >
-              {busy ? "Creating…" : "Create initiative"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        )}
+        {/* submit-on-Enter without a visible submit button */}
+        <button type="submit" style={{ display: "none" }} aria-hidden="true" />
+      </form>
+    </Modal>
   );
 }
 
@@ -2282,7 +2277,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   }, [id, initialTab]);
 
   return (
-    <div className="iv-page iv-detail iv-detail--sidebar">
+    <div className="atmos-ui iv-page iv-detail iv-detail--sidebar">
       <div className="iv-detail-shell">
         <InitiativeSidebar
           activeTab={tab}
@@ -2606,13 +2601,13 @@ function IdentifyTab({ data, onOpenCluster }) {
             </p>
           )}
           <div className="iv-idps-chips">
-            <span className="iv-mchip">
+            <Chip mono>
               SYNTHESIZED FROM {total.toLocaleString()} SIGNALS
-            </span>
+            </Chip>
             {sourceCount > 0 && (
-              <span className="iv-mchip">
+              <Chip mono>
                 {sourceCount} SOURCE{sourceCount !== 1 ? "S" : ""}
-              </span>
+              </Chip>
             )}
           </div>
         </section>
@@ -2650,16 +2645,10 @@ function IdentifyTab({ data, onOpenCluster }) {
               — the evidence that surfaced the problem.
             </p>
             {clusters.length === 0 ? (
-              <div className="iv-empty" style={{ padding: "40px 20px" }}>
-                <div className="iv-empty-ic">
-                  <Ic k="flag" size={20} />
-                </div>
-                <div className="iv-empty-title">No signal clusters yet</div>
-                <p>
-                  Grouped signals appear here once an investigation with
-                  telemetry produces them.
-                </p>
-              </div>
+              <EmptyState icon="flag" title="No signal clusters yet">
+                Grouped signals appear here once an investigation with telemetry
+                produces them.
+              </EmptyState>
             ) : (
               <div className="iv-idcl-list">
                 {clusters.map((c, i) => (
@@ -2671,20 +2660,10 @@ function IdentifyTab({ data, onOpenCluster }) {
         ) : (
           <>
             {sc.length === 0 ? (
-              <div className="iv-empty" style={{ padding: "40px 20px" }}>
-                <div className="iv-empty-ic">
-                  <span className="iv-tsx-emoji" aria-hidden="true">
-                    🎯
-                  </span>
-                </div>
-                <div className="iv-empty-title">
-                  Nothing captured yet
-                </div>
-                <p>
-                  Signals tagged from chat, meetings, files and pages after
-                  this initiative was created will appear here.
-                </p>
-              </div>
+              <EmptyState icon="target" title="Nothing captured yet">
+                Signals tagged from chat, meetings, files and pages after this
+                initiative was created will appear here.
+              </EmptyState>
             ) : (
               <>
                 <div className="iv-idblock-head" style={{ marginTop: 0 }}>
@@ -3045,13 +3024,13 @@ function SignalEvidenceCluster({ cluster, onOpen }) {
             ))}
           </div>
           {canOpen && (
-            <button
-              type="button"
-              className="iv-idcl-viewbtn"
+            <Button
+              size="sm"
+              iconRight="arrowR"
               onClick={() => onOpen(cluster)}
             >
-              View all <Ic k="arrowR" size={12} />
-            </button>
+              View all
+            </Button>
           )}
         </div>
       </div>
@@ -3251,13 +3230,13 @@ function ClusterCard({ cluster, onOpen }) {
             ))}
           </div>
           {canOpen && (
-            <button
-              type="button"
-              className="iv-idcl-viewbtn"
+            <Button
+              size="sm"
+              iconRight="arrowR"
               onClick={() => onOpen(cluster)}
             >
-              View records <Ic k="arrowR" size={12} />
-            </button>
+              View records
+            </Button>
           )}
         </div>
       </div>
@@ -3425,7 +3404,7 @@ function OverviewTab({ data, members, onGoToTab }) {
               <div className="iv-ov-solution">
                 <div className="iv-ov-sol-head">
                   <span className="iv-ov-sol-t">{currentSol.title || currentSol.t || "Untitled solution"}</span>
-                  <span className="iv-chip iv-chip--accent">CURRENT</span>
+                  <Chip mono accent>CURRENT</Chip>
                 </div>
                 <div className="iv-ov-sol-meta">
                   {currentSol.effort && <span>{currentSol.effort}</span>}
@@ -3465,12 +3444,12 @@ function OverviewTab({ data, members, onGoToTab }) {
 
           {/* Action buttons */}
           <div className="iv-ov-cta">
-            <button className="btn btn--accent btn--pill" onClick={() => onGoToTab("Act")}>
-              Open the Act cockpit <Ic k="arrowR" size={14} />
-            </button>
-            <button className="btn btn--pill" onClick={() => onGoToTab("Validate")}>
+            <Button variant="accent" pill iconRight="arrowR" onClick={() => onGoToTab("Act")}>
+              Open the Act cockpit
+            </Button>
+            <Button pill onClick={() => onGoToTab("Validate")}>
               Review validation
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -3720,7 +3699,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
   return (
     <div className="iv-records">
       <div className="iv-records-head">
-        <button className="iv-back" onClick={onClose}>
+        <button className="iv-back" onClick={onClose} type="button">
           <Ic k="back" size={15} /> All clusters
         </button>
         <div className="iv-records-title">
@@ -3746,17 +3725,11 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
           ))}
         </div>
       ) : rows.length === 0 ? (
-        <div className="iv-empty" style={{ padding: "50px 20px" }}>
-          <div className="iv-empty-ic">
-            <Ic k="flag" size={20} />
-          </div>
-          <div className="iv-empty-title">No signals</div>
-          <p>
-            {isSignal
-              ? "No signals remain in this group."
-              : "The full records for this cluster aren’t available (it may predate the data-capture build — regenerate the initiative)."}
-          </p>
-        </div>
+        <EmptyState icon="flag" title="No signals">
+          {isSignal
+            ? "No signals remain in this group."
+            : "The full records for this cluster aren’t available (it may predate the data-capture build — regenerate the initiative)."}
+        </EmptyState>
       ) : (
         <>
           <div
@@ -3898,20 +3871,20 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
               {total.toLocaleString()} · Page {page} of {totalPages}
             </span>
             <div className="iv-rec-pager">
-              <button
-                className="iv-btn"
+              <Button
+                size="sm"
                 disabled={page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
                 Prev
-              </button>
-              <button
-                className="iv-btn"
+              </Button>
+              <Button
+                size="sm"
                 disabled={page >= totalPages}
                 onClick={() => setPage((p) => p + 1)}
               >
                 Next
-              </button>
+              </Button>
             </div>
           </div>
         </>
@@ -3924,74 +3897,55 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
 }
 
 function RecordDrawer({ row, onClose }) {
-  useEffect(() => {
-    const k = (e) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", k);
-    return () => document.removeEventListener("keydown", k);
-  }, [onClose]);
   return (
-    <div className="iv-drawer-overlay" onClick={onClose} role="presentation">
-      <aside
-        className="iv-drawer"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Signal detail"
-      >
-        <div className="iv-drawer-head">
-          <span className="iv-drawer-id">
-            <Logo slug={row.integration} name={row.integration} size={22} />{" "}
-            <span>
-              {INT_LABEL(row.integration)} · {row.stream}
-            </span>
-          </span>
-          <button className="iv-iconbtn" onClick={onClose} aria-label="Close">
-            <Ic k="x" size={16} />
-          </button>
+    <Drawer
+      open
+      onClose={onClose}
+      eyebrow={`${INT_LABEL(row.integration)} · ${row.stream}`}
+      title={row.label}
+    >
+      <div className="iv-drawer-content">
+        <div className="iv-drawer-id">
+          <Logo slug={row.integration} name={row.integration} size={22} />
         </div>
-        <div className="iv-drawer-body">
-          <h3 className="iv-drawer-title">{row.label}</h3>
-          {row.source_url && (
-            <a
-              href={row.source_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="iv-btn iv-btn--primary iv-drawer-open"
-            >
-              <Ic k="external" size={14} /> Open in {INT_LABEL(row.integration)}
-            </a>
-          )}
-          {(row.fields || []).length > 0 && (
-            <div className="iv-drawer-sec">
-              <div className="iv-drawer-sec-lbl">Fields</div>
-              <div className="iv-kv">
-                {row.fields.map((f, i) => (
-                  <div className="iv-kv-row" key={i}>
-                    <span className="iv-kv-k">{f.k}</span>
-                    <span className="iv-kv-v">{f.v}</span>
-                  </div>
-                ))}
-              </div>
+        {row.source_url && (
+          <a
+            href={row.source_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn--primary iv-drawer-open"
+          >
+            <Ic k="external" size={14} /> Open in {INT_LABEL(row.integration)}
+          </a>
+        )}
+        {(row.fields || []).length > 0 && (
+          <div className="iv-drawer-sec">
+            <div className="iv-drawer-sec-lbl">Fields</div>
+            <div className="iv-kv">
+              {row.fields.map((f, i) => (
+                <div className="iv-kv-row" key={i}>
+                  <span className="iv-kv-k">{f.k}</span>
+                  <span className="iv-kv-v">{f.v}</span>
+                </div>
+              ))}
             </div>
-          )}
-          {(row.facts || []).length > 0 && (
-            <div className="iv-drawer-sec">
-              <div className="iv-drawer-sec-lbl">Facts</div>
-              <div className="iv-kv">
-                {row.facts.map((f, i) => (
-                  <div className="iv-kv-row" key={i}>
-                    <span className="iv-kv-k">{f.predicate}</span>
-                    <span className="iv-kv-v">{f.value}</span>
-                  </div>
-                ))}
-              </div>
+          </div>
+        )}
+        {(row.facts || []).length > 0 && (
+          <div className="iv-drawer-sec">
+            <div className="iv-drawer-sec-lbl">Facts</div>
+            <div className="iv-kv">
+              {row.facts.map((f, i) => (
+                <div className="iv-kv-row" key={i}>
+                  <span className="iv-kv-k">{f.predicate}</span>
+                  <span className="iv-kv-v">{f.value}</span>
+                </div>
+              ))}
             </div>
-          )}
-        </div>
-      </aside>
-    </div>
+          </div>
+        )}
+      </div>
+    </Drawer>
   );
 }
 

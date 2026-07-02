@@ -1,9 +1,16 @@
 'use client';
-
+// Integrations — re-skinned onto atmos-ui (Path A: data / state / hooks / handlers /
+// API calls UNCHANGED, only presentation swapped). The topbar + "Run AI Brain" tab
+// adopt the atmosphor design language (`.phead` hero, `.kpis` stats, `.dot`/`.eyebrow`/
+// `.mono` instruments, atmos `Button`/`Spinner`/`Chip`/`StatusPill`, `.ig-grid` sources).
+// The "Connect & Sync" tab renders the self-scoped IntegrationConnect. Root is wrapped
+// in `.atmos-ui`; structural containers (`.intg-page`/`.intg-scroll`/`.intg-content`)
+// are kept from IntegrationsPage.css.
 import { useState, useEffect, useRef } from 'react';
 import './IntegrationsPage.css';
 import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/chatApi';
 import IntegrationConnect from './integrations/IntegrationConnect';
+import { Button, IconButton, Chip, Spinner, BrandLogo, StatusPill, Icon } from '@/components/atmos-ui';
 
 function fmt(n) {
   if (n == null) return '…';
@@ -145,21 +152,17 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
   ];
 
   return (
-    <div className="intg-page">
+    <div className="atmos-ui intg-page">
       <div className="intg-topbar">
-        <span className="intg-topbar-title">{tab === 'brain' ? 'Run AI Brain' : 'Integrations'}</span>
-        <div className="intg-topbar-actions">
+        <span className="intg-topbar-title eyebrow">{tab === 'brain' ? 'RUN AI BRAIN' : 'INTEGRATIONS'}</span>
+        <div className="intg-topbar-actions row gap2">
           {tab === 'connect' ? (
-            <button className="intg-brain-btn" onClick={() => setTab('brain')}>
-              <svg className="ic" aria-hidden="true"><use href="#i-bolt" /></svg> Run AI Brain
-            </button>
+            <Button variant="accent" pill size="sm" icon="bolt" onClick={() => setTab('brain')}>Run AI Brain</Button>
           ) : (
-            <button className="intg-brain-btn intg-brain-btn--back" onClick={() => setTab('connect')}>← Integrations</button>
+            <Button variant="ghost" size="sm" icon="chevLeft" onClick={() => setTab('connect')}>Integrations</Button>
           )}
           {onToggleTheme && (
-            <button className="topbar-btn" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
-              <svg className="ic"><use href={theme === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
-            </button>
+            <IconButton variant="ghost" icon={theme === 'dark' ? 'sun' : 'moon'} onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme" />
           )}
         </div>
       </div>
@@ -171,83 +174,78 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
           </div>
         )}
         {tab === 'brain' && (
-        <div className="intg-content">
-          <div className="intg-hero">
-            <div className="intg-hero-text">
-              <span className="intg-hero-eyebrow">Write path · knowledge graph</span>
-              <h2 className="intg-hero-title">Run the AI Brain</h2>
-              <p className="intg-hero-desc">
-                The complete write path over <strong>{fmt(data?.total_raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
+        <div className="intg-content view__pad view__pad--wide">
+          <div className="phead intg-hero">
+            <div className="phead__title intg-hero-text">
+              <span className="eyebrow">WRITE PATH · KNOWLEDGE GRAPH</span>
+              <h1>Run the AI Brain</h1>
+              <p className="faint intg-hero-desc" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.6, maxWidth: 640 }}>
+                The complete write path over <strong className="strong">{fmt(data?.total_raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
               </p>
             </div>
-            <div className="intg-hero-action">
-              <button className={`intg-run-btn${running ? ' intg-run-btn--running' : ''}`} onClick={onRun} disabled={running}>
-                {running ? <span className="intg-spinner" /> : (
-                  <svg className="ic" aria-hidden="true"><use href="#i-bolt" /></svg>
-                )}
+            <div className="intg-hero-action col gap1" style={{ alignItems: 'flex-end' }}>
+              <Button variant="accent" pill onClick={onRun} disabled={running} icon={running ? <Spinner size={14} /> : 'bolt'}>
                 {running ? 'Running…' : 'Run AI Brain'}
-              </button>
-              <span className="intg-hero-meta">15 stages · a few minutes</span>
+              </Button>
+              <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>15 stages · a few minutes</span>
             </div>
           </div>
 
-          <div className="intg-stats">
+          <div className="kpis intg-stats">
             {stats.map((s) => (
-              <div key={s.label} className={`intg-stat${s.accent ? ' intg-stat--accent' : ''}`}>
-                <div className="intg-stat-value">{fmt(s.value)}</div>
-                <div className="intg-stat-label">{s.label}</div>
+              <div key={s.label} className="kpi">
+                <span className="kpi__l">{s.label}</span>
+                <span className={`kpi__v ${s.accent ? 'kpi__v--accent' : ''}`}>{fmt(s.value)}</span>
               </div>
             ))}
           </div>
 
           {error && (
-            <div className="intg-result intg-result--error">
-              <div className="intg-result-msg">{error}</div>
-            </div>
+            <div className="callout callout--accent"><span className="callout__i">⚠️</span>{error}</div>
           )}
 
           {status?.stages?.length > 0 && (
-            <div className="intg-result">
-              <div className="intg-result-msg">
+            <div className="ig-pagecard intg-result" style={{ padding: '18px 22px' }}>
+              <div className="faint intg-result-msg" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>
                 {status.running ? 'Pipeline running…' : status.error ? 'Pipeline failed' : 'Pipeline complete'}
                 {counts.raw != null && (
-                  <> {' · '}raw <strong>{fmt(counts.raw)}</strong> → dedup index <strong>{fmt(counts.dedup_index)}</strong> → clean <strong>{fmt(counts.signal_clean)}</strong> ({fmt(counts.duplicates)} dups)</>
+                  <> {' · '}raw <strong className="strong">{fmt(counts.raw)}</strong> → dedup index <strong className="strong">{fmt(counts.dedup_index)}</strong> → clean <strong className="strong">{fmt(counts.signal_clean)}</strong> ({fmt(counts.duplicates)} dups)</>
                 )}
               </div>
               <div className="intg-stages">
                 {status.stages.map((s, i) => (
-                  <div key={s.id} className={`intg-stage intg-stage--${s.status}`} style={{ animationDelay: `${i * 30}ms` }}>
-                    <span className="intg-stage-num">
-                      {s.status === 'running' ? <span className="intg-spinner intg-spinner--sm" />
-                        : s.status === 'done' ? <svg className="ic" aria-hidden="true"><use href="#i-check" /></svg>
-                        : s.status === 'failed' ? <svg className="ic" aria-hidden="true"><use href="#i-x" /></svg>
-                        : i + 1}
+                  <div key={s.id} className="row gap2 intg-stage" style={{ padding: '7px 0', borderTop: i ? '1px solid var(--hairline)' : undefined }}>
+                    <span className="intg-stage-num" style={{ width: 20, flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {s.status === 'running' ? <Spinner size={13} />
+                        : s.status === 'done' ? <Icon name="check" size={14} className="ok" />
+                        : s.status === 'failed' ? <Icon name="x" size={14} />
+                        : <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{i + 1}</span>}
                     </span>
-                    <span className="intg-stage-label">{s.label}</span>
-                    <span className="intg-stage-status">{summarize(s)}</span>
+                    <span className="intg-stage-label" style={{ flex: 1, fontSize: 'var(--t-sm)' }}>{s.label}</span>
+                    <span className="mono faint intg-stage-status" style={{ fontSize: 'var(--t-micro)' }}>{summarize(s)}</span>
                   </div>
                 ))}
               </div>
-              {status.error && <div className="intg-result-err">{status.error}</div>}
+              {status.error && <div className="callout callout--accent" style={{ marginTop: 12 }}><span className="callout__i">⚠️</span>{status.error}</div>}
             </div>
           )}
 
           {trace?.stages?.length > 0 && (
             <div className="wt">
-              <div className="wt-head">
+              <div className="wt-head row between">
                 <div>
-                  <div className="wt-title">Watch one record flow through the brain</div>
-                  <div className="wt-sub">A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
+                  <div className="eyebrow" style={{ color: 'var(--text-strong)', marginBottom: 4 }}>DATA-FLOW WALKTHROUGH</div>
+                  <div className="strong wt-title" style={{ fontSize: 'var(--t-subtitle)' }}>Watch one record flow through the brain</div>
+                  <div className="faint wt-sub" style={{ fontSize: 'var(--t-sm)' }}>A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
                 </div>
-                <button className="wt-reroll" onClick={rollTrace} disabled={traceLoading}>
-                  <svg className="ic" aria-hidden="true"><use href="#i-refresh" /></svg>
+                <Button size="sm" icon={traceLoading ? <Spinner size={13} /> : 'refresh'} onClick={rollTrace} disabled={traceLoading}>
                   {traceLoading ? 'Picking…' : 'Another example'}
-                </button>
+                </Button>
               </div>
-              <div className="wt-id">
-                <span className="wt-id-int">{trace.integration}</span>
-                <span className="wt-id-route">route {trace.route}</span>
-                <span className="wt-id-label">{trace.label}</span>
+              <div className="wt-id row gap2" style={{ margin: '14px 0' }}>
+                <span className="row gap2"><BrandLogo name={trace.integration} size={18} /><span className="strong">{trace.integration}</span></span>
+                <Chip mono>route {trace.route}</Chip>
+                <span className="mono faint wt-id-label" style={{ fontSize: 'var(--t-xs)' }}>{trace.label}</span>
               </div>
               <div className="wt-stages">
                 {trace.stages.map((s, i) => (
@@ -257,19 +255,21 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
             </div>
           )}
 
-          <div className="intg-section-head">
-            <span className="intg-section-label">Sources</span>
-            <span className="intg-section-meta">{(data?.integrations?.length ?? 18)} integrations · raw payloads</span>
+          <div className="block__head row between intg-section-head" style={{ marginTop: 8 }}>
+            <span className="eyebrow">SOURCES</span>
+            <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{(data?.integrations?.length ?? 18)} integrations · raw payloads</span>
           </div>
-          <div className="intg-grid">
-            {(data?.integrations || []).map((i, idx) => (
-              <div key={i.slug} className="intg-card" style={{ animationDelay: `${Math.min(idx, 12) * 22}ms` }}>
-                <span className="intg-card-logo" aria-hidden="true">{(i.slug || '?').charAt(0).toUpperCase()}</span>
-                <span className="intg-card-body">
-                  <span className="intg-card-name">{i.slug}</span>
-                  <span className="intg-card-count">{fmt(i.raw_count)} records</span>
+          <div className="ig-grid intg-grid">
+            {(data?.integrations || []).map((i) => (
+              <div key={i.slug} className="card card--pad row between intg-card" style={{ gap: 10 }}>
+                <span className="row gap3">
+                  <BrandLogo name={i.slug} size={34} />
+                  <span className="col gap1">
+                    <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{i.slug}</span>
+                    <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{fmt(i.raw_count)} records</span>
+                  </span>
                 </span>
-                <span className="intg-card-dot" title="Synced" />
+                <span className="dot dot--success" title="Synced" />
               </div>
             ))}
           </div>

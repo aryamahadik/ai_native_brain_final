@@ -1,9 +1,14 @@
 'use client';
+// Live-chat modals — re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED,
+// only presentation swapped). Buttons → atmos Button; the private toggle → atmos Switch;
+// the recipient chips → atmos Chip; the category picker → atmos Select (never native).
+// The structural modal/scrim/field/memberpick classes are kept (page geometry).
 import React, { useState } from 'react';
 import { Avatar } from './util';
 import renderMarkdown from './markdown';
 import { emojiByName } from './emojiData';
-import Dropdown from '@/components/ui/Dropdown';
+import Icon from './icons';
+import { Button, Switch, Chip, Select } from '@/components/atmos-ui';
 
 function Scrim({ children, onClose }) {
   return (
@@ -33,7 +38,7 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
         <div className="lc-modal-body">
           <div className="lc-field"><label>Channel name</label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 20, color: 'var(--lc-muted)' }}>{priv ? '🔒' : '#'}</span>
+              <span className="lc-field-glyph" style={{ color: 'var(--lc-muted)' }}>{priv ? <Icon name="lock" size={17} /> : <Icon name="hash" size={17} />}</span>
               <input className="lc-input" autoFocus placeholder="new-channel" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
           </div>
@@ -45,14 +50,14 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
           </div>
           {categories.length > 0 && (
             <div className="lc-field"><label>Category</label>
-              <Dropdown value={categoryId} onChange={setCategoryId}
+              <Select value={categoryId} onChange={setCategoryId} placeholder="No category"
                 options={[{ value: '', label: 'No category' }].concat(categories.map((c) => ({ value: c.id, label: c.name })))} />
             </div>
           )}
           <div className="lc-toggle-row">
-            <div><div style={{ fontWeight: 600, color: 'var(--ink)' }}>🔒 Private channel</div>
-              <div style={{ fontSize: 12, color: 'var(--lc-muted)' }}>Only selected members and admins can see this channel.</div></div>
-            <button className={`lc-toggle ${priv ? 'lc-on' : ''}`} onClick={() => setPriv((p) => !p)} />
+            <div><div className="lc-toggle-label"><Icon name="lock" size={13} style={{ verticalAlign: '-2px' }} /> Private channel</div>
+              <div className="lc-toggle-sub">Only selected members and admins can see this channel.</div></div>
+            <Switch checked={priv} onChange={setPriv} />
           </div>
           {priv && (
             <div className="lc-field"><label>Who can access</label>
@@ -61,7 +66,7 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
                   <div className="lc-mp-row" key={u.id} onClick={() => toggle(u.id)}>
                     <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
                     <span className="lc-mp-name">{u.name}</span>
-                    <span className={`lc-mp-check ${members.has(u.id) ? 'lc-on' : ''}`}>{members.has(u.id) ? '✓' : ''}</span>
+                    <span className={`lc-mp-check ${members.has(u.id) ? 'lc-on' : ''}`}>{members.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
                   </div>
                 ))}
               </div>
@@ -69,8 +74,8 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
           )}
         </div>
         <div className="lc-modal-foot">
-          <button className="lc-btn lc-btn--ghost" onClick={onClose}>Cancel</button>
-          <button className="lc-btn lc-btn--primary" disabled={!name.trim()} onClick={submit}>Create channel</button>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="accent" pill disabled={!name.trim()} onClick={submit}>Create channel</Button>
         </div>
       </div>
     </Scrim>
@@ -98,7 +103,7 @@ export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCre
           {ids.length > 0 && (
             <div className="lc-chips">
               {ids.map((id) => { const u = roster.find((x) => x.id === id) || {}; return (
-                <span className="lc-chip" key={id}>{u.name}<button onClick={() => toggle(id)}>✕</button></span>); })}
+                <Chip key={id} onClose={() => toggle(id)}>{u.name}</Chip>); })}
             </div>
           )}
           {ids.length >= 2 && (
@@ -111,17 +116,17 @@ export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCre
               <div className="lc-mp-row" key={u.id} onClick={() => toggle(u.id)}>
                 <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} />
                 <span className="lc-mp-name">{u.name}</span>
-                <span className={`lc-mp-check ${picked.has(u.id) ? 'lc-on' : ''}`}>{picked.has(u.id) ? '✓' : ''}</span>
+                <span className={`lc-mp-check ${picked.has(u.id) ? 'lc-on' : ''}`}>{picked.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
               </div>
             ))}
             {!list.length && <div className="lc-picker-note">No other members in this workspace yet.</div>}
           </div>
         </div>
         <div className="lc-modal-foot">
-          <button className="lc-btn lc-btn--ghost" onClick={onClose}>Cancel</button>
-          <button className="lc-btn lc-btn--primary" disabled={!ids.length} onClick={submit}>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="accent" pill disabled={!ids.length} onClick={submit}>
             {ids.length >= 2 ? 'Create group' : 'Open DM'}
-          </button>
+          </Button>
         </div>
       </div>
     </Scrim>
@@ -142,16 +147,18 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
         <div className="lc-modal-head"><h3>Forward message</h3>
           <p>Forwarding to 2+ people creates a group chat.</p></div>
         <div className="lc-modal-body">
-          <div style={{ background: 'var(--lc-sidebar)', border: '1px solid var(--lc-line)', borderRadius: 8, padding: '8px 12px', marginBottom: 12, fontSize: 14, color: 'var(--ink-2)', maxHeight: 90, overflow: 'hidden' }}>
-            {message?.gif ? '🖼️ GIF' : message?.sticker ? '🏷️ Sticker' : renderMarkdown(message?.content || '(no text)', { emojiByName })}
+          <div className="lc-forward-preview">
+            {message?.gif ? <span><Icon name="file" size={13} style={{ verticalAlign: '-2px' }} /> GIF</span>
+              : message?.sticker ? <span><Icon name="smiley" size={13} style={{ verticalAlign: '-2px' }} /> Sticker</span>
+              : renderMarkdown(message?.content || '(no text)', { emojiByName })}
           </div>
           {channels.length > 0 && <div className="lc-emoji-section-label">Channels</div>}
           <div className="lc-memberpick" style={{ maxHeight: 140 }}>
             {channels.map((c) => (
               <div className="lc-mp-row" key={c.id} onClick={() => tgC(c.id)}>
-                <span style={{ width: 30, textAlign: 'center', fontSize: 18, color: 'var(--lc-muted)' }}>{c.is_private ? '🔒' : '#'}</span>
+                <span className="lc-mp-glyph" style={{ color: 'var(--lc-muted)' }}>{c.is_private ? <Icon name="lock" size={16} /> : <Icon name="hash" size={16} />}</span>
                 <span className="lc-mp-name">{c.name}</span>
-                <span className={`lc-mp-check ${chans.has(c.id) ? 'lc-on' : ''}`}>{chans.has(c.id) ? '✓' : ''}</span>
+                <span className={`lc-mp-check ${chans.has(c.id) ? 'lc-on' : ''}`}>{chans.has(c.id) ? <Icon name="check" size={13} /> : ''}</span>
               </div>
             ))}
           </div>
@@ -161,16 +168,16 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
               <div className="lc-mp-row" key={u.id} onClick={() => tgP(u.id)}>
                 <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
                 <span className="lc-mp-name">{u.name}</span>
-                <span className={`lc-mp-check ${people.has(u.id) ? 'lc-on' : ''}`}>{people.has(u.id) ? '✓' : ''}</span>
+                <span className={`lc-mp-check ${people.has(u.id) ? 'lc-on' : ''}`}>{people.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
               </div>
             ))}
           </div>
         </div>
         <div className="lc-modal-foot">
-          <button className="lc-btn lc-btn--ghost" onClick={onClose}>Cancel</button>
-          <button className="lc-btn lc-btn--primary" disabled={!total} onClick={submit}>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="accent" pill disabled={!total} onClick={submit}>
             Forward{total ? ` (${total})` : ''}{people.size >= 2 ? ' → group' : ''}
-          </button>
+          </Button>
         </div>
       </div>
     </Scrim>

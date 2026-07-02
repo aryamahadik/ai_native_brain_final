@@ -1,35 +1,29 @@
 'use client';
-
+// Team — re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only
+// presentation swapped). Adopts app3's Team design language: `.phead` header,
+// `KPIs` band, `.tbl` member table, `.tabs` underline, atmos Select (no native
+// dropdown), Avatar+Presence, `role-pill`, `.field`/`.input`, Switch, EmptyState.
+// Scoped under `.atmos-ui`; the section's structural layout containers stay in
+// team.css (page geometry: table/matrix/invite grids, section spacing).
 import { useState, useEffect, useCallback, useRef } from 'react';
 import './team.css';
 import teamApi from '@/lib/teamApi';
 import workspaceApi from '@/lib/workspaceApi';
 import { confirmDialog } from '@/lib/notify';
-import Dropdown from '@/components/ui/Dropdown';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { openUserProfile } from '@/lib/userProfile';
 import StatusDot from '@/components/StatusDot';
+import {
+  Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs,
+} from '@/components/atmos-ui';
 import '@/components/profile/profile.css';
 
-// Avatar palette — deterministic per person, gives the roster a designed feel (action-blue led, Cohere editorial).
-const AVATAR_COLORS = ['#1863dc', '#0e8a9b', '#2f9e6b', '#7a59c0', '#b8862f', '#3b7dd8', '#0d7a6a', '#9b5bb0'];
-const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
-const avatarColor = (key) => AVATAR_COLORS[hashOf(key) % AVATAR_COLORS.length];
-const initials = (name, email) => {
-  const base = (name || email || '?').trim();
-  const parts = base.split(/[\s@.]+/).filter(Boolean);
-  return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || base[0]?.toUpperCase() || '?';
-};
 const fmtDate = (iso) => {
   if (!iso) return '';
   const d = new Date(iso.includes('T') ? iso : iso.replace(' ', 'T'));
   if (isNaN(d)) return '';
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
-
-function Icon({ id }) {
-  return <svg className="ic" aria-hidden="true"><use href={`#${id}`} /></svg>;
-}
 
 function Avatar({ name, email, avatar, size = 36, userId }) {
   // canonical DiceBear avatar (same as the rest of the app); seed-derived when no id picked yet
@@ -47,15 +41,15 @@ function Avatar({ name, email, avatar, size = 36, userId }) {
 }
 
 function RoleBadge({ role, meta }) {
-  const m = meta[role] || { label: role, color: '#8a8478' };
-  return <span className="tm-rolebadge" style={{ background: `${m.color}1a`, color: m.color }}>{m.label}</span>;
+  const m = meta[role] || { label: role, color: 'var(--text-3)' };
+  return <span className="role-pill" style={{ color: m.color, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${m.color} 28%, transparent)` }}>{m.label}</span>;
 }
 
 // Calm seat-budget meter — segmented pips for small plans, a slim bar for large,
-// a pill for unlimited. Never an alarming full-width red strip (the old bug).
+// a chip for unlimited. Never an alarming full-width red strip (the old bug).
 function SeatMeter({ used, limit }) {
   if (limit == null) {
-    return <span className="tm-unlimited"><Icon id="i-bolt" /> Unlimited seats</span>;
+    return <Chip mono accent><Icon name="bolt" size={12} /> Unlimited seats</Chip>;
   }
   const over = Math.max(0, used - limit);
   if (limit <= 12) {
@@ -197,7 +191,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   }
   const seatLabel = (st) => (st === 'power' ? 'Power seat' : 'Max seat');
 
-  const pageCls = `tm-page${embedded ? ' tm-page--embed' : ''}`;
+  const pageCls = `atmos-ui tm-page${embedded ? ' tm-page--embed' : ''}`;
   if (loading) return <div className={pageCls}><div className="tm-inner"><div className="tm-skel" /></div></div>;
   if (error && !data) return <div className={pageCls}><div className="tm-inner"><div className="tm-error">{error}</div></div></div>;
   if (!data) return null;
@@ -217,58 +211,42 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   const membersLocked = data.plan_allows_members === false; // single-seat plan → invite gated
   const seatStat = seatLimit == null ? '∞' : `${seatUsed}/${seatLimit}`;
 
+  const roleOptions = (data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk, dot: roleMeta[rk]?.color }));
+  const seatOptions = seatTypes.map((s) => ({ value: s.key, label: s.label }));
+
   return (
     <div className={pageCls}>
       <div className="tm-inner">
       {/* Header (hidden when embedded inside Settings, which provides its own) */}
       {!embedded && (
       <>
-      <div className="tm-head">
-        <div>
-          <span className="tm-eyebrow">Workspace</span>
-          <h1 className="tm-title">Team</h1>
-          <p className="tm-sub">
+      <div className="phead">
+        <div className="phead__title">
+          <div className="eyebrow">WORKSPACE</div>
+          <h1>Team</h1>
+          <div className="phead__sub">
             Manage who has access to <b>{wsName}</b> — roles, permissions, and what each person can do.
-          </p>
+          </div>
         </div>
         {canInvite && !membersLocked && (
-          <button className="tm-btn tm-btn--primary" onClick={focusInvite}>
-            <Icon id="i-link" /> Invite people
-          </button>
+          <Button variant="accent" pill icon="link" onClick={focusInvite}>Invite people</Button>
         )}
       </div>
 
-      {/* Workspace identity band — carries display-face stats */}
-      <div className="tm-band">
-        <div className="tm-band-lead">
-          <div className="tm-band-mark">{(wsName[0] || 'W').toUpperCase()}</div>
-          <div className="tm-band-id">
-            <div className="tm-band-eyebrow">Workspace</div>
-            <div className="tm-band-name">{wsName}</div>
-          </div>
-        </div>
-        <div className="tm-band-stats">
-          <div className="tm-band-stat">
-            <div className="tm-band-num">{memberCount}</div>
-            <div className="tm-band-lbl">{memberCount === 1 ? 'Member' : 'Members'}</div>
-          </div>
-          <div className="tm-band-stat">
-            <div className="tm-band-num">{seatStat}</div>
-            <div className="tm-band-lbl">Seats</div>
-          </div>
-          <div className="tm-band-stat">
-            <div className="tm-band-num">{roleCount}</div>
-            <div className="tm-band-lbl">Roles</div>
-          </div>
-        </div>
-      </div>
+      {/* Workspace identity band — display-face stats through KPIs (ONE hairline frame) */}
+      <KPIs style={{ marginBottom: 18 }} items={[
+        { label: 'Workspace', value: wsName },
+        { label: memberCount === 1 ? 'Member' : 'Members', value: memberCount, accent: true },
+        { label: 'Seats', value: seatStat },
+        { label: 'Roles', value: roleCount },
+      ]} />
       </>
       )}
 
-      {/* Tabs */}
-      <div className="tm-tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'members'} className={`tm-tab${tab === 'members' ? ' tm-tab--active' : ''}`} onClick={() => setTab('members')}>Members</button>
-        <button role="tab" aria-selected={tab === 'roles'} className={`tm-tab${tab === 'roles' ? ' tm-tab--active' : ''}`} onClick={() => setTab('roles')}>Roles &amp; permissions</button>
+      {/* Tabs — flat accent underline */}
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'members'} className={`tab${tab === 'members' ? ' tab--active' : ''}`} onClick={() => setTab('members')}>Members</button>
+        <button role="tab" aria-selected={tab === 'roles'} className={`tab${tab === 'roles' ? ' tab--active' : ''}`} onClick={() => setTab('roles')}>Roles &amp; permissions</button>
       </div>
 
       {error && <div className="tm-error tm-error--inline">{error}</div>}
@@ -276,20 +254,20 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
       {/* Members */}
       {tab === 'members' && (
         <>
-          {/* Plan & seats — a calm budget panel, not a glaring usage bar */}
+          {/* Plan & seats — a calm budget card, not a glaring usage bar */}
           {(data.plan || data.seats) && (
-            <div className="tm-plan">
-              <div className="tm-plan-info">
-                <div className="tm-plan-eyebrow">Plan</div>
-                <div className="tm-plan-name">
+            <div className="card card--pad row between" style={{ marginBottom: 'var(--s3)', alignItems: 'center' }}>
+              <div className="col">
+                <span className="eyebrow">PLAN</span>
+                <span className="strong" style={{ fontSize: 'var(--t-subtitle)', display: 'inline-flex', alignItems: 'center', gap: 10 }}>
                   {data.plan?.name || ''}
-                  {membersLocked && <span className="tm-plan-pill">Single seat</span>}
-                </div>
-                <div className="tm-plan-sub">
+                  {membersLocked && <Chip mono>Single seat</Chip>}
+                </span>
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
                   {seatTypes.find((s) => s.key === 'chat')?.desc || 'Full AI chat + investigations'}
-                </div>
+                </span>
               </div>
-              <div className="tm-plan-seats">
+              <div className="col" style={{ alignItems: 'flex-end', gap: 'var(--s2)' }}>
                 <div className="tm-seat-head">
                   {seatLimit == null
                     ? <b>{seatUsed}</b>
@@ -297,9 +275,9 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                 </div>
                 <SeatMeter used={seatUsed} limit={seatLimit} />
                 {(membersLocked || atCapacity) && (
-                  <button className="tm-upgrade" onClick={upgrade}>
-                    {membersLocked ? 'Upgrade to add teammates' : 'Upgrade to add seats'} <Icon id="i-arrow-right" />
-                  </button>
+                  <Button variant="ghost" size="sm" iconRight="arrowR" onClick={upgrade}>
+                    {membersLocked ? 'Upgrade to add teammates' : 'Upgrade to add seats'}
+                  </Button>
                 )}
               </div>
             </div>
@@ -308,51 +286,46 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
           {/* Invite — gated upgrade panel on single-seat plans, otherwise two balanced surfaces */}
           {canInvite && membersLocked && (
             <div className="tm-section">
-              <div className="tm-section-head"><span className="tm-section-eyebrow">Invite teammates</span></div>
+              <div className="tm-section-head"><span className="eyebrow">Invite teammates</span></div>
               <div className="tm-locked">
-                <div className="tm-locked-ico"><Icon id="i-lock" /></div>
+                <div className="tm-locked-ico"><Icon name="flag" size={20} /></div>
                 <div className="tm-locked-body">
                   <div className="tm-locked-title">Inviting teammates is a Growth feature</div>
                   <div className="tm-locked-sub">Your <b>{data.plan?.name || 'current'}</b> plan includes a single seat. Upgrade to Growth or higher to invite people into <b>{wsName}</b>.</div>
                 </div>
-                <button className="tm-btn tm-btn--primary" onClick={upgrade}><Icon id="i-rocket" /> Upgrade plan</button>
+                <Button variant="accent" pill icon="rocket" onClick={upgrade}>Upgrade plan</Button>
               </div>
             </div>
           )}
 
           {canInvite && !membersLocked && (
             <div className="tm-section">
-              <div className="tm-section-head"><span className="tm-section-eyebrow">Invite teammates</span></div>
+              <div className="tm-section-head"><span className="eyebrow">Invite teammates</span></div>
               <div className="tm-invite-grid">
                 {/* Invite by email */}
                 <div className="tm-panel">
-                  <div className="tm-panel-head"><Icon id="i-mail" /><span className="tm-panel-title">Invite by email</span></div>
+                  <div className="tm-panel-head"><Icon name="mail" size={15} /><span className="tm-panel-title">Invite by email</span></div>
                   <div className="tm-panel-body">
                     <form className="tm-form" onSubmit={sendInvite}>
-                      <div className="tm-field">
-                        <label className="tm-field-label">Email address</label>
-                        <input ref={emailRef} className="tm-input" type="email" required placeholder="teammate@company.com"
+                      <Field label="Email address">
+                        <input ref={emailRef} className="input" type="email" required placeholder="teammate@company.com"
                                value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
-                      </div>
+                      </Field>
                       <div className="tm-row">
-                        <div className="tm-field">
-                          <label className="tm-field-label">Role</label>
-                          <Dropdown className="tm-dd is-block" value={inviteRole} onChange={setInviteRole} ariaLabel="Role"
-                            options={(data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk }))} />
-                        </div>
-                        <div className="tm-field">
-                          <label className="tm-field-label">Seat</label>
-                          <Dropdown className="tm-dd is-block" value={inviteSeat} onChange={setInviteSeat} ariaLabel="Seat"
-                            options={seatTypes.map((s) => ({ value: s.key, label: s.label }))} />
-                        </div>
+                        <Field label="Role" className="grow">
+                          <Select value={inviteRole} onChange={setInviteRole} aria-label="Role" options={roleOptions} width="100%" />
+                        </Field>
+                        <Field label="Seat" className="grow">
+                          <Select value={inviteSeat} onChange={setInviteSeat} aria-label="Seat" options={seatOptions} width="100%" />
+                        </Field>
                       </div>
                       <div className="tm-hint">
                         {seatTypes.find((s) => s.key === inviteSeat)?.desc || (inviteSeat === 'power' ? 'Data & dashboards, no AI chat.' : 'Full AI chat + investigations.')}
                       </div>
                       <div className="tm-form-actions">
-                        <button type="submit" className="tm-btn tm-btn--primary" disabled={inviteBusy || !inviteEmail.trim()}>
-                          <Icon id="i-send" /> {inviteBusy ? 'Sending…' : 'Send invite'}
-                        </button>
+                        <Button type="submit" variant="accent" pill icon="mail" disabled={inviteBusy || !inviteEmail.trim()}>
+                          {inviteBusy ? 'Sending…' : 'Send invite'}
+                        </Button>
                       </div>
                       {inviteMsg && <div className={`tm-msg ${inviteErr ? 'tm-msg--err' : 'tm-msg--ok'}`}>{inviteMsg}</div>}
                       {devInviteLink && (
@@ -367,37 +340,31 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                   const dirty = codeRole !== (data.default_role || 'engineer') || codeSeat !== (data.default_seat || 'chat');
                   return (
                     <div className="tm-panel">
-                      <div className="tm-panel-head"><Icon id="i-link" /><span className="tm-panel-title">Share an invite link</span></div>
+                      <div className="tm-panel-head"><Icon name="link" size={15} /><span className="tm-panel-title">Share an invite link</span></div>
                       <div className="tm-panel-body">
-                        <div className="tm-field">
-                          <label className="tm-field-label">New members join as</label>
+                        <Field label="New members join as">
                           <div className="tm-defaults">
                             <div className="tm-field">
-                              <Dropdown className="tm-dd is-block" value={codeRole} onChange={setCodeRole} ariaLabel="Default role"
-                                options={(data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk }))} />
+                              <Select value={codeRole} onChange={setCodeRole} aria-label="Default role" options={roleOptions} width="100%" />
                             </div>
                             <div className="tm-field">
-                              <Dropdown className="tm-dd is-block" value={codeSeat} onChange={setCodeSeat} ariaLabel="Default seat"
-                                options={seatTypes.map((s) => ({ value: s.key, label: s.label }))} />
+                              <Select value={codeSeat} onChange={setCodeSeat} aria-label="Default seat" options={seatOptions} width="100%" />
                             </div>
-                            <button type="button" className="tm-btn tm-btn--primary tm-btn--sm" disabled={!dirty || codeBusy} onClick={saveJoinDefaults}>
+                            <Button variant="accent" pill size="sm" disabled={!dirty || codeBusy} onClick={saveJoinDefaults}>
                               {codeBusy ? 'Saving…' : codeSaved ? 'Saved ✓' : 'Save'}
-                            </button>
+                            </Button>
                           </div>
-                        </div>
+                        </Field>
                         {/* SUPER INVITE — let anyone with any email join via the code (overrides the domain lock) */}
                         <div className={`tm-superinvite${data.open_invite ? ' on' : ''}`}>
                           <div className="tm-superinvite-text">
                             <div className="tm-superinvite-title">Super invite</div>
                             <div className="tm-superinvite-sub">Let anyone with <b>any email</b> join with this code — overrides the domain / email-only restriction.</div>
                           </div>
-                          <label className="tm-switch" title="Super invite">
-                            <input type="checkbox" checked={!!data.open_invite} disabled={codeBusy} onChange={(e) => toggleOpenInvite(e.target.checked)} />
-                            <span className="tm-switch-track"><span className="tm-switch-thumb" /></span>
-                          </label>
+                          <Switch checked={!!data.open_invite} disabled={codeBusy} onChange={toggleOpenInvite} title="Super invite" />
                         </div>
                         <div className="tm-note">
-                          <Icon id={data.open_invite ? 'i-link' : (data.org_domain ? 'i-lock' : 'i-info')} />
+                          <Icon name={data.open_invite ? 'link' : (data.org_domain ? 'flag' : 'help')} size={14} />
                           <span>
                             {data.open_invite
                               ? <>Super invite is <b>on</b> — anyone with any email address can join with this code.</>
@@ -409,12 +376,12 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                         <div className="tm-codeline">
                           <span className="tm-codeline-lbl">Invite code</span>
                           <code className="tm-code">{data.invite_code}</code>
-                          <button type="button" className="tm-btn tm-btn--ghost tm-btn--sm" onClick={copyInvite}>
-                            <Icon id={copied ? 'i-check' : 'i-copy'} /> {copied ? 'Copied' : 'Copy'}
-                          </button>
-                          <button type="button" className="tm-btn tm-btn--ghost tm-btn--sm" disabled={codeBusy} onClick={regenerateCode}>
-                            <Icon id="i-refresh" /> Regenerate
-                          </button>
+                          <Button variant="ghost" size="sm" icon={copied ? 'check' : 'copy'} onClick={copyInvite}>
+                            {copied ? 'Copied' : 'Copy'}
+                          </Button>
+                          <Button variant="ghost" size="sm" icon="refresh" disabled={codeBusy} onClick={regenerateCode}>
+                            Regenerate
+                          </Button>
                         </div>
                       </div>
                     </div>
@@ -428,7 +395,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
           {canInvite && (data.invitations || []).length > 0 && (
             <div className="tm-section">
               <div className="tm-section-head">
-                <span className="tm-section-eyebrow">Pending invitations</span>
+                <span className="eyebrow">Pending invitations</span>
                 <span className="tm-section-count">{data.invitations.length}</span>
               </div>
               <div className="tm-panel">
@@ -441,7 +408,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                     <div className="tm-inv-meta">
                       <span className="tm-inv-pending">Pending</span>
                       <span className="tm-inv-role">{roleMeta[inv.role]?.label || inv.role} · {seatLabel(inv.seat_type)}</span>
-                      <button className="tm-btn tm-btn--ghost tm-btn--sm" onClick={() => revokeInvite(inv.id)}>Revoke</button>
+                      <Button variant="ghost" size="sm" onClick={() => revokeInvite(inv.id)}>Revoke</Button>
                     </div>
                   </div>
                 ))}
@@ -449,10 +416,10 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
             </div>
           )}
 
-          {/* Members roster */}
+          {/* Members roster — merged hairline table */}
           <div className="tm-section">
             <div className="tm-section-head">
-              <span className="tm-section-eyebrow">Members</span>
+              <span className="eyebrow">Members</span>
               <span className="tm-section-count">{memberCount}</span>
             </div>
             <div className="tm-card">
@@ -469,24 +436,22 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                     <div className="tm-td tm-col-member">
                       <Avatar name={m.name} email={m.email} avatar={m.avatar} userId={m.user_id} />
                       <div className="tm-member-id">
-                        <div className="tm-member-name">{m.name || m.email}{m.is_me && <span className="tm-you">You</span>}</div>
+                        <div className="tm-member-name">{m.name || m.email}{m.is_me && <Chip mono accent>You</Chip>}</div>
                         <div className="tm-member-email">{m.email}</div>
                       </div>
                     </div>
                     <div className="tm-td tm-col-role">
                       {isOwner && !m.is_owner ? (
-                        <Dropdown className="tm-dd is-block tm-dd--sm" value={m.role} disabled={busyUser === m.user_id} ariaLabel="Role"
-                          onChange={(v) => changeRole(m.user_id, v)}
-                          options={(data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk }))} />
+                        <Select value={m.role} onChange={(v) => changeRole(m.user_id, v)} disabled={busyUser === m.user_id}
+                          aria-label="Role" options={roleOptions} sm width="100%" />
                       ) : (
                         <RoleBadge role={m.role} meta={roleMeta} />
                       )}
                     </div>
                     <div className="tm-td tm-col-seat">
                       {canInvite && !m.is_owner ? (
-                        <Dropdown className="tm-dd is-block tm-dd--sm" value={m.seat_type || 'chat'} disabled={seatBusy === m.user_id} ariaLabel="Seat"
-                          onChange={(v) => changeSeat(m.user_id, v)}
-                          options={seatTypes.map((s) => ({ value: s.key, label: s.label }))} />
+                        <Select value={m.seat_type || 'chat'} onChange={(v) => changeSeat(m.user_id, v)} disabled={seatBusy === m.user_id}
+                          aria-label="Seat" options={seatOptions} sm width="100%" />
                       ) : (
                         <span className={`tm-seatbadge${(m.seat_type || 'chat') === 'chat' ? ' tm-seatbadge--chat' : ''}`}>{seatLabel(m.seat_type)}</span>
                       )}
@@ -497,10 +462,8 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                     </div>
                     <div className="tm-td tm-col-actions">
                       {isOwner && !m.is_owner && (
-                        <button className="tm-iconbtn tm-iconbtn--danger" title="Remove from workspace"
-                                disabled={busyUser === m.user_id} onClick={() => removeMember(m.user_id, m.name || m.email)}>
-                          <Icon id="i-trash" />
-                        </button>
+                        <IconButton variant="danger" size="sm" icon="trash" title="Remove from workspace"
+                                disabled={busyUser === m.user_id} onClick={() => removeMember(m.user_id, m.name || m.email)} />
                       )}
                     </div>
                   </div>
@@ -518,7 +481,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
       {tab === 'roles' && (
         <>
           <div className="tm-section">
-            <div className="tm-section-head"><span className="tm-section-eyebrow">The {roleCount === 5 ? 'five' : roleCount} roles</span></div>
+            <div className="tm-section-head"><span className="eyebrow">The {roleCount === 5 ? 'five' : roleCount} roles</span></div>
             <div className="tm-rolecards">
               {(data.roles || []).map((r) => (
                 <div className="tm-rolecard" key={r.key}>
@@ -561,7 +524,6 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                           <div className="tm-mcell tm-mcell--role" key={r.key}>
                             <button
                               className={`tm-check${on ? ' tm-check--on' : ''}${locked ? ' tm-check--locked' : ''}`}
-                              style={on ? { background: `${r.color}1f`, borderColor: `${r.color}77`, color: r.color } : undefined}
                               disabled={locked}
                               aria-pressed={on}
                               title={locked ? (r.key === 'owner' ? 'Owner always has full access' : 'Only the owner can change this') : (on ? 'Allowed — click to revoke' : 'Click to allow')}

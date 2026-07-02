@@ -1,14 +1,9 @@
 'use client';
-
-import MeasureSpark from './MeasureSpark';
-
-function Ic({ children, size = 14 }) {
-  return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {children}
-    </svg>
-  );
-}
+// Post-ship outcome card — re-skinned onto atmos-ui (Path A: data/props/logic UNCHANGED,
+// only presentation). Adopts app3's `.lgraph` card + the interactive atmos `Spark`; the
+// product's richer meta row (status · readings · window · lock/read actions) is preserved
+// via atmos Chip/PillFlag/Button. Green=improving, red=regressing, neutral=awaiting/candidate.
+import { Spark, Chip, PillFlag, Button, Icon } from '@/components/atmos-ui';
 
 const STATUS_LABEL = {
   tracking: 'Tracking',
@@ -19,12 +14,20 @@ const STATUS_LABEL = {
   candidate: 'Candidate',
 };
 
+// status → atmos chip variant (kept muted; the ONE orange accent is the "Lock & track" CTA)
+function statusChip(status, tracked) {
+  const s = status || (tracked ? 'tracking' : 'candidate');
+  if (s === 'shipped' || s === 'tracking') return { variant: 'ok' };
+  if (s === 'rolled_back') return { variant: 'danger' };
+  return { variant: 'mono' };
+}
+
 // graph = the server launch-metric object (label, series, baseline, current, delta, good, status,
 // reading_count, tracked, can_lock, can_read, metric_type, window_label, points…). `good` is
 // true (improving) / false (regressing) / null (neutral: awaiting a reading, or a candidate).
 export default function MeasureGraphCard({ graph, initiative, showFrom, onClick, onLock, onRead, busy }) {
   const neutral = graph.good === null || graph.good === undefined;
-  const col = neutral ? 'var(--ink-3)' : (graph.good ? 'var(--success)' : 'var(--danger)');
+  const col = neutral ? 'var(--text-3)' : (graph.good ? 'var(--success)' : 'var(--danger)');
   const series = Array.isArray(graph.series) ? graph.series : [];
   const single = series.length < 2;
 
@@ -49,71 +52,113 @@ export default function MeasureGraphCard({ graph, initiative, showFrom, onClick,
   const tagText = !graph.tracked
     ? 'candidate'
     : (neutral ? 'awaiting reading' : (graph.good ? 'improving' : 'regressing'));
+  const chip = statusChip(graph.status, graph.tracked);
 
   return (
     <article
-      className={`lx-graph${clickable ? ' lx-graph--click' : ''}${neutral ? ' lx-graph--neutral' : ''}`}
+      className={`lgraph${neutral ? ' lgraph--neutral' : ''}`}
+      {...(clickable ? { 'data-ginit': initiative.id } : {})}
       onClick={clickable ? () => onClick(initiative) : undefined}
       role={clickable ? 'button' : undefined}
       tabIndex={clickable ? 0 : undefined}
       onKeyDown={clickable ? (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(initiative); } : undefined}
+      style={neutral ? { borderStyle: 'dashed' } : undefined}
     >
-      <div className="lx-graph-top">
-        <div className="lx-graph-titles">
-          <div className="lx-graph-metric">{graph.label}</div>
+      <div className="lgraph__top">
+        <div style={{ minWidth: 0 }}>
+          <div className="lgraph__metric">{graph.label}</div>
           {showFrom && initiative
-            ? <div className="lx-graph-from">{initiative.name}</div>
-            : <div className="lx-graph-from lx-graph-from--mono">shipped {graph.shipped_at?.slice?.(0, 10) || graph.shipped?.slice?.(0, 10) || ''}</div>}
+            ? <div className="lgraph__from">{initiative.name}</div>
+            : <div className="lgraph__from mono">shipped {graph.shipped_at?.slice?.(0, 10) || graph.shipped?.slice?.(0, 10) || ''}</div>}
         </div>
-        <span className="lx-graph-delta" style={{ color: col }}>{graph.delta}</span>
+        <span className="lgraph__delta" style={{ color: col }}>{graph.delta}</span>
       </div>
 
-      <div className="lx-graph-chart">
+      <div className="lgraph__chart">
         {series.length ? (
-          <MeasureSpark
+          <Spark
             values={sparkValues}
             color={col}
-            width={320}
-            height={78}
+            w={320}
+            h={78}
+            interactive
             format={sparkFormat}
             labels={sparkLabels}
           />
         ) : (
-          <div className="lx-graph-noplot">No value computed yet</div>
+          <div
+            className="mono faint"
+            style={{ height: 78, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 'var(--t-xs)', border: '1px dashed var(--hairline)', borderRadius: 'var(--r-xs)' }}
+          >
+            No value computed yet
+          </div>
         )}
-        {single && series.length > 0 && <span className="lx-graph-single-tag">{pts[0]?.label || 'baseline'}</span>}
+        {single && series.length > 0 && (
+          <span
+            className="mono faint"
+            style={{ position: 'absolute', top: 4, right: 4, fontSize: 8, textTransform: 'uppercase', letterSpacing: '.05em', background: 'var(--fill)', padding: '1px 6px', borderRadius: 999 }}
+          >
+            {pts[0]?.label || 'baseline'}
+          </span>
+        )}
       </div>
 
-      <div className="lx-graph-foot">
-        <span className="lx-graph-base">
+      <div className="lgraph__foot">
+        <span className="lgraph__base">
           {graph.baseline}
-          <Ic size={11}><path d="M5 12h14M13 6l6 6-6 6" /></Ic>
-          <b>{graph.current}</b>
+          <Icon name="arrowR" size={11} />
+          <b className="strong">{graph.current}</b>
         </span>
-        <span className="lx-graph-tag" style={{ color: col }}>
-          <span className="lx-graph-dot" style={{ background: col }} />
+        <span className="lgraph__tag" style={{ color: col }}>
+          <span className="dot" style={{ background: col, width: 6, height: 6 }} />
           {tagText}
         </span>
       </div>
 
-      <div className="lx-graph-meta">
-        <span className={`lx-graph-status lx-graph-status--${graph.status || (graph.tracked ? 'tracking' : 'candidate')}`}>{statusLabel}</span>
+      <div
+        className="row gap2"
+        style={{ flexWrap: 'wrap', paddingTop: 9, borderTop: '1px solid var(--hairline)' }}
+      >
+        <Chip
+          mono
+          className={chip.variant === 'ok' ? 'chip--ok' : ''}
+          style={chip.variant === 'danger' ? { color: 'var(--danger)', background: 'var(--danger-weak)' } : undefined}
+        >
+          {statusLabel}
+        </Chip>
         {graph.tracked && graph.reading_count > 0 && (
-          <span className="lx-graph-readings">{graph.reading_count} reading{graph.reading_count === 1 ? '' : 's'}</span>
+          <span className="mono faint" style={{ fontSize: 9 }}>
+            {graph.reading_count} reading{graph.reading_count === 1 ? '' : 's'}
+          </span>
         )}
-        {graph.window_label && <span className="lx-graph-window">{graph.window_label}</span>}
-        <span className="lx-graph-actions">
+        {graph.window_label && (
+          <span className="mono faint" style={{ fontSize: 9, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {graph.window_label}
+          </span>
+        )}
+        <span className="row gap1" style={{ marginLeft: 'auto' }}>
           {graph.can_lock && onLock && (
-            <button type="button" className="lx-mini lx-mini--accent" disabled={busy}
-              onClick={(e) => { stop(e); onLock(graph); }}>
-              {busy ? '…' : <><Ic size={12}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></Ic> Lock &amp; track</>}
-            </button>
+            <Button
+              size="sm"
+              variant="accent"
+              pill
+              icon="target"
+              disabled={busy}
+              onClick={(e) => { stop(e); onLock(graph); }}
+            >
+              {busy ? '…' : 'Lock & track'}
+            </Button>
           )}
           {graph.tracked && graph.can_read && onRead && (
-            <button type="button" className="lx-mini" disabled={busy}
-              onClick={(e) => { stop(e); onRead(graph); }}>
-              {busy ? '…' : <><Ic size={12}><path d="M4 12a8 8 0 0114-5.3L21 9M20 12a8 8 0 01-14 5.3L3 15M21 4v5h-5M3 20v-5h5" /></Ic> Take a reading</>}
-            </button>
+            <Button
+              size="sm"
+              pill
+              icon="refresh"
+              disabled={busy}
+              onClick={(e) => { stop(e); onRead(graph); }}
+            >
+              {busy ? '…' : 'Take a reading'}
+            </Button>
           )}
         </span>
       </div>

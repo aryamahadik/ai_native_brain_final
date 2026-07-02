@@ -29,14 +29,14 @@
   --coral: #ff7759;           /* editorial taxonomy chips, warm markers (NOT the main CTA) */
   --coral-soft: #ffad9b;      /* pale chip borders */
 
-  /* ---- Accent (action-blue — the single interactive signal: links, active, focus, selected) ---- */
-  --accent: #1863dc;          /* action blue */
-  --accent-bright: #4c6ee6;   /* focus ring / hover */
-  --accent-on-dark: #6f93ee;  /* links on dark surfaces */
-  --accent-weak: #f1f5ff;     /* pale-blue wash (selected rows, soft chips) */
-  --accent-weak-line: #d8e2fb;
-  --user-bubble: #f1f5ff;     /* chat: USER message — faint pale-blue wash, distinct from --canvas */
-  --user-bubble-line: #dde7fb;
+  /* ---- Accent (V7 hot ORANGE — the single interactive signal: links, active, focus, selected) ---- */
+  --accent: #ff6300;          /* V7 brand orange (--accent) */
+  --accent-bright: #ff7d29;   /* focus ring / hover (coral-deep) */
+  --accent-on-dark: #ff8a53;  /* links / accents on dark surfaces */
+  --accent-weak: #fff1e8;     /* pale-orange wash (selected rows, soft chips) */
+  --accent-weak-line: #ffd9bf;
+  --user-bubble: #fff3ec;     /* chat: USER message — faint warm wash, distinct from --canvas */
+  --user-bubble-line: #ffe0cd;
 
   /* ---- Semantic status ---- */
   --success: #1d7a48;
@@ -48,28 +48,28 @@
   --info: var(--accent);
   --info-weak: var(--accent-weak);
 
-  /* ---- Ink (text) — neutral, measured ---- */
-  --ink: #212121;             /* headlines + primary text (Cohere ink) */
-  --ink-2: #3d3d42;           /* secondary text */
-  --ink-3: #616161;           /* body-muted / captions */
-  --ink-4: #93939f;           /* muted / metadata / placeholder */
-  --slate: #75758a;           /* tertiary separators */
-  --ink-disabled: #b8b8c0;
+  /* ---- Ink (text) — V7 "Mine Shaft" warm charcoal, never pure black ---- */
+  --ink: #292929;             /* headlines + primary text (V7 --ink) */
+  --ink-2: #3d3a35;           /* secondary text */
+  --ink-3: #6e6a63;           /* body-muted / captions (V7 ink-soft) */
+  --ink-4: #8a8a8a;           /* muted / metadata / placeholder (V7 text-muted) */
+  --slate: #999897;           /* tertiary separators */
+  --ink-disabled: #c9c4bc;
 
-  /* ---- Surfaces — stark white + mineral stone ---- */
+  /* ---- Surfaces — V7 warm paper: white ↔ cream ↔ sand ---- */
   --canvas: #ffffff;          /* dominant page + card surface */
-  --parchment: #fafafa;       /* app chrome / alt surface (barely-off-white) */
-  --pearl: #f4f4f2;           /* ghost-button fill, subtle panels */
-  --stone: #eeece7;           /* soft-stone product cards, warm neutral blocks */
-  --pale-green: #edfce9;
-  --pale-blue: #f1f5ff;
-  --sunken: #eeece7;          /* wells, code blocks → soft stone */
+  --parchment: #faf9f7;       /* app chrome / alt surface (warm off-white) */
+  --pearl: #f7f6f5;           /* V7 warm-paper band — ghost fill, subtle panels */
+  --stone: #f2f0ed;           /* V7 sand — soft product cards, warm neutral blocks */
+  --pale-green: #e4f6ec;
+  --pale-blue: #fff1e8;       /* warm wash (kept name for legacy consumers) */
+  --sunken: #f2f0ed;          /* wells, code blocks → warm sand */
 
-  /* ---- Lines (border-driven depth) ---- */
-  --hairline: #e5e7eb;        /* default 1px border (border-light) */
-  --hairline-strong: #d9d9dd; /* emphasized divider / input border */
-  --hairline-soft: rgba(0,0,0,.04);
-  --card-border: #f2f2f2;     /* softest card containment line */
+  /* ---- Lines (V7 warm hairlines — border-driven depth) ---- */
+  --hairline: #ebe9e6;        /* default 1px border (V7 border-solid) */
+  --hairline-strong: #ddd8d0; /* emphasized divider / input border */
+  --hairline-soft: rgba(41,41,41,.05);
+  --card-border: #efedea;     /* softest card containment line */
 
   /* ---- Dark surfaces / product bands ---- */
   --tile-1: #17171c;          /* near-black panel */
@@ -79,12 +79,12 @@
   --on-dark: #ffffff;
   --on-dark-muted: #a9b0b8;
 
-  /* ---- Elevation — Cohere is mostly FLAT; hairlines + surface contrast do the work ---- */
-  --shadow-product: 0 1px 2px rgba(0,0,0,.04), 0 10px 30px rgba(0,0,0,.06);
-  --shadow-pop: 0 2px 10px -2px rgba(15,18,25,.10), 0 1px 4px -2px rgba(15,18,25,.06);
-  --shadow-modal: 0 24px 60px -12px rgba(10,14,22,.22), 0 8px 22px -10px rgba(10,14,22,.14);
+  /* ---- Elevation — V7 soft floating cards: a 6-stop feathered shadow; overlays keep a poppier lift ---- */
+  --shadow-product: 0 .5px 1.3px rgba(0,0,0,.01), 0 1.2px 3.1px rgba(0,0,0,.01), 0 2.3px 5.8px rgba(0,0,0,.01), 0 4px 10.5px rgba(0,0,0,.02), 0 7.5px 19px rgba(0,0,0,.02), 0 18px 47px rgba(0,0,0,.03);
+  --shadow-pop: 0 2px 10px -2px rgba(28,23,15,.10), 0 1px 4px -2px rgba(28,23,15,.06);
+  --shadow-modal: 0 24px 60px -12px rgba(20,15,8,.22), 0 8px 22px -10px rgba(20,15,8,.14);
   --shadow-sticky: 0 -1px 0 0 var(--hairline), 0 -8px 24px -16px rgba(0,0,0,.08);
-  --ring: 0 0 0 3px rgba(76,110,230,.30);
+  --ring: 0 0 0 3px rgba(255,99,0,.28);
 
   /* ---- Radius (BOXY / minimal / enterprise — tight everywhere; pills only for true round bits) ---- */
   --r-xs: 3px;
@@ -109,8 +109,8 @@
      CohereText (display, monospaced-feeling) → Space Grotesk · Unica77 (UI/body) → Inter
      · CohereMono (uppercase technical labels) → Space Mono. */
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: "Space Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: "Fraunces", "Martina Plantijn", Georgia, "Times New Roman", serif;
 
   /* fluid-ish display sizes */
   --t-hero: 56px;
@@ -152,13 +152,13 @@
   --primary: #ece9e2;         /* warm near-white — primary button inverts to light on dark */
   --on-primary: #221f1b;
   --coral: #ff8a70;
-  --accent: #7ba0f0;          /* action-blue, gently brightened to read on the warm field */
-  --accent-bright: #97b3f6;
-  --accent-on-dark: #97b3f6;
-  --accent-weak: #1f2a40;     /* desaturated blue wash — selected rows / soft chips */
-  --accent-weak-line: #2d3b58;
-  --user-bubble: #1f2a40;     /* chat: USER bubble — pale-blue wash above the dark canvas */
-  --user-bubble-line: #2d3b58;
+  --accent: #ff8a4d;          /* V7 orange, brightened to read on the warm charcoal field */
+  --accent-bright: #ffa06b;
+  --accent-on-dark: #ffa06b;
+  --accent-weak: #2e211a;     /* warm orange-tinted wash — selected rows / soft chips */
+  --accent-weak-line: #43301f;
+  --user-bubble: #2a2019;     /* chat: USER bubble — warm wash above the dark canvas */
+  --user-bubble-line: #3d2c1e;
 
   --success-weak: #1a2a1f;
   --warning-weak: #2d2716;
@@ -184,7 +184,7 @@
 
   --shadow-pop: 0 4px 16px -2px rgba(0,0,0,.42), 0 2px 6px -2px rgba(0,0,0,.32);
   --shadow-modal: 0 24px 60px -12px rgba(0,0,0,.52), 0 8px 22px -10px rgba(0,0,0,.42);
-  --ring: 0 0 0 3px rgba(123,160,240,.32);
+  --ring: 0 0 0 3px rgba(255,138,77,.34);
 
   color-scheme: dark;
 }
@@ -204,16 +204,16 @@
 img, svg, video { display: block; max-width: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent); text-decoration: none; }
-::selection { background: rgba(24,99,220,.14); }
+::selection { background: rgba(255,99,0,.16); }
 :focus-visible { outline: none; }
 
 /* ---- Typographic utilities ----
    COHERE split: the two largest tiers are the carved DISPLAY face (Space Grotesk,
    monospaced-feeling) for page titles / hero moments — tight, compact, negative
    tracking. Everything below is the precise UI sans (Inter). Mono for tech labels. */
-.t-hero { font-family: var(--font-display); font-weight: 500; font-size: var(--t-hero); line-height: 1.0; letter-spacing: -0.03em; }
-.t-display { font-family: var(--font-display); font-weight: 500; font-size: var(--t-display); line-height: 1.02; letter-spacing: -0.028em; }
-.t-title { font-family: var(--font-display); font-weight: 500; font-size: var(--t-title); line-height: 1.1; letter-spacing: -0.022em; }
+.t-hero { font-family: var(--font-display); font-weight: 400; font-size: var(--t-hero); line-height: 1.0; letter-spacing: -0.022em; }
+.t-display { font-family: var(--font-display); font-weight: 400; font-size: var(--t-display); line-height: 1.02; letter-spacing: -0.022em; }
+.t-title { font-family: var(--font-display); font-weight: 400; font-size: var(--t-title); line-height: 1.06; letter-spacing: -0.02em; }
 .t-subtitle { font-size: var(--t-subtitle); font-weight: 600; line-height: 1.18; letter-spacing: -0.018em; }
 .t-lead { font-size: var(--t-lead); font-weight: 400; line-height: 1.42; letter-spacing: -0.006em; color: var(--ink-2); }
 .t-body { font-size: var(--t-body); font-weight: 400; line-height: 1.5; }

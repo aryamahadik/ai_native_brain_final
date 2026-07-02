@@ -3,6 +3,7 @@
 /* MiniMonth — the compact month grid in the left panel (Google-Calendar-style). Navigates the main
    view: clicking a day moves the cursor; the days inside the visible main-view range get a soft pill. */
 import { useState, useEffect } from 'react';
+import { IconButton } from '@/components/atmos-ui';
 import { WEEKDAYS, MONTHS, addMonths, addDays, startOfMonth, startOfDay, sameDay } from './calUtils';
 
 export default function MiniMonth({ value, onPick, rangeStart, rangeEnd }) {
@@ -21,12 +22,8 @@ export default function MiniMonth({ value, onPick, rangeStart, rangeEnd }) {
       <div className="cal-mini-hd">
         <span className="cal-mini-title">{MONTHS[m]} {y}</span>
         <div className="cal-mini-nav">
-          <button type="button" className="cal-iconbtn cal-mini-arrow" onClick={() => setView(addMonths(view, -1))} aria-label="Previous month">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M10 3 5 8l5 5" /></svg>
-          </button>
-          <button type="button" className="cal-iconbtn cal-mini-arrow" onClick={() => setView(addMonths(view, 1))} aria-label="Next month">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M6 3l5 5-5 5" /></svg>
-          </button>
+          <IconButton variant="ghost" size="sm" icon="chevLeft" className="cal-mini-arrow" onClick={() => setView(addMonths(view, -1))} aria-label="Previous month" />
+          <IconButton variant="ghost" size="sm" icon="chevRight" className="cal-mini-arrow" onClick={() => setView(addMonths(view, 1))} aria-label="Next month" />
         </div>
       </div>
       <div className="cal-mini-dow">{WEEKDAYS.map((d) => <span key={d}>{d[0]}</span>)}</div>

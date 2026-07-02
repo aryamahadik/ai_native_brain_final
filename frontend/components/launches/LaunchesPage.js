@@ -1,17 +1,17 @@
 'use client';
-
+// Launches — re-skinned onto atmos-ui (Path A: data/state/handlers/API UNCHANGED, only
+// presentation swapped). Adopts app3's Launches design language: `.phead` header, `.seg--box`
+// outcome segment, `.ctxbar` filter context, `.lgrid` outcome-graph grid, atmos EmptyState /
+// Skeleton. Scoped under `.atmos-ui`; the shell/split structural containers stay in launches.css.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getLaunches } from '@/lib/launchesApi';
 import { lockMeasure, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import { Icon, Button, Chip, Skeleton, EmptyState } from '@/components/atmos-ui';
 import LaunchesSubnav from './LaunchesSubnav';
 import MeasureGraphCard from './MeasureGraphCard';
 import './launches.css';
-
-function Icon({ id, size = 14 }) {
-  return <svg className="lx-ic" width={size} height={size} aria-hidden="true"><use href={`#${id}`} /></svg>;
-}
 
 const IMPACT_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
 
@@ -84,9 +84,11 @@ export default function LaunchesPage({ onOpenInitiative }) {
 
   if (data === null) {
     return (
-      <div className="lx-page">
-        <div className="lx-skel" />
-        <div className="lx-skel lx-skel--short" />
+      <div className="atmos-ui lx-page">
+        <div className="view__pad view__pad--wide">
+          <Skeleton style={{ height: 120, marginBottom: 16 }} />
+          <Skeleton style={{ height: 48, maxWidth: 320 }} />
+        </div>
       </div>
     );
   }
@@ -95,8 +97,14 @@ export default function LaunchesPage({ onOpenInitiative }) {
   const showCandidateStrip = candidates.length > 0 && (filters.outcome === 'all' || filters.outcome === 'candidates');
   const candidateOnlyLane = filters.outcome === 'candidates';
 
+  const SEG = [
+    ['all', 'All', counts.all || 0],
+    ['good', 'Improving', counts.improving || 0],
+    ['bad', 'Regressing', counts.regressing || 0],
+  ];
+
   return (
-    <div className="lx-page">
+    <div className="atmos-ui lx-page">
       <div className="lx-shell">
         <LaunchesSubnav
           counts={counts}
@@ -112,123 +120,132 @@ export default function LaunchesPage({ onOpenInitiative }) {
         />
 
         <div className="lx-main">
-          <header className="lx-head">
-            <div className="lx-head-titles">
-              <div className="lx-eyebrow">Post-ship outcomes</div>
-              <h1 className="lx-title">Launches</h1>
-              <div className="lx-sub">
-                <span className="lx-sub-num">{counts.all || 0}</span>
-                <span>tracked metric{counts.all === 1 ? '' : 's'}</span>
-                <span className="lx-sub-sep">·</span>
-                <span>from {data.initiative_count || 0} initiative{data.initiative_count === 1 ? '' : 's'}</span>
-                {counts.regressing > 0 && (
-                  <>
-                    <span className="lx-sub-sep">·</span>
-                    <span className="lx-sub-warn">{counts.regressing} regressing</span>
-                  </>
-                )}
-                {counts.candidates > 0 && (
-                  <>
-                    <span className="lx-sub-sep">·</span>
-                    <span className="lx-sub-cand">{counts.candidates} ready to track</span>
-                  </>
-                )}
+          <div className="view__pad view__pad--wide">
+            <div className="phead">
+              <div className="phead__title">
+                <div className="eyebrow">POST-SHIP OUTCOMES</div>
+                <h1>Launches</h1>
+                <div className="phead__sub">
+                  <span className="num">{counts.all || 0}</span>
+                  <span>tracked metric{counts.all === 1 ? '' : 's'}</span>
+                  <span>·</span>
+                  <span>from {data.initiative_count || 0} initiative{data.initiative_count === 1 ? '' : 's'}</span>
+                  {counts.regressing > 0 && (
+                    <>
+                      <span>·</span>
+                      <span style={{ color: 'var(--danger)' }}>{counts.regressing} regressing</span>
+                    </>
+                  )}
+                  {counts.candidates > 0 && (
+                    <>
+                      <span>·</span>
+                      <span style={{ color: 'var(--accent)', fontWeight: 500 }}>{counts.candidates} ready to track</span>
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-            <div className="lx-seg">
-              {[
-                ['all', 'All', counts.all || 0],
-                ['good', 'Improving', counts.improving || 0],
-                ['bad', 'Regressing', counts.regressing || 0],
-              ].map(([k, label, n]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`lx-seg-item${filters.outcome === k ? ' lx-seg-item--on' : ''}`}
-                  onClick={() => setFilters((f) => ({ ...f, outcome: k }))}
-                >
-                  {label} <span className="lx-seg-n">{n}</span>
-                </button>
-              ))}
-            </div>
-          </header>
-
-          {ctxChips.length > 0 && (
-            <div className="lx-ctxbar">
-              <div className="lx-ctxbar-left">
-                <Icon id="i-filter" size={14} />
-                {ctxChips.map((c, i) => (
-                  <span key={c.kind} className="lx-ctxchip">
-                    {i > 0 && <span className="lx-ctxsep">·</span>}
-                    <span className="lx-ctxlbl">{c.kind === 'owner' ? 'Owner' : c.kind === 'product' ? 'Product' : 'Impact'}</span>
-                    {c.kind === 'owner' && (
-                      <RealAvatar id={c.avatar?.avatar} seed={c.label} size={18} rounded style={{ borderRadius: '50%' }} />
-                    )}
-                    <b>{c.label}</b>
-                  </span>
+              <span className="seg seg--box">
+                {SEG.map(([k, label, n]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`seg__item${filters.outcome === k ? ' seg__item--active' : ''}`}
+                    onClick={() => setFilters((f) => ({ ...f, outcome: k }))}
+                  >
+                    {label} <span className="seg__n">{n}</span>
+                  </button>
                 ))}
+              </span>
+            </div>
+
+            {ctxChips.length > 0 && (
+              <div className="ctxbar">
+                <span className="row gap2" style={{ flexWrap: 'wrap', fontSize: 'var(--t-sm)' }}>
+                  <Icon name="filter" size={14} />
+                  {ctxChips.map((c, i) => (
+                    <span key={c.kind} className="row gap2">
+                      {i > 0 && <span className="faint">·</span>}
+                      <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
+                        {c.kind === 'owner' ? 'Owner' : c.kind === 'product' ? 'Product' : 'Impact'}
+                      </span>
+                      {c.kind === 'owner' && (
+                        <RealAvatar id={c.avatar?.avatar} seed={c.label} size={18} rounded style={{ borderRadius: '50%' }} />
+                      )}
+                      <b className="strong">{c.label}</b>
+                    </span>
+                  ))}
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => setFilters((f) => ({ ...f, product: 'all', owner: 'all', impact: 'all' }))}>
+                  Clear
+                </Button>
               </div>
-              <button type="button" className="lx-btn lx-btn--ghost" onClick={() => setFilters((f) => ({ ...f, product: 'all', owner: 'all', impact: 'all' }))}>
-                Clear
-              </button>
-            </div>
-          )}
+            )}
 
-          {error && <div className="lx-error" role="alert">{error}</div>}
+            {error && (
+              <div
+                role="alert"
+                className="row gap2"
+                style={{ marginBottom: 14, padding: '10px 14px', border: '1px solid var(--danger-weak)', background: 'var(--danger-weak)', color: 'var(--danger)', fontSize: 'var(--t-sm)', borderRadius: 'var(--r)' }}
+              >
+                {error}
+              </div>
+            )}
 
-          {!anyContent ? (
-            <div className="lx-empty">
-              <div className="lx-empty-title">No outcome metrics yet</div>
-              <p>Every investigation derives a North-Star metric for the initiative it creates. Open an initiative&apos;s Measure tab and lock its metric — post-ship readings then appear here as improving / regressing outcome graphs.</p>
-            </div>
-          ) : (
-            <>
-              {!candidateOnlyLane && (
-                shownTracked.length > 0 ? (
-                  <div className="lx-grid">
-                    {shownTracked.map((m) => (
-                      <MeasureGraphCard
-                        key={m.initiative_id}
-                        graph={m}
-                        initiative={toInit(m)}
-                        showFrom
-                        busy={busyId === m.initiative_id}
-                        onRead={doRead}
-                        onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="lx-empty lx-empty--sub">
-                    <div className="lx-empty-title">No tracked metrics match this filter</div>
-                    <p>Adjust the filters, or lock a candidate below to start tracking it.</p>
-                  </div>
-                )
-              )}
+            {!anyContent ? (
+              <EmptyState icon="rocket" title="No outcome metrics yet">
+                Every investigation derives a North-Star metric for the initiative it creates. Open an initiative&apos;s Measure tab and lock its metric — post-ship readings then appear here as improving / regressing outcome graphs.
+              </EmptyState>
+            ) : (
+              <>
+                {!candidateOnlyLane && (
+                  shownTracked.length > 0 ? (
+                    <div className="lgrid">
+                      {shownTracked.map((m) => (
+                        <MeasureGraphCard
+                          key={m.initiative_id}
+                          graph={m}
+                          initiative={toInit(m)}
+                          showFrom
+                          busy={busyId === m.initiative_id}
+                          onRead={doRead}
+                          onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <EmptyState icon="filter" title="No tracked metrics match this filter">
+                      Adjust the filters, or lock a candidate below to start tracking it.
+                    </EmptyState>
+                  )
+                )}
 
-              {showCandidateStrip && shownCandidates.length > 0 && (
-                <section className="lx-cand">
-                  <div className="lx-cand-head">
-                    <span className="lx-cand-kicker">Ready to track</span>
-                    <span className="lx-cand-hint">Derived metrics awaiting a lock — locking sets the baseline and starts the outcome graph.</span>
-                  </div>
-                  <div className="lx-grid">
-                    {shownCandidates.map((m) => (
-                      <MeasureGraphCard
-                        key={m.initiative_id}
-                        graph={m}
-                        initiative={toInit(m)}
-                        showFrom
-                        busy={busyId === m.initiative_id}
-                        onLock={doLock}
-                        onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
-            </>
-          )}
+                {showCandidateStrip && shownCandidates.length > 0 && (
+                  <section style={{ marginTop: 26 }}>
+                    <div
+                      className="row gap3"
+                      style={{ flexWrap: 'wrap', alignItems: 'baseline', paddingTop: 18, marginTop: 6, borderTop: '1px dashed var(--hairline)', marginBottom: 12 }}
+                    >
+                      <span className="eyebrow eyebrow--accent">READY TO TRACK</span>
+                      <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Derived metrics awaiting a lock — locking sets the baseline and starts the outcome graph.</span>
+                    </div>
+                    <div className="lgrid">
+                      {shownCandidates.map((m) => (
+                        <MeasureGraphCard
+                          key={m.initiative_id}
+                          graph={m}
+                          initiative={toInit(m)}
+                          showFrom
+                          busy={busyId === m.initiative_id}
+                          onLock={doLock}
+                          onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>

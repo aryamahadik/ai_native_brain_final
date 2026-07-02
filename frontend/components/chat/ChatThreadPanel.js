@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+// atmos-ui — re-skin (Path A: logic UNCHANGED, presentation onto the design system).
+import { Icon } from '@/components/atmos-ui';
 
 export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, onSelect, onDelete, onRename, onToggle }) {
   const [q, setQ] = useState('');
@@ -67,10 +69,7 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
           <span className="cw-panel-title">Chats</span>
           {onToggle ? (
             <button className="cw-panel-collapse" onClick={onToggle} title="Collapse sidebar" aria-label="Collapse sidebar">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M9 4v16" />
-              </svg>
+              <Icon name="collapse" size={19} />
             </button>
           ) : null}
         </div>
@@ -78,9 +77,7 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
         {/* New chat — a prominent full-width row with a + icon, like Claude. */}
         <button className="cw-newchat" onClick={onNew} title="New chat">
           <span className="cw-newchat-ic">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            <Icon name="plus" size={18} />
           </span>
           <span className="cw-newchat-txt">New chat</span>
         </button>
@@ -98,7 +95,7 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
           />
         </div>
 
-        <div className="cw-recents">Recents</div>
+        <div className="cw-recents eyebrow">Recents</div>
 
         <div className="cw-thread-list">
           {filtered.length === 0 ? (
@@ -143,11 +140,7 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
                         aria-expanded={menu?.id === t.id}
                         onClick={(e) => openMenu(e, t)}
                       >
-                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <circle cx="5" cy="12" r="1.6" />
-                          <circle cx="12" cy="12" r="1.6" />
-                          <circle cx="19" cy="12" r="1.6" />
-                        </svg>
+                        <Icon name="dots" size={16} />
                       </button>
                     </>
                   )}
@@ -166,10 +159,7 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
             role="menuitem"
             onClick={() => { const t = threads.find((x) => x.id === menu.id); if (t) startRename(t); }}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 20h9" />
-              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-            </svg>
+            <Icon name="edit" size={16} />
             <span>Rename</span>
           </button>
           <button
@@ -177,9 +167,7 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
             role="menuitem"
             onClick={() => { const id = menu.id; setMenu(null); onDelete(id); }}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-            </svg>
+            <Icon name="trash" size={16} />
             <span>Delete</span>
           </button>
         </div>

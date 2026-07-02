@@ -58,8 +58,8 @@ export default function ContextMeter({ meter, model, models }) {
           {tab === 'usage' ? (
             <div className="cw-meter-usage">
               <div className="cw-meter-head">
-                <span>{fmtTokens(used)} / {fmtTokens(context)}</span>
-                <span className="cw-meter-pct2">{pct}%</span>
+                <span className="mono">{fmtTokens(used)} / {fmtTokens(context)}</span>
+                <span className="cw-meter-pct2 mono">{pct}%</span>
               </div>
               <div className="cw-meter-track">
                 {cats.filter((c) => c.key !== 'free').map((c) => (
@@ -72,8 +72,8 @@ export default function ContextMeter({ meter, model, models }) {
                   <li key={c.key} className="cw-meter-cat">
                     <span className="cw-meter-dot" style={{ background: c.color }} />
                     <span className="cw-meter-cat-label">{c.label}</span>
-                    <span className="cw-meter-cat-val">{fmtTokens(c.tokens)}</span>
-                    <span className="cw-meter-cat-pct">{catPct(c.tokens)}%</span>
+                    <span className="cw-meter-cat-val mono">{fmtTokens(c.tokens)}</span>
+                    <span className="cw-meter-cat-pct mono">{catPct(c.tokens)}%</span>
                   </li>
                 ))}
               </ul>
@@ -90,9 +90,9 @@ export default function ContextMeter({ meter, model, models }) {
                     {prompts.prompts.map((p) => (
                       <li key={p.name} className="cw-meter-prow">
                         <button className="cw-meter-phead" onClick={() => setExpanded(expanded === p.name ? null : p.name)}>
-                          <span className="cw-meter-pname">{p.name}</span>
+                          <span className="cw-meter-pname mono">{p.name}</span>
                           <span className="cw-meter-pscope">{p.scope}</span>
-                          <span className="cw-meter-ptok">{fmtTokens(p.tokens)}</span>
+                          <span className="cw-meter-ptok mono">{fmtTokens(p.tokens)}</span>
                         </button>
                         {expanded === p.name && <pre className="cw-meter-ptext">{p.text}</pre>}
                       </li>
